@@ -284,15 +284,17 @@ pub(crate) fn check_depth(input: &J, enclosing: usize) -> Result<(), Vec<ParseEr
             _ => true,
         }
     }
+    // Format the message before creating the empty path. This avoids String cleanup
+    // if formatting unwinds and keeps the successful depth check cheap to inline.
     if within(input, MAX_JSON_DEPTH - enclosing) {
         Ok(())
     } else {
         Err(vec![ParseError {
-            path: String::new(),
             message: format!(
                 "Expression exceeds ml-style-vm's limit of {MAX_JSON_DEPTH} levels of nesting. \
                  Flatten nested \"all\" or \"any\" expressions of the same kind, or simplify nested literal values."
             ),
+            path: String::new(),
         }])
     }
 }
