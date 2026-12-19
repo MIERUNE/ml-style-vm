@@ -587,6 +587,8 @@ existing shared string. The dictionary itself owns its entries.
 
 Both `Properties::Object` and `Properties::Tags` can use the same bytecode evaluator. The compiler keeps the expression tree for unsupported expressions and for inputs that fail runtime checks. No VM-specific setup is required.
 
+Legacy filters that order a property against a string literal, such as `[">=", "code", "40201"]`, also compile. Strings compare in UTF-16 code-unit order, as in JavaScript, and values of other types do not match. In expression syntax, such as `["<", ["get", "code"], "b"]`, a value of another type is an error. These comparisons compile only where a `FilterPlan` turns that error into a rejected feature, which currently means zoom-dependent filters at a fixed zoom. Elsewhere they keep the expression tree.
+
 For zoom-dependent color interpolation, the VM can select a branch once when the nonconstant stops use the same `match` input and labels with literal colors. At a fixed zoom, a scan can precompute the interpolated color for each branch.
 
 The VM can also select literal arrays and fixed image names. An explicit `image` checks `Environment::image_lookup` on each evaluation, falling back to `Environment::available_images` when no callback is set. Use `let lookup = |name: &str| sprites.contains_key(name);` and `ctx.with_image_lookup(&lookup)` before calling `property.evaluate(&ctx)` to query a sprite dictionary directly. An implicit conversion from a string leaves the image marked unavailable. Image fallbacks using `coalesce` retain the tree evaluator's handling of unavailable names.

@@ -44,7 +44,7 @@ impl core::ops::Index<NodeId> for [Op] {
 // inside out. No borrow survives an insertion. Keep the small builders
 // out of line on wasm to limit duplicated checks in lowering.
 #[derive(Default)]
-pub(super) struct Arena(core::cell::RefCell<Vec<Op>>);
+pub(super) struct Arena(core::cell::RefCell<Vec<Op>>, core::cell::RefCell<Vec<(NodeId, usize)>>);
 impl Arena {
     pub(super) fn into_nodes(self) -> Vec<Op> {
         self.0.into_inner()
@@ -59,6 +59,23 @@ impl Arena {
         let id = NodeId(u32::try_from(nodes.len()).expect("IR exceeds four billion nodes"));
         nodes.push(op);
         id
+    }
+    // The constant `2 * index + 1` against which a string rank is compared. Lowering
+    // registers it so that inserting an earlier literal can keep it current.
+    pub(super) fn threshold(&self, index: usize) -> NodeId {
+        let id = self.lit((2 * index + 1) as f64);
+        self.1.borrow_mut().push((id, index));
+        id
+    }
+    // A literal was inserted at `at`. Later literals move up one position.
+    pub(super) fn shift_thresholds(&self, at: usize) {
+        let mut nodes = self.0.borrow_mut();
+        for (id, index) in self.1.borrow_mut().iter_mut() {
+            if *index >= at {
+                *index += 1;
+                nodes[id.0 as usize] = Op::Const((2 * *index + 1) as f64);
+            }
+        }
     }
     pub(super) fn same(&self, a: NodeId, b: NodeId) -> bool {
         let nodes = self.nodes();

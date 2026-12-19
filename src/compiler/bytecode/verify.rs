@@ -23,16 +23,25 @@ impl Bytecode {
             return Err(Invalid::Layout);
         }
         // Dictionary-backed evaluation fills these slots from cached metadata.
-        let (mut zoom, mut geometry, mut properties) = (None, None, false);
+        let (mut zoom, mut geometry, mut properties, mut ordered) = (None, None, false, false);
         for (i, field) in layout.fields.iter().enumerate() {
             match field {
                 InputField::Zoom if zoom.is_none() => zoom = Some(i as u8),
                 InputField::Geometry if geometry.is_none() => geometry = Some(i as u8),
                 InputField::Property(_) => properties = true,
+                InputField::PropertyOrder(_) => (properties, ordered) = (true, true),
                 _ => return Err(Invalid::Layout),
             }
         }
         if (zoom, geometry, properties) != (layout.zoom_slot, layout.geometry_slot, layout.properties) {
+            return Err(Invalid::Layout);
+        }
+        // Ranks are positions in a strictly increasing list of ordering literals.
+        let sorted = layout
+            .order_strings
+            .windows(2)
+            .all(|w| crate::expr::js_string_cmp(&w[0], &w[1]) == core::cmp::Ordering::Less);
+        if !sorted || ordered == layout.order_strings.is_empty() {
             return Err(Invalid::Layout);
         }
         self.verify_tape::<N, MASK>(mask_len, |slot| {
