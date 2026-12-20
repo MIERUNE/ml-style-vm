@@ -10,6 +10,11 @@ See [VM usage](../usage.md) and the [current tile prototype](../measurements/ren
 
 See the [shared renderer API priorities and benchmark contract](renderer-cooperation-and-roadmap.md#renderer-api-priorities).
 
+The [MVT boundary experiment](../measurements/boundary.md) now measures
+attribute decoding, composite endpoints and typed output on three fixtures.
+Americana exceeds 3× and Liberty stays below 2×. Worker integration, layout
+sharing, rich text fidelity and feature-state updates remain open.
+
 ## Calls and coverage
 
 | Phase and source | Work unit | Existing VM support | Remaining work |

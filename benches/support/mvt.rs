@@ -77,8 +77,13 @@ pub struct Input {
 
 impl Input {
     pub fn decode(bytes: &[u8], source: String, zoom: f64) -> Self {
+        Self::decode_timed(bytes, source, zoom, || {})
+    }
+
+    pub fn decode_timed(bytes: &[u8], source: String, zoom: f64, decoded: impl FnOnce()) -> Self {
         assert!(zoom.is_finite() && zoom >= 0. && !source.is_empty(), "Expected --mvt ZOOM SOURCE TILE");
         let tile = Tile::decode(bytes).expect("Expected an uncompressed MVT");
+        decoded();
         let mut layers = BTreeMap::new();
         for layer in tile.layers {
             let keys: Vec<_> = layer.keys.into_iter().map(Into::into).collect();
