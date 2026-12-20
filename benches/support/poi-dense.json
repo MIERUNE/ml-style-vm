@@ -1,0 +1,9 @@
+{
+    "version": 8,
+    "sources": {"openmaptiles": {"type": "vector", "tiles": []}},
+    "layers": [
+        {"id":"class-cafe","source":"openmaptiles","source-layer":"poi","type":"circle","filter":["==",["get","class"],"cafe"]},
+        {"id":"subclass-present","source":"openmaptiles","source-layer":"poi","type":"circle","filter":["has","subclass"]},
+        {"id":"class-present","source":"openmaptiles","source-layer":"poi","type":"circle","filter":["has","class"]}
+    ]
+}

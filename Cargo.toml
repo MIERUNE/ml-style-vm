@@ -118,3 +118,7 @@ harness = false
 [[bench]]
 name = "filters"
 harness = false
+
+[[bench]]
+name = "traversal"
+harness = false

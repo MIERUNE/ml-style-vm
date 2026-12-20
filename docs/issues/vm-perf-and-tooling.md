@@ -11,8 +11,12 @@ initial plan binding from repeated scans and records actual dispatch and VM
 counts. Persistent groups shift the Americana hotspot to poi. The
 [POI experiment](../measurements/poi.md) isolates attribute grouping and
 interpreted evaluation. A single scan with dictionary equality checks
-cleared both targets on two tiles. Test a general implementation on longer
-traversals, high-cardinality inputs and Wasm before changing dispatch.
+cleared both targets on two tiles. The [129-tile trial](../measurements/poi-traversal.md)
+found smaller gains on native, a Wasm improvement and regressions on
+one-key groups. With stable slots and visibility included, the
+[two-key prototype](../measurements/poi-traversal.md#integrated-results)
+reduced total filter time by 9.2% native and 17.8% Wasm. Check actual
+renderer cache misses and temporary memory before changing dispatch.
 Liberty still favors investigation of transportation.
 
 ## Proposed scope
