@@ -121,6 +121,104 @@ impl Matcher {
         Ok(Self { rows: rows.into(), row_count, all, by_key, slots, classes, remaining, warm: Mutex::new(None) })
     }
 
+    // Return the length of the prefix dispatched with one dictionary. The
+    // caller handles any remaining features using ordinary property lookups.
+    fn dispatch_tags<T>(
+        &self,
+        features: &[T],
+        parts: &impl Fn(&T) -> (&Properties, GeometryType),
+        indices: &mut [Vec<usize>],
+    ) -> usize {
+        if self.by_key.is_empty() || self.by_key.len() > MAX_KEYS || features.len() < 32 {
+            return 0;
+        }
+        // On native targets two direct lookups are competitive with building
+        // a per-key dispatch table. WASM benefits from sharing even two keys.
+        if cfg!(not(target_family = "wasm")) && self.by_key.len() == 2 {
+            return 0;
+        }
+        let Properties::Tags(first) = parts(&features[0]).0 else { return 0 };
+        let table = first.table();
+        // Bound setup work even when scanning a small slice of a large tile.
+        let limit = features.len().saturating_mul(4).min(16_384);
+        if table.keys.len() > limit || table.values.len() > limit {
+            return 0;
+        }
+        let missing = table.values.len();
+        if self.by_key.len() == 1 {
+            let (name, map) = self.by_key.iter().next().unwrap();
+            let keys: Vec<_> = table.keys().map(|k| k == name).collect();
+            // Cache both hits and misses. The extra entry represents absent
+            // properties, which equality expressions read as null.
+            let mut memo = vec![usize::MAX; missing + 1];
+            for (i, f) in features.iter().enumerate() {
+                let Properties::Tags(tags) = parts(f).0 else { return i };
+                if !Arc::ptr_eq(table, tags.table()) {
+                    return i;
+                }
+                let value = tag_index(tags, &keys, missing);
+                let slot = &mut memo[value];
+                if *slot == usize::MAX {
+                    *slot = table
+                        .value(value as u32)
+                        .unwrap_or(PropertyRef::Null)
+                        .equality_key()
+                        .and_then(|key| map.get(&key).copied())
+                        .unwrap_or(indices.len());
+                }
+                if let Some(row) = indices.get_mut(*slot) {
+                    row.push(i);
+                }
+            }
+        } else {
+            // Several keys share one forward pass. Keep the last valid pair
+            // even when different dictionary indices name the same property.
+            let maps: Vec<_> = self.by_key.iter().collect();
+            let keys: Vec<_> = table.keys().map(|k| maps.iter().position(|(name, _)| k == *name)).collect();
+            // A dictionary index can occur under multiple keys. Reuse the
+            // answer only for the same key, and precompute missing slots.
+            let mut memo = vec![(usize::MAX, 0usize); missing];
+            let null = PropertyRef::Null.equality_key().unwrap();
+            let absent: Vec<_> = maps.iter().map(|(_, map)| map.get(&null).copied().unwrap_or(indices.len())).collect();
+            let mut values = [None; MAX_KEYS];
+            for (i, f) in features.iter().enumerate() {
+                let Properties::Tags(tags) = parts(f).0 else { return i };
+                if !Arc::ptr_eq(table, tags.table()) {
+                    return i;
+                }
+                for (k, v) in tags.pairs() {
+                    if let Some(Some(j)) = keys.get(k as usize)
+                        && (v as usize) < missing
+                    {
+                        values[*j] = Some(v);
+                    }
+                }
+                for (j, (_, map)) in maps.iter().enumerate() {
+                    let slot = if let Some(v) = values[j].take() {
+                        let entry = &mut memo[v as usize];
+                        if entry.0 != j {
+                            *entry = (
+                                j,
+                                table
+                                    .value(v)
+                                    .and_then(PropertyRef::equality_key)
+                                    .and_then(|k| map.get(&k).copied())
+                                    .unwrap_or(indices.len()),
+                            );
+                        }
+                        entry.1
+                    } else {
+                        absent[j]
+                    };
+                    if let Some(row) = indices.get_mut(slot) {
+                        row.push(i);
+                    }
+                }
+            }
+        }
+        features.len()
+    }
+
     /// Bind the filter zoom for this worker. Scans may run concurrently.
     pub fn scan<'a>(&'a self, env: &Environment<'a>) -> MatcherScan<'a> {
         MatcherScan { matcher: self, remaining: self.remaining.as_ref().map(|p| p.scan(env)) }
@@ -142,23 +240,13 @@ impl MatcherScan<'_> {
         if let Some(row) = m.all {
             indices[row].extend(0..features.len());
         }
-        for (key, map) in &m.by_key {
-            let lookup = |f: &T| {
-                let value = parts(f).0.get(key).unwrap_or(PropertyRef::Null).equality_key()?;
-                map.get(&value).copied()
-            };
-            // Hash each repeated dictionary value once, retaining the direct
-            // layer dispatch and original feature order for exact filters.
-            if let Some((ids, first)) = classify_tags(features, &parts, key) {
-                let hits: Vec<_> = first.into_iter().map(|i| lookup(&features[i])).collect();
-                for (i, id) in ids.into_iter().enumerate() {
-                    if let Some(slot) = hits[id] {
-                        indices[slot].push(i);
-                    }
-                }
-            } else {
-                for (i, f) in features.iter().enumerate() {
-                    if let Some(slot) = lookup(f) {
+        let done = m.dispatch_tags(features, &parts, &mut indices);
+        if done < features.len() {
+            for (key, map) in &m.by_key {
+                for (i, f) in features.iter().enumerate().skip(done) {
+                    if let Some(v) = parts(f).0.get(key).unwrap_or(PropertyRef::Null).equality_key()
+                        && let Some(&slot) = map.get(&v)
+                    {
                         indices[slot].push(i);
                     }
                 }
@@ -170,7 +258,8 @@ impl MatcherScan<'_> {
                 Feature::new(p.clone()).with_geometry_type(k)
             };
             if let Some(info) = &m.classes
-                && let Some((ids, first)) = classify(features, &parts, info, m.slots.len())
+                && let Some((ids, first)) =
+                    classify(features, &parts, info, m.slots.len(), scan.plan.group_keys.is_some())
             {
                 let input: Vec<_> = first.iter().map(|&i| make(&features[i])).collect();
                 let mut hits = vec![Vec::new(); first.len()];
@@ -181,21 +270,32 @@ impl MatcherScan<'_> {
                     }
                 }
             } else {
-                let start = if scan.plan.group_keys.is_none() {
+                // Only zoom and feature inputs can vary. TileCache::prepare invalidates
+                // both zooms. Never hold a lock during evaluation or user callbacks.
+                let reuse = scan.plan.group_keys.is_some()
+                    && features.len() >= super::grouped::SAMPLE
+                    && matches!(parts(&features[0]).0, Properties::Tags(_));
+                if reuse && let Some(cache) = try_lock(&m.warm).and_then(|mut slot| slot.take()) {
+                    scan.tiles = cache;
+                }
+                let start = if reuse {
+                    let mut ctx = crate::EvalContext::from(&scan.environment);
+                    scan.grouped_inputs(
+                        &mut ctx,
+                        features.len(),
+                        |i| {
+                            let (p, k) = parts(&features[i]);
+                            super::grouped::Input::Parts(p, k)
+                        },
+                        &mut |i, s, _| indices[m.slots[s]].push(i),
+                    )
+                } else if scan.plan.group_keys.is_none() {
                     visit_tag_prefix(scan, features, &parts, &m.slots, &mut indices)
                 } else {
                     0
                 };
-                let input: Vec<_> = features[start..].iter().map(make).collect();
-                // Only zoom and feature inputs can vary. TileCache::prepare invalidates
-                // both zooms. Never hold a lock during evaluation or user callbacks.
-                let reuse = scan.plan.group_keys.is_some()
-                    && input.len() >= super::grouped::SAMPLE
-                    && matches!(input[0].properties, Properties::Tags(_));
-                if reuse && let Some(cache) = try_lock(&m.warm).and_then(|mut slot| slot.take()) {
-                    scan.tiles = cache;
-                }
-                if !input.is_empty() {
+                if start < features.len() {
+                    let input: Vec<_> = features[start..].iter().map(make).collect();
                     scan.evaluate_many(&input, |i, s, _| indices[m.slots[s]].push(start + i))
                         .expect("validated matcher inputs");
                 }
@@ -242,6 +342,15 @@ fn class_inputs(layers: &[&Layer]) -> Option<FilterInputs> {
     properties.sort_unstable();
     properties.dedup();
     (properties.len() <= MAX_KEYS).then_some(FilterInputs { properties, geometry_type })
+}
+
+// Return a distinct sentinel for absence. Invalid pairs cannot shadow an
+// earlier valid value, even with repeated names in the dictionary.
+fn tag_index(tags: &crate::TagRange, keys: &[bool], missing: usize) -> usize {
+    tags.pairs()
+        .rev()
+        .find_map(|(k, v)| (keys.get(k as usize) == Some(&true) && (v as usize) < missing).then_some(v as usize))
+        .unwrap_or(missing)
 }
 
 // Assign class IDs before constructing owned Features for the residual plan.
@@ -300,15 +409,17 @@ fn classify<T>(
     parts: &impl Fn(&T) -> (&Properties, GeometryType),
     info: &FilterInputs,
     width: usize,
+    grouped: bool,
 ) -> Option<(Vec<usize>, Vec<usize>)> {
     if features.len() < 2 {
         return None;
     }
     if matches!(parts(&features[0]).0, Properties::Tags(_)) {
-        let [key] = info.properties.as_slice() else { return None };
-        if info.geometry_type {
+        // Prefer the grouped scan when available so it can reuse rows across tiles.
+        if grouped || info.geometry_type {
             return None;
         }
+        let [key] = info.properties.as_slice() else { return None };
         return classify_tags(features, parts, key);
     }
 

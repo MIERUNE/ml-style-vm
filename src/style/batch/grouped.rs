@@ -53,6 +53,20 @@ impl GroupKeys {
     }
 }
 
+pub(super) enum Input<'a> {
+    Full(&'a Feature),
+    Parts(&'a Properties, crate::GeometryType),
+}
+
+impl<'a> Input<'a> {
+    fn parts(&self) -> (&'a Properties, Option<crate::GeometryType>) {
+        match self {
+            Self::Full(f) => (&f.properties, f.geometry_type),
+            Self::Parts(p, ty) => (p, Some(*ty)),
+        }
+    }
+}
+
 impl LayerScan<'_> {
     // Return the processed prefix. The caller sends the untouched suffix to
     // the normal bulk evaluator on a dictionary change or a cache limit.
@@ -62,13 +76,24 @@ impl LayerScan<'_> {
         features: &'a [Feature],
         visit: &mut impl FnMut(usize, usize, &[Value]),
     ) -> usize {
+        self.grouped_inputs(ctx, features.len(), |i| Input::Full(&features[i]), visit)
+    }
+
+    // Probe both row caches using borrowed tags. Only a miss needs a Feature.
+    pub(super) fn grouped_inputs<'a>(
+        &mut self,
+        ctx: &mut EvalContext<'a>,
+        len: usize,
+        at: impl Fn(usize) -> Input<'a>,
+        visit: &mut impl FnMut(usize, usize, &[Value]),
+    ) -> usize {
         let Some(names) = &self.plan.group_keys else {
             return 0;
         };
-        if features.len() < SAMPLE || !ctx.environment.globals.zoom.is_finite() || !self.filter_zoom.is_finite() {
+        if len < SAMPLE || !ctx.environment.globals.zoom.is_finite() || !self.filter_zoom.is_finite() {
             return 0;
         }
-        let Properties::Tags(first) = &features[0].properties else {
+        let Properties::Tags(first) = at(0).parts().0 else {
             return 0;
         };
         let table = first.table();
@@ -84,8 +109,8 @@ impl LayerScan<'_> {
         let max_rows = MAX_VALUES / width.max(1);
         let mut tile_key = Vec::new();
         self.tiles.prepare(ctx.environment.globals.zoom, self.filter_zoom);
-        let mut sample = if features.len() >= 16 * SAMPLE { 2 * SAMPLE } else { SAMPLE };
-        for (i, feature) in features.iter().enumerate() {
+        let mut sample = if len >= 16 * SAMPLE { 2 * SAMPLE } else { SAMPLE };
+        for i in 0..len {
             if cache.len() == MAX_GROUPS {
                 return i;
             }
@@ -97,14 +122,16 @@ impl LayerScan<'_> {
                 }
                 sample *= 2;
             }
-            let Properties::Tags(tags) = &feature.properties else {
+            let input = at(i);
+            let (properties, ty) = input.parts();
+            let Properties::Tags(tags) = properties else {
                 return i;
             };
             if !Arc::ptr_eq(tags.table(), table) {
                 return i;
             }
             let mut key = [0u16; MAX_KEYS + 1];
-            key[MAX_KEYS] = feature.geometry_type.map_or(0, |t| t as u16 + 1);
+            key[MAX_KEYS] = ty.map_or(0, |t| t as u16 + 1);
             // Zero means absent. As in Properties::get the last valid tag wins.
             for (k, v) in tags.pairs() {
                 if let Some(&Some(slot)) = slots.get(k as usize)
@@ -131,8 +158,19 @@ impl LayerScan<'_> {
                 layers.extend_from_slice(&hit.layers);
                 values.extend_from_slice(&hit.values);
             } else {
-                ctx.set_feature(feature);
-                self.evaluate_context(ctx, |layer, row| {
+                let (feature, local);
+                let current = match input {
+                    Input::Full(f) => {
+                        ctx.set_feature(f);
+                        &*ctx
+                    }
+                    Input::Parts(p, ty) => {
+                        feature = Feature::new(p.clone()).with_geometry_type(ty);
+                        local = EvalContext { feature: Some(&feature), ..ctx.clone() };
+                        &local
+                    }
+                };
+                self.evaluate_context(current, |layer, row| {
                     visit(i, layer, row);
                     if layers.len() < max_rows {
                         layers.push(layer);
@@ -148,7 +186,7 @@ impl LayerScan<'_> {
             }
             cache.insert(key, start..layers.len());
         }
-        features.len()
+        len
     }
 }
 
