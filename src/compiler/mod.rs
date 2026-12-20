@@ -166,7 +166,7 @@ impl core::fmt::Debug for Program {
     }
 }
 impl Program {
-    pub(super) fn palette(&self, zoom: f64) -> Option<Arc<[crate::color::Color]>> {
+    pub(super) fn palette(&self, zoom: f64) -> Option<Arc<[Arc<crate::color::Color>]>> {
         self.ramp.as_ref()?.palette(zoom)
     }
 
@@ -264,9 +264,20 @@ impl Program {
                 value => value.clone(),
             },
             Choice => match (palette, &self.ramp) {
-                (Palette::Prepared(colors), _) => Value::Color(*colors.get(x as usize)?),
+                (Palette::Prepared(colors), _) => Value::Color(colors.get(x as usize)?.clone()),
                 (Palette::Scan(cache), Some(ramp)) => Value::Color(cache.sample(ramp, zoom_input, x)?),
-                (_, Some(ramp)) => Value::Color(ramp.sample(zoom_input, x)?),
+                (Palette::Reuse(spare), Some(ramp)) => {
+                    let color = ramp.sample(zoom_input, x)?;
+                    if let Some(mut arc) = spare.take()
+                        && let Some(dst) = Arc::get_mut(&mut arc)
+                    {
+                        *dst = color;
+                        Value::Color(arc)
+                    } else {
+                        Value::color(color)
+                    }
+                }
+                (_, Some(ramp)) => Value::color(ramp.sample(zoom_input, x)?),
                 _ => self.inputs.literals.get(x as usize)?.clone(),
             },
         })

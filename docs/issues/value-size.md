@@ -1,6 +1,18 @@
 # Evaluate shrinking `Value` from 72 bytes to 16–24 bytes
 
-Status — open.
+Status — resolved (Option A adopted: `Value::Color(Arc<Color>)` and `Value::Padding(Arc<[f64; 4]>)`).
+
+## Resolution
+
+- `Value::Color` now stores `Arc<Color>` and `Value::Padding` stores `Arc<[f64; 4]>`, keeping `Color: Copy` intact while shrinking `Value` and `Option<Value>` from 72 B to **24 B** on 64-bit targets and **16 B** on 32-bit/`wasm32` (enforced by compile-time and unit layout assertions in `src/value/mod.rs`).
+- `Palette::Prepared` and `ScanColors` share `Arc<Color>` handles across features. `PropertyRows` (`PropertyScan` and `LayerScan`) reclaims exclusive `Arc<Color>` slots (`Arc::get_mut`) from the previous row into per-program scratch storage (`Palette::Reuse`), avoiding per-feature allocations for continuous feature-dependent color ramps without aliasing cached or caller-retained colors (tested in `src/style/batch.rs`).
+- `InterpolateNode::evaluate` returns literal endpoint `Arc<Color>` handles directly, `estimated_bytes` accounts for indirect `Color`/`Padding` payloads alongside target-sized `tests/limits.rs` thresholds, `TileCache` counts color heap bytes, and `archive` preserves `Wire` compatibility via `owned!(Color, [f64; 4])`.
+- Paired verification against `6ce6b8f` (`node scripts/bench.ts`) showed **0 regressions** across all 118 native metrics and all 76 `+simd128` WASM metrics (42 WASM metrics 5.6–32.6% faster), peak `evaluate.wasm` linear memory reduced **97 → 60 pages (-38.1%)**, and `styles.wasm` gzip-4 shrunk by **-1,843 B** (`-simd128`) / **-1,939 B** (`+simd128`). See [the final measurements](../measurements/value-size.md#final-implementation-vs-6ce6b8f).
+- **SemVer breaking change (pre-1.0)**: Callers constructing or destructuring `Value::Color(Arc<Color>)` or `Value::Padding(Arc<[f64; 4]>)` by value now wrap/unwrap `Arc`; method calls through shared references (`c.rgba()`, `c.premultiplied_rgba()`, `c.to_css_string()`) continue to work via `Deref`.
+
+---
+
+## Original context and prototype history
 
 The [2026-12-19 comparison](../measurements/value-size.md#arc-prototype) measured
 an Arc prototype on native and WASM. It reduced retained heap substantially

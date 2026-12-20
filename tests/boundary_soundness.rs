@@ -405,7 +405,7 @@ fn values_bit_equal(a: &Value, b: &Value) -> bool {
                         && sa.vertical_align == sb.vertical_align
                 })
         }
-        (Value::Padding(x), Value::Padding(y)) => x.iter().zip(y).all(|(&p, &q)| f64_bit_eq(p, q)),
+        (Value::Padding(x), Value::Padding(y)) => x.iter().zip(y.iter()).all(|(&p, &q)| f64_bit_eq(p, q)),
         (Value::NumberArray(x), Value::NumberArray(y)) => {
             x.len() == y.len() && x.iter().zip(y.iter()).all(|(&p, &q)| f64_bit_eq(p, q))
         }

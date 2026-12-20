@@ -109,6 +109,8 @@ fn estimated_bytes(value: &Value) -> usize {
     let base = size_of::<Value>();
     let payload = match value {
         Value::String(text) => text.len(),
+        Value::Color(_) => size_of::<crate::color::Color>(),
+        Value::Padding(_) => size_of::<[f64; 4]>(),
         Value::Array(items) => items.len().saturating_mul(base + 16),
         Value::Formatted(label) => label
             .sections

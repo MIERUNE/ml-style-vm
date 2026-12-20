@@ -43,7 +43,7 @@ fn prepared_ramps_match_direct_interpolation_and_keep_endpoints() {
                     Color::interpolate(&colors[i], &colors[i + 1], t, space)
                 };
                 let Value::Color(actual) = single.unwrap() else { panic!() };
-                for color in [actual, c.unwrap()] {
+                for color in [*actual, c.unwrap()] {
                     assert_eq!(color.rgba().map(f64::to_bits), expected.rgba().map(f64::to_bits), "{op} {curve} {v}");
                 }
             }
@@ -63,7 +63,7 @@ fn sampling_uses_the_interpolation_input_and_preserves_dynamic_outputs() {
     let mut ctx = EvalContext::default();
     ctx.set_zoom(0.25);
     let Value::Color(mid) = expr.try_evaluate(&ctx).unwrap() else { panic!() };
-    assert_eq!(expr.color_ramp().unwrap().samples([0.5]).next().unwrap().unwrap(), mid);
+    assert_eq!(expr.color_ramp().unwrap().samples([0.5]).next().unwrap().unwrap(), *mid);
     let dynamic = compile_expression(
         &json!(["interpolate-lab", ["linear"], ["zoom"], 0, "red", 1, ["get", "color"]]),
         &spec,

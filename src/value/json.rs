@@ -164,7 +164,7 @@ mod tests {
     #[test]
     fn typed_arrays_keep_their_wrapper_only_in_json() {
         for (value, text) in [
-            (Value::Padding([1., 2., 3., 4.]), "[1,2,3,4]"),
+            (Value::padding([1., 2., 3., 4.]), "[1,2,3,4]"),
             (Value::NumberArray(Arc::from(vec![-0., f64::NAN, f64::INFINITY])), "[0,null,null]"),
             (Value::ColorArray(Arc::from(vec![Color::BLACK])), r#"[{"r":0,"g":0,"b":0,"a":1}]"#),
             (
