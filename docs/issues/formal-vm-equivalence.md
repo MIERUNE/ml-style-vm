@@ -35,10 +35,18 @@ float boundary conditions and arbitrary operator combinations.
   Checks jump targets (`Pc`), DAG termination, frame/temp/range/lookup bounds,
   cached field metadata, and ordered match labels in debug builds, tests, and
   `Archive::restore()`.
+- **Single-threshold SMT model** (implemented in `scripts/numeric-cuts.smt2`):
+  Z3 checks the binary64 comparison cuts for range masks and pruning.
+  CI rejects counterexamples, timeouts and unknown results. This verifies
+  a model of the rules. Rust implementation coverage comes from
+  `tests/boundary_soundness.rs`. Full program verification remains open.
 - **Bounded model checking / SMT verification (`Kani` or Z3)**: Formally verify
-  float boundary handling in `Ranges::build` (`next_up`/`next_down` interval
+  the implementation of float boundary handling in `Ranges::build` (`next_up`/`next_down` interval
   cuts, `NaN`, `-0.0`), `compare`/`same`, and zoom-interval pruning rules
   (`constraints`) against the tree evaluator's semantics.
+- **Mixed-output differential tests** (implemented in `tests/filtered_rows.rs`):
+  Cover filtered color and layout rows, dictionary reuse, string split/join,
+  optimizer rewrites and archive restoration. See [development](../development.md#checking-evaluation-invariants).
 - **Grammar-based differential fuzzing**: Build a structure-aware expression and
   style generator (e.g., `arbitrary` / `proptest`) that compares:
   1. tree evaluator vs. bytecode VM,
