@@ -40,6 +40,7 @@ impl Lowering<'_> {
                 let slot = match get(arg)? {
                     InputSource::Field(field) => self.inputs.field(field)?,
                     InputSource::Id => self.inputs.id()?,
+                    InputSource::State(key) => self.inputs.state(key)?,
                     InputSource::Global(_) => return None,
                 };
                 self.arena.push(Op::Truthy { slot, empty: self.inputs.string("") })

@@ -43,6 +43,10 @@ pub(super) fn get(e: &Expr) -> Option<InputSource<'_>> {
         Node::Compound { name, .. } if *name == "geometry-type" => Some(InputSource::Field(InputField::Geometry)),
         Node::Compound { name: "id", .. } => Some(InputSource::Id),
         Node::GlobalState(key) => Some(InputSource::Global(key)),
+        Node::Compound { name: "feature-state", args, .. } if args.len() == 1 => match &args[0].node {
+            Node::Literal(Value::String(key)) => Some(InputSource::State(key)),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -90,6 +94,7 @@ impl Lowering<'_> {
                 }
                 self.inputs.global(key, None)?
             }
+            InputSource::State(key) => self.inputs.state(key)?,
         };
         Some((self.arena.tag(i), self.arena.data(i)))
     }
