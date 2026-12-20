@@ -353,6 +353,29 @@ fn depth_limit_compiles_and_evaluates_on_one_mib_in_release() {
             ] {
                 assert_eq!(eval(&nested_expression(op, 128), ty, json!({"x":1})).unwrap(), result, "{op}");
             }
+            let mut nested_any = json!(["has", "x"]);
+            for _ in 1..128 {
+                nested_any = json!(["any", false, nested_any]);
+            }
+            assert_eq!(eval(&nested_any, "boolean", json!({"x":1})).unwrap(), json!(true));
+
+            let steps = 125usize;
+            let mut nested_let = json!(["var", format!("v{steps}")]);
+            for i in (1..=steps).rev() {
+                nested_let = json!(["let", format!("v{i}"), ["+", ["var", format!("v{}", i - 1)], 1], nested_let]);
+            }
+            nested_let = json!(["let", "v0", ["zoom"], nested_let]);
+            assert_eq!(eval(&nested_let, "number", json!({"x":1})).unwrap(), json!(1.0 + steps as f64));
+
+            let mut nested_format = json!(["format", ["get", "s"], {}]);
+            for _ in 0..63 {
+                nested_format = json!(["format", ["to-string", nested_format], {}]);
+            }
+            let compiled = compile_expression(&nested_format, &json!({"type": "formatted"}), None).unwrap();
+            let f = feature(json!({"s": "ok"}));
+            let ctx = EvalContext::at_zoom(1.0).with_feature(&f);
+            assert_eq!(compiled.try_evaluate(&ctx).unwrap().to_js_string(), "ok");
+            drop(compiled);
         })
         .unwrap()
         .join()
@@ -419,5 +442,163 @@ proptest::proptest! {
         let got = eval(&expr, "string", json!({"s": text}));
         let expected = text.split(sep.as_str()).next().unwrap();
         proptest::prop_assert_eq!(got, Ok(json!(expected)));
+    }
+}
+
+#[test]
+fn large_match_and_step_compile_and_evaluate_quickly() {
+    use std::time::{Duration, Instant};
+
+    const BUDGET: Duration = Duration::from_secs(10);
+
+    // 1. Large string match (1,024 labels across single- and multi-label arms).
+    let mut string_match = vec![json!("match"), json!(["get", "k"])];
+    for i in 0..512 {
+        string_match.push(json!([format!("key-{i}-a"), format!("key-{i}-b")]));
+        string_match.push(json!(i as f64));
+    }
+    string_match.push(json!(-1.0));
+    let start = Instant::now();
+    let compiled = compile_expression(&Json::Array(string_match), &json!({"type": "number"}), None).unwrap();
+    assert!(start.elapsed() < BUDGET, "large string match compile took {:?}", start.elapsed());
+    let f_hit = feature(json!({"k": "key-511-b"}));
+    let f_miss = feature(json!({"k": "absent"}));
+    assert_eq!(compiled.try_evaluate(&EvalContext::new(&f_hit)).unwrap().as_f64(), Some(511.0));
+    assert_eq!(compiled.try_evaluate(&EvalContext::new(&f_miss)).unwrap().as_f64(), Some(-1.0));
+
+    // 2. Large numeric match (1,024 integer labels) as a filter + constraints analysis.
+    let mut num_match = vec![json!("match"), json!(["get", "n"])];
+    for i in 0..1024 {
+        num_match.push(json!(i));
+        num_match.push(json!(i % 2 == 0));
+    }
+    num_match.push(json!(false));
+    let start = Instant::now();
+    let compiled_filter = ml_style_vm::compile_filter(&Json::Array(num_match), None).unwrap();
+    let constraints = compiled_filter.filter_constraints(0.0..24.0);
+    assert!(start.elapsed() < BUDGET, "large numeric match compile+constraints took {:?}", start.elapsed());
+    let f_even = feature(json!({"n": 1022}));
+    let f_odd = feature(json!({"n": 1023}));
+    assert!(compiled_filter.evaluate(&EvalContext::new(&f_even)).is_truthy());
+    assert!(!compiled_filter.evaluate(&EvalContext::new(&f_odd)).is_truthy());
+    assert!(constraints.may_match(10.0, &f_even.properties));
+
+    // 3. Large step curve (512 stops on both zoom and feature property).
+    for input_expr in [json!(["zoom"]), json!(["number", ["get", "n"], 0])] {
+        let mut step = vec![json!("step"), input_expr, json!(0.0)];
+        for i in 1..=512 {
+            step.push(json!(i as f64 * 0.05));
+            step.push(json!(i as f64));
+        }
+        let start = Instant::now();
+        let compiled_step = compile_expression(&Json::Array(step), &json!({"type": "number"}), None).unwrap();
+        assert!(start.elapsed() < BUDGET, "large step compile took {:?}", start.elapsed());
+        let f = feature(json!({"n": 25.6}));
+        let ctx = EvalContext::at_zoom(25.6).with_feature(&f);
+        assert_eq!(compiled_step.try_evaluate(&ctx).unwrap().as_f64(), Some(512.0));
+    }
+}
+
+#[test]
+fn deeply_nested_and_wide_let_chains_stay_bounded_at_compile_time() {
+    use std::time::{Duration, Instant};
+
+    const BUDGET: Duration = Duration::from_secs(10);
+
+    with_large_stack(|| {
+        // Deep diamond let chain where every variable is referenced twice (CSE / IR stress).
+        let diamond = chain(48, json!(["number", ["get", "x"], 1]), |v| json!(["+", v.clone(), v]));
+        let start = Instant::now();
+        let compiled = compile_expression(&diamond, &json!({"type": "number"}), None).unwrap();
+        assert!(start.elapsed() < BUDGET, "diamond let compile took {:?}", start.elapsed());
+        let f = feature(json!({"x": 1.0}));
+        let got = compiled.try_evaluate(&EvalContext::new(&f)).unwrap().as_f64().unwrap();
+        assert_eq!(got, 2f64.powi(48));
+
+        // Wide let with 128 bindings in a single scope all referenced in an arithmetic sum.
+        let mut wide = vec![json!("let")];
+        let mut sum = vec![json!("+")];
+        for i in 0..128 {
+            let name = format!("b{i}");
+            wide.push(json!(name));
+            wide.push(json!(["+", ["number", ["get", "x"], 0], i as f64]));
+            sum.push(json!(["var", name]));
+        }
+        wide.push(Json::Array(sum));
+        let start = Instant::now();
+        let compiled_wide = compile_expression(&Json::Array(wide), &json!({"type": "number"}), None).unwrap();
+        assert!(start.elapsed() < BUDGET, "wide let compile took {:?}", start.elapsed());
+        let expected_sum: f64 = (0..128).map(|i| 1.0 + i as f64).sum();
+        assert_eq!(compiled_wide.try_evaluate(&EvalContext::new(&f)).unwrap().as_f64(), Some(expected_sum));
+    });
+}
+
+#[test]
+fn large_filter_plan_and_batch_compile_and_evaluate_within_budget() {
+    use ml_style_vm::{Environment, plan::FilterPlan};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    const BUDGET: Duration = Duration::from_secs(10);
+
+    let mut filters = Vec::with_capacity(256);
+    for i in 0..64 {
+        filters.push(Arc::new(
+            ml_style_vm::compile_filter(&json!(["==", ["get", "class"], format!("cls-{i}")]), None).unwrap(),
+        ));
+    }
+    for i in 0..64 {
+        filters.push(Arc::new(ml_style_vm::compile_filter(&json!([">=", ["get", "rank"], i as f64]), None).unwrap()));
+    }
+    for i in 0..64 {
+        filters.push(Arc::new(
+            ml_style_vm::compile_filter(
+                &json!([
+                    "all",
+                    ["==", ["get", "class"], format!("cls-{}", i % 16)],
+                    ["<", ["get", "rank"], (i + 1) as f64]
+                ]),
+                None,
+            )
+            .unwrap(),
+        ));
+    }
+    for i in 0..64 {
+        let members: Vec<String> = (0..8).map(|j| format!("cls-{}", (i + j) % 64)).collect();
+        filters.push(Arc::new(
+            ml_style_vm::compile_filter(&json!(["in", ["get", "class"], ["literal", members]]), None).unwrap(),
+        ));
+    }
+
+    let start = Instant::now();
+    let plan = FilterPlan::new(&filters);
+    let mut scan = plan.scan(&Environment::at_zoom(10.0));
+    assert!(start.elapsed() < BUDGET, "large FilterPlan compile took {:?}", start.elapsed());
+
+    let f = feature(json!({"class": "cls-10", "rank": 20.0})).with_geometry_type(GeometryType::LineString);
+    let ctx = EvalContext::at_zoom(10.0).with_feature(&f);
+    let expected: Vec<bool> = filters.iter().map(|e| e.evaluate(&ctx).is_truthy()).collect();
+    let mut out_plan = vec![false; filters.len()];
+    let mut out_scan = vec![false; filters.len()];
+    plan.evaluate(&ctx, &mut out_plan);
+    scan.evaluate(&f, &mut out_scan);
+    assert_eq!(out_plan, expected);
+    assert_eq!(out_scan, expected);
+
+    #[cfg(feature = "internal-testing")]
+    {
+        use ml_style_vm::plan::FilterBatch;
+        let refs: Vec<&_> = filters.iter().map(Arc::as_ref).collect();
+        let batch_start = Instant::now();
+        let batches = FilterBatch::compile(&refs);
+        assert!(batch_start.elapsed() < BUDGET, "large FilterBatch compile took {:?}", batch_start.elapsed());
+        for (range, batch) in &batches {
+            let result = batch.evaluate(10.0, GeometryType::LineString, &f.properties);
+            for (i, slot) in range.clone().zip(batch.slots()) {
+                if let Some(matched) = result.get(slot) {
+                    assert_eq!(matched, expected[i], "FilterBatch mismatch at slot {i}");
+                }
+            }
+        }
     }
 }
