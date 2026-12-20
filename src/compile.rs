@@ -29,7 +29,7 @@ pub(crate) fn expected_type(spec: &Spec<'_>) -> Option<Type> {
 pub(crate) fn spec_default(spec: &Spec<'_>) -> Value {
     let d = spec.default_json().unwrap_or(&J::Null);
     match spec.ty {
-        "color" if d.is_object() => Value::Color(color::Color::TRANSPARENT),
+        "color" if d.is_object() => Value::color(color::Color::TRANSPARENT),
         "variableAnchorOffsetCollection" => {
             expr::convert_property_array(spec.ty, &Value::from_json(d)).unwrap_or(Value::Null)
         }
@@ -40,7 +40,7 @@ pub(crate) fn spec_default(spec: &Spec<'_>) -> Value {
 // Legacy stop outputs and spec defaults share these conversions.
 pub(crate) fn decode_property_value(json: &J, ty: &str) -> Option<Value> {
     match ty {
-        "color" => color::Color::parse(json.as_str()?).map(Value::Color),
+        "color" => color::Color::parse(json.as_str()?).map(Value::color),
         "padding" | "numberArray" | "colorArray" => expr::convert_property_array(ty, &Value::from_json(json)),
         _ => Some(Value::from_json(json)),
     }

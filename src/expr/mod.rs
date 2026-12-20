@@ -586,7 +586,7 @@ impl Expr {
                     };
                     let text_color = match &s.text_color {
                         Some(e) => match e.eval(ctx)? {
-                            Value::Color(c) => Some(c),
+                            Value::Color(c) => Some(*c),
                             _ => None,
                         },
                         None => None,

@@ -158,7 +158,7 @@ pub(super) fn compile_non_expression(value: &J, spec: &Spec<'_>) -> Option<PropV
         return crate::function::LegacyFunction::compile(value, spec).map(|f| PropValue::from_legacy(f.into()));
     }
     let v = match (spec.ty, value) {
-        ("color", J::String(s)) => Value::Color(crate::color::Color::parse(s)?),
+        ("color", J::String(s)) => Value::color(crate::color::Color::parse(s)?),
         ("padding" | "numberArray" | "colorArray" | "variableAnchorOffsetCollection", _) => {
             // Count the implicit literal wrapper without building a temporary expression.
             crate::check_depth(value, 1).ok()?;

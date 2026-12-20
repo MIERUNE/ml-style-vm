@@ -118,7 +118,7 @@ impl Text<'_> {
             Value::String(s) => self.quoted(s),
             Value::Number(n) => self.number(*n),
             Value::Array(items) | Value::VariableAnchorOffsetCollection(items) => self.array(items, Self::nested),
-            Value::Padding(items) => self.array(items, |w, n| w.number(*n)),
+            Value::Padding(items) => self.array(items.as_slice(), |w, n| w.number(*n)),
             Value::NumberArray(items) => self.array(items, |w, n| w.number(*n)),
             Value::ColorArray(colors) => self.array(colors, Self::color),
             Value::Object(entries) => {
@@ -279,8 +279,8 @@ mod tests {
                 case_sensitive: true,
                 diacritic_sensitive: false,
             })),
-            Value::Color(Color::TRANSPARENT),
-            Value::Padding([0., -0., f64::NAN, f64::INFINITY]),
+            Value::color(Color::TRANSPARENT),
+            Value::padding([0., -0., f64::NAN, f64::INFINITY]),
             Value::NumberArray(Arc::from(vec![1e-9, 1e21])),
         ]));
         assert_eq!(values.to_js_string(), js_stringify(&values.to_json()));
