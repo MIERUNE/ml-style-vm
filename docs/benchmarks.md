@@ -358,3 +358,8 @@ before, after = results("before"), results("after")
 assert before == after
 print(len(after), sum(bool(h) for _, h in after.values()))
 ```
+
+## Renderer-style tile evaluation
+
+See the [prototype results and reproduction steps](measurements/renderer.md)
+for a comparison of GL JS Style Spec and Wasm SIMD on decoded vector tiles.

@@ -3,6 +3,31 @@
 Status — proposed (based on `MIERUNE/ml2drender` PRs #107, #112, #117, and `PropertyPlan` integration work).
 Complements [api-improvements.md](api-improvements.md), [perf-hardening-formalization.md](perf-hardening-formalization.md), [vm-perf-and-tooling.md](vm-perf-and-tooling.md), [formal-vm-equivalence.md](formal-vm-equivalence.md), and [text-field-vm.md](text-field-vm.md).
 
+## Renderer API priorities
+
+The [GL JS call-site audit](gl-js-api.md) complements the ml2drender findings.
+Both integrations can use the same evaluation plans while keeping bucket
+construction, vertex packing and drawing in the renderer.
+
+| Priority | Experiment | What to verify |
+|---|---|---|
+| P0 | Write numeric and color outputs directly into caller-owned columns (SoA). | Compare the existing Value path, conversion to typed columns and direct VM writes. Measure allocation and copy costs. |
+| P1 | Evaluate composite paint at z and z + 1 in one pass. | Preserve both endpoint values and use the same tile zoom for filtering. |
+| P2 | Batch feature-state updates for changed IDs and keys. | Compare against full evaluation and verify that unaffected ranges stay unchanged. |
+
+### Benchmark contract
+
+Give both engines the same MVT, style, zoom and state. Allow each to choose
+its data representation, grouping and evaluation order. Require identical
+ordered feature indices per layer and equivalent typed property columns,
+including defaults and both composite endpoints. Specify numeric tolerances,
+color encoding and precision before timing.
+
+For JS integration, measure through delivery of JS-readable output, including
+required decoding, transfers and conversions. Report evaluation on decoded
+inputs separately. The [current prototype](../measurements/renderer.md)
+checks selected values on decoded tiles and does not yet produce typed columns.
+
 ---
 
 ## 1. Unreflected insights from `ml2drender` integration
