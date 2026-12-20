@@ -15,6 +15,22 @@ construction, vertex packing and drawing in the renderer.
 | P1 | Evaluate composite paint at z and z + 1 in one pass. | Preserve both endpoint values and use the same tile zoom for filtering. |
 | P2 | Batch feature-state updates for changed IDs and keys. | Compare against full evaluation and verify that unaffected ranges stay unchanged. |
 
+P1 sizing (2026-12-20, [composite-endpoints.md](../measurements/composite-endpoints.md)):
+the z+1 composite paint pass is 28–31% of native property time on Americana
+(about 80–105 µs per tile) and zero on the Liberty subset. A one-pass API can
+only remove shared per-feature overhead, estimated at about a third of that.
+Fold P1 into the P0 column design rather than adding a separate API.
+
+P2 update (2026-12-20, [state-invalidation.md](state-invalidation.md)): a
+single hover update costs well under 1 µs of evaluation, so a batch update
+API has little to gain. The measured cost is elsewhere: every `feature-state`
+expression ran in the tree interpreter, at 8–10× the compiled cost per
+feature, paid on each bucket build (and every frame in `ml2drender`).
+A prototype compiling literal `feature-state` reads halves that cost with no
+API change. GL JS parity also needs per-layer global-state key sets
+(layout, paint, visibility), which a ~45-line prototype reproduces exactly
+on the GL JS test styles. Treat these two as the first P2 steps.
+
 ### Benchmark contract
 
 Give both engines the same MVT, style, zoom and state. Allow each to choose
