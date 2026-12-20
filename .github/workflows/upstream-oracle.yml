@@ -74,9 +74,15 @@ jobs:
       - name: Run differential filter proptests against Style Spec JS
         env:
           PROPTEST_CASES: "256"
+          VERSION: ${{ steps.pin.outputs.version }}
         run: |
           ML_STYLE_SPEC="$HOME/.cache/ml-style-vm/style-spec-oracle/node_modules/@maplibre/maplibre-gl-style-spec" \
             cargo test --locked --all-features --test matcher_properties
+          {
+            echo "### Style Spec JS oracle (\`@maplibre/maplibre-gl-style-spec@$VERSION\`)"
+            echo "- Checked-in JS oracle fixtures: 5/5 verified (zero drift)"
+            echo "- Differential filter proptests: \`PROPTEST_CASES=$PROPTEST_CASES\` passed"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   gl-js-styles:
     runs-on: ubuntu-24.04
@@ -112,6 +118,12 @@ jobs:
             cd "$RUNNER_TEMP/gl-js/test/integration"
             find render/tests query/tests -name style.json -exec cp --parents {} "$HOME/.cache/ml-style-vm/gl-js-styles/" \;
           )
+          count=$(find "$HOME/.cache/ml-style-vm/gl-js-styles" -name style.json | wc -l)
+          echo "Extracted $count style.json files"
+          if (( count < 1900 )); then
+            echo "Expected at least 1900 style.json files, found $count" >&2
+            exit 1
+          fi
       - name: Install the pinned toolchain
         run: rustup toolchain install "${{ env.RUSTUP_TOOLCHAIN }}" --profile minimal
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -122,6 +134,15 @@ jobs:
             target
           key: upstream-oracle-gl-js-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}
       - name: Run corpus checks over MapLibre GL JS integration styles
+        env:
+          ML_GL_JS_STYLES_MIN: "1900"
         run: |
           ML_GL_JS_STYLES="$HOME/.cache/ml-style-vm/gl-js-styles" \
-            cargo test --locked --release --all-features --test upstream_corpus -- --nocapture
+            cargo test --locked --release --all-features --test upstream_corpus -- --nocapture \
+            | tee "$RUNNER_TEMP/upstream-corpus.log"
+          summary=$(grep -E '^upstream_corpus:' "$RUNNER_TEMP/upstream-corpus.log")
+          {
+            echo "### MapLibre GL JS style corpus (\`${GL_JS_COMMIT:0:12}\`)"
+            echo "- \`$summary\`"
+            echo "- Minimum required valid JSON styles: \`$ML_GL_JS_STYLES_MIN\`"
+          } >> "$GITHUB_STEP_SUMMARY"

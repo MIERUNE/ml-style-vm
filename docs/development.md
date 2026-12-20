@@ -144,10 +144,10 @@ For an additional comparison with MapLibre’s `featureFilter`, point `ML_STYLE_
 ML_STYLE_SPEC="$SPEC" PROPTEST_CASES=256 cargo test --locked --all-features --test matcher_properties
 ```
 
-To exercise parsing, validation, linting, migration, optimization and archive round-trips across a directory tree of external `style.json` documents (such as MapLibre GL JS's `test/integration/{render,query}/tests`), set `ML_GL_JS_STYLES`. Normal test runs skip this check when the variable is unset.
+To exercise parsing, validation, linting, migration, optimization and archive round-trips across a directory tree of external `style.json` documents (such as MapLibre GL JS's `test/integration/{render,query}/tests`), set `ML_GL_JS_STYLES`. This verifies robustness and internal invariants (panic-freedom, archive round-trip, migration/optimization idempotence and layout-sharing preservation), distinct from JS/Rust output-parity checks. Optionally set `ML_GL_JS_STYLES_MIN` to fail if fewer than the expected number of valid JSON styles are verified. Normal test runs skip this check when `ML_GL_JS_STYLES` is unset.
 
 ```sh
-ML_GL_JS_STYLES="$GL_JS_STYLES" cargo test --locked --release --all-features --test upstream_corpus
+ML_GL_JS_STYLES="$GL_JS_STYLES" ML_GL_JS_STYLES_MIN=1900 cargo test --locked --release --all-features --test upstream_corpus -- --nocapture
 ```
 
 The scheduled **Upstream Oracle** workflow (`.github/workflows/upstream-oracle.yml`) runs both checks daily and on manual dispatch, caching the pinned `@maplibre/maplibre-gl-style-spec` package and the extracted MapLibre GL JS `style.json` corpus so pull-request CI stays offline and fast. It also verifies that the checked-in JS oracle fixtures (`named-colors.json`, `color-spaces.json`, `migrate.json`, `layout-groups.json` and `filter-results.json`) have not drifted from the pinned package.
