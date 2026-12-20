@@ -26,6 +26,67 @@ fn asserted_number(e: &Expr) -> Option<InputSource<'_>> {
 }
 
 impl Lowering<'_> {
+    pub(super) fn typeof_in(&mut self, needle: &Expr, items: &[Value]) -> Option<NodeId> {
+        let field = type_of(needle)?;
+        let (mut null, mut num, mut boolean, mut string) = (false, false, false, false);
+        for item in items {
+            let Value::String(name) = item else { continue };
+            match &**name {
+                "null" => null = true,
+                "number" => num = true,
+                "boolean" => boolean = true,
+                "string" => string = true,
+                // Non-primitive types share OTHER, so fall back rather than over-match.
+                _ => return None,
+            }
+        }
+        let (ty, _) = self.read(field)?;
+        if !(null || num || boolean || string) {
+            return Some(self.arena.lit(0.));
+        }
+        Some(match (null, num, boolean, string) {
+            (true, true, true, true) => self.arena.cmp(CmpOp::Le, ty, self.arena.lit(STR)),
+            // Exact pattern emitted by `style::migrate` for legacy `in`/`!in` filters.
+            (false, true, true, true) => self.arena.branch(
+                self.arena.cmp(CmpOp::Ge, ty, self.arena.lit(NUM)),
+                self.arena.cmp(CmpOp::Le, ty, self.arena.lit(STR)),
+                self.arena.lit(0.),
+            ),
+            _ => {
+                let mut result = self.arena.lit(0.);
+                if string {
+                    result = self.arena.branch(
+                        self.arena.cmp(CmpOp::Eq, ty, self.arena.lit(STR)),
+                        self.arena.lit(1.),
+                        result,
+                    );
+                }
+                if boolean {
+                    result = self.arena.branch(
+                        self.arena.cmp(CmpOp::Eq, ty, self.arena.lit(BOOL)),
+                        self.arena.lit(1.),
+                        result,
+                    );
+                }
+                if num {
+                    result = self.arena.branch(
+                        self.arena.cmp(CmpOp::Eq, ty, self.arena.lit(NUM)),
+                        self.arena.lit(1.),
+                        result,
+                    );
+                }
+                if null {
+                    result = self.arena.branch(
+                        self.arena.cmp(CmpOp::Le, ty, self.arena.lit(NULL)),
+                        self.arena.lit(1.),
+                        result,
+                    );
+                }
+                result
+            }
+        })
+    }
+
     pub(super) fn equal_value(&mut self, ty: NodeId, value: NodeId, v: &Value) -> Option<NodeId> {
         let (t, x) = match v {
             Value::Number(n) => (NUM, *n),
@@ -125,7 +186,7 @@ impl Lowering<'_> {
     // mistake an order slot for a number.
     pub(super) fn string_order(&mut self, op: CmpOp, key: Arc<str>, s: &str, otherwise: Option<f64>) -> Option<NodeId> {
         let i = self.inputs.field(InputField::PropertyOrder(key))?;
-        let threshold = self.inputs.order_threshold(self.arena, s);
+        let threshold = self.inputs.order_threshold(self.arena, s)?;
         let test = self.arena.test(i, STR);
         let cmp = self.arena.cmp(op, self.arena.data(i), threshold);
         Some(match otherwise {
