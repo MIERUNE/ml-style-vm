@@ -247,6 +247,22 @@ mod tests {
     }
 
     #[test]
+    fn sparse_vector_tiles_resolve_style_before_tilejson() {
+        let source = tiled(json!({"type":"vector","url":"tiles.json"}));
+        let sparse = json!({"sparse":true});
+        assert!(!source.tile_json(None).sparse);
+        assert!(!source.tile_json(Some(&json!({"sparse":"true"}))).sparse);
+        assert!(source.tile_json(Some(&sparse)).sparse);
+        for (value, expected) in [(J::Null, true), (json!(false), false), (json!("true"), false)] {
+            let source = tiled(json!({"type":"vector","url":"tiles.json","sparse":value}));
+            assert_eq!(source.tile_json(Some(&sparse)).sparse, expected, "{value}");
+        }
+        let inline = tiled(json!({"type":"vector","tiles":["/{z}/{x}/{y}"],"sparse":true}));
+        assert!(inline.tile_json(None).sparse);
+        assert!(inline.tile_json(Some(&json!({"sparse":false}))).sparse);
+    }
+
+    #[test]
     fn null_and_invalid_tile_overrides_are_distinct() {
         let style = tiled(json!({"type":"raster", "url":"tiles.json", "tiles":null,
                                 "minzoom":null, "maxzoom":"bad", "bounds":[1,2]}));
