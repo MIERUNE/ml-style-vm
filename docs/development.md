@@ -54,6 +54,21 @@ node scripts/named-colors.mjs "$style_spec_package" > tests/compatibility/named-
 cargo test --locked --test css_color
 ```
 
+### Upstream color spaces, migration, and layout-grouping fixtures
+
+Three additional checked-in fixtures record reference outputs from the pinned Style Spec 27.6.0 package without requiring Node during normal Rust test runs:
+
+- [color-spaces.json](../tests/compatibility/color-spaces.json) — `Color.parse` (`rgba`, `premultiplied`, `displayP3`, and rejected CSS Color 4 forms) and `Color.interpolate` across `rgb`, `lab`, `hcl`, `oklab`, and `oklch`.
+- [migrate.json](../tests/compatibility/migrate.json) — `featureFilter` and `normalizePropertyExpression` outputs across legacy filters and stop functions, verifying both evaluation parity and that migrated filters remain VM-compiled.
+- [layout-groups.json](../tests/compatibility/layout-groups.json) — `groupByLayout(derefLayers(...))` sharing groups for `ref`, zoom bounds, filters, and layout key order.
+
+```sh
+node scripts/color-spaces.mjs "$style_spec_package" > tests/compatibility/color-spaces.json
+node scripts/migrate-oracle.mjs "$style_spec_package" > tests/compatibility/migrate.json
+node scripts/layout-groups.mjs "$style_spec_package" > tests/compatibility/layout-groups.json
+cargo test --locked --test css_color --test migrate --test compatibility
+```
+
 ### Comparing line coverage
 
 Run `cargo llvm-cov --locked --all-features --lib --tests --lcov --output-path target/lcov.info`
