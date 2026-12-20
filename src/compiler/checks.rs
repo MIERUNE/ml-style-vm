@@ -1075,3 +1075,46 @@ fn filter_batch_factors_shared_prefix_before_tight_budget_and_caps_order_strings
         }
     }
 }
+
+#[test]
+fn multi_arm_select_match_deduplicates_shared_arms_and_fallback() {
+    let nested = |a: f64, b: f64| json!(["match", ["get", "service"], ["siding", "spur", "yard"], a, b]);
+    let stop = |k: f64| {
+        json!([
+            "match",
+            ["get", "subclass"],
+            ["rail", "preserved", "narrow_gauge", "subway"],
+            nested(0.375 * k, 0.75 * k),
+            "monorail",
+            nested(0.3 * k, 0.6 * k),
+            nested(0.25 * k, 0.5 * k)
+        ])
+    };
+    let expr = compile_expression(
+        &json!(["interpolate", ["exponential", 1.2], ["zoom"], 8, stop(1.), 12, stop(4.), 20, stop(16.)]),
+        &json!({"type": "number"}),
+        None,
+    )
+    .unwrap();
+    // Deduplicating shared multi-label arms and non-constant fallback keeps the
+    // full 3-stop composite expression under MAX_OPS even before zoom specialization.
+    assert_eq!(expr.explain().execution, ExecutionPath::Compiled);
+    for data in [
+        json!({}),
+        json!({"subclass": null, "service": "yard"}),
+        json!({"subclass": 42, "service": "siding"}),
+        json!({"subclass": "rail", "service": "siding"}),
+        json!({"subclass": "subway", "service": "main"}),
+        json!({"subclass": "monorail", "service": "spur"}),
+        json!({"subclass": "monorail"}),
+        json!({"subclass": "tram", "service": "yard"}),
+        json!({"subclass": "tram", "service": "other"}),
+    ] {
+        for f in [feature(data.clone()), object_feature(data.clone())] {
+            for zoom in [6., 8., 10., 12., 14., 20., 22.] {
+                let ctx = EvalContext::at_zoom(zoom).with_feature(&f);
+                assert!(same_value(&expr.evaluate(&ctx), &expr.eval_tree(&ctx).unwrap()), "{data} z={zoom}");
+            }
+        }
+    }
+}

@@ -97,13 +97,13 @@ Constants were noted at `a8d4472` and remain unchanged on `origin/main` (`2eeec0
      Added `Lowering::typeof_in` (`src/compiler/lower/comparison.rs`,
      `src/compiler/lower.rs`), restoring OSM Bright migrated filters from
      `52 / 92` to **`92 / 92` (100% `Compiled`, `0 Interpreted`)**.
-  2. **Multi-arm `select_match` duplication** (`src/compiler/lower/selection.rs:76-95`):
-     the single-arm deduplication guard (`if let [yes] = outputs`) does not
-     fire for 2+ arms, duplicating 4-label arms 4× and `fallback` 2× (7 copies
-     per stop instead of 3). This pushes all 64 Americana composite
-     `line-width` expressions past `MAX_OPS = 1024` for unspecialized
-     `self.compiled` and inflates their zoom-specialized `Program::interval`
-     bytecode by >2×.
+  2. **~~Multi-arm `select_match` duplication~~ (implemented)**:
+     Generalized `select_match` (`src/compiler/lower/selection.rs`) to group
+     labels per arm whenever any non-constant arm has multiple labels or the
+     fallback is non-constant, emitting each arm and fallback once. On
+     Americana, all 64 composite `line-width` expressions now compile
+     statically (`paint` compiled `651 → 715`, `0` feature-dependent
+     non-legacy interpreted expressions across all 343 layers).
   3. **Camera-only / zoom-specialized telemetry in `Expression::explain()`**:
      raw `Interpreted` counts include intentionally uncompiled camera-only
      expressions (`inputs.camera_only()`, `src/compiler/mod.rs:225`) as well as
