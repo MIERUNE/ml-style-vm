@@ -21,10 +21,9 @@ Medians of 100 rounds after 20 warmup rounds, alternating order. µs per tile.
 | Americana 14/8803/5377 | 613 | 1,439 | 1,145 | 107.9 | 69.5 | 78.1 | 31% |
 | Liberty subset 14/8803/5377 | 0 | 0 | 170 | 2.8 | 0.0 | 0.0 | — |
 
-Counts differ slightly from the boundary measurement on
-branch `perf/poi-filter-profile` (`boundary.md`: 617 properties,
+Counts differ slightly from [boundary.md](boundary.md) (617 properties,
 1,523 / 1,955 pairs), which selects only number, color and formatted types
-and counts composite layout too).
+and counts composite layout too.
 
 ## Reading
 
