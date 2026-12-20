@@ -333,3 +333,31 @@ fn root_overrides_apply_to_ambient_fallbacks_without_changing_defaults() {
     assert_eq!(light.evaluate("ambient-intensity", &Environment::at_zoom(4.)).unwrap().as_f64(), Some(0.75));
     assert!(light.evaluate("unknown", &env).is_none());
 }
+
+#[test]
+fn borrowed_root_sections_match_the_parsed_style() {
+    let style = json!({"version":8,"sources":{},"layers":[],
+        "state":{"projection":{"default":"globe"}},
+        "projection":{"type":["global-state","projection"]},
+        "light":{"intensity":{"stops":[[0,0],[10,1]]}, "color":"not a color"}});
+    let parsed = Style::parse_lenient(style.clone());
+    let env = Environment::at_zoom(5.);
+
+    let projection = RootProperties::<Projection>::from_style(&style).unwrap();
+    assert_eq!(projection.evaluate(Projection::Type, &env).unwrap().as_str(), Some("globe"));
+    assert_eq!(
+        projection.evaluate(Projection::Type, &env).unwrap().to_json(),
+        parsed.projection().unwrap().evaluate("type", &env).unwrap().to_json()
+    );
+
+    let light = RootProperties::<Light>::from_style(&style).unwrap();
+    for key in ["intensity", "color"] {
+        assert_eq!(
+            light.evaluate(key, &env).map(|v| v.to_json()),
+            parsed.light().unwrap().evaluate(key, &env).map(|v| v.to_json())
+        );
+    }
+
+    assert!(RootProperties::<Sky>::from_style(&style).is_none());
+    assert!(RootProperties::<Terrain>::from_style(&json!({"terrain": 1})).is_none());
+}
