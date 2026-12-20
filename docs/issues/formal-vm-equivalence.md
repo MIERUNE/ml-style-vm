@@ -1,0 +1,61 @@
+# Formal verification and differential testing of VM equivalence
+
+Status — partially addressed in [PR #39](https://github.com/MIERUNE/ml-style-vm/pull/39) (merged on `origin/main`).
+
+The structural verifier now checks compiled functions in debug builds, unit
+tests and `internal-verify-vm`, and restored functions in every build. It also
+checks that every path to a temporary read initializes the slot first.
+It checks cached field metadata, ordered match labels and single-input range
+probes before use. Run
+`cargo test --lib --features archive -- compiler::bytecode expr::tests::restored_match`
+on `main` to cover emission and archive restoration. Bounded
+proofs, broader differential generation and counterexample reduction remain open.
+
+`ml-style-vm` maintains multiple execution and optimization paths that must agree
+on values, error conditions, and edge-case IEEE 754 semantics (`NaN`, `-0.0`,
+`±∞`):
+
+- the reference tree evaluator (`src/expr/`),
+- IR lowering, CSE, range splitting (`Ranges::build`), and the bytecode VM
+  (`src/compiler/`),
+- zoom-interval specialization and pruning (`src/compiler/zoom.rs`,
+  `src/constraints/`),
+- batched plans and grouped filter matchers (`FilterPlan`, `PropertyPlan`,
+  `LayerPlan`, `FilterBatch`, `src/style/batch/matcher/`), and
+- source-level optimization (`style::optimize`) and `Archive` round-tripping.
+
+Existing tests (`tests/randomized_equivalence.rs`, `tests/optimizer_properties.rs`,
+`tests/pruning_safety.rs`) cover fixed templates and `global-state` overrides,
+but do not formally verify bytecode structural invariants or exhaustively explore
+float boundary conditions and arbitrary operator combinations.
+
+## Proposed scope
+
+- ~~**Bytecode structural verifier**~~ (done in PR #39, `src/compiler/bytecode/verify.rs`):
+  Checks jump targets (`Pc`), DAG termination, frame/temp/range/lookup bounds,
+  cached field metadata, and ordered match labels in debug builds, tests, and
+  `Archive::restore()`.
+- **Bounded model checking / SMT verification (`Kani` or Z3)**: Formally verify
+  float boundary handling in `Ranges::build` (`next_up`/`next_down` interval
+  cuts, `NaN`, `-0.0`), `compare`/`same`, and zoom-interval pruning rules
+  (`constraints`) against the tree evaluator's semantics.
+- **Grammar-based differential fuzzing**: Build a structure-aware expression and
+  style generator (e.g., `arbitrary` / `proptest`) that compares:
+  1. tree evaluator vs. bytecode VM,
+  2. direct evaluation vs. `FilterPlan` / `PropertyPlan` / `LayerPlan` /
+     `FilterBatch` / grouped matchers,
+  3. unoptimized vs. `style::optimize` output, and
+  4. live compiled objects vs. `Archive` round-tripped objects.
+- **Automated GL JS differential oracle + counterexample shrinker**: Extend
+  `scripts/fuzz.ts` to minimize any discrepancy found against
+  `@maplibre/maplibre-gl-style-spec` into a minimal JSON fixture ready to check
+  into `tests/compatibility/`.
+
+## Checks before adoption
+
+- Bytecode verification runs in linear time with zero impact on steady-state
+  evaluation throughput and catches synthetic malformed bytecode in unit tests.
+- Bounded verification proofs run deterministically in CI (or a scheduled
+  workflow if proof runtime exceeds PR budget) with reproducible toolchain pins.
+- Differential fuzzing reports zero discrepancies across all execution paths on
+  the style corpus plus generated inputs.
