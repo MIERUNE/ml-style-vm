@@ -453,6 +453,23 @@ impl Expression {
         }
     }
 
+    /// Return the effective color by value, including any property default.
+    /// Returns `None` for a non-color result. Fixed color ramps avoid allocating
+    /// a shared handle for the interpolated color.
+    pub fn evaluate_color(&self, ctx: &EvalContext) -> Option<color::Color> {
+        if let Some(program) = &self.compiled
+            && let Some(color) = program.evaluate_color(ctx, self.dynamic_defaults.as_deref())
+        {
+            #[cfg(feature = "internal-verify-vm")]
+            assert_eq!(Some(color), self.eval_tree(ctx).unwrap().copied_color());
+            return Some(color);
+        }
+        if let Some(ramp) = self.color_ramp() {
+            return self.with_bound_state(ctx, |ctx| ramp.evaluate(ctx)).ok().or_else(|| self.default.copied_color());
+        }
+        self.evaluate(ctx).copied_color()
+    }
+
     /// Borrow the color ramp of a top-level interpolation with literal color stops.
     /// Sampling supplies the interpolation input directly and skips its input expression.
     ///

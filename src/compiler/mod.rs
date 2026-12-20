@@ -233,17 +233,26 @@ impl Program {
     pub(super) fn eval(&self, ctx: &EvalContext) -> Option<Value> {
         self.eval_with(ctx, ctx.environment.globals.zoom, Palette::Direct, None, None)
     }
-    fn eval_with(
+    pub(super) fn evaluate_color(&self, ctx: &EvalContext, defaults: Option<&Object>) -> Option<crate::color::Color> {
+        let ramp = self.ramp.as_ref()?;
+        if ctx.feature.is_none() && !self.inputs.uses_globals {
+            return None;
+        }
+        let zoom = ctx.environment.globals.zoom;
+        ramp.sample(zoom, self.eval_scalar(ctx, zoom, None, defaults)?)
+    }
+
+    #[inline]
+    fn eval_scalar(
         &self,
         ctx: &EvalContext,
         zoom_input: f64,
-        palette: Palette<'_>,
         local: Option<&mut tile_inputs::BoundDictionary>,
         defaults: Option<&Object>,
-    ) -> Option<Value> {
+    ) -> Option<f64> {
         let props = ctx.feature.map(|f| &f.properties);
-        let x = if let Some(x) = self.function.results.lookup(&self.inputs.binding, local.as_deref(), props) {
-            x
+        if let Some(x) = self.function.results.lookup(&self.inputs.binding, local.as_deref(), props) {
+            Some(x)
         } else {
             let mut frame = [[0.; 2]; CAP];
             self.inputs.fill(
@@ -254,8 +263,19 @@ impl Program {
                 &mut frame,
             )?;
             self.inputs.fill_context(ctx, defaults, &mut frame)?;
-            self.function.eval(&frame, &mut [])?
-        };
+            self.function.eval(&frame, &mut [])
+        }
+    }
+
+    fn eval_with(
+        &self,
+        ctx: &EvalContext,
+        zoom_input: f64,
+        palette: Palette<'_>,
+        local: Option<&mut tile_inputs::BoundDictionary>,
+        defaults: Option<&Object>,
+    ) -> Option<Value> {
+        let x = self.eval_scalar(ctx, zoom_input, local, defaults)?;
         Some(match self.kind {
             Number => Value::Number(x),
             Boolean => Value::Bool(x != 0.),

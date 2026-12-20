@@ -92,6 +92,15 @@ fn literal_color(e: &Expr) -> Color {
 pub struct ColorRamp<'a>(&'a InterpolateNode);
 
 impl ColorRamp<'_> {
+    pub(crate) fn evaluate(self, ctx: &super::EvalContext) -> Result<Color, RuntimeError> {
+        if self.0.labels.len() == 1 {
+            // A single stop does not evaluate its input.
+            return Ok(literal_color(&self.0.outputs[0]));
+        }
+        let input = self.0.input.eval_number(&TreeContext::new(ctx))?;
+        self.sample(input, &mut 0)
+    }
+
     /// Sample arbitrary positions in order. Adjacent samples reuse the current
     /// stop interval when possible. A NaN error affects only that position.
     pub fn samples(
