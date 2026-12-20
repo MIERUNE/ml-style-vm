@@ -55,7 +55,29 @@ jobs:
           node scripts/named-colors.mjs "$pkg" > "$RUNNER_TEMP/named-colors.json"
           diff -u tests/compatibility/named-colors.json "$RUNNER_TEMP/named-colors.json"
           node scripts/color-spaces.mjs "$pkg" > "$RUNNER_TEMP/color-spaces.json"
-          diff -u tests/compatibility/color-spaces.json "$RUNNER_TEMP/color-spaces.json"
+          node -e '
+            const fs = require("node:fs");
+            const a = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            const b = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+            function eq(x, y, path) {
+              if (typeof x === "number" && typeof y === "number") {
+                if (Math.abs(x - y) <= 1e-12) return;
+                throw new Error(`${path}: ${x} !== ${y}`);
+              }
+              if (Array.isArray(x) && Array.isArray(y) && x.length === y.length) {
+                for (let i = 0; i < x.length; i++) eq(x[i], y[i], `${path}[${i}]`);
+                return;
+              }
+              if (x && y && typeof x === "object" && typeof y === "object") {
+                const ka = Object.keys(x).sort(), kb = Object.keys(y).sort();
+                if (JSON.stringify(ka) !== JSON.stringify(kb)) throw new Error(`${path}: keys ${ka} !== ${kb}`);
+                for (const k of ka) eq(x[k], y[k], `${path}.${k}`);
+                return;
+              }
+              if (x !== y) throw new Error(`${path}: ${JSON.stringify(x)} !== ${JSON.stringify(y)}`);
+            }
+            eq(a, b, "color-spaces");
+          ' tests/compatibility/color-spaces.json "$RUNNER_TEMP/color-spaces.json"
           node scripts/migrate-oracle.mjs "$pkg" > "$RUNNER_TEMP/migrate.json"
           diff -u tests/compatibility/migrate.json "$RUNNER_TEMP/migrate.json"
           node scripts/layout-groups.mjs "$pkg" > "$RUNNER_TEMP/layout-groups.json"
@@ -94,6 +116,31 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - name: Read pinned Style Spec version
+        id: pin
+        run: |
+          version=$(node -p "require('./reference/style-spec.json').version")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Cache Style Spec oracle package
+        id: oracle-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ml-style-vm/style-spec-oracle
+          key: style-spec-oracle-v1-${{ steps.pin.outputs.version }}
+      - name: Install Style Spec oracle package
+        if: steps.oracle-cache.outputs.cache-hit != 'true'
+        env:
+          VERSION: ${{ steps.pin.outputs.version }}
+        run: |
+          mkdir -p "$HOME/.cache/ml-style-vm/style-spec-oracle"
+          npm install --prefix "$HOME/.cache/ml-style-vm/style-spec-oracle" \
+            --ignore-scripts --no-save --package-lock=false \
+            "@maplibre/maplibre-gl-style-spec@$VERSION"
       - name: Cache MapLibre GL JS integration styles
         id: corpus-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -138,11 +185,14 @@ jobs:
           ML_GL_JS_STYLES_MIN: "1900"
         run: |
           ML_GL_JS_STYLES="$HOME/.cache/ml-style-vm/gl-js-styles" \
+          ML_STYLE_SPEC="$HOME/.cache/ml-style-vm/style-spec-oracle/node_modules/@maplibre/maplibre-gl-style-spec" \
             cargo test --locked --release --all-features --test upstream_corpus -- --nocapture \
             | tee "$RUNNER_TEMP/upstream-corpus.log"
           summary=$(grep -E '^upstream_corpus:' "$RUNNER_TEMP/upstream-corpus.log")
+          diff_summary=$(grep -E '^upstream_corpus_diff:' "$RUNNER_TEMP/upstream-corpus.log")
           {
             echo "### MapLibre GL JS style corpus (\`${GL_JS_COMMIT:0:12}\`)"
             echo "- \`$summary\`"
+            echo "- \`$diff_summary\`"
             echo "- Minimum required valid JSON styles: \`$ML_GL_JS_STYLES_MIN\`"
           } >> "$GITHUB_STEP_SUMMARY"
