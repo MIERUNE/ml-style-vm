@@ -1,6 +1,6 @@
 # Formal verification and differential testing of VM equivalence
 
-Status — partially addressed in [PR #39](https://github.com/MIERUNE/ml-style-vm/pull/39) (merged on `origin/main`).
+Status — partially addressed by the [structural verifier](https://github.com/MIERUNE/ml-style-vm/pull/39) and differential tests.
 
 The structural verifier now checks compiled functions in debug builds, unit
 tests and `internal-verify-vm`, and restored functions in every build. It also
@@ -28,6 +28,25 @@ Existing tests (`tests/randomized_equivalence.rs`, `tests/optimizer_properties.r
 `tests/pruning_safety.rs`) cover fixed templates and `global-state` overrides,
 but do not formally verify bytecode structural invariants or exhaustively explore
 float boundary conditions and arbitrary operator combinations.
+
+## State-dependent numeric paint
+
+`tests/state_equivalence.rs` generates nested numeric expressions for line-offset.
+The unoptimized tree supplies the expected result for direct and scanned
+evaluation of the original, optimized and archive-restored styles. It checks
+numeric bits and runtime errors, then checks the property default on paths
+that consume errors. The same scans see state changes, dictionary switches
+and zoom stops approached from both directions. Bulk scans must reject plans
+requiring per-feature state before emitting any rows.
+
+Run `PROPTEST_CASES=4096 cargo test --locked --features "internal-testing archive" --test state_equivalence`.
+The test also runs without archive support. A fixed compiled case covers a
+missing state key used both as a branch condition and as a number. Changing
+the VM input for an absent state key from null to true in a temporary build
+made the generator shrink a failure to this branch pattern.
+
+The generator covers a bounded subset of numeric paint. Its oracle shares
+the parser with the VM, so independent Style Spec comparisons still matter.
 
 ## Proposed scope
 
