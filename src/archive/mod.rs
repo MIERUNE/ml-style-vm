@@ -2,7 +2,7 @@
 //!
 //! Enable the experimental `archive` feature to cache a compiled [`Style`] or [`Expression`] across runs. Store the bytes returned by [`Archive::to_bytes`]. To load them, call [`Archive::from_bytes`] and pass the archive by value to [`Style::from_archive`] or [`Expression::from_archive`].
 //!
-//! **Only load trusted archives.** CRC32 detects accidental corruption. Limit the input size before decoding. Restoration has a separate 64 MiB accounting budget and a nesting limit of 192 decoder frames.
+//! **Only load trusted archives.** CRC32 detects accidental corruption. Limit the input size before decoding. Restoration has a separate 64 MiB accounting budget, a nesting limit of 192 decoder frames, and a per-record expanded-weight limit of 262,144 nodes.
 //!
 //! ```
 //! use ml_style_vm::{archive::Archive, style::Style};
@@ -40,7 +40,7 @@ pub(crate) use codec::{Reader, Wire, Writer};
 use schema::SCHEMA;
 
 /// Record schema revision. Bump on changes to the interpretation of any field.
-pub const ARCHIVE_VERSION: u16 = 14;
+pub const ARCHIVE_VERSION: u16 = 15;
 const RELEASE: &str = env!("CARGO_PKG_VERSION");
 
 /// Opaque cache key component for the archive version, schema, math backend and crate release.

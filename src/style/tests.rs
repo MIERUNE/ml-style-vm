@@ -686,3 +686,77 @@ fn documents_list_sprites_and_glyphs() {
     let doc = Style::parse_lenient(json!({"version": 8, "sprite": "/s", "layers": []}));
     assert_eq!(doc.sprites, [Sprite { id: "default".into(), url: "/s".into() }]);
 }
+
+#[test]
+fn documents_expose_root_metadata_camera_transition_and_font_faces() {
+    let raw = json!({
+        "version": 8,
+        "name": "Bright",
+        "metadata": {"maputnik:renderer": "mlgljs", "nested": [1, true]},
+        "center": [139.767, 35.681],
+        "centerAltitude": 12.5,
+        "zoom": 14,
+        "bearing": -15.5,
+        "pitch": 45,
+        "roll": 2.25,
+        "transition": {"duration": 500},
+        "font-faces": {
+            "Simple": "https://example.org/simple.woff2",
+            "Split": [
+                {"url": "https://example.org/latin.woff2", "unicode-range": ["U+0000-00FF"]},
+                {"url": "https://example.org/cjk.woff2"}
+            ]
+        },
+        "sources": {},
+        "layers": []
+    });
+    for doc in [Style::parse(&raw).unwrap(), Style::parse_lenient(raw.clone())] {
+        assert_eq!(doc.name(), Some("Bright"));
+        assert_eq!(doc.metadata(), Some(&raw["metadata"]));
+        assert_eq!(doc.center(), Some([139.767, 35.681]));
+        assert_eq!(doc.center_altitude(), Some(12.5));
+        assert_eq!(doc.zoom(), Some(14.0));
+        assert_eq!(doc.bearing(), Some(-15.5));
+        assert_eq!(doc.pitch(), Some(45.0));
+        assert_eq!(doc.roll(), Some(2.25));
+        assert_eq!(doc.transition(), Some(Transition { duration: 500.0, delay: 0.0 }));
+        assert_eq!(
+            doc.font_faces(),
+            [
+                (
+                    "Simple".into(),
+                    vec![FontFace { url: "https://example.org/simple.woff2".into(), unicode_range: vec![] }]
+                ),
+                (
+                    "Split".into(),
+                    vec![
+                        FontFace {
+                            url: "https://example.org/latin.woff2".into(),
+                            unicode_range: vec!["U+0000-00FF".into()],
+                        },
+                        FontFace { url: "https://example.org/cjk.woff2".into(), unicode_range: vec![] },
+                    ]
+                ),
+            ]
+        );
+        let parts = doc.into_parts();
+        assert_eq!(parts.name.as_deref(), Some("Bright"));
+        assert_eq!(parts.center, Some([139.767, 35.681]));
+        assert_eq!(parts.transition, Some(Transition { duration: 500.0, delay: 0.0 }));
+        assert_eq!(parts.font_faces.len(), 2);
+    }
+
+    let minimal = Style::parse_lenient(json!({
+        "version": 8,
+        "center": [139.7],
+        "transition": {"duration": -5, "delay": 100},
+        "layers": []
+    }));
+    assert_eq!(minimal.name(), None);
+    assert_eq!(minimal.metadata(), None);
+    assert_eq!(minimal.center(), None);
+    assert_eq!(minimal.zoom(), None);
+    assert_eq!(minimal.bearing(), None);
+    assert_eq!(minimal.transition(), Some(Transition { duration: 300.0, delay: 100.0 }));
+    assert!(minimal.font_faces().is_empty());
+}

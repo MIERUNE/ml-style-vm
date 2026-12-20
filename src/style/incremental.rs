@@ -19,7 +19,10 @@ pub struct Compilation {
 
 impl Compilation {
     pub(super) fn new(input: &J, compiled: super::CompiledStyle, diagnostics: Vec<Diagnostic>) -> Self {
-        Self { style: Style::assemble(input, input.get("sources").cloned(), compiled), diagnostics }
+        Self {
+            style: Style::assemble(input, input.get("sources").cloned(), input.get("metadata").cloned(), compiled),
+            diagnostics,
+        }
     }
 
     /// The usable style, with fallbacks for invalid inputs.

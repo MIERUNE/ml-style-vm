@@ -158,7 +158,7 @@ impl PropertyPlan {
                 let deps = expr.dependencies();
                 if (D::ZOOM | D::GLOBAL_STATE).contains(deps) {
                     memo = Memo::Camera;
-                } else if (D::FEATURE_PROPERTIES | D::ZOOM).contains(deps)
+                } else if (D::FEATURE_PROPERTIES | D::ZOOM | D::GLOBAL_STATE).contains(deps)
                     && let PropertyKeys::Known(names) = p.property_keys()
                     && names.len() == 1
                 {
@@ -1147,4 +1147,36 @@ fn script_support_observes_the_visitor_and_the_scan_environment() {
         .evaluate_many(&features, |_, _, row| defaults.push(row[0].as_f64().unwrap()))
         .unwrap();
     assert_eq!(defaults, [20.; 3]);
+}
+
+#[test]
+fn single_key_global_state_expression_uses_tag_dictionary_memo() {
+    use serde_json::json;
+    let doc = super::Style::parse_lenient(json!({
+        "state": {"scale": {"default": 2}},
+        "layers": [{
+            "id": "roads",
+            "type": "line",
+            "paint": {
+                "line-width": ["*", ["number", ["get", "w"], 1], ["number", ["global-state", "scale"], 1]]
+            }
+        }]
+    }));
+    let plan = doc.layers()[0].prepare_properties([Paint::LineWidth]).unwrap();
+    assert!(matches!(plan.programs[0].memo, Memo::Tag(0)));
+
+    let table = Arc::new(TagTable::new(vec!["w".into()], vec![Value::Number(3.), Value::Number(5.)], vec![0, 0, 0, 1]));
+    let f0 = Feature::new(Properties::tags(table.clone(), 0..2));
+    let f1 = Feature::new(Properties::tags(table, 2..4));
+
+    let mut default_scan = plan.scan(&Environment::at_zoom(12.));
+    assert_eq!(default_scan.evaluate(&f0)[0].as_f64(), Some(6.));
+    assert_eq!(default_scan.evaluate(&f0)[0].as_f64(), Some(6.));
+    assert_eq!(default_scan.evaluate(&f1)[0].as_f64(), Some(10.));
+    assert_eq!(default_scan.rows.states[0].dictionary.len(), 2);
+
+    let override_state = crate::GlobalState::from_values(&json!({"scale": 4})).unwrap();
+    let mut override_scan = plan.scan(&Environment::at_zoom(12.).with_global_state(override_state));
+    assert_eq!(override_scan.evaluate(&f0)[0].as_f64(), Some(12.));
+    assert_eq!(override_scan.evaluate(&f1)[0].as_f64(), Some(20.));
 }

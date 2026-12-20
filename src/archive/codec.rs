@@ -41,6 +41,10 @@ use Tag::{
     Object as OBJECT, Program as PROGRAM,
 };
 const DEPTH: usize = 192;
+// Bound cumulative expanded tree size of any single shared archive record
+// (Array, Object, Binding, Expression, etc.) so compact DAGs cannot expand
+// exponentially on subsequent tree walks (`to_json`, `evaluate`, etc.).
+const MAX_WEIGHT: usize = 262_144;
 // Retain each allocation so its address cannot be reused while building the archive.
 // IDs are assigned in traversal order. Addresses and map iteration order never escape.
 type Ids<T> = crate::hash::HashMap<usize, (Arc<T>, u32)>;
@@ -132,6 +136,7 @@ pub(super) struct Tables {
     objects: Vec<Arc<crate::Object>>,
     tapes: Vec<crate::compiler::Tape>,
     heights: [Vec<usize>; Tag::Style as usize],
+    weights: [Vec<usize>; Tag::Style as usize],
 }
 pub(crate) struct Reader<'a> {
     bytes: &'a [u8],
@@ -139,13 +144,25 @@ pub(crate) struct Reader<'a> {
     budget: &'a mut usize,
     depth: usize,
     height: usize,
+    weight: usize,
+    max_weight: usize,
 }
 impl<'a> Reader<'a> {
     pub(super) fn new(bytes: &'a [u8], tables: &'a Tables, budget: &'a mut usize) -> Self {
-        Self { bytes, tables, budget, depth: 0, height: 0 }
+        Self::with_weight_limit(bytes, tables, budget, usize::MAX)
     }
-    pub(super) fn end(self) -> Result<usize> {
-        if self.bytes.is_empty() { Ok(self.height) } else { Err(Corrupt) }
+    fn with_weight_limit(bytes: &'a [u8], tables: &'a Tables, budget: &'a mut usize, max_weight: usize) -> Self {
+        Self { bytes, tables, budget, depth: 0, height: 0, weight: 1, max_weight }
+    }
+    pub(super) fn end(self) -> Result<(usize, usize)> {
+        if self.bytes.is_empty() { Ok((self.height, self.weight)) } else { Err(Corrupt) }
+    }
+    fn add_weight(&mut self, amount: usize) -> Result<()> {
+        self.weight = self.weight.saturating_add(amount);
+        if self.weight > self.max_weight {
+            return Err(Limit);
+        }
+        Ok(())
     }
     pub(crate) fn get<T: Wire>(&mut self) -> Result<T> {
         if T::SCALAR {
@@ -160,6 +177,7 @@ impl<'a> Reader<'a> {
         if self.height > DEPTH {
             return Err(Limit);
         }
+        self.add_weight(1)?;
         let result = T::get(self);
         self.depth -= 1;
         result
@@ -171,10 +189,12 @@ impl<'a> Reader<'a> {
     fn index(&mut self, tag: Tag) -> Result<usize> {
         let i = self.get::<u32>()? as usize;
         let h = *self.tables.heights[tag as usize].get(i).ok_or(Corrupt)?;
+        let w = self.tables.weights[tag as usize][i];
         self.height = self.height.max(self.depth + h);
         if self.height > DEPTH {
             return Err(Limit);
         }
+        self.add_weight(w)?;
         Ok(i)
     }
     pub(crate) fn claim(&mut self, n: usize) -> Result<()> {
@@ -192,17 +212,17 @@ impl<'a> Reader<'a> {
 }
 impl Tables {
     pub(super) fn read(&mut self, tag: Tag, data: &[u8], budget: &mut usize) -> Result<()> {
-        let mut r = Reader::new(data, self, budget);
+        let mut r = Reader::with_weight_limit(data, self, budget, MAX_WEIGHT);
         macro_rules! read {
             ($field:ident,$t:ty) => {{
                 r.claim(core::mem::size_of::<$t>() + 32)?;
                 let v = r.get::<$t>()?;
-                let h = r.end()?;
+                let metrics = r.end()?;
                 self.$field.push(v.into());
-                h
+                metrics
             }};
         }
-        let height = match tag {
+        let (height, weight) = match tag {
             EXPRESSION => read!(expressions, Expression),
             Tag::Tape => read!(tapes, crate::compiler::Tape),
             PROGRAM => read!(programs, Program),
@@ -214,6 +234,7 @@ impl Tables {
             _ => return Err(Corrupt),
         };
         self.heights[tag as usize].push(height);
+        self.weights[tag as usize].push(weight);
         Ok(())
     }
 }
@@ -797,5 +818,82 @@ mod tests {
             w.put(&n).unwrap();
             assert_eq!(decode::<f64>(&w.data).unwrap().to_bits(), n.to_bits());
         }
+    }
+
+    fn finish_writer(writer: Writer) -> Archive {
+        ArchiveBuilder { writer, document: false }.finish()
+    }
+
+    #[test]
+    fn rejects_exponential_array_and_object_dags_within_height_limit() {
+        // Depth 8 binary Array DAG (256 leaves) fits well within MAX_WEIGHT.
+        let mut small = crate::Value::Array(Arc::from([crate::Value::Null]));
+        for _ in 0..8 {
+            small = crate::Value::Array(Arc::from([small.clone(), small]));
+        }
+        let mut w = Writer::default();
+        w.intern(ARRAY, &vec![small]).unwrap();
+        let bytes = finish_writer(w).to_bytes().unwrap();
+        Archive::from_bytes(&bytes).unwrap().restore().unwrap();
+
+        // Depth 24 binary Array DAG (16M leaves) fits in ~200 B and height < 192,
+        // but must be rejected by MAX_WEIGHT instead of expanding exponentially.
+        let mut arr = crate::Value::Array(Arc::from([crate::Value::Null]));
+        for _ in 0..24 {
+            arr = crate::Value::Array(Arc::from([arr.clone(), arr]));
+        }
+        let mut w = Writer::default();
+        w.intern(ARRAY, &vec![arr]).unwrap();
+        let bytes = finish_writer(w).to_bytes().unwrap();
+        assert!(bytes.len() < 1024);
+        assert_eq!(Archive::from_bytes(&bytes).unwrap().restore().err(), Some(Limit));
+
+        // Depth 24 binary Object DAG must also be rejected by MAX_WEIGHT.
+        let mut obj = crate::Value::Object(Arc::new(crate::Object::default()));
+        for _ in 0..24 {
+            let mut next = crate::Object::default();
+            next.insert("a".into(), obj.clone());
+            next.insert("b".into(), obj);
+            obj = crate::Value::Object(Arc::new(next));
+        }
+        let mut w = Writer::default();
+        let mut root = crate::Object::default();
+        root.insert("root".into(), obj);
+        w.intern(OBJECT, &root).unwrap();
+        let bytes = finish_writer(w).to_bytes().unwrap();
+        assert!(bytes.len() < 1024);
+        assert_eq!(Archive::from_bytes(&bytes).unwrap().restore().err(), Some(Limit));
+    }
+
+    #[test]
+    fn rejects_exponential_binding_dag_within_height_limit() {
+        let seed = crate::compile_expression(
+            &serde_json::json!(["+", ["number", ["get", "x"], 1], ["number", ["get", "x"], 1]]),
+            &serde_json::json!({"type": "number"}),
+            None,
+        )
+        .unwrap();
+        let crate::Node::Compound { name, evaluation, evaluator, .. } = &seed.expr.node else { unreachable!() };
+        let mut node = Arc::new(Expr { ty: crate::Type::Number, node: crate::Node::Literal(crate::Value::Number(1.)) });
+        for _ in 0..20 {
+            let var = Expr {
+                ty: crate::Type::Number,
+                node: crate::Node::Var { bound: node.clone(), name: "v".into(), key: String::new() },
+            };
+            node = Arc::new(Expr {
+                ty: crate::Type::Number,
+                node: crate::Node::Compound {
+                    name,
+                    evaluation: *evaluation,
+                    evaluator: evaluator.clone(),
+                    args: Box::new([var.clone(), var]),
+                },
+            });
+        }
+        let mut w = Writer::default();
+        w.intern(BINDING, node.as_ref()).unwrap();
+        let bytes = finish_writer(w).to_bytes().unwrap();
+        assert!(bytes.len() < 2048);
+        assert_eq!(Archive::from_bytes(&bytes).unwrap().restore().err(), Some(Limit));
     }
 }

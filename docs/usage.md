@@ -532,6 +532,19 @@ let ramp = expr.color_ramp().unwrap();
 let colors = ramp.samples([0., 400., 800.]).collect::<Result<Vec<_>, _>>().unwrap();
 ```
 
+## Read style metadata and initial camera settings
+
+After parsing, `Style::name()` and `Style::metadata()` borrow the declared
+name and JSON metadata. Use `center()`, `center_altitude()`, `zoom()`,
+`bearing()`, `pitch()` and `roll()` to initialize the camera. Each returns
+`None` when the style omits that setting.
+
+`transition()` returns `None` for an absent section. An empty transition
+object gives a 300 ms duration and a 0 ms delay. `font_faces()` lists
+families in document order. A URL string becomes one face with an empty
+Unicode range list. Use `Style::into_parts()` to take ownership of these
+fields. Rebuild cached version 14 archives from the source style for version 15.
+
 ## Evaluate map-wide properties
 
 `Style::parse` exposes `light`, `sky`, `terrain` and `projection` as optional sections. A missing section stays `None`. Within a declared section, omitted properties use the reference defaults. Both `get` and `evaluate` accept a JSON name or a key from the corresponding enum (`Light`, `Sky`, `Terrain` or `Projection`).

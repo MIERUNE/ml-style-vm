@@ -73,12 +73,42 @@ Constants were noted at `a8d4472` and remain unchanged on `origin/main` (`2eeec0
   delegated visible filter groups to `Matcher` (#56), its "GeoJSON lines,
   neighboring data tiles" cases were reported 5% to 7% slower (0.1 to 0.2 ms).
   Not reproduced yet; the case is noisy. If it holds, grouping setup is paid
-  per call with nothing to group. See `docs/render/infrastructure-and-extra-perf.md`
-  section 3-5.
+  per call with nothing to group.
 - **Remaining allocations in `MatcherScan::evaluate_many`**. After #48,
   `grouped_inputs` and `visit_tag_prefix` can process borrowed inputs.
   The fallback collects a `Vec<Feature>` for the unprocessed suffix, which
   can still be the full slice when neither path consumes a prefix.
+- **~~`FilterBatch::build` enforces `MAX_OPS` before `factor()` deduplicates
+  shared outer tests~~ (implemented)**: Updated `src/compiler/fused.rs` to use
+  `MAX_OPS * 8` pre-factor with per-filter `inputs.nodes = 0` (leaving
+  `Function::build`'s tight `MAX_OPS = 1024` check intact post-factor) and
+  guarded `InputLayout::order_threshold` at `order_strings.len() < 256`
+  (`src/compiler/input.rs`). Verified in-tree on Americana `transportation`
+  (`batches`/`vm_calls` `1,398 → 594`, `instructions` `22,083 → 11,277`,
+  `matches = 2,456`, `bail = 0`); see
+  [filter-batch-factor-budget.md](../measurements/filter-batch-factor-budget.md)
+  for remaining `Bind` costs (`filter_constraints`, `split`, `factor`) and
+  CI corpus checks.
+- **Fallback census findings (`ml-style explain`, 2026-12-20)**: Running
+  `ml-style explain` across five real styles
+  ([vm-fallback-census.md](../measurements/vm-fallback-census.md)) surfaced two
+  concrete compiler wins and one diagnostics gap:
+  1. **~~`Node::In` on `typeof(get)` (`ml-style migrate` regression)~~ (implemented)**:
+     Added `Lowering::typeof_in` (`src/compiler/lower/comparison.rs`,
+     `src/compiler/lower.rs`), restoring OSM Bright migrated filters from
+     `52 / 92` to **`92 / 92` (100% `Compiled`, `0 Interpreted`)**.
+  2. **~~Multi-arm `select_match` duplication~~ (implemented)**:
+     Generalized `select_match` (`src/compiler/lower/selection.rs`) to group
+     labels per arm whenever any non-constant arm has multiple labels or the
+     fallback is non-constant, emitting each arm and fallback once. On
+     Americana, all 64 composite `line-width` expressions now compile
+     statically (`paint` compiled `651 → 715`, `0` feature-dependent
+     non-legacy interpreted expressions across all 343 layers).
+  3. **Camera-only / zoom-specialized telemetry in `Expression::explain()`**:
+     raw `Interpreted` counts include intentionally uncompiled camera-only
+     expressions (`inputs.camera_only()`, `src/compiler/mod.rs:225`) as well as
+     composite expressions that actually compile lazily via
+     `ZoomPrograms::prepare`.
 
 ## Recovered local prototypes
 

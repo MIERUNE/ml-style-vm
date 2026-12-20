@@ -156,6 +156,9 @@ impl Lowering<'_> {
             }
             Node::In { needle, haystack, .. } if k == Boolean => {
                 let Value::Array(items) = literal(haystack)? else { return None };
+                if let Some(result) = self.typeof_in(needle, items) {
+                    return Some(result);
+                }
                 let (ty, x) = self.read(get(needle)?)?;
                 let result = self.membership(ty, x, items)?;
                 // An object or array needle is an error even for an empty list.

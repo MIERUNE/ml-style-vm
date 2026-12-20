@@ -284,6 +284,19 @@ fn differential() {
         ("number", json!(["interpolate", ["exponential", 1.4], ["zoom"], 0, 2, 2, ["number", ["get", "x"]], 4, 8])),
         ("boolean", json!(["==", ["typeof", ["get", "x"]], "number"])),
         ("boolean", json!(["!=", "null", ["typeof", ["get", "x"]]])),
+        ("boolean", json!(["in", ["typeof", ["get", "x"]], ["literal", ["string", "number", "boolean"]]])),
+        ("boolean", json!(["in", ["typeof", ["get", "x"]], ["literal", ["null", "boolean", 1]]])),
+        ("boolean", json!(["in", ["typeof", ["get", "x"]], ["literal", ["null", "string", "number", "boolean"]]])),
+        ("boolean", json!(["in", ["typeof", ["get", "x"]], ["literal", []]])),
+        (
+            "boolean",
+            json!([
+                "case",
+                ["in", ["typeof", ["get", "x"]], ["literal", ["string", "number", "boolean"]]],
+                ["in", ["get", "x"], ["literal", ["2", 1, false]]],
+                false
+            ]),
+        ),
         (
             "boolean",
             json!(["any", ["==", ["typeof", ["get", "class"]], "string"], ["==", ["typeof", ["get", "x"]], "boolean"]]),
@@ -959,6 +972,149 @@ fn changing_ids_never_reuse_a_dictionary_only_result() {
             let mut result = [false];
             plan.evaluate(&ctx, &mut result);
             assert_eq!(result[0], expected.is_truthy(), "{input}");
+        }
+    }
+}
+
+#[test]
+fn typeof_in_rejects_non_primitive_names_and_compiles_migrated_filters() {
+    let other = compile_expression(
+        &json!(["in", ["typeof", ["get", "x"]], ["literal", ["object", "string"]]]),
+        &json!({"type":"boolean"}),
+        None,
+    )
+    .unwrap();
+    assert_eq!(other.explain().execution, ExecutionPath::Interpreted);
+    for (data, expected) in [(json!({"x":{}}), true), (json!({"x":[]}), false), (json!({"x":"a"}), true)] {
+        let f = object_feature(data);
+        assert!(same_value(&other.evaluate(&EvalContext::new(&f)), &Value::Bool(expected)));
+    }
+
+    let mut style = json!({
+        "version": 8,
+        "sources": {},
+        "layers": [
+            {"id": "a", "type": "line", "filter": ["in", "class", "stream", "canal"]},
+            {"id": "b", "type": "line", "filter": ["!in", "class", "stream", "canal"]}
+        ]
+    });
+    crate::style::migrate(&mut style);
+    let doc = crate::style::Style::parse_lenient(style);
+    for layer in doc.layers() {
+        let filter = layer.filter().unwrap();
+        assert_eq!(filter.explain().execution, ExecutionPath::Compiled, "{}", layer.id());
+        assert!(crate::plan::FilterBatch::supports(filter), "{}", layer.id());
+        for data in
+            [json!({}), json!({"class": null}), json!({"class": "stream"}), json!({"class": []}), json!({"class": {}})]
+        {
+            let f = object_feature(data);
+            let ctx = EvalContext::new(&f);
+            assert!(same_value(&filter.evaluate(&ctx), &filter.eval_tree(&ctx).unwrap()));
+        }
+    }
+}
+
+#[test]
+fn filter_batch_factors_shared_prefix_before_tight_budget_and_caps_order_strings() {
+    use crate::plan::FilterBatch;
+
+    // Each filter shares a heavy outer condition; together unfactored IR exceeds MAX_OPS,
+    // but after `factor()` all 12 fit comfortably in one batch.
+    let classes = ["motorway", "trunk", "primary", "secondary", "tertiary", "minor", "service", "track", "path"];
+    let filters: Vec<_> = (0..12)
+        .map(|i| {
+            crate::compile_filter(
+                &json!([
+                    "all",
+                    ["in", ["get", "class"], ["literal", classes]],
+                    ["!=", ["get", "brunnel"], "tunnel"],
+                    ["==", ["get", "ramp"], 0],
+                    ["==", ["get", "rank"], i]
+                ]),
+                None,
+            )
+            .unwrap()
+        })
+        .collect();
+    let refs: Vec<_> = filters.iter().collect();
+    let batches = FilterBatch::compile(&refs);
+    assert_eq!(batches.len(), 1);
+    assert_eq!(batches[0].0, 0..12);
+    for data in [
+        json!({"class": "primary", "brunnel": "bridge", "ramp": 0, "rank": 7}),
+        json!({"class": "primary", "brunnel": "tunnel", "ramp": 0, "rank": 7}),
+        json!({"class": "other", "brunnel": "bridge", "ramp": 0, "rank": 7}),
+    ] {
+        let f = feature(data);
+        let ctx = EvalContext::new(&f);
+        let mask = batches[0].1.evaluate(12., GeometryType::LineString, &f.properties);
+        for (slot, filter) in batches[0].1.slots().zip(&filters) {
+            assert_eq!(mask.get(slot), Some(filter.eval_tree(&ctx).unwrap().is_truthy()));
+        }
+    }
+
+    // More than 256 distinct string-ordering literals across a batch must split cleanly instead of panicking.
+    let ordered: Vec<_> = (0..20)
+        .map(|i| {
+            let mut clauses = vec![json!("any")];
+            for j in 0..16 {
+                clauses.push(json!([">", ["string", ["get", "name"]], format!("k{:03}_{:02}", i, j)]));
+            }
+            crate::compile_filter(&json!(clauses), None).unwrap()
+        })
+        .collect();
+    let refs: Vec<_> = ordered.iter().collect();
+    let batches = FilterBatch::compile(&refs);
+    assert!(!batches.is_empty());
+    let f = feature(json!({"name": "k010_05"}));
+    let ctx = EvalContext::new(&f);
+    for (range, batch) in &batches {
+        let mask = batch.evaluate(12., GeometryType::LineString, &f.properties);
+        for (slot, filter) in batch.slots().zip(&ordered[range.clone()]) {
+            assert_eq!(mask.get(slot), Some(filter.eval_tree(&ctx).unwrap().is_truthy()));
+        }
+    }
+}
+
+#[test]
+fn multi_arm_select_match_deduplicates_shared_arms_and_fallback() {
+    let nested = |a: f64, b: f64| json!(["match", ["get", "service"], ["siding", "spur", "yard"], a, b]);
+    let stop = |k: f64| {
+        json!([
+            "match",
+            ["get", "subclass"],
+            ["rail", "preserved", "narrow_gauge", "subway"],
+            nested(0.375 * k, 0.75 * k),
+            "monorail",
+            nested(0.3 * k, 0.6 * k),
+            nested(0.25 * k, 0.5 * k)
+        ])
+    };
+    let expr = compile_expression(
+        &json!(["interpolate", ["exponential", 1.2], ["zoom"], 8, stop(1.), 12, stop(4.), 20, stop(16.)]),
+        &json!({"type": "number"}),
+        None,
+    )
+    .unwrap();
+    // Deduplicating shared multi-label arms and non-constant fallback keeps the
+    // full 3-stop composite expression under MAX_OPS even before zoom specialization.
+    assert_eq!(expr.explain().execution, ExecutionPath::Compiled);
+    for data in [
+        json!({}),
+        json!({"subclass": null, "service": "yard"}),
+        json!({"subclass": 42, "service": "siding"}),
+        json!({"subclass": "rail", "service": "siding"}),
+        json!({"subclass": "subway", "service": "main"}),
+        json!({"subclass": "monorail", "service": "spur"}),
+        json!({"subclass": "monorail"}),
+        json!({"subclass": "tram", "service": "yard"}),
+        json!({"subclass": "tram", "service": "other"}),
+    ] {
+        for f in [feature(data.clone()), object_feature(data.clone())] {
+            for zoom in [6., 8., 10., 12., 14., 20., 22.] {
+                let ctx = EvalContext::at_zoom(zoom).with_feature(&f);
+                assert!(same_value(&expr.evaluate(&ctx), &expr.eval_tree(&ctx).unwrap()), "{data} z={zoom}");
+            }
         }
     }
 }
