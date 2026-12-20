@@ -421,3 +421,32 @@ fn crc32_repaired_archive_mutations_do_not_panic() {
         }
     }
 }
+
+#[test]
+fn compiled_feature_state_reads_survive_archive_restore() {
+    let doc = Style::parse_lenient(json!({"version": 8,
+        "sources": {"v": {"type": "vector", "tiles": ["https://example.org/{z}/{x}/{y}"]}},
+        "layers": [{"id": "h", "type": "line", "source": "v", "source-layer": "x", "paint": {
+            "line-width": ["case", ["boolean", ["feature-state", "hover"], false], ["*", 2, ["number", ["get", "w"], 1]], 1],
+            "line-opacity": ["case", ["to-boolean", ["feature-state", "hover"]], 1.0, 0.5],
+            "line-color": ["case", ["==", ["feature-state", "mode"], "on"], "red", "blue"],
+            "line-gap-width": ["number", ["feature-state", ["get", "dyn"]], 0]}}]}));
+    let mut builder = ArchiveBuilder::default();
+    builder.document(&doc).unwrap();
+    let restored = round_trip(builder.finish()).restore().unwrap().document.unwrap();
+    let Value::Object(props) = Value::from_json(&json!({"w": 3, "dyn": "gap"})) else { unreachable!() };
+    let f = Feature::new(Properties::Object(props));
+    for name in ["line-width", "line-opacity", "line-color", "line-gap-width"] {
+        let (a, b) = (doc.layers()[0].paint(name), restored.layers()[0].paint(name));
+        if name != "line-gap-width" {
+            assert_eq!(format!("{:?}", b.as_expression().unwrap().explain().execution), "Compiled", "{name}");
+        }
+        for state in [json!({}), json!({"hover": true, "mode": "on", "gap": 2}), json!({"hover": "yes", "mode": null})]
+        {
+            let Value::Object(st) = Value::from_json(&state) else { unreachable!() };
+            let mut ctx = EvalContext::new(&f);
+            ctx.set_feature_state(&*st);
+            assert_eq!(b.evaluate(&ctx).to_json(), a.evaluate(&ctx).to_json(), "{name} {state}");
+        }
+    }
+}
