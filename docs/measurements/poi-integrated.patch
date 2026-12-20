@@ -1,0 +1,277 @@
+--- a/src/style/batch/matcher.rs
++++ b/src/style/batch/matcher.rs
+@@ -37,6 +37,7 @@
+ /// Select feature indices for each layer of a single source and source-layer.
+ /// Select visible layers before construction. Use [`LayerPlan`] for paint or spatial filters.
+ pub struct Matcher {
++    trial: Option<Trial>,
+     rows: Arc<[usize]>,
+     row_count: usize,
+     all: Option<usize>,
+@@ -94,6 +95,7 @@
+             row_count += 1;
+             slot
+         };
++        let mut trial_filters = Vec::new();
+         for (layer, l) in layers.into_iter().enumerate() {
+             let Some(filter) = l.filter() else {
+                 rows.push(*all.get_or_insert_with(&mut allocate));
+@@ -114,11 +116,15 @@
+                 slots.push(slot);
+                 slot
+             };
++            if layer < 4 && !rows.contains(&row) {
++                trial_filters.push((row, filter.clone()));
++            }
+             rows.push(row);
+         }
+         let classes = class_inputs(&other);
+         let remaining = (!other.is_empty()).then(|| LayerPlan::filters_only(other));
+-        Ok(Self { rows: rows.into(), row_count, all, by_key, slots, classes, remaining, warm: Mutex::new(None) })
++        let trial = if all.is_none() && rows.len() <= 4 { Trial::new(trial_filters) } else { None };
++        Ok(Self { trial, rows: rows.into(), row_count, all, by_key, slots, classes, remaining, warm: Mutex::new(None) })
+     }
+
+     // Return the length of the prefix dispatched with one dictionary. The
+@@ -221,12 +227,17 @@
+
+     /// Bind the filter zoom for this worker. Scans may run concurrently.
+     pub fn scan<'a>(&'a self, env: &Environment<'a>) -> MatcherScan<'a> {
+-        MatcherScan { matcher: self, remaining: self.remaining.as_ref().map(|p| p.scan(env)) }
++        MatcherScan {
++            zoom: env.filter_zoom.unwrap_or(env.globals.zoom),
++            matcher: self,
++            remaining: self.remaining.as_ref().map(|p| p.scan(env)),
++        }
+     }
+ }
+
+ /// Worker-local buffers bound to a [`Matcher`] and an environment.
+ pub struct MatcherScan<'a> {
++    zoom: f64,
+     matcher: &'a Matcher,
+     remaining: Option<LayerScan<'a>>,
+ }
+@@ -236,6 +247,12 @@
+     /// properties and type for repeated calls on the same feature during evaluation.
+     pub fn evaluate_many<T>(&mut self, features: &[T], parts: impl Fn(&T) -> (&Properties, GeometryType)) -> Matches {
+         let m = self.matcher;
++        if let Some(t) = &m.trial
++            && MODE.get() != 0
++            && let Some(indices) = t.scan(features, &parts, self.zoom, MODE.get() == 2, m.row_count)
++        {
++            return Matches { indices, rows: m.rows.clone(), len: features.len() };
++        }
+         let mut indices = vec![Vec::new(); m.row_count];
+         if let Some(row) = m.all {
+             indices[row].extend(0..features.len());
+@@ -466,4 +483,119 @@
+         }
+     }
+     (first.len() < ids.len()).then_some((ids, first))
++}
++
++std::thread_local! {static MODE:std::cell::Cell<usize>=const {std::cell::Cell::new(1)};}
++impl Matcher {
++    #[doc(hidden)]
++    pub fn trial_mode(mode: usize) {
++        MODE.set(mode);
++    }
++}
++struct Rule {
++    filter: Arc<crate::Expression>,
++    gate: Option<(usize, Arc<str>, bool)>,
++    slot: usize,
++}
++
++struct Trial {
++    keys: Vec<Arc<str>>,
++    rules: Vec<Rule>,
++}
++
++impl Trial {
++    fn new(filters: Vec<(usize, Arc<crate::Expression>)>) -> Option<Self> {
++        if !(2..=4).contains(&filters.len()) {
++            return None;
++        }
++        let mut keys = Vec::new();
++        let mut rules = Vec::new();
++        for (slot, filter) in filters {
++            if !(D::FEATURE_PROPERTIES | D::ZOOM).contains(filter.dependencies()) {
++                return None;
++            }
++            for key in filter.filter_inputs()?.properties {
++                if !keys.contains(&key) {
++                    keys.push(key)
++                }
++            }
++            let gate = filter.filter_equality().and_then(|eq| {
++                Some((keys.iter().position(|k| k.as_ref() == eq.key)?, Arc::from(eq.value.as_str()?), eq.exact))
++            });
++            rules.push(Rule { filter, gate, slot });
++        }
++        if keys.len() != 2 || !rules.iter().any(|r| r.gate.is_some()) {
++            return None;
++        }
++        Some(Self { keys, rules })
++    }
++
++    fn scan<T>(
++        &self,
++        fs: &[T],
++        parts: &impl Fn(&T) -> (&Properties, GeometryType),
++        z: f64,
++        sample: bool,
++        width: usize,
++    ) -> Option<Vec<Vec<usize>>> {
++        let Properties::Tags(first) = parts(fs.first()?).0 else { return None };
++        let table = first.table();
++        let n = table.values().len();
++        if n >= 65535 || table.keys().len() > 1024 || (sample && fs.len() < 32) {
++            return None;
++        }
++        let slots: Vec<_> =
++            table.keys().map(|k| self.keys.iter().position(|key| key.as_ref() == k).unwrap_or(2)).collect();
++        let mut memo = vec![(u32::MAX, 0u8); 1024];
++        let mut rows = vec![Vec::new(); width];
++        let mut misses = 0;
++        let ctx = crate::EvalContext::at_zoom(z);
++        for (i, f) in fs.iter().enumerate() {
++            if sample && ((i == 8 && misses == 8) || (i == 32 && misses > 24)) {
++                return None;
++            }
++            let (props, kind) = parts(f);
++            let Properties::Tags(tags) = props else { return None };
++            if !Arc::ptr_eq(table, tags.table()) {
++                return None;
++            }
++            let mut pair = [0; 3];
++            for (k, v) in tags.pairs() {
++                if (v as usize) < n
++                    && let Some(&slot) = slots.get(k as usize)
++                {
++                    pair[slot] = v + 1;
++                }
++            }
++            let key = pair[0] | (pair[1] << 16);
++            let entry = &mut memo[(key.wrapping_mul(0x9e3779b9) >> 22) as usize];
++            if entry.0 != key {
++                misses += 1;
++                let feature = Feature::new(props.clone()).with_geometry_type(kind);
++                let mut mask = 0;
++                for (j, r) in self.rules.iter().enumerate() {
++                    if let Some((slot, ref text, exact)) = r.gate {
++                        let id = pair[slot];
++                        if id == 0 || table.value(id - 1)?.as_str() != Some(text.as_ref()) {
++                            continue;
++                        }
++                        if exact {
++                            mask |= 1 << j;
++                            continue;
++                        }
++                    }
++                    if matches!(r.filter.evaluate(&ctx.clone().with_feature(&feature)), Value::Bool(true)) {
++                        mask |= 1 << j
++                    }
++                }
++                *entry = (key, mask);
++            }
++            let mut mask = entry.1;
++            while mask != 0 {
++                rows[self.rules[mask.trailing_zeros() as usize].slot].push(i);
++                mask &= mask - 1;
++            }
++        }
++        Some(rows)
++    }
+ }
+--- a/benches/traversal.rs
++++ b/benches/traversal.rs
+@@ -208,7 +208,15 @@
+     let mut fallback = 0;
+     let mut hits = 0;
+     for &fs in input {
++        ml_style_vm::plan::Matcher::trial_mode(0);
+         let base = g.evaluate_many(ctx.environment(), fs, parts);
++        for mode in [1, 2] {
++            ml_style_vm::plan::Matcher::trial_mode(mode);
++            let result = g.evaluate_many(ctx.environment(), fs, parts);
++            for r in &t.rules {
++                assert_eq!(base.features(r.slot), result.features(r.slot));
++            }
++        }
+         let raw = t.scan(fs, 14., false);
+         let sampled = t.scan(fs, 14., true);
+         fallback += usize::from(sampled.is_none());
+@@ -241,14 +249,9 @@
+     });
+ }
+
+-fn scan_group(mode: usize, t: &Trial, g: &FilterGroup, fs: &[Feature]) {
+-    if mode != 0
+-        && let Some(out) = t.scan(fs, 14., mode == 2)
+-    {
+-        drop(black_box(out));
+-    } else {
+-        drop(black_box(g.evaluate_many(EvalContext::at_zoom(14.).environment(), fs, parts)));
+-    }
++fn scan_group(mode: usize, _: &Trial, g: &FilterGroup, fs: &[Feature]) {
++    ml_style_vm::plan::Matcher::trial_mode(mode);
++    drop(black_box(g.evaluate_many(EvalContext::at_zoom(14.).environment(), fs, parts)));
+ }
+
+ fn bench(name: &str, count: usize, pass: impl Fn(usize)) {
+--- /dev/null
++++ b/tests/poi_slots.rs
+@@ -0,0 +1,51 @@
++use ml_style_vm::{Environment, GeometryType, Properties, TagTable, Value, plan::Matcher, style::CompiledLayers};
++use serde_json::json;
++use std::sync::Arc;
++
++#[test]
++fn stable_slots_and_independent_zooms() {
++    let (layers, issues) = CompiledLayers::compile(&json!({"layers":[
++        {"id":"a","type":"circle","source":"s","filter":["==",["get","a"],"hit"]},
++        {"id":"b","type":"circle","source":"s","filter":["all",["==",["get","b"],"hit"],[">=",["zoom"],14]]},
++        {"id":"dup","type":"circle","source":"s","minzoom":5,"filter":["==",["get","a"],"hit"]},
++        {"id":"hidden","type":"circle","source":"s","minzoom":16,"filter":["has","a"]}
++    ]}));
++    assert!(issues.is_empty(), "{issues:?}");
++    let groups = layers.filter_groups();
++    let g = groups[0].as_ref().unwrap();
++    let make = |flip: bool| {
++        let mut values = vec![Value::from("hit"), Value::Null];
++        if flip {
++            values.swap(0, 1);
++        }
++        let table =
++            Arc::new(TagTable::new(vec!["a".into(), "b".into(), "a".into()], values, vec![0, 1, 2, 0, 2, 99, 1, 0]));
++        Properties::tags(table, 0..8)
++    };
++    let a = make(false);
++    let b = make(true);
++    for mode in [0, 1, 2] {
++        Matcher::trial_mode(mode);
++        for (display, filter) in [(14., 13.), (14., 14.), (16., 13.), (4., 14.), (14., 14.)] {
++            let env = Environment::at_zoom(display).with_filter_zoom(filter);
++            for split in [0, 17, 64] {
++                let rows: Vec<_> = (0..64).map(|i| if i < split { &a } else { &b }).collect();
++                let out = g.evaluate_many(&env, &rows, |p| (*p, GeometryType::Point));
++                for (i, end) in [
++                    split,
++                    if filter >= 14. { split } else { 0 },
++                    if display >= 5. { split } else { 0 },
++                    if display >= 16. { 64 } else { 0 },
++                ]
++                .into_iter()
++                .enumerate()
++                {
++                    assert!(
++                        out.features(groups[i].as_ref().unwrap().slot()).iter().copied().eq(0..end),
++                        "mode={mode} i={i} display={display} filter={filter} split={split}"
++                    );
++                }
++            }
++        }
++    }
++}

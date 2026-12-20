@@ -154,6 +154,24 @@ fn check(rules: &[J], inputs: &[Input], count: usize, split: usize) -> Result<()
                     .collect()
             })
             .collect();
+        // Required equalities can only reject a mismatch. An exact one
+        // must also suffice on its own, across dictionary encodings.
+        for (layer, mask) in layers.iter().zip(&masks) {
+            let Some(filter) = layer.filter() else { continue };
+            let bounds = filter.filter_constraints(z..z.next_up());
+            let equality = filter.filter_equality();
+            for rows in [&objects, &a, &b] {
+                for ((props, _), &hit) in rows.iter().zip(mask) {
+                    prop_assert!(!hit || bounds.may_match(z, props));
+                    if let Some(eq) = equality {
+                        let value = props.get(eq.key).map_or(Value::Null, |v| v.to_value());
+                        let equal = value.strict_eq(eq.value);
+                        prop_assert!(!hit || equal);
+                        prop_assert!(!eq.exact || equal == hit);
+                    }
+                }
+            }
+        }
         if let Some(rows) = &upstream {
             prop_assert_eq!(&masks, &rows[step], "zoom {}", z);
         }

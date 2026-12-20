@@ -424,6 +424,8 @@ impl FilterWorker {
                                 });
                                 local.set_feature(f);
                                 row.fill(false);
+                                #[cfg(feature = "internal-filter-profile")]
+                                crate::filter_profile::update(|p| p.before_dispatch += plan.filters.len());
                                 plan.common.run(&plan.filters, &local, f, row, Some(&mut self.cache));
                                 if let Some(g) = group {
                                     g.run(&plan.filters, &local, f, row, Some(&mut self.cache));

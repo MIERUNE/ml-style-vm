@@ -416,10 +416,29 @@ impl Bytecode {
     pub(super) fn run(&self, frame: &InputFrame, outputs: &mut [f64]) -> Option<f64> {
         let data = frame.as_flattened();
         let mut scratch = [0.; TEMPS];
+        #[cfg(feature = "internal-filter-profile")]
+        crate::filter_profile::update(|p| p.vm_calls += 1);
         let mut pc = self.start;
         let mut acc = 0.;
         let mut mask = 0u32;
         loop {
+            #[cfg(feature = "internal-filter-profile")]
+            crate::filter_profile::update(|p| {
+                p.instructions += 1;
+                if matches!(
+                    self.tape.as_slice()[pc as usize],
+                    Insn::Truthy(..)
+                        | Insn::NotNan(..)
+                        | Insn::SavedTest(..)
+                        | Insn::Test(..)
+                        | Insn::NumberTest(..)
+                        | Insn::InSet(..)
+                        | Insn::Equal(..)
+                        | Insn::Branch(..)
+                ) {
+                    p.branches += 1;
+                }
+            });
             pc = match self.tape.as_slice()[pc as usize] {
                 Insn::Return => return Some(acc),
                 Insn::Bail => return None,

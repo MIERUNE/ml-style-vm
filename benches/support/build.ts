@@ -3,9 +3,9 @@ import {execFileSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {wasmEnv, type WasmMode} from '../../scripts/wasm-build.ts';
 
-export function buildBenchmark(bench: string, mode: WasmMode, compare = false) {
+export function buildBenchmark(bench: string, mode: WasmMode, feature?: 'internal-testing' | 'internal-filter-profile') {
     const args = ['build', '--locked', '--release', '--target', 'wasm32-unknown-unknown', '--bench', bench, '--message-format=json'];
-    if (compare) args.push('--features', 'internal-testing');
+    if (feature) args.push('--features', feature);
     const output = execFileSync('cargo', args, {
         cwd: new URL('../../', import.meta.url),
         env: wasmEnv(mode),
