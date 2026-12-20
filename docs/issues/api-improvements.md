@@ -26,3 +26,12 @@ Still open: whether to expose an explicit ambient declaration flag separately fr
 - **Implemented** — `TileJson::attribution` and `GeoJsonOptions::attribution` preserve raw attribution, including empty strings and markup.
 - **Deferred** — Add `TiledSource::volatile` only when a renderer needs local cache control. It belongs to the style declaration and must be available before fetching TileJSON. GL JS 6.23.0 does not merge it in `load_tilejson.ts`.
 - **Implemented** — `Style` and `StyleParts` expose `$root` metadata (`name`, `metadata`, `center`, `center_altitude`, `zoom`, `bearing`, `pitch`, `roll`, `transition: Option<Transition>`, and `font_faces: Vec<(String, Vec<FontFace>)>`), with full `archive` round-trip support (`ARCHIVE_VERSION = 15`) and unit/archive tests in `src/style/tests.rs` and `tests/archive.rs`.
+
+## 5. Reduce renderer glue around evaluation inputs (partially implemented)
+
+Surveyed against the ml2drender call sites (pinned at `5b34bf8`).
+
+- **Implemented** — `Environment::with_bearing`, `with_pitch` and `context()` let a renderer build one `Environment` per frame and derive the `EvalContext` from it instead of setting the same camera, state and script inputs twice.
+- **Implemented** — `RootProperties::from_style(&J)` compiles `projection`, `light`, `sky` and `terrain` from a borrowed style document with its declared `state` defaults, so callers no longer re-parse a reduced copy.
+- **Measured** — ml2drender switched to these APIs plus typed `Paint`/`Layout` keys (no per-call `format!`): render-tests unchanged; Americana pan −3.1% instructions, OpenMapTiles Bright z14.5 −2.4% per render.
+- **Open** — remove the duplicate camera/state builders on `EvalContext` once callers migrate; typed property outputs (overlaps the typed-columns work); a single paint evaluation path so `prepare_properties` need not return `Option`; promoteId/feature-state key helpers.

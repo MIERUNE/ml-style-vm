@@ -577,3 +577,20 @@ fn number_format_checks_literal_and_dynamic_options() {
         assert_eq!(error.message, errors[0].message);
     }
 }
+
+#[test]
+fn environment_context_carries_the_camera_and_shared_inputs() {
+    use ml_style_vm::Environment;
+    let spec = json!({"type":"number"});
+    let camera = compile_expression(&json!(["+", ["*", 1000, ["pitch"]], ["bearing"]]), &spec, None).unwrap();
+    let zoom = compile_expression(&json!(["zoom"]), &spec, None).unwrap();
+    let env = Environment::at_zoom(7.5).with_bearing(30.).with_pitch(45.);
+    let feature = Feature::default();
+    let ctx = env.context().with_feature(&feature);
+    assert_eq!(camera.evaluate(&ctx).as_f64(), Some(45030.));
+    assert_eq!(zoom.evaluate(&ctx).as_f64(), Some(7.5));
+    assert_eq!(
+        camera.evaluate(&env.context().with_feature(&feature)).as_f64(),
+        camera.evaluate(&EvalContext::from(&env).with_feature(&feature)).as_f64()
+    );
+}

@@ -77,6 +77,23 @@ pub(super) fn sections(style: &J, state: &Arc<Object>, report: Report<'_>) -> Se
 }
 
 impl<K: RootKey> RootProperties<K> {
+    /// Compile this section (for example `projection`) from a borrowed style, as
+    /// [`Style::parse_lenient`](super::Style::parse_lenient) does: invalid properties take their
+    /// defaults, and expressions read the style's declared global state. None if the section is
+    /// absent or not an object.
+    ///
+    /// ```
+    /// use ml_style_vm::{Environment, Value, style::{Projection, RootProperties}};
+    /// let style = serde_json::json!({"projection": {"type": "globe"}, "layers": []});
+    /// let projection = RootProperties::<Projection>::from_style(&style).unwrap();
+    /// let value = projection.evaluate(Projection::Type, &Environment::at_zoom(3.0));
+    /// assert_eq!(value.as_ref().and_then(Value::as_str), Some("globe"));
+    /// ```
+    pub fn from_style(style: &J) -> Option<Self> {
+        let state = Arc::new(crate::GlobalState::defaults(&style["state"]));
+        Self::compile(style, &state, &mut |_, _, _| {})
+    }
+
     /// Look up a property by key or JSON name, including static defaults.
     /// Omitted ambient light properties have no stored value. Use [Self::evaluate]
     /// to resolve their defaults at the requested zoom.
