@@ -114,8 +114,8 @@ run `node docs/measurements/state-scan.mjs FILES...`).
       Stateful paint cost halves (≈245 → ≈118 ns per feature for three
       properties). No public API change. Archive round-trip test added to
       the patch; `styles.wasm` gzip does not grow.
-- [x] Open the compile change as branch `perf/compile-feature-state`
-      (`ARCHIVE_VERSION` 15). CI size script: gzip −4.5 KB, incidental
+- [x] Open the compile change as #57 (`perf/compile-feature-state`,
+      `ARCHIVE_VERSION` 15). CI size script: gzip −4.5 KB, incidental
       inlining. Wasm: 1.5–3.2× faster per stateful expression
       ([details](../measurements/state-update.md#pr-branch-on-e81c855-ci-script)).
 - [x] Prototype `feature_state_keys` / `global_state_keys` next to

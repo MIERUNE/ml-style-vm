@@ -130,7 +130,7 @@ cargo run --release --example p2state -- "$TILES/14-14554-6452.mvt" transportati
 
 ### PR branch on `e81c855` (CI script)
 
-`perf/compile-feature-state` (`0c60bb6`) is the compile patch alone, plus
+#57 (`perf/compile-feature-state`, measured before rebasing onto #53) is the compile patch alone, plus
 the archive test and `ARCHIVE_VERSION` 14 → 15. Run twice with the CI
 comparison, `node scripts/bench.ts <base worktree>` from the head worktree
 (20 pairs each):
