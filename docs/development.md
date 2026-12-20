@@ -180,7 +180,8 @@ Set `FUZZ_TARGET=style` to fuzz the paths that evaluate many features or rewrite
 FUZZ_TARGET=style node scripts/fuzz.ts -max_total_time=600
 ```
 
-The archive target uses the archive feature and starts with a separate corpus.
+The archive target uses the archive feature and starts with a separate corpus
+seeded from serialized expressions, filter plans, property keys and styles.
 It exercises both raw inputs and inputs with reconstructed headers and checksums.
 The smoke run does not establish that an archive is safe to load from an untrusted source.
 
@@ -191,12 +192,14 @@ FUZZ_TARGET=archive node scripts/fuzz.ts -runs=10000
 ### Checking evaluation invariants
 
 The following checks run in CI. The dedicated Clippy configuration applies only
-to the library. Use the aliases in `src/hash.rs` for VM maps and sets. The two
-type aliases there supply the hash builder explicitly. Test oracles and benchmark
-drivers can continue to use standard collections.
+to the library (both `--all-features` and `--no-default-features`). Use the
+aliases in `src/hash.rs` for VM maps and sets so the hash builder is supplied
+explicitly. Test oracles and benchmark drivers can continue to use standard
+collections.
 
 ```sh
 CLIPPY_CONF_DIR="$PWD/scripts/vm-lints" cargo clippy --locked --lib --all-features -- -D warnings -D clippy::disallowed_types
+CLIPPY_CONF_DIR="$PWD/scripts/vm-lints" cargo clippy --locked --lib --no-default-features -- -D warnings -D clippy::disallowed_types
 PROPTEST_CASES=4096 cargo test --locked --features "internal-testing archive" --test filtered_rows
 cargo test --locked --features internal-testing --test boundary_soundness
 z3 -T:30 scripts/numeric-cuts.smt2
@@ -207,7 +210,9 @@ with the original tree across a paint rewrite and archive round trip. They
 compare premultiplied color channels bit for bit and check Unicode split/join
 against literal replacement for nonempty delimiters.
 
-Z3 must print `unsat`. The model checks single finite binary64 thresholds,
+Z3 must print `unsat` (run in CI on pushes to `main` and on pull requests that
+touch `scripts/numeric-cuts.smt2`, `src/constraints/` or `src/compiler/bytecode.rs`).
+The model checks single finite binary64 thresholds,
 including signed zero, adjacent subnormals and overflow to infinity. It models
 the separate NaN bucket, closed property bounds and half-open zoom ranges.
 The Rust tests sample the implementation independently. Changes to the

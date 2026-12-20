@@ -5,39 +5,190 @@
 
 use ml_style_vm::{
     CanonicalTileId, Environment, EvalContext, Expression, Feature, GeometryType, Properties, Value,
-    archive::{ARCHIVE_VERSION, Archive, format_key},
+    analysis::PropertyKeys,
+    archive::{ARCHIVE_VERSION, Archive, ArchiveBuilder, format_key},
+    compile_expression, compile_filter,
+    plan::FilterPlan,
     style::Style,
 };
 use serde_json::json;
-use std::sync::OnceLock;
+use std::path::Path;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 const SLOW: Duration = Duration::from_secs(1);
 const ZOOMS: [f64; 3] = [0.0, 8.0, 14.5];
 const TAG_COUNT: u8 = 11;
 
-fn features() -> Vec<Feature> {
-    let Value::Object(props) =
-        Value::from_json(&json!({"x": 2, "y": -0.0, "class": "road", "name": "ab", "b": true, "n": null}))
-    else {
-        unreachable!()
-    };
-    let shapes: [(GeometryType, Vec<Vec<[f64; 2]>>); 3] = [
-        (GeometryType::Point, vec![vec![[4096.0, 4096.0]]]),
-        (GeometryType::LineString, vec![vec![[0.0, 0.0], [8192.0, 8192.0]]]),
-        (GeometryType::Polygon, vec![vec![[0.0, 0.0], [8192.0, 0.0], [8192.0, 8192.0], [0.0, 0.0]]]),
-    ];
-    let mut out: Vec<Feature> = shapes
-        .into_iter()
-        .map(|(ty, geometry)| {
-            let mut f = Feature::new(Properties::Object(props.clone()));
-            f.geometry_type = Some(ty);
-            f.with_geometry(geometry)
-        })
-        .collect();
-    out.push(Feature::default());
-    out
+fn features() -> &'static [Feature] {
+    static FEATURES: OnceLock<Vec<Feature>> = OnceLock::new();
+    FEATURES.get_or_init(|| {
+        let Value::Object(props) =
+            Value::from_json(&json!({"x": 2, "y": -0.0, "class": "road", "name": "ab", "b": true, "n": null}))
+        else {
+            unreachable!()
+        };
+        let shapes: [(GeometryType, Vec<Vec<[f64; 2]>>); 3] = [
+            (GeometryType::Point, vec![vec![[4096.0, 4096.0]]]),
+            (GeometryType::LineString, vec![vec![[0.0, 0.0], [8192.0, 8192.0]]]),
+            (GeometryType::Polygon, vec![vec![[0.0, 0.0], [8192.0, 0.0], [8192.0, 8192.0], [0.0, 0.0]]]),
+        ];
+        let mut out: Vec<Feature> = shapes
+            .into_iter()
+            .map(|(ty, geometry)| {
+                let mut f = Feature::new(Properties::Object(props.clone()));
+                f.geometry_type = Some(ty);
+                f.with_geometry(geometry)
+            })
+            .collect();
+        out.push(Feature::default());
+        out
+    })
 }
+
+fn write_seeds(dir: &Path) {
+    let _ = std::fs::create_dir_all(dir);
+    let num_spec = json!({"type": "number", "default": 0});
+    let str_spec = json!({"type": "string", "default": ""});
+    let color_spec = json!({"type": "color", "default": "#000000"});
+    let bool_spec = json!({"type": "boolean", "default": false});
+
+    let exprs: [(&str, Expression); 5] = [
+        (
+            "expr-arith",
+            compile_expression(
+                &json!([
+                    "let",
+                    "n",
+                    ["coalesce", ["get", "x"], 1],
+                    ["+", ["var", "n"], ["interpolate", ["linear"], ["zoom"], 0, 1, 14, 8]]
+                ]),
+                &num_spec,
+                None,
+            )
+            .expect("arith seed"),
+        ),
+        (
+            "expr-match",
+            compile_expression(
+                &json!(["match", ["get", "class"], ["road", "path"], ["case", ["has", "b"], 2, 1], 0]),
+                &num_spec,
+                None,
+            )
+            .expect("match seed"),
+        ),
+        (
+            "expr-string",
+            compile_expression(
+                &json!(["join", ["split", ["concat", ["coalesce", ["get", "name"], ""], "東京"], "a"], "-"]),
+                &str_spec,
+                None,
+            )
+            .expect("string seed"),
+        ),
+        (
+            "expr-color",
+            compile_expression(
+                &json!(["interpolate-hcl", ["linear"], ["zoom"], 0, "rgba(10, 20, 30, 0.5)", 12, "#ff8800"]),
+                &color_spec,
+                None,
+            )
+            .expect("color seed"),
+        ),
+        (
+            "expr-spatial",
+            compile_expression(
+                &json!([
+                    "all",
+                    ["==", ["geometry-type"], "LineString"],
+                    ["in", ["get", "class"], ["literal", ["road", "rail"]]]
+                ]),
+                &bool_spec,
+                None,
+            )
+            .expect("spatial seed"),
+        ),
+    ];
+
+    for (name, expr) in &exprs {
+        let bytes = expr.to_archive().expect("expr archive").to_bytes().expect("expr bytes");
+        std::fs::write(dir.join(name), bytes).expect("write expr seed");
+    }
+
+    let filters: Vec<Arc<Expression>> = [
+        json!(["all", [">=", ["get", "x"], 0], ["<", ["zoom"], 16]]),
+        json!(["any", ["==", ["get", "class"], "road"], ["!", ["has", "n"]]]),
+        json!(["in", "class", "road", "path"]),
+    ]
+    .into_iter()
+    .map(|f| Arc::new(compile_filter(&f, None).expect("filter seed")))
+    .collect();
+    let plan = FilterPlan::new(&filters);
+
+    let style = Style::parse(json!({
+        "version": 8,
+        "sources": {"v": {"type": "vector", "url": "local://tiles"}},
+        "layers": [
+            {
+                "id": "roads",
+                "type": "line",
+                "source": "v",
+                "source-layer": "roads",
+                "filter": ["all", ["==", ["get", "class"], "road"], [">=", ["get", "x"], 1]],
+                "layout": {"line-join": ["match", ["get", "name"], "ab", "bevel", "round"]},
+                "paint": {
+                    "line-width": ["interpolate", ["linear"], ["zoom"], 4, 1, 14, 6],
+                    "line-color": ["step", ["zoom"], "#112233", 10, "#445566"]
+                }
+            },
+            {
+                "id": "land",
+                "type": "fill",
+                "source": "v",
+                "source-layer": "land",
+                "filter": ["has", "b"],
+                "paint": {"fill-color": ["case", ["==", ["get", "b"], true], "#aabbcc", "#000000"]}
+            }
+        ]
+    }))
+    .expect("style seed");
+
+    let style_bytes = style.to_archive().expect("style archive").to_bytes().expect("style bytes");
+    std::fs::write(dir.join("style"), style_bytes).expect("write style seed");
+
+    let mut plan_builder = ArchiveBuilder::default();
+    plan_builder.filter_plan(&plan).expect("add filter plan");
+    plan_builder.property_keys(&PropertyKeys::for_layers(style.layers())).expect("add property keys");
+    let plan_bytes = plan_builder.finish().to_bytes().expect("plan bytes");
+    std::fs::write(dir.join("filter-plan"), plan_bytes).expect("write plan seed");
+
+    let mut bundle = ArchiveBuilder::default();
+    bundle.document(&style).expect("bundle doc");
+    bundle.filter_plan(&plan).expect("bundle plan");
+    bundle.property_keys(&PropertyKeys::for_layers(style.layers())).expect("bundle keys");
+    bundle.expression(&Arc::new(exprs[0].1.clone())).expect("bundle expr");
+    let bundle_bytes = bundle.finish().to_bytes().expect("bundle bytes");
+    std::fs::write(dir.join("bundle"), bundle_bytes).expect("write bundle seed");
+}
+
+/// # Safety
+/// libFuzzer calls this hook once before reading corpus and seed directories.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn LLVMFuzzerInitialize(
+    _argc: *mut core::ffi::c_int,
+    _argv: *mut *mut *mut core::ffi::c_char,
+) -> core::ffi::c_int {
+    if let Ok(dir) = std::env::var("ARCHIVE_SEED_DIR") {
+        write_seeds(Path::new(&dir));
+    }
+    0
+}
+
+#[used]
+static KEEP_LLVM_FUZZER_INITIALIZE: unsafe extern "C" fn(
+    *mut core::ffi::c_int,
+    *mut *mut *mut core::ffi::c_char,
+) -> core::ffi::c_int = LLVMFuzzerInitialize;
 
 fn timed<T>(what: &str, f: impl FnOnce() -> T) -> T {
     let start = Instant::now();
@@ -224,8 +375,12 @@ fn eval_style(doc: &Style, features: &[Feature], canonical: Option<CanonicalTile
             ctx.canonical = canonical;
             timed("evaluating restored layer properties", || {
                 let _ = layer.is_hidden(&ctx);
-                let _ = layer.paint("line-width").evaluate(&ctx);
-                let _ = layer.paint("fill-color").evaluate(&ctx);
+                for prop in layer.paint_properties().values().take(16) {
+                    let _ = prop.evaluate(&ctx);
+                }
+                for prop in layer.layout_properties().values().take(16) {
+                    let _ = prop.evaluate(&ctx);
+                }
             });
         }
     }
@@ -285,11 +440,11 @@ pub unsafe extern "C" fn LLVMFuzzerTestOneInput(data: *const u8, size: usize) ->
     let canonical = Some(CanonicalTileId { z: 3, x: 4, y: 2 });
 
     // 1. Raw arbitrary bytes (exercises magic/version/schema/varint/checksum rejection).
-    exercise(bytes, &features, canonical);
+    exercise(bytes, features, canonical);
 
     // 2. Header- and CRC32-repaired bytes (reaches the inner record decoder and bytecode verifier).
     if let Some(repaired) = repair_archive(bytes, header_prefix()) {
-        exercise(&repaired, &features, canonical);
+        exercise(&repaired, features, canonical);
     }
     0
 }

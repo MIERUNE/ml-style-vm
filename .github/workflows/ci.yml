@@ -124,6 +124,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
@@ -150,7 +151,9 @@ jobs:
       - name: Check VM collection types
         env:
           CLIPPY_CONF_DIR: ${{ github.workspace }}/scripts/vm-lints
-        run: cargo clippy --locked --lib --all-features -- -D warnings -D clippy::disallowed_types
+        run: |
+          cargo clippy --locked --lib --all-features -- -D warnings -D clippy::disallowed_types
+          cargo clippy --locked --lib --no-default-features -- -D warnings -D clippy::disallowed_types
       - name: Clippy for wasm32
         run: cargo clippy --locked --lib --all-features --target wasm32-unknown-unknown -- -D warnings
       - name: Run expression fixtures on wasm32-unknown-unknown
@@ -174,9 +177,19 @@ jobs:
           diff -u src/style/compatibility.rs "$RUNNER_TEMP/compatibility.rs"
       - name: Verify binary64 comparison cuts
         run: |
+          run_z3=1
+          if [ "${{ github.event_name }}" = "pull_request" ] && git rev-parse --verify HEAD^1 >/dev/null 2>&1; then
+            if ! git diff --name-only HEAD^1 HEAD | grep -Eq '^(scripts/numeric-cuts\.smt2|src/constraints/|src/compiler/bytecode\.rs|\.github/workflows/ci\.yml)$'; then
+              run_z3=0
+            fi
+          fi
+          if [ "$run_z3" = 0 ]; then
+            echo "No numeric-cut model or constraint files changed; skipping Z3."
+            exit 0
+          fi
           if ! command -v z3 >/dev/null; then
             sudo apt-get update
-            sudo apt-get install -y --no-install-recommends z3
+            sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y --no-install-recommends z3
           fi
           z3 --version
           result=$(z3 -T:30 scripts/numeric-cuts.smt2)

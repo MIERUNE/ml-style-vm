@@ -17,6 +17,7 @@ pub type KeyHasher = foldhash::fast::FoldHasher<'static>;
 pub type HashMap<K, V> = tables::HashMap<K, V, KeyState>;
 #[allow(clippy::disallowed_types, reason = "Supply the VM hash builder here")]
 pub type HashSet<K> = tables::HashSet<K, KeyState>;
+#[allow(clippy::disallowed_types, reason = "Supply the VM hash builder here")]
 pub type IndexMap<K, V> = indexmap::IndexMap<K, V, KeyState>;
 
 pub(crate) fn key_hasher() -> KeyHasher {

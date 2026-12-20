@@ -10,6 +10,7 @@ pub(super) struct Rows {
     pub values: Box<[Value]>,
 }
 
+#[allow(clippy::disallowed_types, reason = "Need hashbrown::HashMap::allocation_size() with explicit KeyState")]
 type Entries = hashbrown::HashMap<Box<[u8]>, Rows, crate::hash::KeyState>;
 
 pub(super) struct TileCache {

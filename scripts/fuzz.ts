@@ -47,10 +47,14 @@ execFileSync('rustc', [
 ], {stdio: 'inherit'});
 
 const args = process.argv.slice(2);
+const env: NodeJS.ProcessEnv = {...process.env};
 if (args.every(arg => arg.startsWith('-'))) {
     mkdirSync(corpus, {recursive: true});
     if (target === 'archive') {
-        args.push(corpus);
+        const seeds = join(out, 'seeds');
+        mkdirSync(seeds, {recursive: true});
+        env.ARCHIVE_SEED_DIR = seeds;
+        args.push(corpus, seeds);
     } else {
         const fixtures = JSON.parse(readFileSync('tests/expressions.json', 'utf8'));
         const cases = Object.values<{expression: unknown}>(fixtures);
@@ -80,6 +84,10 @@ if (args.every(arg => arg.startsWith('-'))) {
         args.push('-dict=' + dictionary);
     }
 }
-const run = spawnSync(binary, ['-artifact_prefix=' + out + '/', '-max_len=4096', '-timeout=5', '-rss_limit_mb=512', ...args], {stdio: 'inherit'});
+const run = spawnSync(
+    binary,
+    ['-artifact_prefix=' + out + '/', '-max_len=4096', '-timeout=5', '-rss_limit_mb=512', ...args],
+    {stdio: 'inherit', env},
+);
 if (run.error) throw run.error;
 process.exitCode = run.status ?? 1;

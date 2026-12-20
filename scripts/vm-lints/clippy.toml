@@ -3,5 +3,10 @@
 disallowed-types = [
     { path = "std::collections::HashMap", reason = "Use crate::hash::HashMap for VM tables" },
     { path = "std::collections::HashSet", reason = "Use crate::hash::HashSet for VM sets" },
+    { path = "std::collections::hash_map::RandomState", reason = "Use crate::hash::KeyState for VM tables" },
     { path = "std::hash::DefaultHasher", reason = "Use crate::hash::key_hasher() for VM keys" },
+    { path = "hashbrown::HashMap", reason = "Use crate::hash::HashMap for VM tables" },
+    { path = "hashbrown::HashSet", reason = "Use crate::hash::HashSet for VM sets" },
+    { path = "indexmap::IndexMap", reason = "Use crate::hash::IndexMap for VM tables" },
+    { path = "indexmap::IndexSet", reason = "Use crate::hash::HashSet or an explicit KeyState hasher for VM sets" },
 ]
