@@ -62,9 +62,10 @@ Constants were noted at `a8d4472` and remain unchanged on `origin/main` (`2eeec0
   Not reproduced yet; the case is noisy. If it holds, grouping setup is paid
   per call with nothing to group. See `docs/render/infrastructure-and-extra-perf.md`
   section 3-5.
-- **Remaining per-feature `Feature` construction in `Matcher::evaluate_many`**:
-  #13 groups repeated tag values first, but the paths that cannot group still
-  collect a `Vec<Feature>` for the whole slice.
+- **Remaining allocations in `MatcherScan::evaluate_many`**. After #48,
+  `grouped_inputs` and `visit_tag_prefix` can process borrowed inputs.
+  The fallback collects a `Vec<Feature>` for the unprocessed suffix, which
+  can still be the full slice when neither path consumes a prefix.
 
 ## Recovered local prototypes
 

@@ -48,8 +48,11 @@ mod wasm {
             let mut rows = vec![];
             for (i, (fixed, dynamic)) in g.plans.iter().enumerate() {
                 let ids = m.features(i);
-                let mut constants = fixed.scan(env);
-                let once = black_box(constants.evaluate(None));
+                let mut constants = (fixed.output_count() > 0).then(|| fixed.scan(env));
+                let once = match &mut constants {
+                    Some(scan) => black_box(scan.evaluate(None)),
+                    None => &[],
+                };
                 let mut results = vec![];
                 if dynamic.output_count() > 0 && !ids.is_empty() {
                     let mut scan = dynamic.scan(env);

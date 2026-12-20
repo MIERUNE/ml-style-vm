@@ -75,10 +75,10 @@ function filter(g: Group) {
     });
 }
 function compare(a: any, b: any, path: string) {
-    if (a === b) return;
+    if (a === b || (Number.isNaN(a) && Number.isNaN(b))) return;
     if (
-        typeof a === 'number' &&
-        typeof b === 'number' &&
+        Number.isFinite(a) &&
+        Number.isFinite(b) &&
         Math.abs(a - b) <= 1e-8 * Math.max(1, Math.abs(a), Math.abs(b))
     )
         return;
@@ -92,6 +92,8 @@ function compare(a: any, b: any, path: string) {
 const dynamicOutputs = {number: 0, color: 0, formatted: 0, string: 0, other: 0};
 let count = 0,
     outputs = 0;
+const expected: unknown[] = [];
+const sink: unknown[] = [];
 function verify(name: string, features: Feature[], rows: any[]) {
     const g = prepared.get(name)!;
     g.features = features;
@@ -110,6 +112,9 @@ function verify(name: string, features: Feature[], rows: any[]) {
             id,
         );
         deepStrictEqual(rows[i][2].length, dynamic.length ? ids.length : 0);
+        expected.push(...rows[i][1]);
+        for (const row of rows[i][2]) expected.push(...row);
+        sink.length = expected.length;
         // Inventory verified per-feature results outside the timed loops.
         for (const row of rows[i][2]) {
             for (const value of row) {
@@ -138,7 +143,7 @@ const bytes = Buffer.concat([header, readFileSync(tile)]);
 const mod = new WebAssembly.Module(buildBenchmark('renderer', '+simd128'));
 const samples: number[][] = [];
 let js: number[] = [];
-let sink: unknown;
+
 // Only the preflight call transfers features and outputs across engines.
 const instance = new WebAssembly.Instance(mod, {
     bench: {
@@ -153,20 +158,24 @@ const instance = new WebAssembly.Instance(mod, {
         now: () => performance.now(),
         javascript() {
             ok(count && outputs, 'No matching workload');
+            let written = 0;
             const start = performance.now();
             const matches = active.map(filter);
             const split = performance.now();
             for (let i = 0; i < active.length; i++) {
                 const g = active[i];
                 for (const layer of g.layers) {
-                    for (const e of layer.fixed) sink = e.evaluate(globals);
+                    for (const e of layer.fixed) sink[written++] = e.evaluate(globals);
                     if (layer.dynamic.length)
                         for (const id of matches[i][layer.filter]) {
-                            for (const e of layer.dynamic) sink = e.evaluate(globals, g.features[id]);
+                            for (const e of layer.dynamic) sink[written++] = e.evaluate(globals, g.features[id]);
                         }
                 }
             }
             const end = performance.now();
+            // Consume every output outside the timed region, including warmups.
+            deepStrictEqual(written, outputs);
+            for (let i = 0; i < written; i++) compare(sink[i], expected[i], 'JS output');
             js = [split - start, end - split, end - start];
         },
         sample(filter: number, total: number) {
@@ -175,7 +184,7 @@ const instance = new WebAssembly.Instance(mod, {
     },
 });
 (instance.exports.run as Function)(bytes.length, header.length, warmup, rounds);
-ok(sink !== undefined);
+
 console.log({
     version,
     node: process.version,

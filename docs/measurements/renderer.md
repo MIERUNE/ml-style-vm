@@ -1,5 +1,8 @@
 # Decoded tile evaluation, 2026-12-20
 
+The original tables below used the harness in `25a65d8`. See the
+[revised measurements](#revised-output-consumption) for the current runner.
+
 Prototype on 2eeec0f, macOS arm64, Rust 1.100, Node 26.13.0,
 V8 14.6.202.34-node.40, MapLibre Style Spec 27.6.0. One process per row pair.
 Times are medians in ms/tile. Speedup is the median of paired total ratios.
@@ -33,7 +36,12 @@ JS runs featureFilter once per distinct serialized filter per source-layer
 and feature. Rust uses Matcher, rebuilt outside each timed pass to prevent
 reuse of results from the previous pass on the identical tile. Both collect
 ordered feature indices. Property timing includes output consumption and
-match list cleanup. Only explicit numeric, color and formatted paint/layout
+match list cleanup on Wasm. Wasm property time also includes creating and
+dropping PropertyScan instances, including zoom specialization, buffer allocation
+and fresh row caches. Dynamic scans are created only for nonempty plans with
+matches. Moving setup outside timing would require preparing unused dynamic
+scans or assuming prior knowledge of matches. Compare typed output paths with
+the same scan lifetime or report setup separately. Only explicit numeric, color and formatted paint/layout
 properties are selected. Constant and camera expressions run once per layer
 per tile. Source and composite expressions run on matches using
 normalizePropertyExpression and PropertyPlan respectively.
@@ -116,3 +124,35 @@ logical output counts. Memoization and fallback affect the number of VM calls.
 | Americana 14/8803/5377 | 1760 | 480 | 98 | 12 |
 | Americana 14/14554/6452 | 2356 | 565 | 202 | 20 |
 | Liberty subset 14/8803/5377 | 170 | 0 | 0 | 0 |
+
+## Revised output consumption
+
+With the same library sources as 5b34bf8, the updated runner skips empty fixed
+plans. JS writes all property results into a reusable array during timing.
+After each pass, including warmup, it checks the count and compares every
+result with the Wasm preflight values. Rust consumes each result slice with
+black_box. The JS comparator accepts matching NaNs and signed zeros and
+restricts the tolerance test to finite numbers. The JSON transport maps
+nonfinite Rust numbers to null, so fixtures requiring nonfinite numeric
+outputs are outside the supported comparison.
+
+Repeat the three reproduction commands above in order three times, using
+a fresh Node process each time. Each engine cell lists median filter /
+property / total ms per tile. Speedup uses paired total times within a process.
+
+| Workload | Run | GL JS | Wasm SIMD | Speedup |
+|---|---:|---:|---:|---:|
+| Americana 14/8803/5377 | 1 | 11.625 / 0.840 / 13.027 | 2.281 / 0.368 / 2.650 | 4.779× |
+| Americana 14/14554/6452 | 1 | 13.396 / 1.133 / 14.611 | 2.351 / 0.494 / 2.873 | 4.793× |
+| Liberty subset 14/8803/5377 | 1 | 0.918 / 0.018 / 0.946 | 0.134 / 0.021 / 0.157 | 6.321× |
+| Americana 14/8803/5377 | 2 | 10.879 / 0.788 / 11.697 | 2.232 / 0.347 / 2.588 | 4.566× |
+| Americana 14/14554/6452 | 2 | 12.262 / 1.081 / 13.301 | 2.283 / 0.482 / 2.779 | 4.829× |
+| Liberty subset 14/8803/5377 | 2 | 0.971 / 0.017 / 0.993 | 0.137 / 0.022 / 0.159 | 6.082× |
+| Americana 14/8803/5377 | 3 | 17.192 / 0.935 / 19.121 | 3.048 / 0.402 / 3.838 | 4.954× |
+| Americana 14/14554/6452 | 3 | 20.498 / 1.245 / 22.153 | 2.573 / 0.530 / 3.121 | 5.141× |
+| Liberty subset 14/8803/5377 | 3 | 1.011 / 0.019 / 1.033 | 0.149 / 0.024 / 0.174 | 5.808× |
+
+The third run took longer across all workloads. Absolute times vary even
+with the same inputs. The earlier GL JS totals of 17.183 and 11.617 ms for
+14/14554/6452 also came from different process samples. Avoid attributing
+differences between those tables to a library change or to scan setup alone.
