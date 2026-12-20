@@ -357,3 +357,138 @@ fn classification_fallback_preserves_late_matches_and_input_order() {
         }
     }
 }
+
+#[test]
+fn tag_dispatch_matches_scalar_across_dictionary_and_storage_changes() {
+    use ml_style_vm::TagTable;
+    use std::sync::Arc;
+
+    let filters = [
+        json!(["==", ["get", "k"], 0]),
+        json!(["==", ["get", "k"], "0"]),
+        json!(["==", ["get", "k"], null]),
+        json!(["==", ["get", "other"], true]),
+        json!(["==", ["get", "other"], null]),
+        json!(["==", ["get", "missing"], 1]),
+    ];
+    let layers: Vec<_> = filters
+        .into_iter()
+        .enumerate()
+        .map(|(i, f)| json!({"id":format!("l{i}"), "type":"circle", "source":"s", "filter":f}))
+        .collect();
+    let style =
+        Style::parse(json!({"version":8,"sources":{"s":{"type":"geojson","data":"points.json"}},"layers":layers}))
+            .unwrap();
+    let table = Arc::new(TagTable::new(
+        vec!["k".into(), "other".into(), "k".into()],
+        vec![Value::Number(-0.), Value::from("0"), Value::Bool(true), Value::Null],
+        vec![0, 0, 1, 2, 2, 1, 0, 99, 99, 0, 0, 3, 0, 0, 1, 0],
+    ));
+    let other = Arc::new(TagTable::new(vec!["other".into()], vec![Value::Bool(true)], vec![0, 0]));
+    for n in [8, 15, 16, 32, 65] {
+        let prefix: Vec<_> = (0..n)
+            .map(|i| {
+                Properties::tags(
+                    table.clone(),
+                    match i % 6 {
+                        0 => 0..10,
+                        1 => 0..2,
+                        2 => 10..12,
+                        3 => 0..0,
+                        4 => 12..16, // same value index under both keys
+                        _ => 20..22,
+                    },
+                )
+            })
+            .collect();
+        for next in [Properties::tags(other.clone(), 0..2), Properties::default()] {
+            let mut rows = prefix.clone();
+            rows.push(next);
+            rows.extend_from_slice(&prefix);
+            for width in [3, 5, 6] {
+                let layers = &style.layers()[..width];
+                let m = Matcher::new(layers).unwrap();
+                let actual = m.scan(&Environment::at_zoom(14.)).evaluate_many(&rows, |p| (p, GeometryType::Point));
+                for (slot, layer) in layers.iter().enumerate() {
+                    let expected: Vec<_> = rows
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, p)| {
+                            let f = Feature::new(p.clone());
+                            layer
+                                .filter()
+                                .unwrap()
+                                .evaluate(&EvalContext::at_zoom(14.).with_feature(&f))
+                                .is_truthy()
+                                .then_some(i)
+                        })
+                        .collect();
+                    assert_eq!(actual.features(slot), expected);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn borrowed_inputs_preserve_presence_geometry_and_suffix_indices() {
+    use ml_style_vm::TagTable;
+    use std::sync::Arc;
+
+    let mut filters = vec![json!(["has", "key"]), json!(["all", ["has", "key"], ["==", ["get", "key"], null]])];
+    for i in 0..8 {
+        filters.push(json!(["all", ["==", ["geometry-type"], "Point"], ["==", ["get", "key"], i]]));
+    }
+    let layers: Vec<_> = filters
+        .into_iter()
+        .enumerate()
+        .map(|(i, f)| json!({"id":format!("l{i}"),"type":"circle","source":"s","filter":f}))
+        .collect();
+    let style =
+        Style::parse(json!({"version":8,"sources":{"s":{"type":"geojson","data":"x"}},"layers":layers})).unwrap();
+    let rows = |value: f64| {
+        let table = Arc::new(TagTable::new(
+            vec!["key".into()],
+            vec![Value::Null, Value::Number(value)],
+            vec![0, 0, 0, 1, 0, 99],
+        ));
+        (0..96)
+            .map(|i| {
+                let tags = match i % 3 {
+                    0 => 0..0,
+                    1 => 0..2,
+                    _ => 0..6,
+                };
+                let kind = if i % 2 == 0 { GeometryType::Point } else { GeometryType::LineString };
+                (Properties::tags(table.clone(), tags), kind)
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut input = rows(1.);
+    input.extend(rows(3.));
+    input.push((Properties::default(), GeometryType::Point));
+    for width in [2, 10] {
+        let layers = &style.layers()[..width];
+        let matcher = Matcher::new(layers).unwrap();
+        let env = Environment::at_zoom(14.5).with_filter_zoom(12.);
+        for n in [96, input.len(), 96] {
+            let hits = matcher.scan(&env).evaluate_many(&input[..n], |(p, t)| (p, *t));
+            for (slot, layer) in layers.iter().enumerate() {
+                let expected: Vec<_> = input[..n]
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, (p, t))| {
+                        let feature = Feature::new(p.clone()).with_geometry_type(*t);
+                        layer
+                            .filter()
+                            .unwrap()
+                            .evaluate(&EvalContext::at_zoom(12.).with_feature(&feature))
+                            .is_truthy()
+                            .then_some(i)
+                    })
+                    .collect();
+                assert_eq!(hits.features(slot), expected);
+            }
+        }
+    }
+}
