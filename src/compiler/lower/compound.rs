@@ -92,23 +92,29 @@ impl Lowering<'_> {
                 | "filter-id->=",
                 Boolean,
             ) => {
-                let (i, op) = if let Some(op) = name.strip_prefix("filter-id-") {
-                    (self.inputs.id()?, op)
-                } else {
-                    (self.inputs.field(prop(&args[0])?)?, name.strip_prefix("filter-")?)
-                };
-                let Value::Number(n) = literal(args.last()?)? else { return None };
-                let op = match op {
+                let id = name.starts_with("filter-id-");
+                let op = match name.strip_prefix(if id { "filter-id-" } else { "filter-" })? {
                     "<" => CmpOp::Lt,
                     "<=" => CmpOp::Le,
                     ">" => CmpOp::Gt,
                     _ => CmpOp::Ge,
                 };
-                self.arena.branch(
-                    self.arena.test(i, NUM),
-                    self.arena.cmp(op, self.arena.data(i), self.arena.lit(*n)),
-                    self.arena.lit(0.),
-                )
+                match literal(args.last()?)? {
+                    Value::Number(n) => {
+                        let i = if id { self.inputs.id()? } else { self.inputs.field(prop(&args[0])?)? };
+                        self.arena.branch(
+                            self.arena.test(i, NUM),
+                            self.arena.cmp(op, self.arena.data(i), self.arena.lit(*n)),
+                            self.arena.lit(0.),
+                        )
+                    }
+                    // Legacy filters reject values of any other type without an error.
+                    Value::String(s) if !id => {
+                        let InputField::Property(key) = prop(&args[0])? else { return None };
+                        self.string_order(op, key, s, Some(0.))?
+                    }
+                    _ => return None,
+                }
             }
             _ => return None,
         })

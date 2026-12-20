@@ -146,3 +146,31 @@ fn index_of_preserves_offsets_and_errors_after_restore() {
     let ctx = EvalContext::default();
     assert_eq!(original.try_evaluate(&ctx).unwrap_err(), restored.try_evaluate(&ctx).unwrap_err());
 }
+
+#[test]
+fn string_ordering_filter_plan_round_trips_through_archive() {
+    let inputs = [
+        json!(["all", ["in", "ftCode", 8201], [">=", "rtCode", "4021700000"], ["<", "rtCode", "4021800000"]]),
+        json!(["<", "\u{1F600}", ["string", ["get", "rtCode"]]]),
+    ];
+    let filters: Vec<_> = inputs.iter().map(|j| Arc::new(ml_style_vm::compile_filter(j, None).unwrap())).collect();
+    let plan = FilterPlan::new(&filters);
+    let mut builder = ArchiveBuilder::default();
+    builder.filter_plan(&plan).unwrap();
+    let restored = round_trip(builder.finish()).restore().unwrap();
+    let restored_plan = &restored.filter_plans[0];
+    for props in [
+        json!({"ftCode": 8201, "rtCode": "4021750000"}),
+        json!({"ftCode": 8201, "rtCode": "4021800000"}),
+        json!({"ftCode": 8201, "rtCode": "\u{E000}"}),
+        json!({"ftCode": 8201, "rtCode": 4021750000u64}),
+    ] {
+        let Value::Object(obj) = Value::from_json(&props) else { unreachable!() };
+        let f = Feature::new(Properties::Object(obj));
+        let ctx = EvalContext::new(&f);
+        let (mut expected, mut actual) = ([false; 2], [false; 2]);
+        plan.evaluate(&ctx, &mut expected);
+        restored_plan.evaluate(&ctx, &mut actual);
+        assert_eq!(actual, expected, "{props}");
+    }
+}

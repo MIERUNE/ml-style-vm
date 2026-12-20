@@ -24,6 +24,13 @@ pub(crate) struct BoundDictionary {
     table: Weak<TagTable>,
     slots: Vec<u8>,
     string_ids: Vec<i16>,
+    // Programs that order a property against strings bind here and leave `table` empty, so
+    // that `fill` always calls out of line for them and keeps its loop for all other programs.
+    ordered_table: Weak<TagTable>,
+    // Empty unless the program orders a property against strings. Then one entry per key.
+    order_slots: Vec<u8>,
+    // String ranks by value index. Ranks are nonnegative, so UNSEEN marks an empty entry.
+    ranks: Vec<i16>,
 }
 
 #[derive(Debug)]
@@ -43,12 +50,32 @@ impl Default for TileBinding {
 
 // Slot indices are meaningful only for this schema and this MVT dictionary.
 pub(super) fn property_slots(schema: &InputLayout, table: &TagTable, slots: &mut Vec<u8>) {
-    slots.clear();
-    slots.reserve(table.keys.len());
-    let requested = schema.fields.iter().enumerate().filter_map(|(slot, field)| match field {
-        InputField::Property(name) => Some((name.as_ref(), slot as u8)),
+    key_slots(schema, table, slots, |field| match field {
+        InputField::Property(name) => Some(name),
         _ => None,
     });
+}
+
+fn order_slots(schema: &InputLayout, table: &TagTable, slots: &mut Vec<u8>) {
+    key_slots(schema, table, slots, |field| match field {
+        InputField::PropertyOrder(name) => Some(name),
+        _ => None,
+    });
+}
+
+fn key_slots(
+    schema: &InputLayout,
+    table: &TagTable,
+    slots: &mut Vec<u8>,
+    select: impl Fn(&InputField) -> Option<&Arc<str>> + Clone,
+) {
+    slots.clear();
+    slots.reserve(table.keys.len());
+    let requested = schema
+        .fields
+        .iter()
+        .enumerate()
+        .filter_map(move |(slot, field)| select(field).map(|name| (name.as_ref(), slot as u8)));
     let property_count = requested.clone().count();
     if property_count >= 3 && table.keys.len() * property_count >= 256 {
         // Wide dictionaries would repeat the same property comparisons for
@@ -75,9 +102,30 @@ impl TileBinding {
         table.keys.len() <= MAX_KEYS && (start != 0 || end as usize != table.tags.len() || table.tags.len() > 2 * CAP)
     }
 
-    // Keep dictionary construction out of the per-feature loop.
+    // Keep dictionary construction out of the per-feature loop. Programs that order a property
+    // against strings are filled here on every call; `Some` carries their result.
     #[inline(never)]
-    fn bind(&self, schema: &InputLayout, table: &Arc<TagTable>, dict: &mut BoundDictionary) {
+    fn bind(
+        &self,
+        schema: &InputLayout,
+        table: &Arc<TagTable>,
+        tags: &[[u32; 2]],
+        frame: &mut InputFrame,
+        dict: &mut BoundDictionary,
+    ) -> Option<Option<()>> {
+        if schema.order_strings.is_empty() {
+            self.build(schema, table, dict);
+            return None;
+        }
+        if dict.ordered_table.as_ptr() != Arc::as_ptr(table) {
+            self.build(schema, table, dict);
+            dict.table = Weak::new();
+            dict.ordered_table = Arc::downgrade(table);
+        }
+        Some(fill_ordered(schema, table, tags, dict, frame))
+    }
+
+    fn build(&self, schema: &InputLayout, table: &Arc<TagTable>, dict: &mut BoundDictionary) {
         dict.table = Arc::downgrade(table);
         property_slots(schema, table, &mut dict.slots);
         #[cfg(any(test, feature = "internal-testing"))]
@@ -91,6 +139,16 @@ impl TileBinding {
             && table.values.len() <= MAX_VALUES
         {
             dict.string_ids.resize(table.values.len(), UNSEEN);
+        }
+        dict.order_slots.clear();
+        dict.ranks.clear();
+        // The verifier checks that ordering literals exist exactly when an order field does.
+        if !schema.order_strings.is_empty() {
+            order_slots(schema, table, &mut dict.order_slots);
+            // The node limit keeps ranks far below this bound.
+            if cache_strings && schema.order_strings.len() < i16::MAX as usize / 2 && table.values.len() <= MAX_VALUES {
+                dict.ranks.resize(table.values.len(), UNSEEN);
+            }
         }
     }
 
@@ -114,8 +172,10 @@ impl TileBinding {
             }
         };
         // A weak reference keeps dictionary identities distinct across tile changes.
-        if dict.table.as_ptr() != Arc::as_ptr(table) {
-            self.bind(schema, table, dict);
+        if dict.table.as_ptr() != Arc::as_ptr(table)
+            && let Some(result) = self.bind(schema, table, tags, frame, dict)
+        {
+            return result;
         }
         // Later valid tags overwrite earlier values for the same slot.
         const {
@@ -138,6 +198,45 @@ impl TileBinding {
         }
         Some(())
     }
+}
+
+// Programs that order a property against strings have one entry per key in both maps.
+fn fill_ordered(
+    schema: &InputLayout,
+    table: &TagTable,
+    tags: &[[u32; 2]],
+    dict: &mut BoundDictionary,
+    frame: &mut InputFrame,
+) -> Option<()> {
+    for pair in tags {
+        let key = pair[0] as usize;
+        let Some(&slot) = dict.slots.get(key) else { continue };
+        let order_slot = dict.order_slots[key];
+        if slot == UNUSED && order_slot == UNUSED {
+            continue;
+        }
+        let index = pair[1] as usize;
+        let Some(value) = table.values.get(index) else { continue };
+        if slot != UNUSED {
+            frame[slot as usize] = encode(value.as_property_ref(), |text| {
+                let Some(id) = dict.string_ids.get_mut(index) else { return schema.string_id(text) };
+                if *id == UNSEEN {
+                    *id = schema.string_id(text) as i16;
+                }
+                f64::from(*id)
+            })?;
+        }
+        if order_slot != UNUSED {
+            frame[order_slot as usize] = encode(value.as_property_ref(), |text| {
+                let Some(rank) = dict.ranks.get_mut(index) else { return schema.rank(text) };
+                if *rank == UNSEEN {
+                    *rank = schema.rank(text) as i16;
+                }
+                f64::from(*rank)
+            })?;
+        }
+    }
+    Some(())
 }
 
 // Memoize successful single-string evaluations by the ID visible to compiled code.

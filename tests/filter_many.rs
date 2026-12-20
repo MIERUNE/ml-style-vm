@@ -363,3 +363,88 @@ fn interleaved_masks_keep_row_positions_and_image_order() {
     assert!(row[2] && row[45]);
     assert!(!row[1]);
 }
+
+#[test]
+fn string_ordering_filters_cache_ranks_per_dictionary_and_rebind() {
+    let filters = filters([
+        json!(["all", ["in", "kind", "rail"], [">=", "code", "4021700000"], ["<", "code", "4021800000"]]),
+        // Same property read by both equality (`Property`) and ordering (`PropertyOrder`),
+        // with literals given in reverse order to exercise threshold shifting.
+        json!(["all", ["<=", "code", "40217\u{E000}"], [">=", "code", "40217\u{1F600}"], ["!=", "code", "4021750000"]]),
+        json!(["==", "code", "4021700000"]),
+    ]);
+    let plan = FilterPlan::new(&filters);
+    let make_batch = |codes: Vec<Value>| {
+        let keys: Vec<_> = vec!["kind".into(), "code".into(), "unused".into()];
+        let mut values = vec![Value::from("rail"), Value::from("road")];
+        let base = values.len() as u32;
+        values.extend(codes);
+        let code_count = values.len() - base as usize;
+        let mut indices = Vec::new();
+        let mut ranges = Vec::new();
+        for i in 0..80 {
+            let start = indices.len() as u32;
+            indices.extend([0, (i % 2) as u32, 2, 0]);
+            if i % 9 != 0 {
+                // Earlier value for "code" is overwritten by the later valid tag; invalid indices are skipped.
+                indices.extend([1, base, 1, base + (i % code_count) as u32, 1, u32::MAX, u32::MAX, 0]);
+            }
+            ranges.push(start..indices.len() as u32);
+        }
+        let table = Arc::new(TagTable::new(keys, values, indices));
+        ranges.into_iter().map(|r| Feature::new(Properties::tags(table.clone(), r))).collect::<Vec<_>>()
+    };
+    let tile_a = make_batch(vec![
+        Value::from("4021699999"),
+        Value::from("4021700000"),
+        Value::from("4021750000"),
+        Value::from("40217\u{1F600}"),
+        Value::from("40217\u{E000}"),
+        Value::from("4021800000"),
+        Value::Number(4021700000.),
+        Value::Bool(true),
+        Value::Null,
+    ]);
+    // Second dictionary puts different strings at the same value indices to catch stale rank caches.
+    let tile_b = make_batch(vec![
+        Value::from("4021800000"),
+        Value::from("40217\u{E000}"),
+        Value::from("40217\u{1F600}"),
+        Value::from("4021700000"),
+        Value::from("0000000000"),
+    ]);
+    let mut mixed = tile_a.clone();
+    mixed.push(Feature::default());
+    mixed.extend(tile_b);
+    mixed.extend(tile_a);
+    check(&plan, &filters, &mixed, 12.);
+}
+
+#[test]
+fn string_ordering_filters_fall_back_on_wide_tag_dictionaries() {
+    let filters = filters([
+        json!(["all", ["==", "a", "hit"], [">=", "b", "m"], ["<", "c", "m"], [">", "d", "m"]]),
+        json!(["<=", "b", "z"]),
+    ]);
+    let plan = FilterPlan::new(&filters);
+    // Wide key list (`keys * order_fields >= 256`) and wide value list (`> MAX_VALUES = 2048`)
+    // exercise the hash-based slot lookup and uncached rank/string-id fallback paths in `fill_ordered`.
+    let mut keys: Vec<Arc<str>> = vec!["a".into(), "b".into(), "c".into(), "d".into()];
+    keys.extend((0..90).map(|i| Arc::from(format!("extra_{i}"))));
+    let mut values: Vec<Value> = (0..2050).map(|i| Value::from(format!("v{i:04}"))).collect();
+    values[0] = Value::from("hit");
+    values[1] = Value::from("a");
+    values[2] = Value::from("m");
+    values[3] = Value::from("z");
+    values[4] = Value::Number(1.);
+    let mut indices = Vec::new();
+    let mut ranges = Vec::new();
+    for i in 0..80 {
+        let start = indices.len() as u32;
+        indices.extend([0, (i % 2) as u32, 1, (i % 5) as u32, 2, ((i + 1) % 5) as u32, 3, ((i + 2) % 5) as u32, 10, 0]);
+        ranges.push(start..indices.len() as u32);
+    }
+    let table = Arc::new(TagTable::new(keys, values, indices));
+    let batch: Vec<_> = ranges.into_iter().map(|r| Feature::new(Properties::tags(table.clone(), r))).collect();
+    check(&plan, &filters, &batch, 12.);
+}

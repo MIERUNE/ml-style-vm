@@ -23,16 +23,25 @@ impl Bytecode {
             return Err(Invalid::Layout);
         }
         // Dictionary-backed evaluation fills these slots from cached metadata.
-        let (mut zoom, mut geometry, mut properties) = (None, None, false);
+        let (mut zoom, mut geometry, mut properties, mut ordered) = (None, None, false, false);
         for (i, field) in layout.fields.iter().enumerate() {
             match field {
                 InputField::Zoom if zoom.is_none() => zoom = Some(i as u8),
                 InputField::Geometry if geometry.is_none() => geometry = Some(i as u8),
                 InputField::Property(_) => properties = true,
+                InputField::PropertyOrder(_) => (properties, ordered) = (true, true),
                 _ => return Err(Invalid::Layout),
             }
         }
         if (zoom, geometry, properties) != (layout.zoom_slot, layout.geometry_slot, layout.properties) {
+            return Err(Invalid::Layout);
+        }
+        // Ranks are positions in a strictly increasing list of ordering literals.
+        let sorted = layout
+            .order_strings
+            .windows(2)
+            .all(|w| crate::expr::js_string_cmp(&w[0], &w[1]) == core::cmp::Ordering::Less);
+        if !sorted || ordered == layout.order_strings.is_empty() {
             return Err(Invalid::Layout);
         }
         self.verify_tape::<N, MASK>(mask_len, |slot| {
@@ -202,6 +211,27 @@ mod tests {
         assert_eq!(check(&layout), Err(Invalid::Layout));
         layout.zoom_slot = Some(zoom);
         layout.geometry_slot = None;
+        assert_eq!(check(&layout), Err(Invalid::Layout));
+    }
+
+    #[test]
+    fn requires_sorted_order_strings_matching_order_fields() {
+        let check = |layout: &InputLayout| code(&[Return, Bail]).verify::<0, false>(layout, 0);
+        let mut layout = InputLayout::default();
+        // Order literals without a `PropertyOrder` field are rejected.
+        layout.order_strings = vec!["a".into()];
+        assert_eq!(check(&layout), Err(Invalid::Layout));
+        // A `PropertyOrder` field without any literals is rejected.
+        layout.order_strings.clear();
+        layout.field(InputField::PropertyOrder("code".into())).unwrap();
+        assert_eq!(check(&layout), Err(Invalid::Layout));
+        // Strictly increasing UTF-16 order is accepted (`\u{1F600}` < `\u{E000}`).
+        layout.order_strings = vec!["a".into(), "\u{1F600}".into(), "\u{E000}".into()];
+        assert_eq!(check(&layout), Ok(()));
+        // Duplicates and out-of-order UTF-16 sequences are rejected.
+        layout.order_strings = vec!["a".into(), "a".into()];
+        assert_eq!(check(&layout), Err(Invalid::Layout));
+        layout.order_strings = vec!["\u{E000}".into(), "\u{1F600}".into()];
         assert_eq!(check(&layout), Err(Invalid::Layout));
     }
 

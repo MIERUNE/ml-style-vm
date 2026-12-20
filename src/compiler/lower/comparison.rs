@@ -7,6 +7,15 @@ fn type_of(e: &Expr) -> Option<InputSource<'_>> {
         _ => None,
     }
 }
+// A single-argument string assertion of an input, which fails with an
+// error unless the input is a string. Comparisons against a string literal
+// assert their other operand implicitly.
+fn asserted_string(e: &Expr) -> Option<InputSource<'_>> {
+    match &e.node {
+        Node::Assertion { args, .. } if e.ty == Type::String && args.len() == 1 => get(&args[0]),
+        _ => None,
+    }
+}
 // A single-argument number assertion of an input, which fails with an
 // error unless the input is a number.
 fn asserted_number(e: &Expr) -> Option<InputSource<'_>> {
@@ -92,7 +101,47 @@ impl Lowering<'_> {
                 return Some(if op == CmpOp::Eq { eq } else { self.arena.cmp(CmpOp::Eq, eq, self.arena.lit(0.)) });
             }
         }
+        // Ordering a property against a string fails unless the value is a string.
+        // Where an error decides the predicate, produce `value` directly; otherwise
+        // guard on the string tag so non-strings bail to the tree evaluator with
+        // the exact error (and `FilterBatch::supports` still sees compiled bytecode).
+        if op.is_order() {
+            for (a, b, swap) in [(lhs, rhs, false), (rhs, lhs, true)] {
+                if let (Some(InputSource::Field(InputField::Property(key))), Some(Value::String(s))) =
+                    (asserted_string(a).or_else(|| get(a)), fixed(b, bound))
+                {
+                    return self.string_order(if swap { mirrored(op) } else { op }, key, s, on_error.map(flag));
+                }
+            }
+        }
         let ty = if !op.is_order() && lhs.ty == Type::Boolean && rhs.ty == Type::Boolean { Boolean } else { Number };
         Some(self.arena.cmp(op, self.lower(lhs, ty)?, self.lower(rhs, ty)?))
+    }
+
+    // `property <op> s` for a string literal `s`. A string compares by its rank among
+    // the program's ordering literals. Any other value produces `otherwise`, or bails
+    // to the tree evaluator when `otherwise` is `None`. The rank is read under a string
+    // tag test, never a number guard, so numeric range tables (`number_test`) cannot
+    // mistake an order slot for a number.
+    pub(super) fn string_order(&mut self, op: CmpOp, key: Arc<str>, s: &str, otherwise: Option<f64>) -> Option<NodeId> {
+        let i = self.inputs.field(InputField::PropertyOrder(key))?;
+        let threshold = self.inputs.order_threshold(self.arena, s);
+        let test = self.arena.test(i, STR);
+        let cmp = self.arena.cmp(op, self.arena.data(i), threshold);
+        Some(match otherwise {
+            Some(value) => self.arena.branch(test, cmp, self.arena.lit(value)),
+            None => self.arena.guard(test, cmp),
+        })
+    }
+}
+
+// `a <op> b` holds exactly when `b <mirrored op> a` does.
+fn mirrored(op: CmpOp) -> CmpOp {
+    match op {
+        CmpOp::Lt => CmpOp::Gt,
+        CmpOp::Gt => CmpOp::Lt,
+        CmpOp::Le => CmpOp::Ge,
+        CmpOp::Ge => CmpOp::Le,
+        other => other,
     }
 }

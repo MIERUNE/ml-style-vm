@@ -655,15 +655,16 @@ pub(crate) fn compare_values(op: CmpOp, left: &Value, right: &Value) -> bool {
         CmpOp::Ne => !left.strict_eq(right),
         _ => match (left, right) {
             (Value::Number(a), Value::Number(b)) => a.partial_cmp(b).is_some_and(|order| op.accepts(order)),
-            (Value::String(a), Value::String(b)) => {
-                // ECMAScript orders strings by UTF-16 code units, including surrogate pairs.
-                let order =
-                    if a.is_ascii() && b.is_ascii() { a.cmp(b) } else { a.encode_utf16().cmp(b.encode_utf16()) };
-                op.accepts(order)
-            }
+            (Value::String(a), Value::String(b)) => op.accepts(js_string_cmp(a, b)),
             _ => false,
         },
     }
+}
+
+/// ECMAScript orders strings by UTF-16 code units, including surrogate pairs.
+/// Compiled string ordering must use the same comparison as the tree evaluator.
+pub(crate) fn js_string_cmp(a: &str, b: &str) -> core::cmp::Ordering {
+    if a.is_ascii() && b.is_ascii() { a.cmp(b) } else { a.encode_utf16().cmp(b.encode_utf16()) }
 }
 
 #[cfg(test)]

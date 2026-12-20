@@ -18,6 +18,8 @@ pub(super) enum InputField {
     Property(Arc<str>),
     Geometry,
     Zoom,
+    // The same property, with strings encoded as their rank among `order_strings`.
+    PropertyOrder(Arc<str>),
 }
 
 // Only property reads can be transformed. Keep raw fields in dictionary
@@ -63,6 +65,9 @@ pub(super) struct InputLayout {
     // Expressions without a feature can still use global state.
     pub(super) uses_globals: bool,
     pub(super) context_inputs: Vec<ContextInput>,
+    // String literals of ordering comparisons, sorted in ECMAScript order without
+    // duplicates. Each needs a lowered comparison, so the 256-node limit bounds the list.
+    pub(super) order_strings: Vec<Arc<str>>,
 }
 impl InputLayout {
     // Fused programs receive only raw properties, geometry type and zoom.
@@ -89,7 +94,7 @@ impl InputLayout {
         }
         let slot = self.fields.len() as u8;
         match field {
-            InputField::Property(_) => self.properties = true,
+            InputField::Property(_) | InputField::PropertyOrder(_) => self.properties = true,
             InputField::Zoom => self.zoom_slot = Some(slot),
             InputField::Geometry => self.geometry_slot = Some(slot),
         }
@@ -123,6 +128,27 @@ impl InputLayout {
         }
         self.context_inputs.push(input);
         Some(CAP - self.context_inputs.len())
+    }
+    // A constant that keeps `rank(v) <op> threshold` equivalent to `v <op> s` for every string `v`.
+    pub(super) fn order_threshold(&mut self, arena: &Arena, s: &str) -> NodeId {
+        let index = match self.order_strings.binary_search_by(|k| crate::expr::js_string_cmp(k, s)) {
+            Ok(i) => i,
+            Err(i) => {
+                self.order_strings.insert(i, s.into());
+                // Raising the node limit in `count_node` needs another look at the `i16` rank cache.
+                debug_assert!(self.order_strings.len() <= 256, "the node limit bounds ordering literals");
+                arena.shift_thresholds(i);
+                i
+            }
+        };
+        arena.threshold(index)
+    }
+    // Twice the number of smaller literals, plus one if `s` equals a literal.
+    pub(super) fn rank(&self, s: &str) -> f64 {
+        match self.order_strings.binary_search_by(|k| crate::expr::js_string_cmp(k, s)) {
+            Ok(i) => (2 * i + 1) as f64,
+            Err(i) => (2 * i) as f64,
+        }
     }
     pub(super) fn string(&mut self, s: &str) -> f64 {
         if let Some(i) = self.strings.iter().position(|k| &**k == s) {
@@ -220,7 +246,26 @@ impl InputLayout {
                     None => [MISSING, 0.],
                     Some(v) => encode(v, |s| self.string_id(s))?,
                 },
+                // Filled below, so programs without string ordering keep this loop.
+                InputField::PropertyOrder(_) => continue,
             };
+        }
+        if !self.order_strings.is_empty() {
+            self.fill_order_fields(props, frame)?;
+        }
+        Some(())
+    }
+    // Kept out of the shared field loop, which is sensitive to inlining.
+    #[cold]
+    #[inline(never)]
+    fn fill_order_fields(&self, props: Option<&crate::Properties>, frame: &mut InputFrame) -> Option<()> {
+        for (dst, src) in frame.iter_mut().zip(&self.fields) {
+            if let InputField::PropertyOrder(k) = src {
+                *dst = match props.and_then(|p| property_value(p, k)) {
+                    None => [MISSING, 0.],
+                    Some(v) => encode(v, |s| self.rank(s))?,
+                };
+            }
         }
         Some(())
     }
@@ -284,6 +329,7 @@ variants!(InputField {
     0 => Property(a),
     1 => Geometry,
     2 => Zoom,
+    3 => PropertyOrder(a),
 });
 
 #[cfg(feature = "archive")]
@@ -311,4 +357,5 @@ record!(InputLayout {
     geometry_slot,
     uses_globals,
     context_inputs,
+    order_strings,
 } skip { binding, string_index });

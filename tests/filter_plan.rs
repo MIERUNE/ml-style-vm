@@ -333,3 +333,56 @@ fn missing_id_is_null_even_though_missing_properties_are_not() {
         assert_eq!(filter(json!(["==", key, null])).evaluate(&ctx).is_truthy(), expected);
     }
 }
+
+#[test]
+fn string_ordering_mirrored_operands_assertions_and_threshold_shifts() {
+    let filters = [
+        // Expression syntax with literal on both sides, covering all four mirrored operators
+        // and explicit `["string", ["get", ...]]` assertions where non-string errors decide the filter.
+        json!(["<", "m", ["get", "code"]]),
+        json!(["<=", "m", ["get", "code"]]),
+        json!([">", "m", ["get", "code"]]),
+        json!([">=", "m", ["get", "code"]]),
+        json!([">=", ["string", ["get", "code"]], "m"]),
+        json!(["<", "m", ["string", ["get", "code"]]]),
+        // Multiple literals inserted in descending order to exercise `Arena::shift_thresholds`,
+        // plus UTF-16 code-unit order (`\u{1F600}` precedes `\u{E000}`).
+        json!(["all", ["<", "code", "z"], [">=", "code", "m"], ["<=", "code", "y"]]),
+        json!(["all", [">=", "code", "\u{1F600}"], ["<", "code", "\u{E000}"]]),
+    ]
+    .map(|input| Arc::new(filter(input)));
+    let plan = FilterPlan::new(&filters);
+    let any_filters = [
+        json!(["any", [">", ["get", "code"], "z"], ["<", ["get", "code"], "a"], [">=", ["get", "code"], "m"]]),
+        json!(["!", ["<", "m", ["get", "code"]]]),
+    ]
+    .map(|input| Arc::new(filter(input)));
+    let any_plan = FilterPlan::new(&any_filters);
+    let samples = [
+        (json!({}), false),
+        (json!({"code": null}), false),
+        (json!({"code": 123}), false),
+        (json!({"code": true}), false),
+        (json!({"code": ""}), true),
+        (json!({"code": "a"}), true),
+        (json!({"code": "l"}), true),
+        (json!({"code": "m"}), true),
+        (json!({"code": "n"}), true),
+        (json!({"code": "y"}), true),
+        (json!({"code": "z"}), true),
+        (json!({"code": "\u{1F600}"}), true),
+        (json!({"code": "\u{E000}"}), true),
+        (json!({"code": "\u{FFFF}"}), true),
+    ];
+    for (props, is_string) in samples {
+        let f = feature(props);
+        let mut ctx = EvalContext::default().with_feature(&f);
+        assert_eq!(verify(&plan, &filters, &mut ctx), filters.len());
+        let any_compiled = verify(&any_plan, &any_filters, &mut ctx);
+        assert_eq!(any_compiled, if is_string { any_filters.len() } else { 0 });
+        if !is_string {
+            assert!(filters[0].try_evaluate(&ctx).is_err());
+            assert!(filters[4].try_evaluate(&ctx).is_err());
+        }
+    }
+}
