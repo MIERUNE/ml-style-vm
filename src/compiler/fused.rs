@@ -246,7 +246,8 @@ impl FilterBatch {
                 inputs: &mut inputs,
                 state: e.global_state.as_ref(),
                 on_error: Some(false),
-                zoom,
+                filter_zoom: zoom,
+                zoom: None,
             }
             .lower(&e.expr, Boolean)?;
             if !inputs.supports_batch() {

@@ -222,7 +222,7 @@ fn continuous_zoom_and_large_batches() {
             filters.iter().map(|filter| matches!(filter.evaluate(&ctx), Value::Bool(true))).collect::<Vec<_>>()
         );
         if z.is_finite() {
-            assert_eq!(scan.zoom_range(), z..z.next_up());
+            assert_eq!(scan.zoom_range(), f64::NEG_INFINITY..f64::INFINITY);
             assert!(n > 31);
         } else {
             assert_eq!(n, 0);
@@ -383,6 +383,106 @@ fn string_ordering_mirrored_operands_assertions_and_threshold_shifts() {
         if !is_string {
             assert!(filters[0].try_evaluate(&ctx).is_err());
             assert!(filters[4].try_evaluate(&ctx).is_err());
+        }
+    }
+}
+
+#[test]
+fn mixed_zoom_dispatch_uses_the_whole_step_interval() {
+    let mut filters: Vec<_> = ["a", "b", "c", "d"]
+        .map(|k| {
+            Arc::new(filter(json!([
+                "all",
+                ["==", ["get", "kind"], k],
+                ["step", ["zoom"], false, 10, ["<", ["zoom"], 10.5], 11, false]
+            ])))
+        })
+        .into();
+    filters.push(Arc::new(filter(json!([
+        "case",
+        ["<", ["zoom"], 10.5],
+        ["==", ["get", "kind"], "a"],
+        ["==", ["get", "kind"], "b"]
+    ]))));
+    filters.push(Arc::new(filter(json!([">", ["interpolate", ["linear"], ["zoom"], 10, 0, 11, 1], 0.25]))));
+    let plan = FilterPlan::new(&filters);
+    let table =
+        Arc::new(TagTable::new(vec!["kind".into()], vec![Value::from("a"), Value::from("b")], vec![0, 0, 0, 1]));
+    let features: Vec<_> = (0..40)
+        .map(|i| {
+            let start = (i % 2) * 2;
+            Feature::new(Properties::tags(table.clone(), start..start + 2))
+        })
+        .collect();
+    // The first bind makes the first four predicates false. They must still be
+    // available when moving backwards past a threshold within the same step.
+    for z in [10.75, 10., 10.25, 10.25_f64.next_up(), 10.5_f64.next_down(), 10.5, 11., 9.5, 10.2] {
+        let env = ml_style_vm::Environment::at_zoom(16.).with_filter_zoom(z);
+        let mut scan = plan.scan(&env);
+        if (10.0..11.0).contains(&z) {
+            assert_eq!(scan.zoom_range(), 10.0..11.0);
+            assert_eq!(scan.dispatch_key(), Some("kind"));
+        }
+        let mut rows = vec![false; features.len() * filters.len()];
+        scan.evaluate_many(&features, &mut rows);
+        for (f, row) in features.iter().zip(rows.chunks(filters.len())) {
+            let mut ctx = EvalContext::new(f);
+            ctx.set_zoom(z);
+            let expected: Vec<_> = filters.iter().map(|e| matches!(e.evaluate(&ctx), Value::Bool(true))).collect();
+            assert_eq!(row, expected, "at {z}");
+            verify(&plan, &filters, &mut ctx);
+        }
+    }
+}
+
+#[test]
+fn shared_key_index_keeps_duplicate_names_and_program_local_slots() {
+    use ml_style_vm::style::{Paint, Style};
+    let doc = Style::parse_lenient(json!({"layers":[{"id":"roads","type":"line","paint":{
+        "line-width":["number",["get","w"],0],"line-offset":["number",["get","offset"],0]
+    }}]}));
+    let props = doc.layers()[0].prepare_properties([Paint::LineWidth, Paint::LineOffset]).unwrap();
+    let filters = FilterPlan::new(&[
+        Arc::new(filter(json!(["has", "missing"]))),
+        Arc::new(filter(json!(["==", ["get", "offset"], 7]))),
+        Arc::new(filter(json!(["==", ["get", "w"], 3]))),
+    ]);
+    let env = ml_style_vm::Environment::at_zoom(12.);
+    let mut fs = filters.scan(&env);
+    let mut ps = props.scan(&env);
+    for width in [63, 64, 65, 1024, 1025, 64] {
+        let mut keys = vec![Arc::from("other"); width];
+        keys[1] = Arc::from("offset");
+        keys[2] = Arc::from("w");
+        keys[width - 1] = Arc::from("w");
+        let last = width as u32 - 1;
+        let table = Arc::new(
+            TagTable::new(
+                keys,
+                vec![Value::Number(3.), Value::Number(7.)],
+                vec![2, 1, last, 0, 2, 99, 1, 1, last, 0, 2, 1, 1, 0, 9999, 0],
+            )
+            .with_key_index()
+            .with_key_index(),
+        );
+        let features: Vec<_> = (0..64)
+            .map(|i| {
+                let start = i % 2 * 8;
+                Feature::new(Properties::tags(table.clone(), start..start + 8))
+            })
+            .collect();
+        let mut rows = vec![false; 3 * features.len()];
+        fs.evaluate_many(&features, &mut rows);
+        for (i, f) in features.iter().enumerate() {
+            let even = i % 2 == 0;
+            let expected = [false, even, even];
+            let mut out = [false; 3];
+            fs.evaluate(f, &mut out);
+            assert_eq!(out, expected);
+            assert_eq!(&rows[i * 3..i * 3 + 3], expected);
+            let row = ps.evaluate(f);
+            assert_eq!(row[0].as_f64(), Some(if even { 3. } else { 7. }));
+            assert_eq!(row[1].as_f64(), Some(if even { 7. } else { 3. }));
         }
     }
 }

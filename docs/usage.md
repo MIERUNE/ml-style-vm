@@ -295,7 +295,7 @@ can be reused across chunks. Each call fills its own rows independently.
 
 Use the per-feature API for changing feature state or to avoid storing the whole matrix. The batch method evaluates rows individually for object properties, dynamic keys and filters that need feature IDs or coordinates. It also stops indexing when the first rows have little reuse.
 
-Reuse the plan across zooms while the filter list is unchanged. Each scan binds the filter zoom from its environment. `scan.zoom_range()` reports the interval shared by the underlying program. A plan caches up to four intervals. A continuous zoom read can restrict an interval to a single zoom. Eviction leaves existing scans usable. A nonfinite zoom or missing feature triggers individual evaluation.
+Reuse the plan across zooms while the filter list is unchanged. Each scan binds the filter zoom from its environment. `scan.zoom_range()` reports the interval shared by the underlying program. A plan caches up to four intervals. Direct `step` expressions on zoom select an interval. Other zoom reads use the scan's runtime value, including comparisons and interpolation inside the selected arm. Create a new scan for a changed zoom. Filter results can change even within the same interval. Eviction leaves existing scans usable. A nonfinite zoom or missing feature triggers individual evaluation.
 
 ## Evaluate selected properties
 
@@ -582,6 +582,16 @@ For MVT input, `TagTable::from_tags` accepts compact `TagValue` entries and flat
 `Properties::get` returns an `Option<PropertyRef<'_>>` for both kinds of storage.
 Use `as_str()` or `as_f64()` for a borrowed lookup and `to_value()` when the value must outlive the input.
 A missing key returns `None`, while an explicit null returns `Some(PropertyRef::Null)`.
+
+When several filters and property plans use the same wide MVT dictionary,
+call `table.with_key_index()` before putting the table in an `Arc`. This
+optional index maps names to every matching dictionary position. Each
+program still assigns its own slot numbers and caches its own values.
+The current implementation indexes 64–1,024 keys and uses the index for
+sparse requests of at most one eighth of the dictionary. It uses 4–6
+additional bytes per indexed key. Reuse scans when possible to avoid
+binding altogether. [Binding measurements](measurements/zoom-bind/README.md)
+cover initial construction and reuse.
 
 For raw dictionary access, `keys()` and `values()` iterate in dictionary order.
 `Properties::tags(table, start..end)` counts individual indices. For raw access, `TagRange::pairs()` preserves repeated keys and unchecked indices. Use `Properties::get` for the last valid value of a key.

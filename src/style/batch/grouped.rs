@@ -100,7 +100,11 @@ impl LayerScan<'_> {
         if table.keys.len() > 1024 || table.values.len() > u16::MAX as usize {
             return 0;
         }
-        let slots: Vec<_> = table.keys.iter().map(|k| names.0.iter().position(|name| name == &**k)).collect();
+        let mut slots = Vec::new();
+        let keys = names.0.iter().enumerate().map(|(i, k)| (k.as_str(), Some(i)));
+        if !table.bind_indexed(&mut slots, None, keys, names.0.len()) {
+            slots.extend(table.keys.iter().map(|k| names.0.iter().position(|name| name == &**k)));
+        }
         let mut cache = HashMap::<[u16; MAX_KEYS + 1], Range<usize>>::default();
         let mut layers = Vec::new();
         let mut values = Vec::new();

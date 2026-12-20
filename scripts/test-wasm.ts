@@ -23,3 +23,7 @@ const instance = new WebAssembly.Instance(module, {
 const count = (instance.exports.run_expressions as () => number)();
 if (!count) throw new Error('No expression fixtures executed');
 console.log('WASM expression fixtures checked:', count);
+
+const stackCases = (instance.exports.run_stack_headroom as () => number)();
+if (stackCases < 5) throw new Error(`Expected >=5 WASM stack headroom cases, got ${stackCases}`);
+console.log('WASM low-stack headroom cases checked:', stackCases);

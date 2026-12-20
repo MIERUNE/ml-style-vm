@@ -70,7 +70,7 @@ impl Program {
         // This program has no other zoom reads. Pass the factor through the
         // zoom input, leaving the actual zoom in EvalContext for guards and errors.
         let factor = arena.data(inputs.field(InputField::Zoom)?);
-        let ir = Lowering { arena: &arena, inputs: &mut inputs, state, on_error: None, zoom: None }
+        let ir = Lowering { arena: &arena, inputs: &mut inputs, state, on_error: None, filter_zoom: None, zoom: None }
             .interval(ends, factor)?;
         Self::finish(arena, inputs, Number, None, ir)
     }

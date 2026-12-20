@@ -202,7 +202,7 @@ impl Program {
         }
         // Literal ramps consume a position. Matched ramps consume an arm
         // index and either the current zoom or a prepared palette.
-        let mut lower = Lowering { arena: &arena, inputs: &mut inputs, state, on_error: None, zoom };
+        let mut lower = Lowering { arena: &arena, inputs: &mut inputs, state, on_error: None, filter_zoom: None, zoom };
         let (ir, ramp) = match &e.node {
             Node::Interpolate(n) if e.ty == Type::Color && (zoom.is_none() || n.color_ramp().is_some()) => {
                 lower.zoom = None;

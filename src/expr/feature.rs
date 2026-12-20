@@ -348,6 +348,7 @@ pub struct TagTable {
     pub(crate) keys: Vec<Arc<str>>,
     pub(crate) values: Vec<TagValue>,
     pub(crate) tags: Vec<u32>,
+    pub(crate) key_index: Option<alloc::boxed::Box<[u16]>>,
 }
 
 impl TagTable {
@@ -361,7 +362,61 @@ impl TagTable {
     /// Take compact entries directly from a tile decoder without building a
     /// temporary dictionary of full [Value]s.
     pub fn from_tags(keys: Vec<Arc<str>>, values: Vec<TagValue>, tags: Vec<u32>) -> Self {
-        Self { keys, values, tags }
+        Self { keys, values, tags, key_index: None }
+    }
+
+    /// Prepare a shared name index for repeated scans of a wide layer dictionary.
+    /// Build before sharing the table. This trades up to 6 bytes per key for
+    /// faster binding across programs. Small and oversized dictionaries use
+    /// the normal scan, as do tables constructed without this call.
+    pub fn with_key_index(mut self) -> Self {
+        let n = self.keys.len();
+        if (64..=1024).contains(&n) && self.key_index.is_none() {
+            let buckets = n.next_power_of_two();
+            let mut index = alloc::vec![u16::MAX; buckets + n].into_boxed_slice();
+            for (i, key) in self.keys.iter().enumerate() {
+                let bucket = Self::bucket(key, buckets);
+                index[buckets + i] = index[bucket];
+                index[bucket] = i as u16;
+            }
+            self.key_index = Some(index);
+        }
+        self
+    }
+
+    fn bucket(name: &str, buckets: usize) -> usize {
+        use core::hash::BuildHasher;
+        crate::hash::KeyState::default().hash_one(name) as usize & (buckets - 1)
+    }
+
+    // Dictionary indices are shared, but each program numbers its slots
+    // independently. Include every duplicate so tag order still decides.
+    pub(crate) fn bind_indexed<'a, T: Copy>(
+        &self,
+        slots: &mut Vec<T>,
+        missing: T,
+        requested: impl Iterator<Item = (&'a str, T)>,
+        count: usize,
+    ) -> bool {
+        let Some(index) = &self.key_index else { return false };
+        let n = self.keys.len();
+        if count > n / 8 || count == 0 {
+            return false;
+        }
+        let buckets = index.len() - n;
+        slots.clear();
+        slots.resize(n, missing);
+        for (name, slot) in requested {
+            let mut id = index[Self::bucket(name, buckets)];
+            while id != u16::MAX {
+                let i = id as usize;
+                if self.keys[i].as_ref() == name {
+                    slots[i] = slot;
+                }
+                id = index[buckets + i];
+            }
+        }
+        true
     }
 
     /// Property names in dictionary order, including duplicates.

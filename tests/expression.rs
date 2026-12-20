@@ -42,6 +42,96 @@ pub extern "C" fn run_expressions() -> usize {
     })
 }
 
+/// Compile, evaluate, and explicitly drop worst-case MAX_JSON_DEPTH (128)
+/// nested expressions (`all`, `any`, `case`, `let`, `format`) to verify
+/// headroom under wasm32's ~1 MiB call stack.
+#[cfg(target_arch = "wasm32")]
+#[unsafe(no_mangle)]
+pub extern "C" fn run_stack_headroom() -> usize {
+    check_stack_headroom()
+}
+
+#[test]
+fn worst_case_depth_expressions_compile_evaluate_and_drop() {
+    #[cfg(not(target_arch = "wasm32"))]
+    std::thread::Builder::new()
+        .stack_size(if cfg!(debug_assertions) { 8 << 20 } else { 1 << 20 })
+        .spawn(|| {
+            assert_eq!(check_stack_headroom(), 5);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    #[cfg(target_arch = "wasm32")]
+    assert_eq!(check_stack_headroom(), 5);
+}
+
+fn check_stack_headroom() -> usize {
+    const MAX_DEPTH: usize = 128;
+
+    let nested_bool = |op: &str, neutral: bool| {
+        let mut expr = json!(["has", "x"]);
+        for _ in 1..MAX_DEPTH {
+            expr = json!([op, neutral, expr]);
+        }
+        expr
+    };
+    let nested_case = {
+        let mut expr = json!(["zoom"]);
+        for _ in 1..MAX_DEPTH {
+            expr = json!(["case", ["has", "x"], expr, 0]);
+        }
+        expr
+    };
+    let nested_let = {
+        // Level 1: outer let; levels 2..=126: chained lets whose binding
+        // `["+", ["var", ...], 1]` reaches depth 128 at level 126.
+        let steps = MAX_DEPTH - 3;
+        let mut body = json!(["var", format!("v{steps}")]);
+        for i in (1..=steps).rev() {
+            body = json!(["let", format!("v{i}"), ["+", ["var", format!("v{}", i - 1)], 1], body]);
+        }
+        json!(["let", "v0", ["zoom"], body])
+    };
+    let nested_format = {
+        // Base `["format", ["get", "s"], {}]` is depth 2; each outer
+        // `["format", ["to-string", inner], {}]` adds 2 levels -> 2 + 63*2 = 128.
+        let mut expr = json!(["format", ["get", "s"], {}]);
+        for _ in 0..(MAX_DEPTH - 2) / 2 {
+            expr = json!(["format", ["to-string", expr], {}]);
+        }
+        expr
+    };
+
+    let props = fixture_object(&json!({"x": 1, "s": "ok"})).unwrap();
+    let feature = ex::Feature::new(ex::Properties::Object(props));
+    let ctx = ex::EvalContext::at_zoom(4.0).with_feature(&feature);
+
+    type Check = fn(&ex::Value) -> bool;
+    let cases: [(&str, Value, Value, Check); 5] = [
+        ("all", nested_bool("all", true), json!({"type": "boolean"}), |v| matches!(v, ex::Value::Bool(true))),
+        ("any", nested_bool("any", false), json!({"type": "boolean"}), |v| matches!(v, ex::Value::Bool(true))),
+        ("case", nested_case, json!({"type": "number"}), |v| v.as_f64() == Some(4.0)),
+        ("let", nested_let, json!({"type": "number"}), |v| v.as_f64() == Some(4.0 + (MAX_DEPTH - 3) as f64)),
+        ("format", nested_format, json!({"type": "formatted"}), |v| v.to_js_string() == "ok"),
+    ];
+
+    let mut checked = 0;
+    for (name, input, spec, check) in cases {
+        let compiled = ex::compile_expression(&input, &spec, None)
+            .unwrap_or_else(|e| panic!("stack headroom compile failed for {name}: {e:?}"));
+        let value =
+            compiled.try_evaluate(&ctx).unwrap_or_else(|e| panic!("stack headroom evaluate failed for {name}: {e:?}"));
+        assert!(check(&value), "unexpected stack headroom result for {name}: {value:?}");
+        // Drop the deeply nested AST and JSON explicitly to exercise recursive Drop paths.
+        drop(value);
+        drop(compiled);
+        drop(input);
+        checked += 1;
+    }
+    checked
+}
+
 fn check_expressions(mut mismatch: impl FnMut(&str, &Value, &Value)) -> usize {
     let fixtures: Value = serde_json::from_str(include_str!("expressions.json")).unwrap();
     let mut failed = Vec::new();
