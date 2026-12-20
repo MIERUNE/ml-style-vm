@@ -174,3 +174,19 @@ fn string_ordering_filter_plan_round_trips_through_archive() {
         assert_eq!(actual, expected, "{props}");
     }
 }
+
+#[test]
+fn sparse_override_survives_archive_restore() {
+    let doc = Style::parse_lenient(json!({
+        "version": 8,
+        "sources": {"v": {"type": "vector", "url": "tiles.json", "sparse": false}},
+        "layers": []
+    }));
+    let mut builder = ArchiveBuilder::default();
+    builder.document(&doc).unwrap();
+    let restored = round_trip(builder.finish()).restore().unwrap().document.unwrap();
+    let ml_style_vm::source::Source::Vector(source) = &restored.sources()[0].1 else {
+        panic!("expected vector source")
+    };
+    assert!(!source.tile_json(Some(&json!({"sparse": true}))).sparse);
+}

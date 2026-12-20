@@ -116,7 +116,7 @@ impl PromoteId {
     }
 }
 
-const TILE_FIELDS: [&str; 7] = ["tiles", "minzoom", "maxzoom", "scheme", "bounds", "tileSize", "encoding"];
+const TILE_FIELDS: [&str; 8] = ["tiles", "minzoom", "maxzoom", "scheme", "bounds", "tileSize", "encoding", "sparse"];
 
 /// A vector, raster or raster-dem source before TileJSON resolution.
 #[derive(Debug)]
@@ -166,6 +166,7 @@ impl TiledSource {
             min_zoom: number("minzoom", 0.0),
             max_zoom: number("maxzoom", 22.0),
             tms: field("scheme").and_then(Json::as_str) == Some("tms"),
+            sparse: field("sparse").and_then(Json::as_bool).unwrap_or(false),
             bounds: field("bounds").and_then(parse_bounds),
             tile_size: number("tileSize", 512.0),
             encoding: field("encoding").and_then(Json::as_str).and_then(TileEncoding::parse),
@@ -190,6 +191,9 @@ pub struct TileJson {
     pub max_zoom: f64,
     /// True for the `tms` scheme.
     pub tms: bool,
+    /// Whether a vector renderer should try ancestor tiles after a 404.
+    /// Defaults to false. An explicit false in the style overrides TileJSON.
+    pub sparse: bool,
     /// West, south, east and north bounds in degrees.
     pub bounds: Option<[f64; 4]>,
     /// Tile side length in pixels.
@@ -245,4 +249,4 @@ variants!(PromoteId {
 record!(TiledSource { url, promote_id, dem_factors, overrides });
 
 #[cfg(feature = "archive")]
-record!(TileJson { tiles, min_zoom, max_zoom, tms, bounds, tile_size, encoding });
+record!(TileJson { tiles, min_zoom, max_zoom, tms, sparse, bounds, tile_size, encoding });
