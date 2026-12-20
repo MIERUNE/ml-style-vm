@@ -1,13 +1,13 @@
 # Hardening against untrusted archives, adversarial inputs, and UB
 
-Status — partially addressed (bytecode verification on `Archive::restore` merged in PR #39; fuzzing, decode caps, compile budgets, hash-collision hardening, and Miri/sanitizers remain open as of `origin/main` `2eeec0f`).
+Status — partially addressed (bytecode verification on `Archive::restore` merged in PR #39; archive fuzz smoke testing enabled in CI; further resource and concurrency testing remains open).
 
 `ml-style-vm` already enforces `#![forbid(unsafe_code)]` (`src/lib.rs:1`),
 bounds expression nesting depth (`MAX_JSON_DEPTH = 128`), built strings
 (`64 KiB`), `split` parts (`65,536`), and active `let` bindings (`16 MiB`),
 validates restored bytecode invariants (`src/compiler/bytecode/verify.rs`), and
-provides libFuzzer targets for expressions and styles (`fuzz/expression.rs`,
-`fuzz/style.rs`). In `src/archive/`, the wire decoder (`src/archive/codec.rs`)
+provides libFuzzer targets for expressions, styles and archives (`fuzz/expression.rs`,
+`fuzz/style.rs`, `fuzz/archive.rs`). In `src/archive/`, the wire decoder (`src/archive/codec.rs`)
 already enforces a 64 MiB accounting budget (`LIMIT`), `DEPTH = 192` decoder
 frames with transitive DAG height tracking (`Reader::index`, lines 171–179),
 cumulative per-record expanded-weight tracking (`MAX_WEIGHT = 262_144`,
@@ -21,11 +21,9 @@ cached archives, or multi-threaded hosts.
 
 ## Proposed scope
 
-- **Untrusted `Archive` fuzzing**: Add a `fuzz/archive.rs` libFuzzer target
-  exercising `Archive::from_bytes` + `restore()` on arbitrary byte streams
-  (including inputs whose CRC32 checksum is fixed up to reach the inner
-  decoder). (Per-record DAG-expansion bounds are now enforced via
-  `Tables::weights` / `MAX_WEIGHT` in `src/archive/codec.rs`.)
+- ~~**Archive fuzz smoke test**~~: CI now exercises raw and checksum-repaired
+  inputs and saves failures for replay. Longer campaigns and corpus quality
+  remain separate work. The trusted-cache API contract is unchanged.
 - **Compile-time resource budgets**: Guard compilation passes (CSE, `match` /
   `step` table construction, `Ranges::build`, `FilterBatch` grouping, and
   `style::optimize`) against quadratic or exponential blowup on adversarial
