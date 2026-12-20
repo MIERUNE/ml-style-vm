@@ -247,6 +247,35 @@ mod tests {
     }
 
     #[test]
+    fn attribution_resolves_before_type_checking() {
+        let html = r#"<a href="https://example.org">© Example</a>"#;
+        let doc = json!({"attribution": html});
+        for kind in ["vector", "raster", "raster-dem"] {
+            let source = tiled(json!({"type":kind, "url":"tiles.json"}));
+            assert_eq!(source.tile_json(None).attribution, None);
+            assert_eq!(source.tile_json(Some(&doc)).attribution.as_deref(), Some(html));
+            assert_eq!(source.tile_json(Some(&json!({"attribution":false}))).attribution, None);
+            for (value, expected) in
+                [(J::Null, Some(html)), (json!(""), Some("")), (json!("style"), Some("style")), (json!(1), None)]
+            {
+                let source = tiled(json!({"type":kind, "url":"tiles.json", "attribution":value}));
+                assert_eq!(source.tile_json(Some(&doc)).attribution.as_deref(), expected, "{kind} {value}");
+            }
+        }
+    }
+
+    #[test]
+    fn geojson_keeps_raw_attribution() {
+        for (value, expected) in
+            [(J::Null, None), (json!(false), None), (json!(""), Some("")), (json!("<b>©</b>"), Some("<b>©</b>"))]
+        {
+            let options = GeoJsonOptions::from_json(&json!({"type":"geojson","attribution":value}));
+            assert_eq!(options.attribution.as_deref(), expected);
+        }
+        assert!(GeoJsonOptions::from_json(&json!({})).attribution.is_none());
+    }
+
+    #[test]
     fn sparse_vector_tiles_resolve_style_before_tilejson() {
         let source = tiled(json!({"type":"vector","url":"tiles.json"}));
         let sparse = json!({"sparse":true});

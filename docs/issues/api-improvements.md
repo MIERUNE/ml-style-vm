@@ -23,4 +23,6 @@ Still open: whether to expose an explicit ambient declaration flag separately fr
 
 - **Location**: `src/source/tiled.rs:183-198`, `src/style/mod.rs:136-155`.
 - **Implemented** — [`TileJson::sparse`](../usage.md) resolves the vector source flag for ancestor fallback after a 404.
-- **Remaining work** — `TileJson` still omits `attribution` and `volatile`. Similarly, `Style` validates but does not expose `$root` camera/metadata fields (`center`, `centerAltitude`, `zoom`, `bearing`, `pitch`, `roll`, `transition`, `font-faces`, `name`, `metadata`), forcing hosts to re-read the raw JSON.
+- **Implemented** — `TileJson::attribution` and `GeoJsonOptions::attribution` preserve raw attribution, including empty strings and markup.
+- **Deferred** — Add `TiledSource::volatile` only when a renderer needs local cache control. It belongs to the style declaration and must be available before fetching TileJSON. GL JS 6.23.0 does not merge it in `load_tilejson.ts`.
+- **Remaining work** — `Style` validates but does not expose `$root` camera/metadata fields (`center`, `centerAltitude`, `zoom`, `bearing`, `pitch`, `roll`, `transition`, `font-faces`, `name`, `metadata`), forcing hosts to re-read the raw JSON.

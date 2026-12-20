@@ -29,6 +29,9 @@ impl GeoJsonSource {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct GeoJsonOptions {
+    /// Raw attribution text, including empty strings and any HTML markup.
+    /// The host must sanitize untrusted markup before rendering it as HTML.
+    pub attribution: Option<String>,
     /// Highest zoom used to generate tiles.
     pub max_zoom: f64,
     /// Tile buffer in pixels.
@@ -96,6 +99,7 @@ impl GeoJsonOptions {
             max_zoom,
             buffer: source["buffer"].as_f64().unwrap_or(128.0),
             tolerance: source["tolerance"].as_f64().unwrap_or(0.375),
+            attribution: source["attribution"].as_str().map(str::to_owned),
             generate_id: source["generateId"] == true,
             promote_id: source["promoteId"].as_str().map(str::to_owned),
             line_metrics: source["lineMetrics"] == true,
@@ -264,7 +268,17 @@ mod tests {
 record!(GeoJsonSource { data, options });
 
 #[cfg(feature = "archive")]
-record!(GeoJsonOptions { max_zoom, buffer, tolerance, generate_id, promote_id, line_metrics, cluster, filter });
+record!(GeoJsonOptions {
+    max_zoom,
+    buffer,
+    tolerance,
+    generate_id,
+    promote_id,
+    line_metrics,
+    cluster,
+    filter,
+    attribution
+});
 
 #[cfg(feature = "archive")]
 record!(ClusterOptions { max_zoom, min_points, radius, properties });
