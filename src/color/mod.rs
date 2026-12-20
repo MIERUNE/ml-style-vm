@@ -121,6 +121,14 @@ impl Color {
         [self.r / f, self.g / f, self.b / f, self.a]
     }
 
+    /// Return straight Display P3 channels and alpha, clipped to the Display P3 gamut.
+    ///
+    /// Preserves wide-gamut `display-p3`, `oklch` and `oklab` channels that sRGB clips.
+    pub fn display_p3(&self) -> [f64; 4] {
+        let [r, g, b, a] = spaces::rgb_to_display_p3(self.unclipped_rgb());
+        [clip(r), clip(g), clip(b), a]
+    }
+
     fn unclipped_rgb(&self) -> [f64; 4] {
         match self.extra {
             Extra::Unclipped(u) | Extra::UnclippedOriginal(u) => u,
