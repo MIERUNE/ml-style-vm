@@ -105,3 +105,7 @@ harness = false
 name = "paths"
 test = true
 required-features = ["internal-testing"]
+
+[[bench]]
+name = "renderer"
+harness = false

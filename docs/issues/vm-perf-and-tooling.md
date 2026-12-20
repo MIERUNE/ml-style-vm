@@ -66,23 +66,19 @@ Constants were noted at `a8d4472` and remain unchanged on `origin/main` (`2eeec0
   #13 groups repeated tag values first, but the paths that cannot group still
   collect a `Vec<Feature>` for the whole slice.
 
-## Local prototypes to recover (2026-12-19, re-checked 2026-12-20)
+## Recovered local prototypes
 
-The working tree on `perf/matcher-tag-dispatch` starts at `a8d4472`. Re-checked
-against `origin/main` (`2eeec0f`). Earlier matcher work landed in
-[#13](https://github.com/MIERUNE/ml-style-vm/pull/13) and
-[#23](https://github.com/MIERUNE/ml-style-vm/pull/23), and the filter oracle and
-fuzz seeds landed in [#41](https://github.com/MIERUNE/ml-style-vm/pull/41).
+Earlier matcher work landed in [#13](https://github.com/MIERUNE/ml-style-vm/pull/13)
+and [#23](https://github.com/MIERUNE/ml-style-vm/pull/23).
 
-- [ ] **Dispatch equality filters in one tag scan.** Recover
-  `Matcher::dispatch_tags` in `src/style/batch/matcher.rs` and its tests
-  (still not on `origin/main` `2eeec0f`).
-  It maps dictionary keys to consumers and returns the length of the
-  processed prefix. Check the handoff to ordinary lookups when dictionaries
-  change mid-slice or an object follows tagged features. Compare per-layer
-  feature indices and order with scalar filters. Remeasure sparse and dense
-  tiles on native and Wasm before retaining the 32-feature cutoff and
-  native two-key exception.
+- [x] **Dispatch equality filters in one tag scan.** [#48](https://github.com/MIERUNE/ml-style-vm/pull/48)
+  (`5b34bf8`) added `Matcher::dispatch_tags` and `grouped_inputs`.
+  Tests in `tests/matcher.rs` check scalar agreement when the dictionary
+  changes or object properties follow tagged features.
+- [ ] **Validate dispatch thresholds.** The [Wasm tile comparison](../measurements/renderer.md#matcher-dispatch-comparison-2026-12-20)
+  found no consistent speedup across three workloads. Measure dispatch coverage
+  on sparse and dense tiles on native and Wasm before revisiting the 32-feature
+  cutoff and native two-key exception.
 - [x] **Replay the JavaScript filter oracle.** Merged in PR #41 (`1ebb549`,
   `test/maplibre-corpus`), landing `scripts/filter-results.ts`,
   `tests/compatibility/filter-results.json` and `tests/filter_results.rs` on
