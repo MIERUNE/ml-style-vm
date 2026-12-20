@@ -138,3 +138,37 @@ run `node docs/measurements/state-scan.mjs FILES...`).
       Still to decide before a PR: the per-layer split (filter, layout,
       paint, visibility) and whether `Layer` exposes it directly. The patch
       only adds `Expression` and `PropValue` methods.
+
+## After #57: what stays interpreted
+
+Checked 2026-12-20 on #57 with the `paths` example and
+[color-string-cost.rs](../measurements/color-string-cost.rs) (native, one
+expression, `EvalContext` per call, 1 M calls).
+
+- In the 24 GL JS test styles that use `feature-state`, every paint site
+  that is still interpreted is a color built from a runtime string: 15 sites,
+  all `["coalesce", ["feature-state", "color"], …]`, three with a
+  `global-state` fallback. Number and boolean `coalesce` already compile.
+- The same limit applies to properties. `["get", "color"]`, `to-color` and
+  `coalesce` with color output run in the tree interpreter, because the VM
+  has no runtime CSS color parse. This is the usual overlay pattern
+  (`"fill-color": ["get", "color"]`).
+
+  | Expression (color output) | Path | ns per call |
+  |---|---|---:|
+  | `["get", "color"]` | interpreted | 60.2 |
+  | `["to-color", ["get", "color"]]` | interpreted | 60.8 |
+  | `["coalesce", ["get", "color"], "black"]` | interpreted | 69.1 |
+  | `["coalesce", ["feature-state", "color"], "black"]` | interpreted | 47.5 |
+  | `["match", ["get", "c"], "a", "red", "blue"]` | compiled | 27.7 |
+  | `["case", ["==", ["feature-state", "mode"], "on"], "red", "blue"]` | compiled | 27.4 |
+
+  A compiled color-from-string input with a parse cache keyed by string
+  would cover all 15 remaining state sites and the overlay pattern, at
+  about 2× per call. Separate from #57; not prototyped.
+- False lead, for the record: `paths` reports 64 Americana rail
+  `line-width` curves as interpreted. Three or more stops of nested `match`
+  exceed `MAX_OPS` (the budget counts the tree, so stop values shared
+  between segments count twice). Scans specialize composite curves per
+  zoom to a two-stop interval, which compiles, so the renderer path is not
+  affected. `paths` and `explain()` show the plan before specialization.
