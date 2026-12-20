@@ -76,7 +76,9 @@ impl TileCache {
         if self.full || !values.iter().all(|v| matches!(v, Value::Number(_) | Value::Color(_) | Value::Null)) {
             return;
         }
-        let bytes = key.len() + size_of_val(layers) + size_of_val(values);
+        let color_bytes =
+            values.iter().filter(|v| matches!(v, Value::Color(_))).count() * size_of::<crate::color::Color>();
+        let bytes = key.len() + size_of_val(layers) + size_of_val(values) + color_bytes;
         let available = self.budget - self.payload;
         if bytes > available - self.entries.allocation_size() {
             return;

@@ -131,8 +131,11 @@ fn generated_strings_count_utf8_bytes_and_include_join_separators() {
 #[test]
 fn bound_values_held_at_once_are_limited() {
     // Each binding holds a large array until the let ends.
+    let per_array = size_of::<Value>() + MAX_SPLIT_PARTS * (size_of::<Value>() + 16);
+    let failing = MAX_BOUND_BYTES / per_array;
+    let count = failing + 2;
     let text = "x".repeat(MAX_SPLIT_PARTS);
-    let names: Vec<String> = (0..8).map(|i| format!("a{i}")).collect();
+    let names: Vec<String> = (0..count).map(|i| format!("a{i}")).collect();
     let mut expr = vec![json!("let")];
     for name in &names {
         expr.push(json!(name));
@@ -145,10 +148,11 @@ fn bound_values_held_at_once_are_limited() {
     let input = feature(json!({"s": text}));
     let ctx = EvalContext::default().with_feature(&input);
     let error = compiled.try_evaluate(&ctx).unwrap_err();
-    // The third array exceeds the limit. The path leads to its first reference.
+    // The first array past the budget fails. The path leads to its first reference.
     let limit = format!("{} MiB", MAX_BOUND_BYTES >> 20);
-    assert!(error.message.contains(&limit) && error.message.contains("evaluating \"a2\""), "{}", error.message);
-    assert_eq!(error.path, "[17][3][1][1]");
+    let expected_name = format!("evaluating \"a{failing}\"");
+    assert!(error.message.contains(&limit) && error.message.contains(&expected_name), "{}", error.message);
+    assert_eq!(error.path, format!("[{}][{}][1][1]", 1 + 2 * count, failing + 1));
 }
 
 #[test]
@@ -308,18 +312,31 @@ fn nested_json_counts_escaped_bytes_in_to_string_and_concat() {
 #[test]
 fn the_binding_limit_names_the_shadowing_variable_and_its_path() {
     // Both bindings are named "a". The path tells the inner one apart.
+    let per_array = size_of::<Value>() + MAX_SPLIT_PARTS * (size_of::<Value>() + 16);
+    let outer_count = MAX_BOUND_BYTES / per_array;
     let big = json!(["split", ["get", "s"], ""]);
-    let pair = json!(["+", ["length", ["var", "a"]], ["length", ["var", "b"]]]);
+    let pair = json!(["+", ["length", ["var", "a"]], ["length", ["var", "b0"]]]);
     let inner = json!(["let", "a", big, ["+", pair, ["length", ["var", "a"]]]]);
     // Only a binding read more than once is held, so read the outer ones again after the inner let.
     let read = |name: &str| json!(["length", ["var", name]]);
-    let expr = json!(["let", "a", big, "b", big, ["+", read("a"), read("b"), inner, read("a"), read("b")]]);
-    let compiled = compile_expression(&expr, &json!({"type": "number"}), None).unwrap();
+    let mut outer_names = vec![String::from("a")];
+    outer_names.extend((0..outer_count - 1).map(|i| format!("b{i}")));
+    let mut expr = vec![json!("let")];
+    for name in &outer_names {
+        expr.push(json!(name));
+        expr.push(big.clone());
+    }
+    let mut sum = vec![json!("+")];
+    sum.extend(outer_names.iter().map(|n| read(n)));
+    sum.push(inner);
+    sum.extend(outer_names.iter().map(|n| read(n)));
+    expr.push(Json::Array(sum));
+    let compiled = compile_expression(&Json::Array(expr), &json!({"type": "number"}), None).unwrap();
     let input = feature(json!({"s": "x".repeat(MAX_SPLIT_PARTS)}));
     let ctx = EvalContext::default().with_feature(&input);
     let error = compiled.try_evaluate(&ctx).unwrap_err();
     assert!(error.message.contains("evaluating \"a\""), "{}", error.message);
-    assert_eq!(error.path, "[5][3][3][1][1][1]");
+    assert_eq!(error.path, format!("[{}][{}][3][1][1][1]", 1 + 2 * outer_count, outer_count + 1));
 }
 
 fn nested_expression(op: &str, depth: usize) -> Json {

@@ -250,6 +250,8 @@ struct State {
     camera: Option<Value>,
     // A bounded cache per single-attribute expression, keyed by MVT value ID.
     dictionary: HashMap<Option<u32>, Value>,
+    // Exclusive Color allocation reclaimed from the previous row's output slot.
+    color: Option<Arc<crate::color::Color>>,
 }
 
 const ROW_KEYS: usize = 6;
@@ -415,11 +417,11 @@ impl PropertyRows<'_> {
     }
 
     fn row(&mut self, ctx: &EvalContext, bound: bool, range: core::ops::Range<usize>) {
-        self.output.clear();
-        for &output in &self.plan.outputs[range] {
+        self.output.resize_with(range.len(), || Value::Null);
+        for (dst, &output) in self.output.iter_mut().zip(&self.plan.outputs[range]) {
             let i = match output {
                 Output::Direct(id) => {
-                    self.output.push(self.plan.direct[id].evaluate(ctx));
+                    *dst = self.plan.direct[id].evaluate(ctx);
                     continue;
                 }
                 Output::Expression(i) => i,
@@ -428,32 +430,48 @@ impl PropertyRows<'_> {
             if let Some(slot) = program.shared
                 && let Some(v) = &self.shared[slot]
             {
-                self.output.push(v.clone());
+                *dst = v.clone();
                 continue;
             }
             let state = &mut self.states[i];
-            let eval = |bindings: &mut PreparedBindings| self.programs[i].evaluate_with_defaults(ctx, Some(bindings));
+            // Reclaim an unshared Color slot from the previous row before
+            // overwriting it so continuous color ramps do not allocate per feature.
+            if state.color.is_none()
+                && let Value::Color(arc) = dst
+                && Arc::get_mut(arc).is_some()
+                && let Value::Color(old) = core::mem::replace(dst, Value::Null)
+            {
+                state.color = Some(old);
+            }
+            let eval = |state: &mut State| {
+                self.programs[i].evaluate_with_defaults(ctx, Some(&mut state.bindings), Some(&mut state.color))
+            };
             let value = match program.memo {
-                Memo::Camera => state.camera.get_or_insert_with(|| eval(&mut state.bindings)).clone(),
+                Memo::Camera => state
+                    .camera
+                    .get_or_insert_with(|| {
+                        self.programs[i].evaluate_with_defaults(ctx, Some(&mut state.bindings), None)
+                    })
+                    .clone(),
                 Memo::Tag(slot) if bound => {
                     let key = self.tags[slot];
                     if let Some(value) = state.dictionary.get(&key) {
                         value.clone()
                     } else {
-                        let value = eval(&mut state.bindings);
+                        let value = eval(state);
                         if state.dictionary.len() < 64 {
                             state.dictionary.insert(key, value.clone());
                         }
                         value
                     }
                 }
-                _ => eval(&mut state.bindings),
+                _ => eval(state),
             };
             if let Some(slot) = program.shared {
                 self.touched.push(slot);
                 self.shared[slot] = Some(value.clone());
             }
-            self.output.push(value);
+            *dst = value;
         }
     }
 }
@@ -1185,4 +1203,77 @@ fn single_key_global_state_expression_uses_tag_dictionary_memo() {
     let mut override_scan = plan.scan(&Environment::at_zoom(12.).with_global_state(override_state));
     assert_eq!(override_scan.evaluate(&f0)[0].as_f64(), Some(12.));
     assert_eq!(override_scan.evaluate(&f1)[0].as_f64(), Some(20.));
+}
+
+#[test]
+fn continuous_color_scan_reuses_exclusive_arc_without_aliasing() {
+    use serde_json::json;
+    let doc = super::Style::parse_lenient(json!({
+        "layers": [{
+            "id": "ramp",
+            "type": "fill",
+            "paint": {
+                "fill-color": ["interpolate", ["linear"], ["number", ["get", "x"], 0], 0, "#000000", 1, "#ffffff"]
+            }
+        }]
+    }));
+    let layer = &doc.layers()[0];
+    let plan = layer.prepare_properties([Paint::FillColor]).unwrap();
+    let count = 128u32;
+    let values = (0..count).map(|i| Value::Number(f64::from(i) / f64::from(count))).collect();
+    let tags = (0..count).flat_map(|i| [0, i]).collect();
+    let table = Arc::new(TagTable::new(vec!["x".into()], values, tags));
+    let features: Vec<_> =
+        (0..count).map(|i| Feature::new(Properties::tags(table.clone(), 2 * i..2 * i + 2))).collect();
+
+    let mut scan = plan.scan(&Environment::at_zoom(10.));
+    // Fill the 64-entry per-tag dictionary cache first.
+    for f in &features[..64] {
+        assert!(matches!(scan.evaluate(f), [Value::Color(_)]));
+    }
+    // Uncached continuous features reuse one exclusive Arc<Color> allocation.
+    let Value::Color(first) = &scan.evaluate(&features[64])[0] else { panic!() };
+    let reused_ptr = Arc::as_ptr(first);
+    for (offset, f) in features[65..100].iter().enumerate() {
+        let Value::Color(c) = &scan.evaluate(f)[0] else { panic!() };
+        assert_eq!(Arc::as_ptr(c), reused_ptr);
+        let expected = f64::from(65 + offset as u32) / f64::from(count);
+        assert!((c.rgba()[0] - expected).abs() < 1e-12);
+    }
+
+    // Interleaving a dictionary cache hit preserves the exclusive slot for the next uncached feature.
+    let Value::Color(cached) = &scan.evaluate(&features[0])[0] else { panic!() };
+    assert_ne!(Arc::as_ptr(cached), reused_ptr);
+    let Value::Color(after_hit) = &scan.evaluate(&features[100])[0] else { panic!() };
+    assert_eq!(Arc::as_ptr(after_hit), reused_ptr);
+
+    // Retaining a result prevents in-place mutation and allocates a fresh slot instead.
+    let retained = scan.evaluate(&features[101])[0].clone();
+    let Value::Color(retained_color) = &retained else { panic!() };
+    let retained_rgba = retained_color.rgba();
+    let Value::Color(next) = &scan.evaluate(&features[102])[0] else { panic!() };
+    assert_ne!(Arc::as_ptr(next), Arc::as_ptr(retained_color));
+    assert_eq!(retained_color.rgba(), retained_rgba);
+
+    // LayerScan shares the same PropertyRows slot reuse.
+    let layer_plan = LayerPlan::new(doc.layers(), [Paint::FillColor]).unwrap();
+    let mut layer_scan = layer_plan.scan(&Environment::at_zoom(10.));
+    for f in &features[..64] {
+        layer_scan.evaluate(f, |_, _| {}).unwrap();
+    }
+    let mut layer_ptr = core::ptr::null();
+    layer_scan
+        .evaluate(&features[64], |_, row| {
+            let Value::Color(c) = &row[0] else { panic!() };
+            layer_ptr = Arc::as_ptr(c);
+        })
+        .unwrap();
+    for f in &features[65..80] {
+        layer_scan
+            .evaluate(f, |_, row| {
+                let Value::Color(c) = &row[0] else { panic!() };
+                assert_eq!(Arc::as_ptr(c), layer_ptr);
+            })
+            .unwrap();
+    }
 }

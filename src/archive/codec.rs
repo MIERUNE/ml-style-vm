@@ -610,6 +610,8 @@ macro_rules! owned {
     )*};
 }
 owned!(
+    crate::color::Color,
+    [f64; 4],
     crate::value::Formatted,
     crate::value::ResolvedImage,
     crate::value::ProjectionDefinition,

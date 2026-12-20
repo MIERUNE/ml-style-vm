@@ -17,7 +17,7 @@ impl Expr {
             let converted = match self.ty {
                 Type::Color => match &input {
                     Value::Color(_) => return Ok(input),
-                    Value::String(text) => Color::parse(text).map(Value::Color),
+                    Value::String(text) => Color::parse(text).map(Value::color),
                     Value::Array(items) => match rgba(items) {
                         Ok(color) => return Ok(color),
                         Err(reason) if i + 1 == args.len() => return Err(runtime_error(reason.message(items), key)),
@@ -124,7 +124,7 @@ pub(crate) fn rgba(channels: &[Value]) -> Result<Value, InvalidRgba> {
         None => 1.0,
         Some(value) => value.as_f64().filter(|n| (0.0..=1.0).contains(n)).ok_or(InvalidRgba::Alpha)?,
     };
-    Ok(Value::Color(Color::new(r, g, b, a)))
+    Ok(Value::color(Color::new(r, g, b, a)))
 }
 
 fn parse_padding(input: &Value) -> Option<Value> {
@@ -140,7 +140,7 @@ fn parse_padding(input: &Value) -> Option<Value> {
         },
         _ => return None,
     };
-    Some(Value::Padding(sides))
+    Some(Value::padding(sides))
 }
 
 // Return the first rejected index without serializing the whole input in diagnostics.

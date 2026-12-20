@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 
 fn color(expr: &Expr) -> Option<Color> {
     let Value::Color(c) = literal(expr)? else { return None };
-    Some(*c)
+    Some(**c)
 }
 
 // An index beyond the last output selects the fallback. A literal stop
@@ -41,29 +41,38 @@ pub(super) enum Ramp {
 
 pub(crate) enum Palette<'a> {
     Direct,
-    Prepared(&'a [Color]),
+    Prepared(&'a [Arc<Color>]),
     Scan(&'a mut ScanColors),
+    Reuse(&'a mut Option<Arc<Color>>),
 }
 
 /// Local to one selector. A slot is populated only when that arm is used.
 #[derive(Default)]
-pub(crate) struct ScanColors(Vec<Option<(u64, Color)>>);
+pub(crate) struct ScanColors(Vec<Option<(u64, Arc<Color>)>>);
 
 impl ScanColors {
-    pub(super) fn sample(&mut self, ramp: &Ramp, z: f64, x: f64) -> Option<Color> {
-        let Ramp::Matched(_, paths) = ramp else { return ramp.sample(z, x) };
+    pub(super) fn sample(&mut self, ramp: &Ramp, z: f64, x: f64) -> Option<Arc<Color>> {
+        let Ramp::Matched(_, paths) = ramp else { return ramp.sample(z, x).map(Arc::new) };
         let index = x as usize;
-        if let Some(&Some((zoom, color))) = self.0.get(index)
-            && zoom == z.to_bits()
+        if let Some(Some((zoom, color))) = self.0.get(index)
+            && *zoom == z.to_bits()
         {
-            return Some(color);
+            return Some(color.clone());
         }
         let color = ramp.sample(z, x)?;
         if self.0.is_empty() {
             self.0.resize(paths.len(), None);
         }
-        self.0[index] = Some((z.to_bits(), color));
-        Some(color)
+        if let Some((zoom, slot)) = &mut self.0[index]
+            && let Some(dst) = Arc::get_mut(slot)
+        {
+            *zoom = z.to_bits();
+            *dst = color;
+            return Some(slot.clone());
+        }
+        let arc = Arc::new(color);
+        self.0[index] = Some((z.to_bits(), arc.clone()));
+        Some(arc)
     }
 }
 
@@ -75,10 +84,10 @@ impl Ramp {
         }
     }
 
-    pub(super) fn palette(&self, z: f64) -> Option<Arc<[Color]>> {
+    pub(super) fn palette(&self, z: f64) -> Option<Arc<[Arc<Color>]>> {
         let Self::Matched(n, paths) = self else { return None };
         let interval = Interval::new(n, z)?;
-        paths.iter().map(|&path| interval.sample(n, path)).collect()
+        paths.iter().map(|&path| interval.sample(n, path).map(Arc::new)).collect()
     }
 }
 
@@ -137,7 +146,7 @@ impl Lowering<'_> {
 
     pub(super) fn color_match(&mut self, n: &InterpolateNode, zoom: f64) -> Option<NodeId> {
         let interval = Interval::new(n, zoom)?;
-        self.select_colors(n, &mut |lower, path| lower.constant(Choice, &Value::Color(interval.sample(n, path)?)))
+        self.select_colors(n, &mut |lower, path| lower.constant(Choice, &Value::color(interval.sample(n, path)?)))
     }
 
     fn select_colors(
@@ -328,7 +337,7 @@ mod tests {
                 let expected = bits(&e.expr.evaluate(&ctx).unwrap());
                 assert_eq!(bits(&ordinary.evaluate(&ctx)), expected);
                 assert_eq!(bits(&e.compiled.as_ref().unwrap().eval(&ctx).unwrap()), expected);
-                assert_eq!(bits(&a.evaluate_local(&ctx, Some(&mut bindings)).unwrap()), expected);
+                assert_eq!(bits(&a.evaluate_local(&ctx, Some(&mut bindings), None).unwrap()), expected);
                 assert_eq!(bits(&b.try_evaluate(&ctx).unwrap()), expected);
             }
         }
