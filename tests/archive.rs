@@ -209,3 +209,37 @@ fn attribution_survives_archive_restore() {
     let Source::GeoJson(points) = source("points") else { panic!() };
     assert_eq!(points.options.attribution.as_deref(), Some("<b>©</b>"));
 }
+
+#[test]
+fn root_metadata_survives_archive_restore() {
+    let doc = Style::parse(json!({
+        "version": 8,
+        "name": "Archived",
+        "metadata": {"k": [1, "v"]},
+        "center": [139.7, 35.6],
+        "centerAltitude": 50,
+        "zoom": 11.5,
+        "bearing": 10,
+        "pitch": 30,
+        "roll": 0,
+        "transition": {"duration": 250, "delay": 50},
+        "font-faces": {
+            "Body": "https://example.org/body.woff2",
+            "JP": [{"url": "https://example.org/jp.woff2", "unicode-range": ["U+3000-30FF"]}]
+        },
+        "sources": {},
+        "layers": []
+    }))
+    .unwrap();
+    let restored = Style::from_archive(round_trip(doc.to_archive().unwrap())).unwrap();
+    assert_eq!(restored.name(), Some("Archived"));
+    assert_eq!(restored.metadata(), Some(&json!({"k": [1, "v"]})));
+    assert_eq!(restored.center(), Some([139.7, 35.6]));
+    assert_eq!(restored.center_altitude(), Some(50.0));
+    assert_eq!(restored.zoom(), Some(11.5));
+    assert_eq!(restored.bearing(), Some(10.0));
+    assert_eq!(restored.pitch(), Some(30.0));
+    assert_eq!(restored.roll(), Some(0.0));
+    assert_eq!(restored.transition(), doc.transition());
+    assert_eq!(restored.font_faces(), doc.font_faces());
+}
