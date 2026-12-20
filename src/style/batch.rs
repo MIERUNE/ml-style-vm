@@ -708,7 +708,6 @@ impl LayerPlan {
         layers.next().is_none()
     }
 
-    // Direct zoom reads can create a new interval at every fractional zoom.
     /// Bind a snapshot of the environment. Create a new scan for a new display zoom
     /// or global state. Each worker keeps its own buffers across tiles.
     /// Scans in the same zoom interval can share a filter plan. Cache eviction
@@ -1052,9 +1051,9 @@ fn concurrent_scans_share_warm_filter_intervals() {
 }
 
 #[test]
-fn exact_zooms_are_bounded_and_eviction_preserves_live_scans() {
+fn step_intervals_are_bounded_and_eviction_preserves_live_scans() {
     let doc = super::Style::parse_lenient(serde_json::json!({"layers":[
-        {"id":"roads","type":"line","filter":["<",["zoom"],10]}
+        {"id":"roads","type":"line","filter":["step",["zoom"],true,10,false,10.2,false,10.4,false,10.6,false,10.8,false]}
     ]}));
     let plan = LayerPlan::new(doc.layers(), [Paint::LineWidth]).unwrap();
     let mut first = plan.scan(&Environment::at_zoom(9.5));

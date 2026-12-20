@@ -222,7 +222,7 @@ fn continuous_zoom_and_large_batches() {
             filters.iter().map(|filter| matches!(filter.evaluate(&ctx), Value::Bool(true))).collect::<Vec<_>>()
         );
         if z.is_finite() {
-            assert_eq!(scan.zoom_range(), z..z.next_up());
+            assert_eq!(scan.zoom_range(), f64::NEG_INFINITY..f64::INFINITY);
             assert!(n > 31);
         } else {
             assert_eq!(n, 0);
@@ -383,6 +383,54 @@ fn string_ordering_mirrored_operands_assertions_and_threshold_shifts() {
         if !is_string {
             assert!(filters[0].try_evaluate(&ctx).is_err());
             assert!(filters[4].try_evaluate(&ctx).is_err());
+        }
+    }
+}
+
+#[test]
+fn mixed_zoom_dispatch_uses_the_whole_step_interval() {
+    let mut filters: Vec<_> = ["a", "b", "c", "d"]
+        .map(|k| {
+            Arc::new(filter(json!([
+                "all",
+                ["==", ["get", "kind"], k],
+                ["step", ["zoom"], false, 10, ["<", ["zoom"], 10.5], 11, false]
+            ])))
+        })
+        .into();
+    filters.push(Arc::new(filter(json!([
+        "case",
+        ["<", ["zoom"], 10.5],
+        ["==", ["get", "kind"], "a"],
+        ["==", ["get", "kind"], "b"]
+    ]))));
+    filters.push(Arc::new(filter(json!([">", ["interpolate", ["linear"], ["zoom"], 10, 0, 11, 1], 0.25]))));
+    let plan = FilterPlan::new(&filters);
+    let table =
+        Arc::new(TagTable::new(vec!["kind".into()], vec![Value::from("a"), Value::from("b")], vec![0, 0, 0, 1]));
+    let features: Vec<_> = (0..40)
+        .map(|i| {
+            let start = (i % 2) * 2;
+            Feature::new(Properties::tags(table.clone(), start..start + 2))
+        })
+        .collect();
+    // The first bind makes the first four predicates false. They must still be
+    // available when moving backwards past a threshold within the same step.
+    for z in [10.75, 10., 10.25, 10.25_f64.next_up(), 10.5_f64.next_down(), 10.5, 11., 9.5, 10.2] {
+        let env = ml_style_vm::Environment::at_zoom(16.).with_filter_zoom(z);
+        let mut scan = plan.scan(&env);
+        if (10.0..11.0).contains(&z) {
+            assert_eq!(scan.zoom_range(), 10.0..11.0);
+            assert_eq!(scan.dispatch_key(), Some("kind"));
+        }
+        let mut rows = vec![false; features.len() * filters.len()];
+        scan.evaluate_many(&features, &mut rows);
+        for (f, row) in features.iter().zip(rows.chunks(filters.len())) {
+            let mut ctx = EvalContext::new(f);
+            ctx.set_zoom(z);
+            let expected: Vec<_> = filters.iter().map(|e| matches!(e.evaluate(&ctx), Value::Bool(true))).collect();
+            assert_eq!(row, expected, "at {z}");
+            verify(&plan, &filters, &mut ctx);
         }
     }
 }
