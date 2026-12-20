@@ -1,0 +1,127 @@
+name: Upstream Oracle
+
+'on':
+  schedule:
+    - cron: '17 5 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: upstream-oracle-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTUP_TOOLCHAIN: "1.100"
+
+jobs:
+  differential-js:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - name: Read pinned Style Spec version
+        id: pin
+        run: |
+          version=$(node -p "require('./reference/style-spec.json').version")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Cache Style Spec oracle package
+        id: oracle-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ml-style-vm/style-spec-oracle
+          key: style-spec-oracle-v1-${{ steps.pin.outputs.version }}
+      - name: Install Style Spec oracle package
+        if: steps.oracle-cache.outputs.cache-hit != 'true'
+        env:
+          VERSION: ${{ steps.pin.outputs.version }}
+        run: |
+          mkdir -p "$HOME/.cache/ml-style-vm/style-spec-oracle"
+          npm install --prefix "$HOME/.cache/ml-style-vm/style-spec-oracle" \
+            --ignore-scripts --no-save --package-lock=false \
+            "@maplibre/maplibre-gl-style-spec@$VERSION"
+      - name: Verify checked-in Style Spec oracle fixtures
+        run: |
+          pkg="$HOME/.cache/ml-style-vm/style-spec-oracle/node_modules/@maplibre/maplibre-gl-style-spec"
+          node scripts/named-colors.mjs "$pkg" > "$RUNNER_TEMP/named-colors.json"
+          diff -u tests/compatibility/named-colors.json "$RUNNER_TEMP/named-colors.json"
+          node scripts/color-spaces.mjs "$pkg" > "$RUNNER_TEMP/color-spaces.json"
+          diff -u tests/compatibility/color-spaces.json "$RUNNER_TEMP/color-spaces.json"
+          node scripts/migrate-oracle.mjs "$pkg" > "$RUNNER_TEMP/migrate.json"
+          diff -u tests/compatibility/migrate.json "$RUNNER_TEMP/migrate.json"
+          node scripts/layout-groups.mjs "$pkg" > "$RUNNER_TEMP/layout-groups.json"
+          diff -u tests/compatibility/layout-groups.json "$RUNNER_TEMP/layout-groups.json"
+          node scripts/filter-results.ts "$pkg" > "$RUNNER_TEMP/filter-results.json"
+          diff -u tests/compatibility/filter-results.json "$RUNNER_TEMP/filter-results.json"
+      - name: Install the pinned toolchain
+        run: rustup toolchain install "${{ env.RUSTUP_TOOLCHAIN }}" --profile minimal
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: upstream-oracle-diff-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}
+      - name: Run differential filter proptests against Style Spec JS
+        env:
+          PROPTEST_CASES: "256"
+        run: |
+          ML_STYLE_SPEC="$HOME/.cache/ml-style-vm/style-spec-oracle/node_modules/@maplibre/maplibre-gl-style-spec" \
+            cargo test --locked --all-features --test matcher_properties
+
+  gl-js-styles:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      # maplibre/maplibre-gl-js v6.23.0
+      GL_JS_COMMIT: "09dcd1c147916f91a2c83849f4e41623a99df579"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Cache MapLibre GL JS integration styles
+        id: corpus-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ml-style-vm/gl-js-styles
+          key: gl-js-styles-v1-${{ env.GL_JS_COMMIT }}
+      - name: Fetch MapLibre GL JS render and query styles
+        if: steps.corpus-cache.outputs.cache-hit != 'true'
+        run: |
+          git init "$RUNNER_TEMP/gl-js"
+          git -C "$RUNNER_TEMP/gl-js" remote add origin https://github.com/maplibre/maplibre-gl-js.git
+          git -C "$RUNNER_TEMP/gl-js" config core.sparseCheckout true
+          git -C "$RUNNER_TEMP/gl-js" config core.sparseCheckoutCone false
+          printf '%s\n' \
+            '/test/integration/render/tests/**/style.json' \
+            '/test/integration/query/tests/**/style.json' \
+            > "$RUNNER_TEMP/gl-js/.git/info/sparse-checkout"
+          git -C "$RUNNER_TEMP/gl-js" fetch --depth 1 --filter=blob:none origin "$GL_JS_COMMIT"
+          git -C "$RUNNER_TEMP/gl-js" checkout --detach FETCH_HEAD
+          mkdir -p "$HOME/.cache/ml-style-vm/gl-js-styles"
+          (
+            cd "$RUNNER_TEMP/gl-js/test/integration"
+            find render/tests query/tests -name style.json -exec cp --parents {} "$HOME/.cache/ml-style-vm/gl-js-styles/" \;
+          )
+      - name: Install the pinned toolchain
+        run: rustup toolchain install "${{ env.RUSTUP_TOOLCHAIN }}" --profile minimal
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: upstream-oracle-gl-js-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}
+      - name: Run corpus checks over MapLibre GL JS integration styles
+        run: |
+          ML_GL_JS_STYLES="$HOME/.cache/ml-style-vm/gl-js-styles" \
+            cargo test --locked --release --all-features --test upstream_corpus -- --nocapture

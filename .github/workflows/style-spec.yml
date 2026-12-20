@@ -95,7 +95,11 @@ jobs:
           fi
           git apply --index --include=reference/style-spec.json --include=reference/v8.json \
             --include=tests/expressions.json --include=tests/compatibility/validation.json \
-            --include=tests/compatibility/named-colors.json --include=src/keys.rs \
+            --include=tests/compatibility/named-colors.json \
+            --include=tests/compatibility/color-spaces.json \
+            --include=tests/compatibility/migrate.json \
+            --include=tests/compatibility/layout-groups.json \
+            --include=tests/compatibility/filter-results.json --include=src/keys.rs \
             --include=src/style/rules.json --include=src/style/compatibility.rs \
             --include=docs/development.md --include=docs/compatibility.md "$RUNNER_TEMP/spec.patch"
           if git diff --cached --quiet -- reference/style-spec.json; then exit 1; fi

@@ -2,6 +2,8 @@
 const specFiles = new Set([
     'reference/style-spec.json', 'reference/v8.json', 'tests/expressions.json',
     'tests/compatibility/validation.json', 'tests/compatibility/named-colors.json',
+    'tests/compatibility/color-spaces.json', 'tests/compatibility/migrate.json',
+    'tests/compatibility/layout-groups.json', 'tests/compatibility/filter-results.json',
     'src/keys.rs', 'src/style/rules.json', 'src/style/compatibility.rs',
     'docs/development.md', 'docs/compatibility.md',
 ]);
