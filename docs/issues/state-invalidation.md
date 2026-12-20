@@ -1,0 +1,137 @@
+# Feature-state and global-state invalidation (P2)
+
+Status — open. Investigation in progress, 2026-12-20, on `origin/main` `de3cd8d`.
+Sections are added as they are verified. Each claim names how it was checked.
+
+Complements the P2 row in
+[renderer-cooperation-and-roadmap.md](renderer-cooperation-and-roadmap.md#renderer-api-priorities)
+and the state rows of the [GL JS call-site audit](gl-js-api.md).
+
+## How GL JS 6.23.0 invalidates state
+
+Checked in GL JS source `09dcd1c` and Style Spec 27.6.0 `dist/index.cjs`.
+
+- **feature-state has no key granularity.** Each expression carries one
+  boolean, `isStateDependent` (`!isStateConstant(expression)`). On
+  `setFeatureState`, `Tile.setFeatureState` (`tile/tile.ts:529`) walks every
+  bucket of the changed source-layer. `ProgramConfiguration.updatePaintArrays`
+  (`data/program_configuration.ts:573`) looks up each changed ID in the
+  sorted `FeaturePositionMap`, re-reads the feature with `vtLayer.feature(index)`
+  and re-evaluates every state-dependent source, composite or cross-faded
+  binder for each vertex range. Composite binders evaluate twice (z, z+1).
+- **feature-state is paint-only.** The Style Spec rejects it in filters and
+  layout. ml-style-vm matches: `src/style/validation.rs` reports
+  "Layer filters cannot use feature-state" and "Layout properties cannot use
+  feature-state". No geometry rebuild is ever needed for feature-state.
+- **global-state is key-granular.** Every property expression stores
+  `globalStateRefs = findGlobalStateRefs(expression)`. `Style._applyGlobalStateChanges`
+  (`style/style.ts:411`) splits the refs per layer into layout-affecting
+  (reload the whole source), paint-affecting (update that paint property only)
+  and visibility-affecting (recalculate visibility).
+
+Consequence: GL JS parity needs **global-state key sets**. Feature-state key
+sets are an optimization beyond GL JS, useful for `ml2drender` hover paths
+(skip layers whose state keys are disjoint from the changed keys).
+
+## What ml-style-vm provides today
+
+Checked in source and with a scratch example on `de3cd8d`.
+
+- `Dependencies::FEATURE_STATE` and `Dependencies::GLOBAL_STATE` are single bits.
+  There is no API that returns the referenced state keys. Nothing equivalent
+  to `findGlobalStateRefs` exists.
+- `PropertyKeys` (`src/property_keys.rs`) already solves the same problem for
+  feature properties: `Known(BTreeSet<String>)` or `All` when a key is
+  computed. Its visitor reads the literal first argument of the compound node
+  that sets the dependency bit. A state-key analysis can reuse this shape.
+- `["global-state", k]` parses to `Node::GlobalState(String)`, so its key is
+  always a literal. `["feature-state", k]` accepts any string expression,
+  so a computed key must map to an `All` variant.
+- `PropertyScan::evaluate_with_state` and `LayerScan::evaluate_with_state`
+  evaluate one feature with one state object. `LayerScan::evaluate_many`
+  returns `LayerScanError::FeatureStateRequired` when the plan reads state.
+  Stateful plans never reuse cached rows (`enable_row_reuse` requires
+  dependencies within `FEATURE_PROPERTIES | ZOOM | GLOBAL_STATE`).
+- **Every feature-state expression is interpreted.** `Expression::explain()`
+  reports `ExecutionPath::Interpreted` for
+  `["case", ["boolean", ["feature-state", "hover"], false], 1, 0.5]`, a color
+  variant, `["number", ["feature-state", "v"], 0]` and a zoom curve with a
+  state-dependent stop. The same `case` over `["global-state", "sel"]` and a
+  `match` over `["get", "class"]` report `Compiled`. The typical hover
+  highlight therefore takes the tree evaluator on every update.
+
+## Proposed API shape
+
+Not implemented. Follows the existing `PropertyKeys` convention instead of
+the public-field `StateKeySet` struct in the roadmap draft.
+
+```rust
+pub enum StateKeys { Known(BTreeSet<String>), All }
+impl Expression { pub fn feature_state_keys(&self) -> StateKeys; pub fn global_state_keys(&self) -> BTreeSet<String>; }
+impl PropValue  { /* same two methods, including legacy functions (no state) */ }
+impl Layer      { /* global-state keys split by filter, layout, paint and visibility */ }
+```
+
+- Keep feature-state and global-state separate. They invalidate different
+  things (paint ranges vs source reloads, paint values or visibility).
+- `global_state_keys` can return a plain set because keys are literal.
+- Per-layer splitting mirrors GL JS's three categories, so a GL JS adapter and
+  `ml2drender` can share it.
+
+## Where state appears
+
+Static scan of layer filters, layout and paint (script:
+[`state-scan.mjs`](../measurements/state-scan.mjs), deduplicated by file SHA-256;
+run `node docs/measurements/state-scan.mjs FILES...`).
+
+| Corpus | Unique styles | With feature-state | feature-state refs | Computed keys | With global-state |
+|---|---:|---:|---:|---:|---:|
+| GL JS `test/integration/{render,query}/tests/**/style.json` | 1,987 | 24 refs in tests | 24 | 0 | 12 distinct keys |
+| Local basemap snapshots under `/private/tmp/**/styles/*.json` (>20 kB) | 84 | 0 | 0 | 0 | 1 style, `text-field` |
+
+- Every feature-state reference is a paint property with a literal key.
+  `circle-color` dominates the tests; line width/offset/gap, circle radius,
+  fill, fill-extrusion and icon colors also appear. Two of 24 also read zoom.
+- Basemaps do not use feature-state. It comes from application overlays
+  (hover and selection layers added at runtime). A P2 benchmark therefore
+  needs a synthetic overlay on real tiles, not the existing basemap fixtures.
+- global-state reaches layout (`text-field`, `visibility`, line limits) in
+  the tests, so the layout/visibility split in the proposed API is exercised.
+
+## Next steps
+
+- [x] Count state references in the benchmark styles and MapLibre render tests.
+- [x] Measure per-feature cost ([state-update.md](../measurements/state-update.md)).
+      Feature-state paint runs 8–10× slower than the same logic compiled
+      (about 245 vs 29 ns per feature for three properties). Single hover
+      updates are negligible either way; initial bucket population and bulk
+      state updates pay the interpreter for every feature.
+- [x] Prototype compiling literal `feature-state` reads
+      ([patch](../measurements/feature-state-compile.patch), about 20 lines;
+      [results](../measurements/state-update.md#compiling-literal-feature-state-reads-prototype)).
+      Verified against the tree evaluator (full suite under
+      `internal-verify-vm` plus a 14,112-evaluation differential run).
+      Stateful paint cost halves (≈245 → ≈118 ns per feature for three
+      properties). No public API change. Archive round-trip test added to
+      the patch; `styles.wasm` gzip does not grow. Remaining for a PR:
+      `ARCHIVE_VERSION` bump, CI size script, and Wasm timing.
+- [x] Prototype `feature_state_keys` / `global_state_keys` next to
+      `property_keys` ([patch](../measurements/state-keys.patch), about 45 lines,
+      on `de3cd8d`). Checked against the Style Spec on all 65 GL JS
+      render/query test styles that mention `global-state` or `feature-state`:
+      the same 59 entries (35 global-state on filters, layout and paint;
+      24 feature-state on paint), no differences. Reproduce:
+
+      ```sh
+      git apply docs/measurements/state-keys.patch   # in a de3cd8d checkout
+      cp docs/measurements/state-keys.rs examples/statekeys.rs
+      G=path/to/maplibre-gl-js/test/integration
+      files=$(find $G/render/tests $G/query/tests -name style.json | xargs grep -l -E '"(global|feature)-state"')
+      cargo run --release --example statekeys -- $files | sort > vm.txt
+      node docs/measurements/state-refs.mjs path/to/maplibre-gl-style-spec $files | sort > js.txt
+      diff js.txt vm.txt
+      ```
+
+      Still to decide before a PR: the per-layer split (filter, layout,
+      paint, visibility) and whether `Layer` exposes it directly. The patch
+      only adds `Expression` and `PropValue` methods.
