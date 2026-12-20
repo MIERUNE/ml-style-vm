@@ -71,22 +71,45 @@ impl Lowering<'_> {
             Cases::Numbers(c) => (c.iter().map(|&(n, j)| (n, j)).collect(), NUM),
             Cases::Strings(c) => (c.iter().map(|(s, j)| (self.inputs.string(s), *j)).collect(), STR),
         };
-        // A single arm may have many labels and large subexpressions.
-        // Branch once so neither output is expanded more than once.
-        if let [yes] = outputs
-            && (self.arena.constant(fallback).is_none() || self.arena.constant(*yes).is_none())
-        {
-            let mut found = self.arena.lit(0.);
-            for (label, _) in labels {
-                found = self.arena.branch(
-                    self.arena.cmp(CmpOp::Eq, value, self.arena.lit(label)),
-                    self.arena.lit(1.),
-                    found,
-                );
+        let fallback_non_const = self.arena.constant(fallback).is_none();
+        let has_shared_non_const = outputs.iter().enumerate().any(|(j, &out)| {
+            self.arena.constant(out).is_none() && labels.iter().filter(|&&(_, arm)| arm as usize == j).count() > 1
+        });
+        let simple_ty = matches!(self.arena.nodes()[ty], Op::Load(..) | Op::Const(_));
+        // Group labels per arm so multi-label non-constant arms and non-constant
+        // fallbacks are emitted once instead of once per label.
+        if has_shared_non_const || (fallback_non_const && (outputs.len() == 1 || simple_ty)) {
+            let gate_each = fallback_non_const && (outputs.len() == 1 || simple_ty);
+            let mut r = fallback;
+            for (j, &out) in outputs.iter().enumerate().rev() {
+                let mut found = None;
+                for &(x, arm) in labels.iter().rev() {
+                    if arm as usize == j {
+                        let eq = self.arena.cmp(CmpOp::Eq, value, self.arena.lit(x));
+                        found = Some(match found {
+                            None => eq,
+                            Some(rest) => self.arena.branch(eq, self.arena.lit(1.), rest),
+                        });
+                    }
+                }
+                if let Some(cond) = found {
+                    let test = if gate_each {
+                        self.arena.branch(
+                            self.arena.cmp(CmpOp::Eq, ty, self.arena.lit(expected)),
+                            cond,
+                            self.arena.lit(0.),
+                        )
+                    } else {
+                        cond
+                    };
+                    r = self.arena.branch(test, out, r);
+                }
             }
-            let test =
-                self.arena.branch(self.arena.cmp(CmpOp::Eq, ty, self.arena.lit(expected)), found, self.arena.lit(0.));
-            return self.arena.branch(test, *yes, fallback);
+            return if gate_each {
+                r
+            } else {
+                self.arena.branch(self.arena.cmp(CmpOp::Eq, ty, self.arena.lit(expected)), r, fallback)
+            };
         }
         let mut r = fallback;
         for (x, j) in labels {

@@ -134,6 +134,24 @@ impl CompiledLayers {
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct Style {
+    /// Human-readable style name, if declared.
+    pub(crate) name: Option<String>,
+    /// Arbitrary style metadata preserved verbatim, if declared.
+    pub(crate) metadata: Option<J>,
+    /// Default map center as `[longitude, latitude]`.
+    pub(crate) center: Option<[f64; 2]>,
+    /// Default center altitude in meters.
+    pub(crate) center_altitude: Option<f64>,
+    /// Default zoom level.
+    pub(crate) zoom: Option<f64>,
+    /// Default bearing in degrees.
+    pub(crate) bearing: Option<f64>,
+    /// Default pitch in degrees.
+    pub(crate) pitch: Option<f64>,
+    /// Default roll in degrees.
+    pub(crate) roll: Option<f64>,
+    /// Global transition timing defaults, when declared.
+    pub(crate) transition: Option<Transition>,
     /// Global lighting, including defaults when the section is present.
     pub(crate) light: Option<RootProperties<Light>>,
     /// Sky colors and atmospheric blending.
@@ -148,6 +166,8 @@ pub struct Style {
     pub(crate) sprites: Vec<Sprite>,
     /// Template used to request font glyph ranges.
     pub(crate) glyphs: Option<String>,
+    /// Custom font-face declarations in document order.
+    pub(crate) font_faces: Vec<(String, Vec<FontFace>)>,
     /// Layer programs in document order.
     pub(crate) layers: CompiledLayers,
     /// Initial values declared in the style's global state.
@@ -159,6 +179,24 @@ pub struct Style {
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct StyleParts {
+    /// Human-readable style name, if declared.
+    pub name: Option<String>,
+    /// Arbitrary style metadata preserved verbatim, if declared.
+    pub metadata: Option<J>,
+    /// Default map center as `[longitude, latitude]`.
+    pub center: Option<[f64; 2]>,
+    /// Default center altitude in meters.
+    pub center_altitude: Option<f64>,
+    /// Default zoom level.
+    pub zoom: Option<f64>,
+    /// Default bearing in degrees.
+    pub bearing: Option<f64>,
+    /// Default pitch in degrees.
+    pub pitch: Option<f64>,
+    /// Default roll in degrees.
+    pub roll: Option<f64>,
+    /// Global transition timing defaults, when declared.
+    pub transition: Option<Transition>,
     /// Global lighting, including defaults when the section is present.
     pub light: Option<RootProperties<Light>>,
     /// Sky colors and atmospheric blending.
@@ -173,6 +211,8 @@ pub struct StyleParts {
     pub sprites: Vec<Sprite>,
     /// Template used to request font glyph ranges.
     pub glyphs: Option<String>,
+    /// Custom font-face declarations in document order.
+    pub font_faces: Vec<(String, Vec<FontFace>)>,
     /// Layer programs in document order.
     pub layers: CompiledLayers,
     /// Initial values declared in the style's global state.
@@ -208,6 +248,51 @@ struct CompiledStyle {
 }
 
 impl Style {
+    /// Human-readable style name, if declared.
+    pub fn name(&self) -> Option<&str> {
+        self.name.as_deref()
+    }
+
+    /// Arbitrary style metadata preserved verbatim, if declared.
+    pub fn metadata(&self) -> Option<&J> {
+        self.metadata.as_ref()
+    }
+
+    /// Default map center as `[longitude, latitude]`.
+    pub fn center(&self) -> Option<[f64; 2]> {
+        self.center
+    }
+
+    /// Default center altitude in meters.
+    pub fn center_altitude(&self) -> Option<f64> {
+        self.center_altitude
+    }
+
+    /// Default zoom level.
+    pub fn zoom(&self) -> Option<f64> {
+        self.zoom
+    }
+
+    /// Default bearing in degrees, if declared.
+    pub fn bearing(&self) -> Option<f64> {
+        self.bearing
+    }
+
+    /// Default pitch in degrees, if declared.
+    pub fn pitch(&self) -> Option<f64> {
+        self.pitch
+    }
+
+    /// Default roll in degrees, if declared.
+    pub fn roll(&self) -> Option<f64> {
+        self.roll
+    }
+
+    /// Global transition timing defaults, when the `transition` section is present.
+    pub fn transition(&self) -> Option<Transition> {
+        self.transition
+    }
+
     /// Global lighting, including defaults when the section is present.
     pub fn light(&self) -> Option<&RootProperties<Light>> {
         self.light.as_ref()
@@ -243,6 +328,11 @@ impl Style {
         self.glyphs.as_deref()
     }
 
+    /// Custom font-face declarations in document order.
+    pub fn font_faces(&self) -> &[(String, Vec<FontFace>)] {
+        &self.font_faces
+    }
+
     /// Layer programs in document order.
     pub fn layers(&self) -> &[Layer] {
         &self.layers
@@ -256,6 +346,15 @@ impl Style {
     /// Transfer ownership of all resources and layer programs without cloning.
     pub fn into_parts(self) -> StyleParts {
         StyleParts {
+            name: self.name,
+            metadata: self.metadata,
+            center: self.center,
+            center_altitude: self.center_altitude,
+            zoom: self.zoom,
+            bearing: self.bearing,
+            pitch: self.pitch,
+            roll: self.roll,
+            transition: self.transition,
             light: self.light,
             sky: self.sky,
             terrain: self.terrain,
@@ -263,6 +362,7 @@ impl Style {
             sources: self.sources,
             sprites: self.sprites,
             glyphs: self.glyphs,
+            font_faces: self.font_faces,
             layers: self.layers,
             global_state: self.global_state,
         }
@@ -279,7 +379,8 @@ impl Style {
             global_state: compiler.global_state().clone(),
         };
         let sources = style.get_mut("sources").map(J::take);
-        Self::assemble(&style, sources, compiled)
+        let metadata = style.get_mut("metadata").map(J::take);
+        Self::assemble(&style, sources, metadata, compiled)
     }
 
     /// Validate and compile a complete style using the same checks as [`validate`].
@@ -293,10 +394,10 @@ impl Style {
         if diagnostics.iter().any(|d| d.severity == Severity::Error) {
             return Err(diagnostics.into());
         }
-        Ok(Self::assemble(input, input.get("sources").cloned(), compiled))
+        Ok(Self::assemble(input, input.get("sources").cloned(), input.get("metadata").cloned(), compiled))
     }
 
-    fn assemble(style: &J, sources: Option<J>, mut compiled: CompiledStyle) -> Style {
+    fn assemble(style: &J, sources: Option<J>, metadata: Option<J>, mut compiled: CompiledStyle) -> Style {
         let sources = match sources {
             Some(J::Object(o)) => o
                 .into_iter()
@@ -313,8 +414,22 @@ impl Style {
                 .collect(),
             _ => Vec::new(),
         };
+        let finite = |key: &str| style.get(key).and_then(J::as_f64).filter(|n| n.is_finite());
+        let center = style.get("center").and_then(J::as_array).and_then(|pair| {
+            let [lon, lat] = pair.as_slice() else { return None };
+            Some([lon.as_f64().filter(|n| n.is_finite())?, lat.as_f64().filter(|n| n.is_finite())?])
+        });
         let root::Sections { light, sky, terrain, projection } = compiled.sections;
         Style {
+            name: style.get("name").and_then(J::as_str).map(String::from),
+            metadata,
+            center,
+            center_altitude: finite("centerAltitude"),
+            zoom: finite("zoom"),
+            bearing: finite("bearing"),
+            pitch: finite("pitch"),
+            roll: finite("roll"),
+            transition: style.get("transition").and_then(Transition::parse),
             light,
             sky,
             terrain,
@@ -322,9 +437,78 @@ impl Style {
             sources,
             sprites: Sprite::parse_list(&style["sprite"]),
             glyphs: style["glyphs"].as_str().map(String::from),
+            font_faces: FontFace::parse_map(&style["font-faces"]),
             layers: compiled.layers,
             global_state: compiled.global_state,
         }
+    }
+}
+
+/// Global transition timing defaults declared under `$root["transition"]`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub struct Transition {
+    /// Transition duration in milliseconds (default `300`).
+    pub duration: f64,
+    /// Transition delay in milliseconds (default `0`).
+    pub delay: f64,
+}
+
+impl Default for Transition {
+    fn default() -> Self {
+        Self { duration: 300.0, delay: 0.0 }
+    }
+}
+
+impl Transition {
+    fn parse(value: &J) -> Option<Self> {
+        let obj = value.as_object()?;
+        let defaults = Self::default();
+        let non_neg = |key: &str, fallback: f64| {
+            obj.get(key).and_then(J::as_f64).filter(|n| n.is_finite() && *n >= 0.0).unwrap_or(fallback)
+        };
+        Some(Self { duration: non_neg("duration", defaults.duration), delay: non_neg("delay", defaults.delay) })
+    }
+}
+
+/// One font source declared under `$root["font-faces"]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct FontFace {
+    /// URL pointing to the font file.
+    pub url: String,
+    /// Optional Unicode code-point ranges (e.g. `"U+0000-00FF"`).
+    pub unicode_range: Vec<String>,
+}
+
+impl FontFace {
+    fn parse_map(value: &J) -> Vec<(String, Vec<Self>)> {
+        value
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(name, faces)| {
+                let entries = match faces {
+                    J::String(url) => vec![Self { url: url.clone(), unicode_range: Vec::new() }],
+                    J::Array(list) => list
+                        .iter()
+                        .filter_map(|face| {
+                            let url = face.get("url")?.as_str()?.into();
+                            let unicode_range = face
+                                .get("unicode-range")
+                                .and_then(J::as_array)
+                                .into_iter()
+                                .flatten()
+                                .filter_map(|r| r.as_str().map(String::from))
+                                .collect();
+                            Some(Self { url, unicode_range })
+                        })
+                        .collect(),
+                    _ => return None,
+                };
+                Some((name.clone(), entries))
+            })
+            .collect()
     }
 }
 
@@ -493,8 +677,30 @@ pub(crate) trait Builtin: Key {
 mod wire_schema {
     use super::*;
     use crate::archive::{Reader, Result, Wire, Writer};
-    record!(Style { light, sky, terrain, projection, sources, sprites, glyphs, layers, global_state });
+    record!(Style {
+        name,
+        metadata,
+        center,
+        center_altitude,
+        zoom,
+        bearing,
+        pitch,
+        roll,
+        transition,
+        light,
+        sky,
+        terrain,
+        projection,
+        sources,
+        sprites,
+        glyphs,
+        font_faces,
+        layers,
+        global_state
+    });
 
+    record!(Transition { duration, delay });
+    record!(FontFace { url, unicode_range });
     record!(Sprite { id, url });
 
     record!(LayerData {
