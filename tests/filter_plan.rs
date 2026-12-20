@@ -434,3 +434,55 @@ fn mixed_zoom_dispatch_uses_the_whole_step_interval() {
         }
     }
 }
+
+#[test]
+fn shared_key_index_keeps_duplicate_names_and_program_local_slots() {
+    use ml_style_vm::style::{Paint, Style};
+    let doc = Style::parse_lenient(json!({"layers":[{"id":"roads","type":"line","paint":{
+        "line-width":["number",["get","w"],0],"line-offset":["number",["get","offset"],0]
+    }}]}));
+    let props = doc.layers()[0].prepare_properties([Paint::LineWidth, Paint::LineOffset]).unwrap();
+    let filters = FilterPlan::new(&[
+        Arc::new(filter(json!(["has", "missing"]))),
+        Arc::new(filter(json!(["==", ["get", "offset"], 7]))),
+        Arc::new(filter(json!(["==", ["get", "w"], 3]))),
+    ]);
+    let env = ml_style_vm::Environment::at_zoom(12.);
+    let mut fs = filters.scan(&env);
+    let mut ps = props.scan(&env);
+    for width in [63, 64, 65, 1024, 1025, 64] {
+        let mut keys = vec![Arc::from("other"); width];
+        keys[1] = Arc::from("offset");
+        keys[2] = Arc::from("w");
+        keys[width - 1] = Arc::from("w");
+        let last = width as u32 - 1;
+        let table = Arc::new(
+            TagTable::new(
+                keys,
+                vec![Value::Number(3.), Value::Number(7.)],
+                vec![2, 1, last, 0, 2, 99, 1, 1, last, 0, 2, 1, 1, 0, 9999, 0],
+            )
+            .with_key_index()
+            .with_key_index(),
+        );
+        let features: Vec<_> = (0..64)
+            .map(|i| {
+                let start = i % 2 * 8;
+                Feature::new(Properties::tags(table.clone(), start..start + 8))
+            })
+            .collect();
+        let mut rows = vec![false; 3 * features.len()];
+        fs.evaluate_many(&features, &mut rows);
+        for (i, f) in features.iter().enumerate() {
+            let even = i % 2 == 0;
+            let expected = [false, even, even];
+            let mut out = [false; 3];
+            fs.evaluate(f, &mut out);
+            assert_eq!(out, expected);
+            assert_eq!(&rows[i * 3..i * 3 + 3], expected);
+            let row = ps.evaluate(f);
+            assert_eq!(row[0].as_f64(), Some(if even { 3. } else { 7. }));
+            assert_eq!(row[1].as_f64(), Some(if even { 7. } else { 3. }));
+        }
+    }
+}

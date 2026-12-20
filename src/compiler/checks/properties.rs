@@ -99,6 +99,7 @@ proptest! {
             keys: if reverse_keys { vec!["y".into(), "x".into()] } else { vec!["x".into(), "y".into()] },
             values: values.iter().map(|&n| crate::TagValue::Number(f64::from(n))).collect(),
             tags: vec![],
+            ..Default::default()
         };
         let mut ranges = Vec::new();
         for i in 0..values.len() {

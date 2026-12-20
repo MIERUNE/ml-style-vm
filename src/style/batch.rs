@@ -391,7 +391,14 @@ impl PropertyRows<'_> {
             }
             self.table = Arc::downgrade(table);
             self.slots.clear();
-            self.slots.extend(table.keys.iter().map(|k| self.plan.keys.get(k.as_ref()).copied()));
+            if !table.bind_indexed(
+                &mut self.slots,
+                None,
+                self.plan.keys.iter().map(|(k, &slot)| (k.as_str(), Some(slot))),
+                self.plan.keys.len(),
+            ) {
+                self.slots.extend(table.keys.iter().map(|k| self.plan.keys.get(k.as_ref()).copied()));
+            }
             for state in &mut self.states {
                 state.dictionary.clear();
             }

@@ -583,6 +583,16 @@ For MVT input, `TagTable::from_tags` accepts compact `TagValue` entries and flat
 Use `as_str()` or `as_f64()` for a borrowed lookup and `to_value()` when the value must outlive the input.
 A missing key returns `None`, while an explicit null returns `Some(PropertyRef::Null)`.
 
+When several filters and property plans use the same wide MVT dictionary,
+call `table.with_key_index()` before putting the table in an `Arc`. This
+optional index maps names to every matching dictionary position. Each
+program still assigns its own slot numbers and caches its own values.
+The current implementation indexes 64–1,024 keys and uses the index for
+sparse requests of at most one eighth of the dictionary. It uses 4–6
+additional bytes per indexed key. Reuse scans when possible to avoid
+binding altogether. [Binding measurements](measurements/zoom-bind/README.md)
+cover initial construction and reuse.
+
 For raw dictionary access, `keys()` and `values()` iterate in dictionary order.
 `Properties::tags(table, start..end)` counts individual indices. For raw access, `TagRange::pairs()` preserves repeated keys and unchecked indices. Use `Properties::get` for the last valid value of a key.
 
