@@ -243,3 +243,181 @@ fn root_metadata_survives_archive_restore() {
     assert_eq!(restored.transition(), doc.transition());
     assert_eq!(restored.font_faces(), doc.font_faces());
 }
+
+fn put_leb128(out: &mut Vec<u8>, mut n: u64) {
+    while n >= 128 {
+        out.push((n as u8) | 128);
+        n >>= 7;
+    }
+    out.push(n as u8);
+}
+
+fn get_leb128(bytes: &mut &[u8], bits: u32) -> Option<u64> {
+    let mut n = 0u64;
+    for shift in (0..bits).step_by(7) {
+        let (&b, rest) = bytes.split_first()?;
+        *bytes = rest;
+        if (shift == 63 && b > 1) || (shift > 0 && b == 0) {
+            return None;
+        }
+        n |= u64::from(b & 127) << shift;
+        if b < 128 {
+            return Some(n);
+        }
+    }
+    None
+}
+
+fn ieee_crc32(chunks: &[&[u8]]) -> u32 {
+    let mut state = 0xFFFF_FFFFu32;
+    for chunk in chunks {
+        for &byte in *chunk {
+            let mut c = (state ^ u32::from(byte)) & 0xFF;
+            for _ in 0..8 {
+                c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
+            }
+            state = (state >> 8) ^ c;
+        }
+    }
+    !state
+}
+
+fn repair_archive_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
+    let key = ml_style_vm::archive::format_key();
+    let (_, rest) = key.split_once('-')?;
+    let (schema_hex, release) = rest.split_once('-')?;
+    let schema = u64::from_str_radix(schema_hex, 16).ok()?;
+    let mut header = Vec::new();
+    header.extend_from_slice(b"MSEA");
+    put_leb128(&mut header, u64::from(ml_style_vm::archive::ARCHIVE_VERSION));
+    put_leb128(&mut header, schema);
+    put_leb128(&mut header, release.len() as u64);
+    header.extend_from_slice(release.as_bytes());
+
+    let mut cur = bytes.strip_prefix(header.as_slice()).unwrap_or(bytes);
+    if bytes.starts_with(&header) {
+        let _old_checksum = get_leb128(&mut cur, 32)?;
+    }
+    let string_count = usize::try_from(get_leb128(&mut cur, 32)?).ok()?;
+    if string_count > cur.len() {
+        return None;
+    }
+    let mut strings = Vec::with_capacity(string_count.min(1024));
+    for _ in 0..string_count {
+        let len = usize::try_from(get_leb128(&mut cur, 32)?).ok()?;
+        let (raw, rest) = cur.split_at_checked(len)?;
+        strings.push(std::str::from_utf8(raw).ok()?);
+        cur = rest;
+    }
+    let record_count = usize::try_from(get_leb128(&mut cur, 32)?).ok()?;
+    if record_count > cur.len() {
+        return None;
+    }
+    let mut records = Vec::with_capacity(record_count.min(1024));
+    for _ in 0..record_count {
+        let (&tag, rest) = cur.split_first()?;
+        cur = rest;
+        let len = u32::try_from(get_leb128(&mut cur, 32)?).ok()?;
+        records.push((tag % 11, len));
+    }
+    let payload = cur;
+    if let Some(((_, last_len), head)) = records.split_last_mut() {
+        let mut used = 0usize;
+        for (_, len) in head {
+            let clamped = (*len as usize).min(payload.len().saturating_sub(used));
+            *len = clamped as u32;
+            used += clamped;
+        }
+        *last_len = (payload.len() - used) as u32;
+    } else if !payload.is_empty() {
+        return None;
+    }
+
+    let mut hash_buf = Vec::new();
+    hash_buf.extend_from_slice(&(strings.len() as u64).to_le_bytes());
+    for s in &strings {
+        hash_buf.extend_from_slice(&(s.len() as u64).to_le_bytes());
+        hash_buf.extend_from_slice(s.as_bytes());
+    }
+    hash_buf.extend_from_slice(&(records.len() as u64).to_le_bytes());
+    for &(tag, len) in &records {
+        hash_buf.push(tag);
+        hash_buf.extend_from_slice(&len.to_le_bytes());
+    }
+    let checksum = ieee_crc32(&[&hash_buf, payload]);
+
+    let mut out = header;
+    put_leb128(&mut out, u64::from(checksum));
+    put_leb128(&mut out, strings.len() as u64);
+    for s in &strings {
+        put_leb128(&mut out, s.len() as u64);
+        out.extend_from_slice(s.as_bytes());
+    }
+    put_leb128(&mut out, records.len() as u64);
+    for &(tag, len) in &records {
+        out.push(tag);
+        put_leb128(&mut out, u64::from(len));
+    }
+    out.extend_from_slice(payload);
+    Some(out)
+}
+
+#[test]
+fn crc32_repaired_archive_mutations_do_not_panic() {
+    let expr = ml_style_vm::compile_expression(
+        &json!(["match", ["get", "class"], ["road", "path"], ["+", ["zoom"], 1], 0]),
+        &json!({"type": "number"}),
+        None,
+    )
+    .unwrap();
+    let expr_bytes = expr.to_archive().unwrap().to_bytes().unwrap();
+    let style_bytes = snapshot().to_bytes().unwrap();
+
+    // Repairing a valid archive preserves exact wire bytes and restores cleanly.
+    assert_eq!(repair_archive_bytes(&expr_bytes).as_deref(), Some(expr_bytes.as_slice()));
+    assert_eq!(repair_archive_bytes(&style_bytes).as_deref(), Some(style_bytes.as_slice()));
+    let restored_expr = ml_style_vm::Expression::from_archive(Archive::from_bytes(&expr_bytes).unwrap()).unwrap();
+    let restored_style = Style::from_archive(Archive::from_bytes(&style_bytes).unwrap()).unwrap();
+
+    let feature = Feature::default();
+    let ctx = EvalContext::at_zoom(8.0).with_feature(&feature);
+    let _ = restored_expr.evaluate(&ctx);
+    for layer in restored_style.layers() {
+        if let Some(filter) = layer.filter() {
+            let _ = filter.evaluate(&ctx);
+        }
+    }
+
+    for original in [&expr_bytes, &style_bytes] {
+        // Flip bytes across the archive and repair CRC32 so each mutation
+        // reaches the inner record decoder and bytecode verifier.
+        for i in (0..original.len()).step_by(3) {
+            let mut mutated = original.clone();
+            mutated[i] ^= 0x5A;
+            let _ = Archive::from_bytes(&mutated).and_then(Archive::restore);
+            if let Some(repaired) = repair_archive_bytes(&mutated)
+                && let Ok(archive) = Archive::from_bytes(&repaired)
+                && let Ok(restored) = archive.restore()
+            {
+                // A mutated bytecode immediate can remain structurally valid while diverging
+                // from the unmutated fallback AST, so only evaluate when internal-verify-vm
+                // is not asserting AST-vs-tape equivalence.
+                #[cfg(not(feature = "internal-verify-vm"))]
+                {
+                    for e in &restored.expressions {
+                        let _ = e.evaluate(&ctx);
+                    }
+                    if let Some(doc) = &restored.document {
+                        for layer in doc.layers() {
+                            if let Some(filter) = layer.filter() {
+                                let _ = filter.evaluate(&ctx);
+                            }
+                        }
+                    }
+                }
+                #[cfg(feature = "internal-verify-vm")]
+                let _ = restored;
+            }
+        }
+    }
+}

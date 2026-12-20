@@ -4,11 +4,13 @@ import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 
 const target = process.env.FUZZ_TARGET ?? 'expression';
-if (target !== 'expression' && target !== 'style') throw new Error('FUZZ_TARGET must be expression or style.');
-const features = ['internal-verify-vm'];
+if (target !== 'expression' && target !== 'style' && target !== 'archive') {
+    throw new Error('FUZZ_TARGET must be expression, style or archive.');
+}
+const features = target === 'archive' ? ['archive'] : ['internal-verify-vm'];
 if (target === 'style') features.push('internal-testing');
 const root = join(process.env.CARGO_TARGET_DIR ?? 'target', 'fuzz');
-const out = target === 'expression' ? root : join(root, 'style');
+const out = target === 'expression' ? root : join(root, target);
 const corpus = join(out, 'corpus');
 const binary = join(out, target);
 const runtime = process.env.LIBFUZZER;
@@ -47,32 +49,36 @@ execFileSync('rustc', [
 const args = process.argv.slice(2);
 if (args.every(arg => arg.startsWith('-'))) {
     mkdirSync(corpus, {recursive: true});
-    const fixtures = JSON.parse(readFileSync('tests/expressions.json', 'utf8'));
-    const cases = Object.values<{expression: unknown}>(fixtures);
-    const inputs = cases.map(f => f.expression);
-    inputs.push(...JSON.parse(readFileSync('fuzz/style-seeds.json', 'utf8')));
-    const expressions = [...new Set(inputs.map(input => JSON.stringify(input)))];
-    // Keep leftover numbered files out of the input when the fixture set shrinks.
-    const seeds = join(out, 'seeds', `unique-${expressions.length}`);
-    mkdirSync(seeds, {recursive: true});
-    for (const [i, expression] of expressions.entries()) {
-        writeFileSync(join(seeds, String(i)), expression);
+    if (target === 'archive') {
+        args.push(corpus);
+    } else {
+        const fixtures = JSON.parse(readFileSync('tests/expressions.json', 'utf8'));
+        const cases = Object.values<{expression: unknown}>(fixtures);
+        const inputs = cases.map(f => f.expression);
+        inputs.push(...JSON.parse(readFileSync('fuzz/style-seeds.json', 'utf8')));
+        const expressions = [...new Set(inputs.map(input => JSON.stringify(input)))];
+        // Keep leftover numbered files out of the input when the fixture set shrinks.
+        const seeds = join(out, 'seeds', `unique-${expressions.length}`);
+        mkdirSync(seeds, {recursive: true});
+        for (const [i, expression] of expressions.entries()) {
+            writeFileSync(join(seeds, String(i)), expression);
+        }
+        writeFileSync(join(seeds, 'precision'), '["number-format",1,{"max-fraction-digits":1e30}]');
+        args.push(corpus, seeds);
+        // Seed mutations with the quoted operator names used by the fixtures.
+        const names = new Set<string>();
+        function collectOperators(value: unknown) {
+            if (!Array.isArray(value)) return;
+            if (typeof value[0] === 'string') names.add(value[0]);
+            value.forEach(collectOperators);
+        }
+        inputs.forEach(collectOperators);
+        const dictionary = join(out, 'expression.dict');
+        // The dictionary and the JSON expressions each require one layer of quoting.
+        const entries = [...names].sort().map(name => JSON.stringify(JSON.stringify(name)));
+        writeFileSync(dictionary, entries.join('\n') + '\n');
+        args.push('-dict=' + dictionary);
     }
-    writeFileSync(join(seeds, 'precision'), '["number-format",1,{"max-fraction-digits":1e30}]');
-    args.push(corpus, seeds);
-    // Seed mutations with the quoted operator names used by the fixtures.
-    const names = new Set<string>();
-    function collectOperators(value: unknown) {
-        if (!Array.isArray(value)) return;
-        if (typeof value[0] === 'string') names.add(value[0]);
-        value.forEach(collectOperators);
-    }
-    inputs.forEach(collectOperators);
-    const dictionary = join(out, 'expression.dict');
-    // The dictionary and the JSON expressions each require one layer of quoting.
-    const entries = [...names].sort().map(name => JSON.stringify(JSON.stringify(name)));
-    writeFileSync(dictionary, entries.join('\n') + '\n');
-    args.push('-dict=' + dictionary);
 }
 const run = spawnSync(binary, ['-artifact_prefix=' + out + '/', '-max_len=4096', '-timeout=5', '-rss_limit_mb=512', ...args], {stdio: 'inherit'});
 if (run.error) throw run.error;
