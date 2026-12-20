@@ -152,9 +152,9 @@ ML_GL_JS_STYLES="$GL_JS_STYLES" ML_GL_JS_STYLES_MIN=1900 cargo test --locked --r
 
 The scheduled **Upstream Oracle** workflow (`.github/workflows/upstream-oracle.yml`) runs both checks daily and on manual dispatch, caching the pinned `@maplibre/maplibre-gl-style-spec` package and the extracted MapLibre GL JS `style.json` corpus so pull-request CI stays offline and fast. It also verifies that the checked-in JS oracle fixtures (`named-colors.json`, `color-spaces.json`, `migrate.json`, `layout-groups.json` and `filter-results.json`) have not drifted from the pinned package.
 
-CI runs 50,000 expression and 10,000 style libFuzzer iterations on Ubuntu for pull requests and pushes to main. If libFuzzer saves a failing input, download the `fuzz-input` artifact and replay the extracted file with `node scripts/fuzz.ts /path/to/expression` or `FUZZ_TARGET=style node scripts/fuzz.ts /path/to/style` after setting `LIBFUZZER`.
+CI runs 50,000 expression, 10,000 style and 10,000 archive libFuzzer iterations on Ubuntu for pull requests and pushes to main. If libFuzzer saves a failing input, download the `fuzz-input` artifact and replay the extracted file with `node scripts/fuzz.ts /path/to/expression`, `FUZZ_TARGET=style node scripts/fuzz.ts /path/to/style` or `FUZZ_TARGET=archive node scripts/fuzz.ts /path/to/archive` after setting `LIBFUZZER`.
 
-For coverage-guided fuzzing, use Node.js with TypeScript support and set `LIBFUZZER` to the LLVM compiler-rt fuzzer archive. The runner instruments the evaluator with Rust's LLVM coverage passes, enables `internal-verify-vm`, and seeds libFuzzer from the expression fixtures, integration styles and a precision regression case. Example on macOS with Homebrew LLVM:
+For coverage-guided fuzzing, use Node.js with TypeScript support and set `LIBFUZZER` to the LLVM compiler-rt fuzzer archive. For expressions and styles the runner instruments the evaluator with Rust's LLVM coverage passes, enables `internal-verify-vm`, and seeds libFuzzer from the expression fixtures, integration styles and a precision regression case. Example on macOS with Homebrew LLVM:
 
 ```sh
 export LIBFUZZER="$(brew --prefix llvm)/lib/clang/23/lib/darwin/libclang_rt.fuzzer_osx.a"
@@ -179,6 +179,39 @@ Set `FUZZ_TARGET=style` to fuzz the paths that evaluate many features or rewrite
 ```sh
 FUZZ_TARGET=style node scripts/fuzz.ts -max_total_time=600
 ```
+
+The archive target uses the archive feature and starts with a separate corpus.
+It exercises both raw inputs and inputs with reconstructed headers and checksums.
+The smoke run does not establish that an archive is safe to load from an untrusted source.
+
+```sh
+FUZZ_TARGET=archive node scripts/fuzz.ts -runs=10000
+```
+
+### Checking evaluation invariants
+
+The following checks run in CI. The dedicated Clippy configuration applies only
+to the library. Use the aliases in `src/hash.rs` for VM maps and sets. The two
+type aliases there supply the hash builder explicitly. Test oracles and benchmark
+drivers can continue to use standard collections.
+
+```sh
+CLIPPY_CONF_DIR="$PWD/scripts/vm-lints" cargo clippy --locked --lib --all-features -- -D warnings -D clippy::disallowed_types
+PROPTEST_CASES=4096 cargo test --locked --features "internal-testing archive" --test filtered_rows
+cargo test --locked --features internal-testing --test boundary_soundness
+z3 -T:30 scripts/numeric-cuts.smt2
+```
+
+The filtered rows tests compare ordered Matcher indices and LayerPlan outputs
+with the original tree across a paint rewrite and archive round trip. They
+compare premultiplied color channels bit for bit and check Unicode split/join
+against literal replacement for nonempty delimiters.
+
+Z3 must print `unsat`. The model checks single finite binary64 thresholds,
+including signed zero, adjacent subnormals and overflow to infinity. It models
+the separate NaN bucket, closed property bounds and half-open zoom ranges.
+The Rust tests sample the implementation independently. Changes to the
+comparison rewrites must be reflected in both places.
 
 ### Updating the Style Spec
 

@@ -1,0 +1,7 @@
+# Only the library uses these constraints. Benchmark drivers and independent
+# test oracles are allowed to use the standard collections.
+disallowed-types = [
+    { path = "std::collections::HashMap", reason = "Use crate::hash::HashMap for VM tables" },
+    { path = "std::collections::HashSet", reason = "Use crate::hash::HashSet for VM sets" },
+    { path = "std::hash::DefaultHasher", reason = "Use crate::hash::key_hasher() for VM keys" },
+]
