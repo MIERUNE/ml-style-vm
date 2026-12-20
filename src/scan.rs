@@ -7,7 +7,7 @@ pub(crate) struct PreparedExpression<'a> {
     expression: &'a Expression,
     zoom: f64,
     zoom_input: f64,
-    pub(crate) palette: Option<Arc<[color::Color]>>,
+    pub(crate) palette: Option<Arc<[Arc<color::Color>]>>,
     pub(crate) program: Option<Arc<compiler::Program>>,
 }
 
@@ -16,26 +16,33 @@ impl PreparedExpression<'_> {
     /// Evaluate with the supplied context, preserving runtime errors. Other
     /// zooms and unsupported expressions use the original program.
     pub fn try_evaluate(&self, ctx: &EvalContext) -> Result<Value, RuntimeError> {
-        self.expression.check_enum(self.evaluate_local(ctx, None))
+        self.expression.check_enum(self.evaluate_local(ctx, None, None))
     }
 
     pub(crate) fn evaluate_local(
         &self,
         ctx: &EvalContext,
         local: Option<&mut PreparedBindings>,
+        spare: Option<&mut Option<Arc<color::Color>>>,
     ) -> Result<Value, RuntimeError> {
         let same_zoom = ctx.environment.globals.zoom.to_bits() == self.zoom.to_bits();
         let result = if same_zoom && let Some(p) = &self.program {
+            let palette = match (self.palette.as_deref(), spare) {
+                (Some(colors), _) => compiler::Palette::Prepared(colors),
+                (None, Some(slot)) => compiler::Palette::Reuse(slot),
+                (None, None) => compiler::Palette::Direct,
+            };
             compiler::dispatch_with(
                 self.expression,
                 ctx,
                 self.zoom_input,
                 Some(p),
-                self.palette.as_deref().map_or(compiler::Palette::Direct, compiler::Palette::Prepared),
+                palette,
                 local.map(|b| &mut b.specialized),
             )
         } else {
-            compiler::dispatch_local(self.expression, ctx, local.map(|b| &mut b.original), compiler::Palette::Direct)
+            let palette = spare.map_or(compiler::Palette::Direct, compiler::Palette::Reuse);
+            compiler::dispatch_local(self.expression, ctx, local.map(|b| &mut b.original), palette)
         };
         result.map_or_else(|| self.expression.eval_tree(ctx), Ok)
     }
@@ -43,11 +50,16 @@ impl PreparedExpression<'_> {
     /// Apply the same defaults as [`Expression::evaluate`].
     #[cfg(test)]
     pub fn evaluate(&self, ctx: &EvalContext) -> Value {
-        self.evaluate_with_defaults(ctx, None)
+        self.evaluate_with_defaults(ctx, None, None)
     }
 
-    pub(crate) fn evaluate_with_defaults(&self, ctx: &EvalContext, local: Option<&mut PreparedBindings>) -> Value {
-        self.expression.with_default(self.evaluate_local(ctx, local))
+    pub(crate) fn evaluate_with_defaults(
+        &self,
+        ctx: &EvalContext,
+        local: Option<&mut PreparedBindings>,
+        spare: Option<&mut Option<Arc<color::Color>>>,
+    ) -> Value {
+        self.expression.with_default(self.evaluate_local(ctx, local, spare))
     }
 }
 
@@ -99,7 +111,7 @@ impl<'a> ExpressionScan<'a> {
                     if let Some(p) = current
                         && p.program.is_some()
                     {
-                        return p.evaluate_local(ctx, Some(&mut self.bindings));
+                        return p.evaluate_local(ctx, Some(&mut self.bindings), None);
                     }
                 }
                 expr.try_evaluate_scanned(

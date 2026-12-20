@@ -189,3 +189,18 @@ For local reproduction, unpack the separate value-size-probe.tar.gz into
 an empty directory on macOS, run `bash setup.sh "$VM_REPO" "$RENDER_REPO"`
 with absolute Git checkout paths containing the revisions above, then
 `bash run.sh` with the wasm32-unknown-unknown target installed.
+
+## Final implementation vs `6ce6b8f`
+
+Measured 2026-12-20 on macOS arm64 via `node scripts/bench.ts /tmp/mlvm-work`
+(20 alternating pairs, release profile with LTO, comparing `6ce6b8f` against
+the adopted `Value::Color(Arc<Color>)` + `Value::Padding(Arc<[f64; 4]>)`
+implementation with `PropertyRows` exclusive `Arc<Color>` slot reuse):
+
+- **Layout**: `size_of::<Value>() == size_of::<Option<Value>>() == 24 B` (64-bit) / `16 B` (`wasm32`, verified by compile-time `const` assertion).
+- **Native benchmarks (118 metrics)**: 0 metrics met ≥5% and Holm `p ≤ 0.05` (no regressions on `color/interpolate-oklch` / `oklab`).
+- **WASM expression benchmarks (152 metrics)**: 42 metrics 5.6%–32.6% faster (including `+simd128/dictionary/match_96/eval` `-32.6%`, `+simd128/dictionary/match_24/eval` `-31.9%`, `+simd128/object/reuse/eval` `-28.0%`, `+simd128/tags/equality/eval` `-13.3%`, `+simd128/tags/global_eq/eval` `-12.3%`, `+simd128/tags/global_filter/eval` `-11.5%`, `+simd128/tags/global_scale/eval` `-11.1%`, `+simd128/tags/step/eval` `-5.8%`); 0 regressions in `+simd128`, 1 informational outlier in `-simd128` (`-simd128/tags/feature_curve/eval` `+13.7%`, `p = 0.047`).
+- **Peak WASM linear memory (`evaluate.wasm`)**: `97 → 60` pages (**-38.1%**) on both `-simd128` and `+simd128`.
+- **WASM binary size (`styles.wasm`)**:
+  - `-simd128`: `612,620 → 610,777 B` gzip-4 (**-1,843 B / -0.30%**), `1,746,617 → 1,740,898 B` raw (**-5,719 B**).
+  - `+simd128`: `606,443 → 604,504 B` gzip-4 (**-1,939 B / -0.32%**), `1,725,798 → 1,720,584 B` raw (**-5,214 B**).

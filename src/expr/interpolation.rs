@@ -82,8 +82,8 @@ impl ColorStops {
 
 // Called only for stops checked by ColorStops::prepare.
 fn literal_color(e: &Expr) -> Color {
-    let Node::Literal(Value::Color(c)) = e.node else { unreachable!() };
-    c
+    let Node::Literal(Value::Color(c)) = &e.node else { unreachable!() };
+    **c
 }
 
 /// A top-level color interpolation with fixed outputs, borrowed from a compiled expression.
@@ -133,14 +133,14 @@ impl InterpolateNode {
             return self.outputs[0].eval(ctx);
         }
         let input = self.input.eval_number(ctx)?;
-        if let Some(ramp) = self.color_ramp() {
-            return ramp.sample(input, &mut 0).map(Value::Color);
-        }
         if input <= self.labels[0] {
             return self.outputs[0].eval(ctx);
         }
         if input >= self.labels[last] {
             return self.outputs[last].eval(ctx);
+        }
+        if let Some(ramp) = self.color_ramp() {
+            return ramp.sample(input, &mut 0).map(Value::color);
         }
         let interval = lower_stop_index(&self.labels, input, &self.key)?;
         let factor = self.factor(input, interval);
@@ -187,8 +187,8 @@ fn blend_stop_outputs(ty: &Type, space: ColorSpace, lower: &Value, upper: &Value
     };
     Ok(match (ty, lower, upper) {
         (Type::Number, Value::Number(a), Value::Number(b)) => Value::Number(lerp(*a, *b)),
-        (Type::Color, Value::Color(a), Value::Color(b)) => Value::Color(Color::interpolate(a, b, t, space)),
-        (Type::Padding, Value::Padding(a), Value::Padding(b)) => Value::Padding(lerp_padding(a, b, t)),
+        (Type::Color, Value::Color(a), Value::Color(b)) => Value::color(Color::interpolate(a, b, t, space)),
+        (Type::Padding, Value::Padding(a), Value::Padding(b)) => Value::padding(lerp_padding(a, b, t)),
         (Type::NumberArray, Value::NumberArray(a), Value::NumberArray(b)) => Value::NumberArray(lerp_arr(a, b)),
         (Type::ColorArray, Value::ColorArray(lower), Value::ColorArray(upper)) => {
             if lower.len() != upper.len() {

@@ -30,13 +30,13 @@ pub enum Value {
     /// Shared UTF-8 text.
     String(Arc<str>),
     /// Style color.
-    Color(Color),
+    Color(Arc<Color>),
     /// Text comparison settings.
     Collator(Arc<super::intl::Collator>),
     /// Text and inline images with per-section styling.
     Formatted(Arc<Formatted>),
     /// Insets in top, right, bottom, left order.
-    Padding([f64; 4]),
+    Padding(Arc<[f64; 4]>),
     /// Numeric property array.
     NumberArray(Arc<[f64]>),
     /// Color property array.
@@ -127,6 +127,14 @@ impl From<String> for Value {
 }
 
 impl Value {
+    pub(crate) fn color(color: Color) -> Self {
+        Self::Color(Arc::new(color))
+    }
+
+    pub(crate) fn padding(sides: [f64; 4]) -> Self {
+        Self::Padding(Arc::new(sides))
+    }
+
     pub(crate) fn image(name: String, available: bool) -> Self {
         if name.is_empty() {
             return Self::Null;
@@ -305,3 +313,27 @@ record!(FormattedSection { text, image, scale, font_stack, text_color, vertical_
 
 #[cfg(feature = "archive")]
 record!(Formatted { sections });
+
+const _: () = {
+    #[cfg(target_pointer_width = "64")]
+    assert!(core::mem::size_of::<Value>() <= 24 && core::mem::size_of::<Option<Value>>() <= 24);
+    #[cfg(target_pointer_width = "32")]
+    assert!(core::mem::size_of::<Value>() <= 16 && core::mem::size_of::<Option<Value>>() <= 16);
+};
+
+#[cfg(test)]
+mod size_tests {
+    use super::Value;
+    use core::mem::size_of;
+
+    #[test]
+    fn value_layout_stays_compact() {
+        #[cfg(target_pointer_width = "64")]
+        const MAX_VALUE_SIZE: usize = 24;
+        #[cfg(target_pointer_width = "32")]
+        const MAX_VALUE_SIZE: usize = 16;
+
+        assert!(size_of::<Value>() <= MAX_VALUE_SIZE, "Value is {} bytes", size_of::<Value>());
+        assert!(size_of::<Option<Value>>() <= MAX_VALUE_SIZE, "Option<Value> is {} bytes", size_of::<Option<Value>>());
+    }
+}

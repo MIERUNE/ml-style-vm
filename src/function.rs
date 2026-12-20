@@ -303,7 +303,7 @@ impl LegacyFunction {
 
     fn identity(&self, value: &Value) -> Option<Value> {
         match self.output_type.as_str() {
-            "color" => Color::parse(value.as_str()?).map(Value::Color),
+            "color" => Color::parse(value.as_str()?).map(Value::color),
             "formatted" => Some(Value::Formatted(Arc::new(Formatted::from(value.to_js_string())))),
             "resolvedImage" => {
                 let name = value.to_js_string();
@@ -324,8 +324,8 @@ fn interpolate(spec_type: &str, a: &Value, b: &Value, t: f64, space: ColorSpace)
     let lerp = |x, y| expr::lerp_number(x, y, t);
     match (spec_type, a, b) {
         ("number", Value::Number(x), Value::Number(y)) => Value::Number(lerp(*x, *y)),
-        ("color", Value::Color(x), Value::Color(y)) => Value::Color(Color::interpolate(x, y, t, space)),
-        ("padding", Value::Padding(x), Value::Padding(y)) => Value::Padding(expr::lerp_padding(x, y, t)),
+        ("color", Value::Color(x), Value::Color(y)) => Value::color(Color::interpolate(x, y, t, space)),
+        ("padding", Value::Padding(x), Value::Padding(y)) => Value::padding(expr::lerp_padding(x, y, t)),
         ("numberArray", Value::NumberArray(x), Value::NumberArray(y)) if x.len() == y.len() => {
             Value::NumberArray(x.iter().zip(y.iter()).map(|(p, q)| lerp(*p, *q)).collect())
         }
