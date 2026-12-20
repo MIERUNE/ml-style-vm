@@ -116,6 +116,19 @@ jobs:
           cargo install cargo-semver-checks --version 0.52.0 --locked
           cargo semver-checks --default-features --baseline-rev "$RELEASE"
 
+  deny:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
+        with:
+          tool: cargo-deny@0.22.3
+      - name: Check dependency licenses, bans and sources
+        run: cargo deny --locked check licenses bans sources
+
   # Formatting, lints, docs and checked-in generated code. Ubuntu only: none of them depend on the host.
   check:
     runs-on: ubuntu-24.04
