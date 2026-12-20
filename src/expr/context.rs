@@ -100,6 +100,35 @@ impl<'a> Environment<'a> {
         Self::new(Globals::at_zoom(zoom))
     }
 
+    /// Camera bearing in degrees.
+    pub fn with_bearing(mut self, bearing: f64) -> Self {
+        self.globals.bearing = bearing;
+        self
+    }
+
+    /// Camera pitch in degrees.
+    pub fn with_pitch(mut self, pitch: f64) -> Self {
+        self.globals.pitch = pitch;
+        self
+    }
+
+    /// Inputs for evaluating one expression or property in this environment. Set the feature,
+    /// its state and the tile on the result; the shared inputs stay as configured here.
+    ///
+    /// ```
+    /// use ml_style_vm::{Environment, Feature, compile_expression};
+    /// use serde_json::json;
+    /// let check = |text: &str| text.is_ascii();
+    /// let env = Environment::at_zoom(14.0).with_bearing(30.0).with_supported_script(&check);
+    /// let expr = compile_expression(&json!(["is-supported-script", "東京"]), &json!({"type": "boolean"}), None)?;
+    /// let feature = Feature::default();
+    /// assert!(!expr.evaluate(&env.context().with_feature(&feature)).is_truthy());
+    /// # Ok::<(), ml_style_vm::ParseErrors>(())
+    /// ```
+    pub fn context(&self) -> EvalContext<'a> {
+        EvalContext::from(self)
+    }
+
     /// Set the zoom used by filter and layer scans. Defaults to the display zoom.
     /// Pass the integer tile zoom used for filtering, including any overscaling.
     /// Direct expression and filter evaluations use the context zoom.
