@@ -185,6 +185,8 @@ For GeoJSON, `GeoJsonOptions::promote_id` holds the string form only. A source-l
 
 `TiledSource::url` is kept when the style also lists `tiles`. Fetch the document and pass it to `TiledSource::tile_json`. Fields set in the style take precedence and the document supplies the rest. `ImageSource::url` is optional because an image source may start empty and receive its image at runtime.
 
+`TileJson::attribution` and `GeoJsonOptions::attribution` preserve raw strings, including HTML. Sanitize untrusted markup before rendering it as HTML. For tiled sources, an empty style string overrides the document with `Some("")`. A missing or null field defers to TileJSON. A non-string, non-null style value masks the document and resolves to `None`.
+
 For vector sources, `TileJson::sparse` defaults to `false`. A style can explicitly set `false` to override a sparse TileJSON document. Missing or null style values defer to the document. When enabled, the renderer can slice an ancestor tile after a 404. A 204 still represents an existing empty tile. The caller handles fetching and slicing.
 
 `TileJson::encoding` preserves a recognized `TileEncoding::Vector` or `TileEncoding::Dem` value. A non-null style field overrides TileJSON. Missing and unknown names leave the field unset.

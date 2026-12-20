@@ -190,3 +190,22 @@ fn sparse_override_survives_archive_restore() {
     };
     assert!(!source.tile_json(Some(&json!({"sparse": true}))).sparse);
 }
+
+#[test]
+fn attribution_survives_archive_restore() {
+    use ml_style_vm::source::Source;
+    let doc = Style::parse_lenient(json!({
+        "version":8, "layers":[], "sources":{
+            "tiles":{"type":"vector","url":"tiles.json","attribution":""},
+            "points":{"type":"geojson","data":"points.json","attribution":"<b>©</b>"}
+        }
+    }));
+    let mut builder = ArchiveBuilder::default();
+    builder.document(&doc).unwrap();
+    let restored = round_trip(builder.finish()).restore().unwrap().document.unwrap();
+    let source = |name: &str| &restored.sources().iter().find(|(id, _)| id == name).unwrap().1;
+    let Source::Vector(tiles) = source("tiles") else { panic!() };
+    assert_eq!(tiles.tile_json(Some(&json!({"attribution":"fallback"}))).attribution.as_deref(), Some(""));
+    let Source::GeoJson(points) = source("points") else { panic!() };
+    assert_eq!(points.options.attribution.as_deref(), Some("<b>©</b>"));
+}
