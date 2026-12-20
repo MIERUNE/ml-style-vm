@@ -81,11 +81,12 @@ separates interpreted expressions into:
     these 64 expressions **do run on the VM at runtime**—meaning
     `Expression::explain()` reports a false negative for zoom-specialized
     composite expressions.
-  - Even inside `Program::interval`, however, `select_match` still emits **14
-    copies** of `match(service)` per `Lerp` instead of 6. Grouping multi-label
-    non-constant arms in `select_match` (generalizing the single-arm pattern at
-    `src/compiler/lower/selection.rs:76-90`) both shrinks emitted interval
-    bytecode by >2× and brings unspecialized `self.compiled` under `MAX_OPS`.
+  - **Resolution (implemented 2026-12-20)**: Generalized `select_match`
+    (`src/compiler/lower/selection.rs`) to group labels per arm whenever any
+    non-constant arm has multiple labels or the fallback is non-constant.
+    Re-running `ml-style explain americana.json` confirmed `paint` compiled
+    increased from **`651 → 715` (+64)** with **`0` feature-dependent
+    non-legacy `Interpreted` expressions** across all 343 layers.
 
 ### 3. Pure camera (`zoom`-only) expressions dominate raw `Interpreted` counts
 
