@@ -126,6 +126,15 @@ impl PropValue {
         }
     }
 
+    /// Return the effective color by value. See [`Expression::evaluate_color`].
+    pub fn evaluate_color(&self, ctx: &EvalContext) -> Option<crate::color::Color> {
+        match &self.0 {
+            PropertyRepr::Constant(value) => value.copied_color(),
+            PropertyRepr::Expr(expr) => expr.evaluate_color(ctx),
+            PropertyRepr::Function(function) => function.evaluate(ctx).copied_color(),
+        }
+    }
+
     /// Return the raw expression result or its runtime error before default substitution.
     /// Constants and legacy functions return their normal values, including any
     /// fallback selected by the legacy function itself.
