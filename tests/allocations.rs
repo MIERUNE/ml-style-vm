@@ -5,7 +5,7 @@
 use ml_style_vm::{
     EvalContext, Feature, Properties, TagTable, Value, compile_expression, compile_filter,
     plan::FilterPlan,
-    style::{CompiledLayers, Paint},
+    style::{CompiledLayers, Layout as StyleLayout, Paint},
 };
 use serde_json::json;
 use std::{
@@ -128,4 +128,114 @@ fn warmed_feature_evaluation() {
         });
         assert_eq!([direct, batch, many, values], [(0, 0); 4], "{name}");
     }
+}
+
+#[test]
+fn warmed_text_field_evaluation() {
+    let style = json!({
+        "version": 8,
+        "sources": {"s": {"type": "vector", "tiles": ["local://tiles"]}},
+        "layers": [
+            {
+                "id": "single-key",
+                "source": "s",
+                "source-layer": "poi",
+                "type": "symbol",
+                "layout": {"text-field": ["get", "name"]}
+            },
+            {
+                "id": "coalesce",
+                "source": "s",
+                "source-layer": "poi",
+                "type": "symbol",
+                "layout": {"text-field": ["coalesce", ["get", "name_en"], ["get", "name"], ""]}
+            },
+            {
+                "id": "americana",
+                "source": "s",
+                "source-layer": "poi",
+                "type": "symbol",
+                "layout": {
+                    "text-field": [
+                        "let", "n", ["coalesce", ["get", "name_en"], ["get", "name"], ""],
+                        ["join", ["split", ["join", ["split", ["join", ["split", ["to-string", ["var", "n"]], ";"], "\n"], " - "], "\n"], "/"], "\n"]
+                    ]
+                }
+            }
+        ]
+    });
+    let (layers, diagnostics) = CompiledLayers::compile(&style);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let single_plan = layers[0].prepare_properties([StyleLayout::TextField]).unwrap();
+    let coalesce_plan = layers[1].prepare_properties([StyleLayout::TextField]).unwrap();
+    let americana_plan = layers[2].prepare_properties([StyleLayout::TextField]).unwrap();
+    let direct_coalesce = compile_expression(
+        &json!(["coalesce", ["get", "name_en"], ["get", "name"], ""]),
+        &json!({"type": "formatted"}),
+        None,
+    )
+    .unwrap();
+
+    let table = Arc::new(TagTable::new(
+        vec!["name_en".into(), "name".into()],
+        vec!["Main Street".into(), "大通り".into(), "A;B".into()],
+        vec![0, 0, 1, 1, 1, 1, 1, 2],
+    ));
+    let named = [
+        Feature::new(Properties::tags(table.clone(), 0..4)),
+        Feature::new(Properties::tags(table.clone(), 4..6)),
+        Feature::new(Properties::tags(table.clone(), 6..8)),
+        Feature::new(Properties::tags(table, 0..0)),
+    ];
+    let empty_tags = Feature::new(Properties::tags(Arc::new(TagTable::new(vec![], vec![], vec![])), 0..0));
+    let empty_obj = Feature::default();
+    let ctx = EvalContext::at_zoom(14.);
+
+    let empty_direct = measure("text-field empty direct", || {
+        for f in [&empty_tags, &empty_obj] {
+            let input = ctx.clone().with_feature(black_box(f));
+            for _ in 0..5_000 {
+                assert!(matches!(direct_coalesce.evaluate(&input), Value::Formatted(f) if f.sections[0].text.is_empty()));
+            }
+        }
+    });
+    let mut single_scan = single_plan.scan(ctx.environment());
+    let single_tags = measure("text-field single-key PropertyPlan", || {
+        for i in 0..10_000 {
+            let row = single_scan.evaluate(black_box(&named[i % 4]));
+            let expected = match i % 4 {
+                0 | 1 => "大通り",
+                2 => "A;B",
+                _ => "",
+            };
+            assert!(matches!(&row[0], Value::Formatted(f) if f.sections[0].text == expected));
+        }
+    });
+    let mut coalesce_scan = coalesce_plan.scan(ctx.environment());
+    let coalesce_tags = measure("text-field coalesce PropertyPlan", || {
+        for i in 0..10_000 {
+            let row = coalesce_scan.evaluate(black_box(&named[i % 4]));
+            let expected = match i % 4 {
+                0 => "Main Street",
+                1 => "大通り",
+                2 => "A;B",
+                _ => "",
+            };
+            assert!(matches!(&row[0], Value::Formatted(f) if f.sections[0].text == expected));
+        }
+    });
+    let mut americana_scan = americana_plan.scan(ctx.environment());
+    let americana_tags = measure("text-field americana PropertyPlan", || {
+        for i in 0..10_000 {
+            let row = americana_scan.evaluate(black_box(&named[i % 4]));
+            let expected = match i % 4 {
+                0 => "Main Street",
+                1 => "大通り",
+                2 => "A\nB",
+                _ => "",
+            };
+            assert!(matches!(&row[0], Value::Formatted(f) if f.sections[0].text == expected));
+        }
+    });
+    assert_eq!([empty_direct, single_tags, coalesce_tags, americana_tags], [(0, 0); 4]);
 }

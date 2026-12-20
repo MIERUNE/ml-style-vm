@@ -1,10 +1,10 @@
 //! Single-section labels built from feature properties. Keep the tree for
 //! multi-section labels, arbitrary dynamic keys and inputs with special coercion rules.
-use super::{Expr, Node, Type, Value};
+use super::{CmpOp, Expr, Node, Type, Value};
+use crate::value::Formatted;
 use crate::{MAX_BUILT_STRING, Properties, PropertyRef};
 use alloc::boxed::Box;
-use alloc::string::String;
-use alloc::string::ToString;
+use alloc::string::{String, ToString};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
@@ -12,13 +12,18 @@ use alloc::vec::Vec;
 pub(crate) struct Label {
     branches: Vec<(Arc<str>, Text)>,
     otherwise: Text,
+    // Non-empty delimiters from outer join(split(...)) normalizers. When none
+    // match, the text passes through unchanged; matching text falls back to tree.
+    delims: Vec<Arc<str>>,
+    empty: Arc<Formatted>,
 }
 
 #[derive(Debug)]
 enum Text {
+    Literal(Arc<str>),
     Property(Arc<str>),
     StringProperty(Arc<str>),
-    First(Vec<Arc<str>>),
+    First(Vec<Arc<str>>, Option<Arc<str>>, bool),
     Conditional(Box<ConditionalKeys>),
     Concat(Vec<Part>),
 }
@@ -32,13 +37,39 @@ struct ConditionalKeys {
     no: Vec<Arc<str>>,
 }
 
+fn unwrap_single_use(mut e: &Expr) -> &Expr {
+    loop {
+        match &e.node {
+            Node::Let { bindings, result } if matches!(bindings.as_slice(), [b] if !b.referenced) => e = result,
+            Node::Var { bound, .. } => e = bound,
+            _ => return e,
+        }
+    }
+}
+
+fn peel_delims<'a>(mut e: &'a Expr, delims: &mut Vec<Arc<str>>) -> Option<&'a Expr> {
+    while let Node::Compound { name: "join", args, .. } = &unwrap_single_use(e).node {
+        let [split_expr, sep_expr] = args.as_ref() else { return None };
+        literal_string(sep_expr)?;
+        let (split_args, _) = crate::compound::split_call(unwrap_single_use(split_expr))?;
+        let [text_expr, delim_expr] = split_args else { return None };
+        let from = literal_string(delim_expr)?;
+        if from.is_empty() || delims.len() >= 8 {
+            return None;
+        }
+        delims.push(from.clone());
+        e = text_expr;
+    }
+    Some(e)
+}
+
 fn literal_string(e: &Expr) -> Option<&Arc<str>> {
     let Node::Literal(Value::String(s)) = &e.node else { return None };
     Some(s)
 }
 
 fn equality(e: &Expr) -> Option<(Arc<str>, Arc<str>)> {
-    let Node::Comparison { op: super::CmpOp::Eq, lhs, rhs, collator: None, .. } = &e.node else { return None };
+    let Node::Comparison { op: CmpOp::Eq, lhs, rhs, collator: None, .. } = &e.node else { return None };
     Some((property(lhs, "get")?, literal_string(rhs)?.clone()))
 }
 
@@ -123,12 +154,27 @@ fn property(e: &Expr, op: &str) -> Option<Arc<str>> {
     literal_string(property_key(e, op)?).cloned()
 }
 
+fn prop_to_string(value: PropertyRef<'_>, limit: bool) -> Option<String> {
+    if let PropertyRef::String(s) = value {
+        return Some(s.to_string());
+    }
+    if limit {
+        let mut text = String::new();
+        value.try_append_text(&mut text, MAX_BUILT_STRING)?;
+        Some(text)
+    } else {
+        Some(value.to_js_string())
+    }
+}
+
 impl Label {
     pub(crate) fn build(e: &Expr) -> Option<Arc<Self>> {
-        if e.ty != Type::Formatted || super::mode() == 0 {
+        if e.ty != Type::Formatted || super::mode() == 0 || matches!(e.node, Node::Literal(_)) {
             return None;
         }
         let mut branches = Vec::new();
+        let mut delims = Vec::new();
+        let e = unwrap_single_use(e);
         let otherwise = match &e.node {
             Node::Case { branches: tests, otherwise } => {
                 for (test, output) in tests {
@@ -138,34 +184,43 @@ impl Label {
                 }
                 Text::compile(otherwise, None)?
             }
+            Node::Coercion { args, .. } => {
+                let [inner] = args.as_slice() else { return None };
+                let inner = peel_delims(inner, &mut delims)?;
+                Text::compile_input(inner, None)?
+            }
             _ => Text::compile(e, None)?,
         };
         super::count(1);
-        Some(Arc::new(Self { branches, otherwise }))
+        Some(Arc::new(Self {
+            branches,
+            otherwise,
+            delims,
+            empty: Arc::new(Formatted::from(String::new())),
+        }))
     }
 
-    pub(super) fn evaluate(&self, props: &Properties) -> Option<String> {
+    pub(super) fn evaluate(&self, props: &Properties) -> Option<Arc<Formatted>> {
         let (output, tested) = self
             .branches
             .iter()
             .find_map(|(key, text)| props.get(key).map(|value| (text, Some(value))))
             .unwrap_or((&self.otherwise, None));
-        match output {
-            Text::Property(key) => Some(props.get(key).map_or_else(String::new, PropertyRef::to_js_string)),
+        let text = match output {
+            Text::Literal(s) => s.to_string(),
+            Text::Property(key) => match props.get(key) {
+                None | Some(PropertyRef::Null) => return self.delims.is_empty().then(|| self.empty.clone()),
+                Some(PropertyRef::Other(Value::ResolvedImage(_))) => return None,
+                Some(v) => v.to_js_string(),
+            },
             Text::StringProperty(key) => {
-                // Explicit to-string limits generated text, but passes existing strings through.
                 let value = props.get(key).unwrap_or(PropertyRef::Null);
-                if let PropertyRef::String(s) = value {
-                    return Some(s.to_string());
-                }
-                let mut text = String::new();
-                value.try_append_text(&mut text, MAX_BUILT_STRING)?;
-                Some(text)
+                prop_to_string(value, true)?
             }
-            Text::First(keys) => first_text(props, keys),
+            Text::First(keys, fallback, limit) => first_text(props, keys, fallback.as_deref(), *limit, !self.delims.is_empty())?,
             Text::Conditional(plan) => {
                 let matches = props.get(&plan.key).and_then(PropertyRef::as_str) == Some(&plan.expected);
-                first_text(props, if matches { &plan.yes } else { &plan.no })
+                first_text(props, if matches { &plan.yes } else { &plan.no }, None, false, !self.delims.is_empty())?
             }
             Text::Concat(parts) => {
                 if let [left, Part::Literal(separator), right] = parts.as_slice()
@@ -180,62 +235,126 @@ impl Label {
                     out.push_str(left);
                     out.push_str(separator);
                     out.push_str(right);
-                    return Some(out);
-                }
-                let mut out = String::with_capacity(32);
-                for part in parts {
-                    match part {
-                        Part::Tested => tested?.try_append_text(&mut out, MAX_BUILT_STRING)?,
-                        Part::Literal(s) => {
-                            if s.len() > MAX_BUILT_STRING - out.len() {
-                                return None;
+                    out
+                } else {
+                    let mut out = String::with_capacity(32);
+                    for part in parts {
+                        match part {
+                            Part::Tested => tested?.try_append_text(&mut out, MAX_BUILT_STRING)?,
+                            Part::Literal(s) => {
+                                if s.len() > MAX_BUILT_STRING - out.len() {
+                                    return None;
+                                }
+                                out.push_str(s);
                             }
-                            out.push_str(s);
-                        }
-                        Part::Property(key) => {
-                            if let Some(value) = props.get(key) {
-                                value.try_append_text(&mut out, MAX_BUILT_STRING)?;
+                            Part::Property(key) => {
+                                if let Some(value) = props.get(key) {
+                                    value.try_append_text(&mut out, MAX_BUILT_STRING)?;
+                                }
                             }
                         }
                     }
+                    out
                 }
-                Some(out)
             }
+        };
+        if !self.delims.is_empty()
+            && (text.len() > MAX_BUILT_STRING || self.delims.iter().any(|d| text.contains(d.as_ref())))
+        {
+            return None;
         }
+        Some(if text.is_empty() { self.empty.clone() } else { Arc::new(Formatted::from(text)) })
     }
 }
 
-fn first_text(props: &Properties, keys: &[Arc<str>]) -> Option<String> {
+fn first_text(
+    props: &Properties,
+    keys: &[Arc<str>],
+    fallback: Option<&str>,
+    limit: bool,
+    strict: bool,
+) -> Option<String> {
     for key in keys {
         match props.get(key) {
             None | Some(PropertyRef::Null) => continue,
             // coalesce tracks unavailable images and their fallback names.
             Some(PropertyRef::Other(Value::ResolvedImage(_))) => return None,
-            Some(v) => return Some(v.to_js_string()),
+            Some(v) => return prop_to_string(v, limit),
         }
     }
-    Some(String::new())
+    match fallback {
+        Some(s) => Some(s.to_string()),
+        None if strict && !limit => None,
+        None => Some(String::new()),
+    }
 }
 
 impl Text {
     fn compile(e: &Expr, tested: Option<&Arc<str>>) -> Option<Self> {
-        // Require the implicit formatted coercion. A raw get or coalesce
-        // could have a different return type or preserve a value's identity.
-        let Node::Coercion { args, .. } = &e.node else { return None };
-        let [input] = args.as_slice() else { return None };
+        let e = unwrap_single_use(e);
         if e.ty != Type::Formatted {
             return None;
         }
-        match &input.node {
-            Node::Coercion { args, .. } if input.ty == Type::String => {
-                let [arg] = args.as_slice() else { return None };
-                property(arg, "get").map(Self::StringProperty)
+        match &e.node {
+            Node::Literal(Value::Formatted(f)) => {
+                let [s] = f.sections.as_slice() else { return None };
+                if s.image.is_some()
+                    || s.scale.is_some()
+                    || s.font_stack.is_some()
+                    || s.text_color.is_some()
+                    || s.vertical_align.is_some()
+                {
+                    return None;
+                }
+                Some(Self::Literal(Arc::from(s.text.as_str())))
             }
+            Node::Coercion { args, .. } => {
+                let [input] = args.as_slice() else { return None };
+                Self::compile_input(input, tested)
+            }
+            Node::Format(sections) => {
+                let [s] = sections.as_slice() else { return None };
+                if s.scale.is_some() || s.font.is_some() || s.text_color.is_some() || s.vertical_align.is_some() {
+                    return None;
+                }
+                Self::compile_input(&s.content, tested)
+            }
+            _ => None,
+        }
+    }
+
+    fn compile_input(mut input: &Expr, tested: Option<&Arc<str>>) -> Option<Self> {
+        input = unwrap_single_use(input);
+        let mut limit = false;
+        if input.ty == Type::String
+            && let Node::Coercion { args, .. } = &input.node
+        {
+            let [arg] = args.as_slice() else { return None };
+            input = unwrap_single_use(arg);
+            limit = true;
+        }
+        match &input.node {
+            Node::Literal(Value::String(s)) => Some(Self::Literal(s.clone())),
             Node::Coalesce(args) => {
-                if let Some(plan) = ConditionalKeys::compile(args) {
+                if !limit
+                    && let Some(plan) = ConditionalKeys::compile(args)
+                {
                     return Some(Self::Conditional(Box::new(plan)));
                 }
-                Some(Self::First(args.iter().map(|e| property(e, "get")).collect::<Option<_>>()?))
+                let mut keys = Vec::with_capacity(args.len());
+                let mut fallback = None;
+                for arg in args {
+                    if matches!(arg.node, Node::Literal(Value::Null)) {
+                        continue;
+                    }
+                    if let Some(k) = property(arg, "get") {
+                        keys.push(k);
+                    } else {
+                        fallback = Some(literal_string(arg)?.clone());
+                        break;
+                    }
+                }
+                Some(Self::First(keys, fallback, limit))
             }
             Node::Compound { name, args, .. } if *name == "concat" => {
                 let parts = args
@@ -248,23 +367,65 @@ impl Text {
                     .collect::<Option<_>>()?;
                 Some(Self::Concat(parts))
             }
-            _ => property(input, "get").map(Self::Property),
+            _ => property(input, "get").map(if limit { Self::StringProperty } else { Self::Property }),
         }
     }
 }
 
 #[cfg(any(test, feature = "internal-verify-vm"))]
-pub(super) fn verify(text: &str, reference: Value) {
+pub(super) fn verify(actual: &Formatted, reference: Value) {
     let Value::Formatted(label) = reference else { panic!("expected a formatted label") };
-    let [part] = label.sections.as_slice() else { panic!("expected one section") };
-    assert_eq!(part.text, text);
+    let [x] = actual.sections.as_slice() else { panic!("expected one section") };
+    let [y] = label.sections.as_slice() else { panic!("expected one section") };
+    assert_eq!(x.text, y.text);
     assert!(
-        part.image.is_none()
-            && part.scale.is_none()
-            && part.font_stack.is_none()
-            && part.text_color.is_none()
-            && part.vertical_align.is_none()
+        y.image.is_none()
+            && y.scale.is_none()
+            && y.font_stack.is_none()
+            && y.text_color.is_none()
+            && y.vertical_align.is_none()
     );
+}
+
+#[cfg(feature = "archive")]
+mod wire_schema {
+    use super::*;
+    use crate::archive::{Corrupt, Reader, Result, Wire, Writer};
+
+    record!(ConditionalKeys { key, expected, yes, no });
+
+    variants!(Part {
+        0 => Property(a),
+        1 => Tested,
+        2 => Literal(a),
+    });
+
+    variants!(Text {
+        0 => Literal(a),
+        1 => Property(a),
+        2 => StringProperty(a),
+        3 => First(a, b, c),
+        4 => Conditional(a),
+        5 => Concat(a),
+    });
+
+    impl Wire for Label {
+        fn put(&self, w: &mut Writer) -> Result<()> {
+            w.put(&self.branches)?;
+            w.put(&self.otherwise)?;
+            w.put(&self.delims)
+        }
+
+        fn get(r: &mut Reader<'_>) -> Result<Self> {
+            let branches = r.get()?;
+            let otherwise = r.get()?;
+            let delims: Vec<Arc<str>> = r.get()?;
+            if delims.iter().any(|d| d.is_empty()) {
+                return Err(Corrupt);
+            }
+            Ok(Self { branches, otherwise, delims, empty: Arc::new(Formatted::from(String::new())) })
+        }
+    }
 }
 
 #[cfg(test)]
@@ -304,9 +465,11 @@ mod tests {
         ] {
             let f = feature(data);
             let ctx = EvalContext { feature: Some(&f), ..Default::default() };
-            assert_eq!(program.evaluate(&f.properties).as_deref(), Some(expected));
-            verify(expected, e.eval_tree(&ctx).unwrap());
-            verify(expected, e.try_evaluate(&ctx).unwrap());
+            let got = program.evaluate(&f.properties).unwrap();
+            assert_eq!(got.sections[0].text, expected);
+            verify(&got, e.eval_tree(&ctx).unwrap());
+            let Value::Formatted(v) = e.try_evaluate(&ctx).unwrap() else { unreachable!() };
+            verify(&v, e.eval_tree(&ctx).unwrap());
         }
     }
 
@@ -329,9 +492,10 @@ mod tests {
         ] {
             for f in [feature(data.clone()), crate::compiler::checks::feature(data)] {
                 let ctx = EvalContext::new(&f);
-                let text = plan.evaluate(&f.properties).unwrap();
-                verify(&text, e.eval_tree(&ctx).unwrap());
-                verify(&text, e.try_evaluate(&ctx).unwrap());
+                let got = plan.evaluate(&f.properties).unwrap();
+                verify(&got, e.eval_tree(&ctx).unwrap());
+                let Value::Formatted(v) = e.try_evaluate(&ctx).unwrap() else { unreachable!() };
+                verify(&v, e.eval_tree(&ctx).unwrap());
             }
         }
     }
@@ -367,8 +531,9 @@ mod tests {
         ] {
             for f in [feature(data.clone()), crate::compiler::checks::feature(data)] {
                 let ctx = EvalContext { feature: Some(&f), ..Default::default() };
-                assert_eq!(plan.evaluate(&f.properties).as_deref(), Some(expected));
-                verify(expected, e.eval_tree(&ctx).unwrap());
+                let got = plan.evaluate(&f.properties).unwrap();
+                assert_eq!(got.sections[0].text, expected);
+                verify(&got, e.eval_tree(&ctx).unwrap());
             }
         }
     }
@@ -388,7 +553,9 @@ mod tests {
         let e = compile(json!(["coalesce", key, ["case", test, ["get", "a"], ["get", "b"]], ["get", "c"]]));
         assert!(e.label.is_none());
         let f = feature(json!({"c":"unused"}));
-        verify("", e.eval_tree(&EvalContext { feature: Some(&f), ..Default::default() }).unwrap());
+        let ctx = EvalContext { feature: Some(&f), ..Default::default() };
+        let Value::Formatted(v) = e.eval_tree(&ctx).unwrap() else { unreachable!() };
+        assert_eq!(v.sections[0].text, "");
     }
 
     #[test]
@@ -399,30 +566,39 @@ mod tests {
         assert!(e.label.as_ref().unwrap().evaluate(&f.properties).is_none());
         assert_eq!(e.try_evaluate(&ctx).unwrap_err(), e.eval_tree(&ctx).unwrap_err());
         let get = compile(json!(["get", "name"]));
-        verify(&"x".repeat(MAX_BUILT_STRING), get.evaluate(&ctx));
+        let Value::Formatted(v) = get.evaluate(&ctx) else { unreachable!() };
+        verify(&v, get.eval_tree(&ctx).unwrap());
         assert!(compile(json!(["get", ["to-string", ["get", "k"]]])).label.is_none());
-        assert!(compile(json!(["format",["get","name"],{"font-scale":2}])).label.is_none());
+        assert!(compile(json!(["format", ["get", "name"], {"font-scale": 2}])).label.is_none());
+    }
+
+    #[test]
+    fn coalesce_case_format_and_replace_labels_match_tree() {
+        let cases = [
+            json!(["coalesce", ["get", "name_en"], ["get", "name"], ""]),
+            json!(["coalesce", ["get", "name_en"], ["get", "name"], "Unknown"]),
+            json!(["case", ["has", "name"], ["get", "name"], ""]),
+            json!(["format", ["coalesce", ["get", "name_en"], ["get", "name"]], {}]),
+            json!([
+                "let", "n", ["coalesce", ["get", "name_en"], ["get", "name"], ""],
+                ["join", ["split", ["join", ["split", ["join", ["split", ["to-string", ["var", "n"]], ";"], "\n"], " - "], "\n"], "/"], "\n"]
+            ]),
+        ];
+        for expr_json in cases {
+            let e = compile(expr_json.clone());
+            assert!(e.label.is_some(), "expected Label for {expr_json}");
+            for data in [
+                json!({}),
+                json!({"name": "Main St", "class": "primary"}),
+                json!({"name": "A;B - C/D", "class": "poi"}),
+                json!({"name_en": null, "name": 42}),
+            ] {
+                for f in [feature(data.clone()), crate::compiler::checks::feature(data)] {
+                    let ctx = EvalContext::new(&f);
+                    let Value::Formatted(v) = e.try_evaluate(&ctx).unwrap() else { unreachable!() };
+                    verify(&v, e.eval_tree(&ctx).unwrap());
+                }
+            }
+        }
     }
 }
-
-#[cfg(feature = "archive")]
-record!(Label { branches, otherwise });
-
-#[cfg(feature = "archive")]
-variants!(Text {
-    0 => Property(a),
-    1 => StringProperty(a),
-    2 => First(a),
-    3 => Conditional(a),
-    4 => Concat(a),
-});
-
-#[cfg(feature = "archive")]
-record!(ConditionalKeys { key, expected, yes, no });
-
-#[cfg(feature = "archive")]
-variants!(Part {
-    0 => Property(a),
-    1 => Tested,
-    2 => Literal(a),
-});

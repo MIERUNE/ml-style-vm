@@ -298,14 +298,14 @@ pub(super) fn dispatch_local(
 ) -> Option<Value> {
     if let Some(label) = &expression.label {
         count(2);
-        let Some(text) = label.evaluate(&ctx.feature?.properties) else {
+        let Some(formatted) = label.evaluate(&ctx.feature?.properties) else {
             count(4);
             return None;
         };
         count(3);
         #[cfg(feature = "internal-verify-vm")]
-        label::verify(&text, expression.eval_tree(ctx).unwrap());
-        return Some(Value::Formatted(Arc::new(crate::value::Formatted::from(text))));
+        label::verify(&formatted, expression.eval_tree(ctx).unwrap());
+        return Some(Value::Formatted(formatted));
     }
     dispatch_with(expression, ctx, ctx.environment.globals.zoom, expression.compiled.as_deref(), palette, local)
 }
