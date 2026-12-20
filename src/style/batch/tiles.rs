@@ -76,8 +76,14 @@ impl TileCache {
         if self.full || !values.iter().all(|v| matches!(v, Value::Number(_) | Value::Color(_) | Value::Null)) {
             return;
         }
-        let color_bytes =
-            values.iter().filter(|v| matches!(v, Value::Color(_))).count() * size_of::<crate::color::Color>();
+        // Charge each retained Arc independently, including strong and weak counts
+        // and any padding before the payload. Shared colors may be overcounted.
+        let color_layout = core::alloc::Layout::new::<[core::sync::atomic::AtomicUsize; 2]>()
+            .extend(core::alloc::Layout::new::<crate::color::Color>())
+            .unwrap()
+            .0
+            .pad_to_align();
+        let color_bytes = values.iter().filter(|v| matches!(v, Value::Color(_))).count() * color_layout.size();
         let bytes = key.len() + size_of_val(layers) + size_of_val(values) + color_bytes;
         let available = self.budget - self.payload;
         if bytes > available - self.entries.allocation_size() {
@@ -128,6 +134,23 @@ mod tests {
             assert!(cache.entries.is_empty());
             assert_eq!(cache.payload, 0);
         }
+    }
+
+    #[test]
+    fn retained_color_includes_both_arc_counters() {
+        let values = [Value::color(crate::color::Color::BLACK)];
+        let mut cache = TileCache::new(1024);
+        cache.insert(b"k", &[0], &values);
+        let budget = cache.entries.allocation_size()
+            + 1
+            + size_of::<usize>()
+            + size_of_val(&values)
+            + size_of::<crate::color::Color>()
+            + 2 * size_of::<usize>();
+        assert_eq!(cache.payload + cache.entries.allocation_size(), budget);
+        let mut tight = TileCache::new(budget - 1);
+        tight.insert(b"k", &[0], &values);
+        assert!(tight.entries.is_empty());
     }
 
     #[test]
