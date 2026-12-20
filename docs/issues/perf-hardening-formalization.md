@@ -23,14 +23,20 @@ Complements [text-field-vm.md](text-field-vm.md), [conformance-and-soundness.md]
 - **Idea**: Lower mutually exclusive multi-key filter groups into a shallow decision tree or bitset-intersection index so each feature performs at most one tag-table lookup per discriminating key.
 
 ### 1.4 Continuous-zoom `FilterPlan` without interval cache thrashing
-- **Location**: `src/style/batch/`, `docs/usage.md:270`.
-- **Observation**: `FilterPlan` caches up to 4 zoom intervals, and any continuous zoom read restricts an interval to a single zoom value, causing eviction and recompilation on every frame during continuous zooming.
-- **Idea**: Separate continuous-zoom predicates from step-zoom predicates inside a plan, passing zoom as a runtime input slot for continuous predicates while keeping step-specialized intervals cached across frames.
 
-### 1.5 Share `TagTable` key-to-slot bindings across scans on the same tile
-- **Location**: `src/style/batch/`, `src/scan.rs`.
-- **Observation**: Multiple `FilterScan` / `PropertyScan` instances running on the same MVT source layer rebuild their own key-to-slot mapping against the same `TagTable`.
-- **Idea**: Offer an optional per-tile `TagBinding` handle or shared key-index table so filter scans and paint/layout scans on the same layer resolve MVT dictionary slots once per tile.
+Fused filters specialize direct zoom
+steps and evaluate other zoom reads at runtime. Constraints and dispatch
+cover the complete interval. The four-entry cache still bounds the number
+of step intervals retained. [Scan creation measurements](../measurements/zoom-bind/README.md)
+show the difference between grouping by source layer and mixing all filters.
+
+### 1.5 Share `TagTable` key lookup across scans on the same tile
+
+Implemented as optional `TagTable::with_key_index()` for wide dictionaries.
+Property, filter and grouped scans can share dictionary positions while
+preserving program-local slot assignments. Value encodings remain local.
+[The 129-tile census](../measurements/zoom-bind/widths.csv) found 65 of
+1,562 dictionaries in the indexed size range.
 
 ---
 

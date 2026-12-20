@@ -51,15 +51,13 @@ struct Group {
     batches: Vec<(Range<usize>, FilterBatch)>,
 }
 
-// Intersect the selected stop intervals. A zoom used outside a direct
-// step may be continuous, so limit reuse to the requested value.
+// Only direct steps are specialized. All other zoom reads use the scan's
+// runtime input, including continuous reads inside the selected step arm.
 fn restrict_zooms(e: &Expr, z: f64, range: &mut Range<f64>) {
     if let Some((selected, interval)) = crate::compiler::zoom_step(e, z) {
         range.start = range.start.max(interval.start);
         range.end = range.end.min(interval.end);
         restrict_zooms(selected, z, range);
-    } else if e.compound_name() == Some("zoom") {
-        *range = z..z.next_up();
     } else {
         e.each_child(|child| restrict_zooms(child, z, range));
     }
@@ -305,7 +303,8 @@ impl Interval {
                 restrict_zooms(&f.expr, zoom, &mut plan.zooms);
             }
         }
-        let domain = zoom..zoom.next_up();
+        // Pruning and dispatch must be valid for every zoom that can hit this entry.
+        let domain = plan.zooms.clone();
         let bounds: Vec<_> = filters
             .iter()
             .map(|f| {

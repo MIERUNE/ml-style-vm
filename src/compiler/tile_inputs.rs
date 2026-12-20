@@ -77,6 +77,9 @@ fn key_slots(
         .enumerate()
         .filter_map(move |(slot, field)| select(field).map(|name| (name.as_ref(), slot as u8)));
     let property_count = requested.clone().count();
+    if table.bind_indexed(slots, UNUSED, requested.clone(), property_count) {
+        return;
+    }
     if property_count >= 3 && table.keys.len() * property_count >= 256 {
         // Wide dictionaries would repeat the same property comparisons for
         // each key. Index the program's small input layout during binding.
@@ -354,11 +357,13 @@ mod tests {
             keys: vec!["class".into(), "n".into()],
             values: vec![Value::from("橋"), Value::from("unknown")].into_iter().map(Into::into).collect(),
             tags: vec![0, 0, 0, 1],
+            ..Default::default()
         });
         let b = Arc::new(TagTable {
             keys: vec!["n".into(), "class".into()],
             values: vec![Value::from("tunnel"), Value::from("other")].into_iter().map(Into::into).collect(),
             tags: vec![1, 0, 1, 1],
+            ..Default::default()
         });
         let expr = label();
         let p = expr.compiled.as_ref().unwrap();
@@ -408,11 +413,13 @@ mod tests {
             keys: vec!["low".into(), "high".into()],
             values: vec![Value::from("road"), Value::from("rail")].into_iter().map(Into::into).collect(),
             tags: vec![0, 0, 1, 1, 0, 1, 1, 0],
+            ..Default::default()
         });
         let b = Arc::new(TagTable {
             keys: vec!["high".into(), "low".into()],
             values: vec![Value::from("rail"), Value::from("road")].into_iter().map(Into::into).collect(),
             tags: vec![0, 0, 1, 1, 0, 1, 1, 0],
+            ..Default::default()
         });
         for table in [&a, &b, &a] {
             for (start, low, high) in [(0, 1., 3.), (4, 2., 4.)] {
@@ -441,6 +448,7 @@ mod tests {
                 .map(Into::into)
                 .collect(),
             tags: vec![0, 0, 1, 2, 2, 1, 0, 99, 99, 1, 2, 3, 2, 4, 1, 4],
+            ..Default::default()
         });
         let e = label();
         assert_eq!(eval(&e, &feature(&t, 0, 10), 1.), 2.);
@@ -467,6 +475,7 @@ mod tests {
             keys: vec!["class".into(), "n".into()],
             values: vec![Value::from("橋"), Value::Number(1.), Value::Number(3.)].into_iter().map(Into::into).collect(),
             tags: vec![0, 0, 1, 1, 0, 0, 1, 2],
+            ..Default::default()
         });
         let a = feature(&t, 0, 4);
         let b = feature(&t, 4, 8);
@@ -496,6 +505,7 @@ mod tests {
             keys: vec!["class".into(), "class".into()],
             values: vec![Value::from("road"), Value::from("other"), Value::Null].into_iter().map(Into::into).collect(),
             tags: vec![0, 0, 1, 1, 0, 99, 0, 0, 1, 2],
+            ..Default::default()
         });
         let filter = json!(["==", ["get", "class"], ["global-state", "target"]]);
         for target in ["road", "other"] {
@@ -526,11 +536,13 @@ mod tests {
             keys: vec!["n".into(), "extra".into()],
             values: vec![Value::Number(2.), Value::Number(4.)].into_iter().map(Into::into).collect(),
             tags: vec![0, 0, 1, 1, 1, 0, 0, 1],
+            ..Default::default()
         });
         let single = Arc::new(TagTable {
             keys: vec!["extra".into(), "n".into()],
             values: vec![Value::Number(8.), Value::Number(9.)].into_iter().map(Into::into).collect(),
             tags: vec![1, 0, 1, 1, 1, 99, 88, 1],
+            ..Default::default()
         });
         let e = expression(json!([
             "+",
@@ -556,6 +568,7 @@ mod tests {
                 keys: vec!["class".into(); keys],
                 values: vec![Value::from("橋"); values].into_iter().map(Into::into).collect(),
                 tags: vec![keys as u32 - 1, values as u32 - 1, 0, 0],
+                ..Default::default()
             });
             assert_eq!(eval(&expr, &feature(&table, 0, 2), 1.), 2.);
             let p = expr.compiled.as_ref().unwrap();
@@ -581,6 +594,8 @@ mod tests {
             let mut slots = Vec::new();
             property_slots(&layout, &table, &mut slots);
             let expected = [0, 2, 3, 0, UNUSED, UNUSED].into_iter().cycle().take(count).collect::<Vec<_>>();
+            assert_eq!(slots, expected);
+            property_slots(&layout, &table.with_key_index(), &mut slots);
             assert_eq!(slots, expected);
         }
     }

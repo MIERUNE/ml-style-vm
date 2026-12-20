@@ -61,7 +61,9 @@ pub(super) struct Lowering<'a> {
     // The value that an evaluation error at this node must produce when it
     // determines the result of the entire predicate.
     pub(super) on_error: Option<bool>,
-    // Only set for programs guarded by a zoom check.
+    // Direct zoom steps can be specialized over an entire interval.
+    pub(super) filter_zoom: Option<f64>,
+    // Only set for programs guarded by an exact zoom check.
     pub(super) zoom: Option<f64>,
 }
 
@@ -111,7 +113,7 @@ impl Lowering<'_> {
         // Only the boolean connectives pass this on to their operands.
         let on_error = self.on_error.take();
         self.inputs.count_node()?;
-        if let Some(zoom) = self.zoom
+        if let Some(zoom) = self.filter_zoom.or(self.zoom)
             && let Some((selected, _)) = zoom_step(e, zoom)
         {
             self.on_error = on_error;

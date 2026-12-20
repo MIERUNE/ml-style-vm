@@ -72,7 +72,10 @@ impl Scratch {
         self.table = Arc::downgrade(table);
         self.groups.clear();
         self.slots.clear();
-        self.slots.extend(table.keys.iter().map(|k| inputs.keys.iter().position(|key| key == k)));
+        let keys = inputs.keys.iter().enumerate().map(|(i, k)| (k.as_ref(), Some(i)));
+        if !table.bind_indexed(&mut self.slots, None, keys, inputs.keys.len()) {
+            self.slots.extend(table.keys.iter().map(|k| inputs.keys.iter().position(|key| key == k)));
+        }
         self.shifts.clear();
         if bits * inputs.keys.len() + geometry_bits <= 64 {
             self.shifts.extend(self.slots.iter().map(|slot| slot.map_or(64, |i| (i * bits + geometry_bits) as u8)));
