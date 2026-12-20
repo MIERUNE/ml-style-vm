@@ -25,9 +25,11 @@ VM 側の設計と計測は [state-invalidation.md](../issues/state-invalidation
 
 1. **VM 側で feature-state 読み取りをコンパイルする**（ml-style-vm の作業）。
    ml2drender は変更不要で、公開 API も増えない。試作（[patch](../measurements/feature-state-compile.patch)）で
-   ステートフルなペイント 3 プロパティの評価が約 245 → 118 ns／地物（約 2 倍速）。
+   ステートフルなペイント 3 プロパティの評価が約 245 → 118 ns／地物（ネイティブで約 2 倍速）、
+   Wasm では式 1 つあたり 1.5〜3.2 倍速。ブランチ `perf/compile-feature-state` で PR 化。
    状態に依存しない式との差（約 4 倍）が残るのは、地物ごとに状態が変わるため
-   スキャン単位・辞書単位のメモ化が使えないことが主因（未プロファイル）。
+   スキャン単位・辞書単位のメモ化が使えないことが主因
+   （[プロファイル](../measurements/state-update.md#where-the-remaining-time-goes)）。
 2. **VM に `global_state_keys` を追加し、ml2drender はキー単位で無効化する。**
    変更キーを filter／layout が読むレイヤーのバケットだけ捨て、ペイントだけが読む場合は
    バケットを保持する。GL JS と同じ 3 分類。

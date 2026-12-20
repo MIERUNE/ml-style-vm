@@ -51,7 +51,7 @@ cargo run --release --example p2state -- "$TILES/14-8803-5377.mvt" building
 The example prints each property's `ExecutionPath` to stderr, asserts equal
 outputs across variants, then prints the table row. Timing covers scan
 evaluation only; MVT decoding and plan construction are outside.
-Single machine, single process per row; not checked under Wasm.
+Single machine, single process per row. See [Wasm timing](#wasm-timing) for Wasm.
 
 ## Compiling literal feature-state reads (prototype)
 
@@ -126,8 +126,58 @@ cargo run --release --example p2state -- "$TILES/14-14554-6452.mvt" transportati
   | +simd128 | 1,704,886 | 1,703,317 | 600,902 | 599,876 | −1,026 |
   | −simd128 | 1,724,229 | 1,722,627 | 605,905 | 604,909 | −996 |
 
-  The prototype build includes the unused state-key methods. The decrease
-  is not explained; check it with the CI script before claiming it.
+  The prototype build includes the unused state-key methods.
+
+### PR branch on `e81c855` (CI script)
+
+`perf/compile-feature-state` (`0c60bb6`) is the compile patch alone, plus
+the archive test and `ARCHIVE_VERSION` 14 → 15. Run twice with the CI
+comparison, `node scripts/bench.ts <base worktree>` from the head worktree
+(20 pairs each):
+
+| Release benchmark | Base gzip −4 | Head gzip −4 | Delta |
+|---|---:|---:|---:|
+| `styles.wasm` −simd128 | 607,666 | 603,187 | −4,479 |
+| `styles.wasm` +simd128 | 602,455 | 597,772 | −4,683 |
+
+Raw size drops by about 1,835 B. The decrease is incidental, not a saving
+from the patch: [wasm-fn-sizes.mjs](wasm-fn-sizes.mjs) on the +simd128 build
+shows LTO now inlining `LayerCompiler::compile` into `Style::parse_lenient`
+(−13,555 / +11,629 B) and splitting `parse_css_color` out of `Color::parse`,
+with the rest reshuffled drop glue. Expect it to move with unrelated changes.
+
+Timing flags did not reproduce between the two runs. Run 1: no native
+change; Wasm `object/reuse` +16% / +9% and `object/feature_curve` +11.5%.
+Run 2: no Wasm change; native `shared/curve` +11.5%, `shared/step` −5.2%,
+`object/road_width` −5.4%. None of these cases reads state, so treat them
+as code layout noise. CI may still flag one of them.
+
+### Wasm timing
+
+The CI expression benchmark has no `feature-state` case, and adding one
+would break the base/head case-count check. Instead,
+[feature-state-wasm.rs](feature-state-wasm.rs) was appended, uncommitted,
+to `benches/evaluate.rs` in both worktrees and built with
+`CARGO_ENCODED_RUSTFLAGS=-Ctarget-feature=+simd128 cargo build --release --locked --bench evaluate --target wasm32-unknown-unknown`.
+[feature-state-wasm.mjs](feature-state-wasm.mjs) runs `run_feature_state` in
+Node 26, alternating base and head for 6 rounds, and reports the median.
+Object-property features, 384 Ki calls per case, `EvalContext` built per
+call:
+
+| Case | Base ns | Head ns | Head / base |
+|---|---:|---:|---:|
+| width, hover false | 90.9 | 41.0 | 0.45 |
+| width, hover true | 118.5 | 42.0 | 0.35 |
+| width, empty state | 104.3 | 32.3 | 0.31 |
+| color, mode "on" | 86.7 | 36.2 | 0.42 |
+| color, no mode | 76.9 | 30.9 | 0.40 |
+| opacity zoom curve, hover false | 99.1 | 64.1 | 0.65 |
+| opacity zoom curve, hover true | 94.3 | 63.0 | 0.67 |
+| opacity zoom curve, empty state | 108.2 | 55.4 | 0.51 |
+
+Single expressions gain 1.5–3.2× in Wasm, in line with the native scan
+result (about 2×). The zoom curve gains least because interpolation work
+remains per call.
 
 ### Where the remaining time goes
 
