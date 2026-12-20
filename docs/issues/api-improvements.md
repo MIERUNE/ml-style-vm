@@ -2,10 +2,10 @@
 
 Status — proposed (audited against `origin/main` `2eeec0f` and `maplibre-gl-js` `09dcd1c14` / v6.23.0).
 
-## 1. Expose `Color::display_p3(&self) -> [f64; 4]`
+## 1. ~~Expose `Color::display_p3(&self) -> [f64; 4]`~~ (implemented)
 
 - **Location**: `src/color/mod.rs`, `src/color/spaces.rs`.
-- **Motivation**: `Color` already preserves `Extra::Unclipped` channels for out-of-sRGB `display-p3`, `oklch`, and `oklab` colors. Adding `XYZ_TO_LINEAR_DISPLAY_P3` and `Color::display_p3()` gives wide-gamut renderers parity with `Color.prototype.displayP3` in `maplibre-style-spec` (`src/expression/types/color.ts:177`, `src/util/color_spaces.ts:275`).
+- **Resolution**: Added `XYZ_TO_LINEAR_DISPLAY_P3` (CSS Color 4 exact rational inverse) and `Color::display_p3(&self) -> [f64; 4]`, preserving wide-gamut `Extra::Unclipped` / `Extra::UnclippedOriginal` channels and clipping out-of-P3 channels per channel to `[0.0, 1.0]`. Covered by `cargo test --test css_color`.
 
 ## 2. ~~Support `GlobalState` overrides in `RootProperties` evaluation~~ (landed in PR #43)
 
@@ -17,6 +17,7 @@ Still open: whether to expose an explicit ambient declaration flag separately fr
 
 - **Location**: `src/style/batch.rs:289-330`.
 - **Motivation**: `PropertyScan` exposes `heatmap_density`, `elevation`, `line_progress`, and `accumulated` for per-sample updates (`Dependencies::SAMPLE_INPUTS`), but omits `distance_from_camera`, forcing callers to recreate a scan per symbol depth.
+- **Status**: Deferred until P0 settles `PropertyScan`'s public shape (avoiding premature public-field commitments before typed output APIs are finalized).
 
 ## 4. Expose remaining parsed source and `$root` metadata
 

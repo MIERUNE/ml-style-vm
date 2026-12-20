@@ -84,3 +84,60 @@ fn transparent_black_compares_by_color_not_construction_path() {
     assert_ne!(Color::new(-0.1, 0., 0., 0.), black);
     assert_ne!(Color::new(1.1, 0., 0., 1.), Color::new(1., 0., 0., 1.));
 }
+
+#[test]
+fn display_p3_preserves_wide_gamut_and_clips_to_p3() {
+    use ml_style_vm::color::{Color, ColorSpace};
+
+    let close = |actual: [f64; 4], expected: [f64; 4], label: &str| {
+        for i in 0..4 {
+            assert!((actual[i] - expected[i]).abs() < 1e-12, "{label}[{i}]: {actual:?} vs {expected:?}");
+        }
+    };
+
+    assert_eq!(Color::BLACK.display_p3(), [0., 0., 0., 1.]);
+    assert_eq!(Color::TRANSPARENT.display_p3(), [0., 0., 0., 0.]);
+
+    // Display P3 primaries clip in sRGB (`rgba`) but round-trip via `display_p3`.
+    for (input, expected) in [
+        ("color(display-p3 1 0 0)", [1., 0., 0., 1.]),
+        ("color(display-p3 0 1 0)", [0., 1., 0., 1.]),
+        ("color(display-p3 0 0 1)", [0., 0., 1., 1.]),
+        ("color(display-p3 1 0.85 0 / 50%)", [1., 0.85, 0., 0.5]),
+        ("color(display-p3 1 0 0 / 0)", [1., 0., 0., 0.]),
+        ("color(display-p3 0.5 0.25 0.75)", [0.5, 0.25, 0.75, 1.]),
+    ] {
+        let color = Color::parse(input).unwrap();
+        close(color.display_p3(), expected, input);
+    }
+
+    // Reference values matching MapLibre Style Spec 27.6.0 `rgbToDisplayP3`.
+    for (input, expected) in [
+        ("rgb(255 0 0 / 50%)", [0.9174875573251656, 0.20028680774084695, 0.13856059121111408, 0.5]),
+        ("rgb(0 255 0)", [0.45840159019103016, 0.9852645833250543, 0.29829470783345857, 1.]),
+        ("rgb(0 0 255)", [0., 0., 0.9595880266758096, 1.]),
+        ("oklch(0.7 0.25 150 / 80%)", [0.16122169296180935, 0.7599243291129496, 0.3014926733505856, 0.8]),
+        ("oklab(0.65 -0.18 0.12 / 60%)", [0.2612703856691611, 0.6755424524616283, 0.25315974908217287, 0.6]),
+    ] {
+        let color = Color::parse(input).unwrap();
+        close(color.display_p3(), expected, input);
+    }
+    // Transparent sRGB retains original channels through `display_p3`.
+    close(
+        Color::new(1., 0., 0., 0.).display_p3(),
+        [0.9174875573251656, 0.20028680774084695, 0.13856059121111408, 0.],
+        "transparent srgb red",
+    );
+
+    // Wide-gamut channels survive interpolation and remain unclipped in Display P3.
+    let p3_red = Color::parse("color(display-p3 1 0 0)").unwrap();
+    let p3_green = Color::parse("color(display-p3 0 1 0)").unwrap();
+    let mid = Color::interpolate(&p3_red, &p3_green, 0.5, ColorSpace::Oklch);
+    assert_ne!(mid.display_p3(), Color::new(mid.rgba()[0], mid.rgba()[1], mid.rgba()[2], mid.rgba()[3]).display_p3());
+
+    // Out-of-Display-P3 channels clip per channel to [0, 1] while preserving alpha.
+    close(Color::parse("color(display-p3 1.5 -0.2 0.5 / 25%)").unwrap().display_p3(), [1., 0., 0.5, 0.25], "clipped");
+    let wide = Color::parse("oklch(0.7 0.5 150 / 80%)").unwrap().display_p3();
+    assert!(wide[..3].iter().all(|c| (0.0..=1.0).contains(c)), "{wide:?}");
+    assert_eq!(wide[3], 0.8);
+}

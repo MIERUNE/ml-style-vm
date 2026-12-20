@@ -110,6 +110,11 @@ const LINEAR_DISPLAY_P3_TO_XYZ: Matrix3 = [
     [35783.0 / 156275.0, 247089.0 / 357200.0, 198249.0 / 2500400.0],
     [0.0, 32229.0 / 714400.0, 5220557.0 / 5000800.0],
 ];
+const XYZ_TO_LINEAR_DISPLAY_P3: Matrix3 = [
+    [446124.0 / 178915.0, -333277.0 / 357830.0, -72051.0 / 178915.0],
+    [-14852.0 / 17905.0, 63121.0 / 35810.0, 423.0 / 17905.0],
+    [11844.0 / 330415.0, -50337.0 / 660830.0, 316169.0 / 330415.0],
+];
 
 fn multiply(m: &Matrix3, [x, y, z]: [f64; 3]) -> [f64; 3] {
     m.map(|r| r[0] * x + r[1] * y + r[2] * z)
@@ -150,6 +155,12 @@ pub(super) fn oklab_to_rgb([l, a, b, alpha]: [f64; 4]) -> [f64; 4] {
 pub(super) fn display_p3_to_rgb([r, g, b, alpha]: [f64; 4]) -> [f64; 4] {
     let linear = [r, g, b].map(|x| srgb_to_linear(x.clamp(-1e6, 1e6)));
     let [r, g, b] = multiply(&XYZ_TO_LINEAR_SRGB, multiply(&LINEAR_DISPLAY_P3_TO_XYZ, linear)).map(linear_to_srgb);
+    [r, g, b, alpha]
+}
+
+pub(super) fn rgb_to_display_p3([r, g, b, alpha]: [f64; 4]) -> [f64; 4] {
+    let linear = [r, g, b].map(|x| srgb_to_linear(x.clamp(-1e6, 1e6)));
+    let [r, g, b] = multiply(&XYZ_TO_LINEAR_DISPLAY_P3, multiply(&LINEAR_SRGB_TO_XYZ, linear)).map(linear_to_srgb);
     [r, g, b, alpha]
 }
 
