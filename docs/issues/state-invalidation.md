@@ -163,9 +163,28 @@ expression, `EvalContext` per call, 1 M calls).
   | `["match", ["get", "c"], "a", "red", "blue"]` | compiled | 27.7 |
   | `["case", ["==", ["feature-state", "mode"], "on"], "red", "blue"]` | compiled | 27.4 |
 
-  A compiled color-from-string input with a parse cache keyed by string
-  would cover all 15 remaining state sites and the overlay pattern, at
-  about 2× per call. Separate from #57; not prototyped.
+  Per call this looks like a 2× gain, but scans tell a different story
+  ([color-scan.rs](../measurements/color-scan.rs): `fill-color` plus a
+  compiled `fill-opacity`, 4,096 features, 8 distinct color strings, two
+  runs, ns per feature):
+
+  | `fill-color` | MVT tags | Objects |
+  |---|---:|---:|
+  | `["get", "color"]` (interpreted) | 20.1–20.4 | 124.0–127.1 |
+  | `["to-color", ["get", "color"]]` (interpreted) | 20.2 | 124.6 |
+  | `["coalesce", ["get", "color"], "black"]` (interpreted) | 20.2–20.5 | 146.1–157.2 |
+  | `match` on another key to the same literal colors (compiled) | 20.1–20.4 | 88.8–89.0 |
+
+  With MVT tags the scan already memoizes per dictionary value, so the
+  interpreted forms cost the same as compiled ones. With objects
+  (GeoJSON in `ml2drender`) the gap is 35–68 ns per feature, and it is
+  mostly the CSS parse itself (`Color::parse`: 11–13 ns for hex, 21–38 ns
+  for names, 62–101 ns for `rgb()`/`hsl()`). Compiling the read without a
+  parse cache would recover only the interpreter overhead (about 20 ns).
+  Decision (2026-12-20): do not compile string colors. If GeoJSON overlays
+  matter, a scan-local memo keyed by the property value for
+  single-property expressions on object features would cover this and
+  other interpreted reads such as `text-field`; not prototyped.
 - False lead, for the record: `paths` reports 64 Americana rail
   `line-width` curves as interpreted. Three or more stops of nested `match`
   exceed `MAX_OPS` (the budget counts the tree, so stop values shared
