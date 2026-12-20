@@ -15,14 +15,14 @@ fn main() {
     #[cfg(not(any(target_arch = "wasm32", feature = "internal-filter-profile")))]
     {
         let args: Vec<_> = std::env::args().skip(1).filter(|a| a != "--bench").collect();
-        if args.first().is_some_and(|a| a == "--pair") {
+        if args.first().is_some_and(|a| a == "--pair" || a == "--pair-poi") {
             assert!(args.len() >= 6, "--pair ZOOM SOURCE TILE_A TILE_B STYLE...");
             let decode =
                 |file| mvt::Input::decode(&std::fs::read(file).unwrap(), args[2].clone(), args[1].parse().unwrap());
             let tiles = [decode(&args[3]), decode(&args[4])];
             for file in &args[5..] {
                 report(file);
-                pair(&std::fs::read(file).unwrap(), &tiles);
+                pair(&std::fs::read(file).unwrap(), &tiles, args[0] == "--pair-poi");
             }
             return;
         }
@@ -150,7 +150,7 @@ fn measure(bytes: &[u8], tile: Option<&mvt::Input>) {
 // Mirror a renderer's persistent FilterGroup and alternate two real dictionaries.
 // Check every visible member, including multiple layers sharing one slot.
 #[cfg(not(any(target_arch = "wasm32", feature = "internal-filter-profile")))]
-fn pair(bytes: &[u8], tiles: &[mvt::Input; 2]) {
+fn pair(bytes: &[u8], tiles: &[mvt::Input; 2], profile_poi: bool) {
     use ml_style_vm::{Environment, style::CompiledLayers};
     use std::hint::black_box;
     let z = tiles[0].zoom;
@@ -183,6 +183,37 @@ fn pair(bytes: &[u8], tiles: &[mvt::Input; 2]) {
                 assert!(matches.features(b.slot()).iter().copied().eq(expected), "{}", l.id());
             }
         }
+        if profile_poi && name == "poi" {
+            let members: Vec<_> = layers
+                .iter()
+                .zip(&groups)
+                .filter_map(|(l, b)| (b.as_ref()?.index() == g.index() && !l.is_hidden(&ctx)).then_some(l))
+                .collect();
+            for (i, tile) in tiles.iter().enumerate() {
+                let mut included = std::collections::HashSet::new();
+                let others: Vec<_> = layers
+                    .iter()
+                    .zip(&groups)
+                    .filter_map(|(l, b)| {
+                        let b = b.as_ref()?;
+                        if b.index() == g.index()
+                            || l.source() != Some(tile.source.as_str())
+                            || l.is_hidden(&ctx)
+                            || !included.insert(b.index())
+                        {
+                            return None;
+                        }
+                        Some((b, tile.layers.get(l.source_layer()?)?))
+                    })
+                    .collect();
+                let rest = || {
+                    for (b, features) in &others {
+                        drop(black_box(b.evaluate_many(&env, features, |f| (&f.properties, f.geometry_type.unwrap()))));
+                    }
+                };
+                poi::profile(&members, &tile.layers[name], z, || run(i).unwrap(), rest);
+            }
+        }
         let mut samples = vec![0.; 122];
         for i in 0..202 {
             let start = timing::now();
@@ -205,3 +236,7 @@ fn pair(bytes: &[u8], tiles: &[mvt::Input; 2]) {
         format!("A={:.2} B={:.2} us", median(0), median(1))
     }
 }
+
+#[cfg(not(any(target_arch = "wasm32", feature = "internal-filter-profile")))]
+#[path = "support/poi.rs"]
+mod poi;

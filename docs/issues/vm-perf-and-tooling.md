@@ -8,10 +8,12 @@ dictionaries, and lower-noise CI performance measurement.
 
 The [real-tile filter profile](../measurements/filter-profile.md) separates
 initial plan binding from repeated scans and records actual dispatch and VM
-counts. Persistent groups shift the Americana hotspot to poi. Separate
-attribute grouping from interpreted predicates there, and check longer
-tile traversals before changing dispatch. Liberty still favors investigation
-of transportation.
+counts. Persistent groups shift the Americana hotspot to poi. The
+[POI experiment](../measurements/poi.md) isolates attribute grouping and
+interpreted evaluation. A single scan with dictionary equality checks
+cleared both targets on two tiles. Test a general implementation on longer
+traversals, high-cardinality inputs and Wasm before changing dispatch.
+Liberty still favors investigation of transportation.
 
 ## Proposed scope
 

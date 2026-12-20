@@ -401,3 +401,23 @@ fn excessive_depth_bypasses_style_sharing_and_optimization() {
     let error = ml_style_vm::convert_function(&function, &json!({"type":"number"})).unwrap_err();
     assert!(error[0].message.contains("128"));
 }
+
+#[test]
+fn first_part_still_checks_split_limit() {
+    let expr = json!(["at", 0, ["split", ["get", "s"], ";"]]);
+    assert_eq!(eval(&expr, "string", json!({"s": ";".repeat(MAX_SPLIT_PARTS - 1)})), Ok(json!("")));
+    let error = eval(&expr, "string", json!({"s": ";".repeat(MAX_SPLIT_PARTS)})).unwrap_err();
+    assert!(error.contains("limit"), "{error}");
+}
+
+proptest::proptest! {
+    #[test]
+    fn first_part_matches_materialized_split(
+        text in "[a;駅🙂]{0,80}", sep in "[a;駅🙂]{1,4}"
+    ) {
+        let expr = json!(["at", 0, ["split", ["get", "s"], sep]]);
+        let got = eval(&expr, "string", json!({"s": text}));
+        let expected = text.split(sep.as_str()).next().unwrap();
+        proptest::prop_assert_eq!(got, Ok(json!(expected)));
+    }
+}
