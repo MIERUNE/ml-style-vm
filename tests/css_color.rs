@@ -141,3 +141,51 @@ fn display_p3_preserves_wide_gamut_and_clips_to_p3() {
     assert!(wide[..3].iter().all(|c| (0.0..=1.0).contains(c)), "{wide:?}");
     assert_eq!(wide[3], 0.8);
 }
+
+#[test]
+fn color_spaces_and_interpolation_match_upstream_style_spec() {
+    use ml_style_vm::color::{Color, ColorSpace};
+
+    let fixture: serde_json::Value = serde_json::from_str(include_str!("compatibility/color-spaces.json")).unwrap();
+    let close = |actual: [f64; 4], expected: &[serde_json::Value], label: &str| {
+        for i in 0..4 {
+            let want = expected[i].as_f64().unwrap();
+            assert!((actual[i] - want).abs() < 1e-11, "{label}[{i}]: actual={} expected={want}", actual[i]);
+        }
+    };
+
+    for case in fixture["parse"].as_array().unwrap() {
+        let input = case["input"].as_str().unwrap();
+        if case["valid"] == false {
+            assert!(Color::parse(input).is_none(), "expected rejection for {input}");
+            continue;
+        }
+        let color = Color::parse(input).unwrap_or_else(|| panic!("expected valid color for {input}"));
+        close(color.rgba(), case["rgba"].as_array().unwrap(), &format!("parse({input}).rgba"));
+        close(
+            color.premultiplied_rgba(),
+            case["premultiplied"].as_array().unwrap(),
+            &format!("parse({input}).premultiplied"),
+        );
+        close(color.display_p3(), case["display_p3"].as_array().unwrap(), &format!("parse({input}).display_p3"));
+    }
+
+    for case in fixture["interpolate"].as_array().unwrap() {
+        let from = Color::parse(case["from"].as_str().unwrap()).unwrap();
+        let to = Color::parse(case["to"].as_str().unwrap()).unwrap();
+        let space = match case["space"].as_str().unwrap() {
+            "rgb" => ColorSpace::Rgb,
+            "lab" => ColorSpace::Lab,
+            "hcl" => ColorSpace::Hcl,
+            "oklab" => ColorSpace::Oklab,
+            "oklch" => ColorSpace::Oklch,
+            other => panic!("unexpected color space {other}"),
+        };
+        let t = case["t"].as_f64().unwrap();
+        let actual = Color::interpolate(&from, &to, t, space);
+        let label = format!("interpolate({}, {}, {t}, {space:?})", case["from"], case["to"]);
+        close(actual.rgba(), case["rgba"].as_array().unwrap(), &format!("{label}.rgba"));
+        close(actual.premultiplied_rgba(), case["premultiplied"].as_array().unwrap(), &format!("{label}.premul"));
+        close(actual.display_p3(), case["display_p3"].as_array().unwrap(), &format!("{label}.display_p3"));
+    }
+}

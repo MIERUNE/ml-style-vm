@@ -75,3 +75,19 @@ fn explicit_overlap_takes_precedence_over_legacy_flags() {
     assert_eq!(modes(3), [None, None]);
     assert_eq!(layers[0].layout_properties().overlap_mode(Layout::IconImage, &EvalContext::default()), None);
 }
+
+#[test]
+fn layout_groups_match_upstream_group_by_layout() {
+    let fixture: Value = serde_json::from_str(include_str!("compatibility/layout-groups.json")).unwrap();
+    for case in fixture["cases"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        let style = json!({"layers": case["layers"]});
+        let layers = CompiledLayers::compile(&style).0;
+        let mut by_group = BTreeMap::<usize, Vec<&str>>::new();
+        for layer in &layers {
+            by_group.entry(layer.layout_zoom_group_index()).or_default().push(layer.id());
+        }
+        let actual = json!(by_group.into_values().collect::<Vec<_>>());
+        assert_eq!(actual, case["groups"], "{name}");
+    }
+}

@@ -105,3 +105,98 @@ fn unsafe_declarations_are_reported_and_preserved() {
             && !d.message.is_empty()));
     }
 }
+
+#[test]
+fn migrated_filters_and_functions_match_upstream_style_spec_and_compile_to_vm() {
+    use ml_style_vm::{analysis::ExecutionPath, style::CompiledLayers};
+
+    let fixture: J = serde_json::from_str(include_str!("compatibility/migrate.json")).unwrap();
+    let make_feature = |entry: &J| {
+        let mut f = feature(entry["properties"].clone());
+        f.geometry_type = match entry["type"].as_u64() {
+            Some(1) => Some(GeometryType::Point),
+            Some(2) => Some(GeometryType::LineString),
+            Some(3) => Some(GeometryType::Polygon),
+            _ => None,
+        };
+        if let Some(id) = entry.get("id") {
+            f.id = Some(Value::from_json(id));
+        }
+        f
+    };
+
+    let filter_features: Vec<_> = fixture["filter_features"].as_array().unwrap().iter().map(make_feature).collect();
+    for case in fixture["filters"].as_array().unwrap() {
+        let mut style = json!({"layers": [{"id": "l", "type": "line", "filter": case["filter"]}]});
+        let report = migrate(&mut style);
+        // Legacy `== null` / `!= null` distinguishes present null from absent properties
+        // and is intentionally skipped; all other legacy filters must convert cleanly.
+        let skipped_null = matches!(
+            case["filter"].as_array().map(Vec::as_slice),
+            Some([op, _, val]) if matches!(op.as_str(), Some("==" | "!=")) && val.is_null()
+        );
+        let already_expr = matches!(
+            case["filter"].as_array().map(Vec::as_slice),
+            Some([op, key]) if op.as_str() == Some("has") && key.as_str().is_some_and(|k| !k.starts_with('$'))
+        );
+        if skipped_null {
+            assert_eq!(report.converted_filters, 0, "{case}");
+            assert_eq!(report.skipped.len(), 1, "{case}");
+        } else if already_expr {
+            assert_eq!(report.converted_filters, 0, "{case}");
+            assert!(report.skipped.is_empty(), "{case}");
+        } else {
+            assert_eq!(report.converted_filters, 1, "{case}");
+        }
+        let migrated = compile_filter(&style["layers"][0]["filter"], None).unwrap();
+        // Every migrated legacy filter must stay on the compiled VM path (PR #55).
+        assert_eq!(migrated.explain().execution, ExecutionPath::Compiled, "{}", style["layers"][0]["filter"]);
+        for (f, expected) in filter_features.iter().zip(case["outputs"].as_array().unwrap()) {
+            let ctx = EvalContext::at_zoom(12.).with_feature(f);
+            assert_eq!(migrated.try_evaluate(&ctx).unwrap().is_truthy(), expected.as_bool().unwrap(), "{style} {f:?}");
+        }
+    }
+
+    let zooms: Vec<f64> = fixture["zooms"].as_array().unwrap().iter().map(|z| z.as_f64().unwrap()).collect();
+    let prop_features: Vec<_> = fixture["prop_features"].as_array().unwrap().iter().map(make_feature).collect();
+    for case in fixture["functions"].as_array().unwrap() {
+        let layer_type = case["layerType"].as_str().unwrap();
+        let section = case["section"].as_str().unwrap();
+        let property = case["property"].as_str().unwrap();
+        let mut style = json!({"layers": [{"id": "l", "type": layer_type, section: {property: case["value"]}}]});
+        let report = migrate(&mut style);
+        // Composite stops are intentionally skipped by `migrate` (see docs/compatibility.md),
+        // while direct evaluation via `PropValue::evaluate` still matches upstream.
+        let is_composite = case["value"]["stops"][0][0].is_object();
+        if is_composite {
+            assert_eq!(report.converted_functions, 0, "{case}");
+            assert_eq!(report.skipped.len(), 1, "{case}");
+        } else {
+            assert_eq!(report.converted_functions, 1, "{case}");
+        }
+        let layers = CompiledLayers::compile(&style).0;
+        let prop = if section == "paint" { layers[0].paint(property) } else { layers[0].layout(property) };
+        for (zi, &zoom) in zooms.iter().enumerate() {
+            for (fi, f) in prop_features.iter().enumerate() {
+                let ctx = EvalContext::at_zoom(zoom).with_feature(f);
+                let actual = prop.evaluate(&ctx);
+                let expected = &case["outputs"][zi][fi];
+                match actual {
+                    Value::Number(n) => {
+                        let want = expected.as_f64().unwrap();
+                        assert!((n - want).abs() < 1e-11, "{case} z={zoom} f={fi}: {n} vs {want}");
+                    }
+                    Value::Color(c) => {
+                        let got = c.premultiplied_rgba();
+                        let want = expected.as_array().unwrap();
+                        for ch in 0..4 {
+                            let w = want[ch].as_f64().unwrap();
+                            assert!((got[ch] - w).abs() < 1e-11, "{case} z={zoom} f={fi}[{ch}]: {} vs {w}", got[ch]);
+                        }
+                    }
+                    other => assert_eq!(other.to_json(), *expected, "{case} z={zoom} f={fi}"),
+                }
+            }
+        }
+    }
+}
