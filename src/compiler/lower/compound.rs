@@ -111,7 +111,7 @@ impl Lowering<'_> {
                     // Legacy filters reject values of any other type without an error.
                     Value::String(s) if !id => {
                         let InputField::Property(key) = prop(&args[0])? else { return None };
-                        self.string_order(op, key, s, 0.)?
+                        self.string_order(op, key, s, Some(0.))?
                     }
                     _ => return None,
                 }

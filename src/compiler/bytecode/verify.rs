@@ -215,6 +215,27 @@ mod tests {
     }
 
     #[test]
+    fn requires_sorted_order_strings_matching_order_fields() {
+        let check = |layout: &InputLayout| code(&[Return, Bail]).verify::<0, false>(layout, 0);
+        let mut layout = InputLayout::default();
+        // Order literals without a `PropertyOrder` field are rejected.
+        layout.order_strings = vec!["a".into()];
+        assert_eq!(check(&layout), Err(Invalid::Layout));
+        // A `PropertyOrder` field without any literals is rejected.
+        layout.order_strings.clear();
+        layout.field(InputField::PropertyOrder("code".into())).unwrap();
+        assert_eq!(check(&layout), Err(Invalid::Layout));
+        // Strictly increasing UTF-16 order is accepted (`\u{1F600}` < `\u{E000}`).
+        layout.order_strings = vec!["a".into(), "\u{1F600}".into(), "\u{E000}".into()];
+        assert_eq!(check(&layout), Ok(()));
+        // Duplicates and out-of-order UTF-16 sequences are rejected.
+        layout.order_strings = vec!["a".into(), "a".into()];
+        assert_eq!(check(&layout), Err(Invalid::Layout));
+        layout.order_strings = vec!["\u{E000}".into(), "\u{1F600}".into()];
+        assert_eq!(check(&layout), Err(Invalid::Layout));
+    }
+
+    #[test]
     fn numeric_lookups_require_sorted_unique_parser_labels() {
         use crate::compiler::{LookupKeys, MatchLookup};
         let check = |labels: &[(f64, u32)]| {

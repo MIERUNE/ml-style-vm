@@ -101,16 +101,16 @@ impl Lowering<'_> {
                 return Some(if op == CmpOp::Eq { eq } else { self.arena.cmp(CmpOp::Eq, eq, self.arena.lit(0.)) });
             }
         }
-        // Ordering a property against a string fails unless the value is a string. Compile
-        // it only where that error decides the predicate.
-        if op.is_order()
-            && let Some(value) = on_error
-        {
+        // Ordering a property against a string fails unless the value is a string.
+        // Where an error decides the predicate, produce `value` directly; otherwise
+        // guard on the string tag so non-strings bail to the tree evaluator with
+        // the exact error (and `FilterBatch::supports` still sees compiled bytecode).
+        if op.is_order() {
             for (a, b, swap) in [(lhs, rhs, false), (rhs, lhs, true)] {
                 if let (Some(InputSource::Field(InputField::Property(key))), Some(Value::String(s))) =
                     (asserted_string(a).or_else(|| get(a)), fixed(b, bound))
                 {
-                    return self.string_order(if swap { mirrored(op) } else { op }, key, s, flag(value));
+                    return self.string_order(if swap { mirrored(op) } else { op }, key, s, on_error.map(flag));
                 }
             }
         }
@@ -119,17 +119,19 @@ impl Lowering<'_> {
     }
 
     // `property <op> s` for a string literal `s`. A string compares by its rank among
-    // the program's ordering literals. Any other value produces `otherwise`. The rank
-    // is read under a string tag test, never a number guard, so numeric range tables
-    // (`number_test`) cannot mistake an order slot for a number.
-    pub(super) fn string_order(&mut self, op: CmpOp, key: Arc<str>, s: &str, otherwise: f64) -> Option<NodeId> {
+    // the program's ordering literals. Any other value produces `otherwise`, or bails
+    // to the tree evaluator when `otherwise` is `None`. The rank is read under a string
+    // tag test, never a number guard, so numeric range tables (`number_test`) cannot
+    // mistake an order slot for a number.
+    pub(super) fn string_order(&mut self, op: CmpOp, key: Arc<str>, s: &str, otherwise: Option<f64>) -> Option<NodeId> {
         let i = self.inputs.field(InputField::PropertyOrder(key))?;
         let threshold = self.inputs.order_threshold(self.arena, s);
-        Some(self.arena.branch(
-            self.arena.test(i, STR),
-            self.arena.cmp(op, self.arena.data(i), threshold),
-            self.arena.lit(otherwise),
-        ))
+        let test = self.arena.test(i, STR);
+        let cmp = self.arena.cmp(op, self.arena.data(i), threshold);
+        Some(match otherwise {
+            Some(value) => self.arena.branch(test, cmp, self.arena.lit(value)),
+            None => self.arena.guard(test, cmp),
+        })
     }
 }
 
