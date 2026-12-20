@@ -6,6 +6,13 @@ Optimization work in `ml-style-vm` benefits from better visibility into why
 real-world expressions miss the fast paths, higher-leverage batching over MVT
 dictionaries, and lower-noise CI performance measurement.
 
+The [real-tile filter profile](../measurements/filter-profile.md) separates
+initial plan binding from repeated scans and records actual dispatch and VM
+counts. Persistent groups shift the Americana hotspot to poi. Separate
+attribute grouping from interpreted predicates there, and check longer
+tile traversals before changing dispatch. Liberty still favors investigation
+of transportation.
+
 ## Proposed scope
 
 - **VM fallback and compilation telemetry**: Provide an inspection/diagnostic

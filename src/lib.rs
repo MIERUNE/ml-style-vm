@@ -57,6 +57,9 @@ mod compiler;
 mod constraints;
 mod dependencies;
 mod errors;
+#[cfg(feature = "internal-filter-profile")]
+#[doc(hidden)]
+pub mod filter_profile;
 /// Reusable plans and worker-local scans for filters, properties and layers.
 ///
 /// Use [`plan::LayerPlan`] to visit matches and [`plan::Matcher`] to retain feature indices per layer.

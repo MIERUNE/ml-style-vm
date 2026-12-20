@@ -60,6 +60,7 @@ archive = ["dep:crc32fast"]
 internal-verify-vm = ["std"]
 # Backend switches, inspection and counters for tests and benchmarks.
 internal-testing = ["std"]
+internal-filter-profile = ["internal-testing"]
 
 [[bench]]
 name = "compile"
@@ -112,4 +113,8 @@ harness = false
 
 [[bench]]
 name = "boundary"
+harness = false
+
+[[bench]]
+name = "filters"
 harness = false

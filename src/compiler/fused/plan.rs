@@ -356,6 +356,8 @@ impl Interval {
         if self.common.indices.len() != out.len() {
             out.fill(false);
         }
+        #[cfg(feature = "internal-filter-profile")]
+        crate::filter_profile::update(|p| p.before_dispatch += self.filters.len());
         let mut individual = self.common.run(&self.filters, ctx, feature, out, cache.as_deref_mut());
         if let Some((key, groups)) = &self.dispatch
             && let Some(value) = feature.properties.get(key).unwrap_or(crate::PropertyRef::Null).equality_key()
@@ -395,6 +397,8 @@ impl Group {
         out: &mut [bool],
         mut cache: Option<&mut ScanCache>,
     ) -> usize {
+        #[cfg(feature = "internal-filter-profile")]
+        crate::filter_profile::update(|p| p.candidates += self.indices.len());
         let mut individual = self.indices.len();
         let mut next = 0;
         for (range, batch) in &self.batches {
@@ -419,6 +423,11 @@ impl Group {
             for (slot, &i) in batch.slots().zip(&self.indices[range.clone()]) {
                 out[i] = mask.0 & slot.0 != 0;
             }
+            #[cfg(feature = "internal-filter-profile")]
+            crate::filter_profile::update(|p| {
+                p.fused += range.len();
+                p.batches += 1;
+            });
             individual -= range.len();
             next = range.end;
         }

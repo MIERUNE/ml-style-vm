@@ -270,6 +270,8 @@ impl InputLayout {
         Some(())
     }
     pub(super) fn string_id(&self, s: &str) -> f64 {
+        #[cfg(feature = "internal-filter-profile")]
+        crate::filter_profile::update(|p| p.string_ids += 1);
         // Small pools are faster to scan and need no extra allocation.
         if self.strings.len() >= 12 {
             let index = self

@@ -163,6 +163,8 @@ impl TileBinding {
         local: Option<&mut BoundDictionary>,
     ) -> Option<()> {
         let tags = table.pairs(start, end)?;
+        #[cfg(feature = "internal-filter-profile")]
+        crate::filter_profile::update(|p| p.input_tags += tags.len());
         let mut guard;
         let dict = match local {
             Some(dict) => dict,
