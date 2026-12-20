@@ -79,7 +79,7 @@ def check_style(base, read, upstream, branch):
     require(read('reference/v8.json') == reference, 'Unexpected specification')
     for doc in ('docs/compatibility.md', 'docs/development.md'):
         require(read(doc) == (base / doc).read_bytes().replace(old['revision'].encode(), rev.encode()), doc)
-    for name in ('validation', 'named-colors'):
+    for name in ('validation', 'named-colors', 'color-spaces', 'migrate', 'layout-groups', 'filter-results'):
         path = 'tests/compatibility/' + name + '.json'
         require(read(path) == (base / path).read_bytes().replace(old['version'].encode(), new['version'].encode(), 1),
                 'Changed JS oracle results need review')

@@ -15,6 +15,10 @@ node scripts/validation-rules.ts reference/v8.json > src/style/rules.json
 node scripts/gen-compatibility.ts > src/style/compatibility.rs
 node scripts/validation-fixtures.ts "$pkg" "$spec" > tests/compatibility/validation.json
 node scripts/named-colors.mjs "$pkg" > tests/compatibility/named-colors.json
+node scripts/color-spaces.mjs "$pkg" > tests/compatibility/color-spaces.json
+node scripts/migrate-oracle.mjs "$pkg" > tests/compatibility/migrate.json
+node scripts/layout-groups.mjs "$pkg" > tests/compatibility/layout-groups.json
+node scripts/filter-results.ts "$pkg" > tests/compatibility/filter-results.json
 
 node --input-type=module - "$version" "$revision" <<'JS'
 import {readFileSync, writeFileSync} from 'node:fs';

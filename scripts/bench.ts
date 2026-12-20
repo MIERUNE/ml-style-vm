@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {wasmEnv, wasmModes, type WasmMode} from './wasm-build.ts';
 
-const suites = ['compile', 'evaluate', 'color', 'spatial'];
+const suites = ['compile', 'evaluate', 'feature_ops', 'color', 'spatial'];
 const pairs = 20;
 const headRoot = resolve(import.meta.dirname, '..');
 

@@ -81,7 +81,7 @@ test('only gzip size changes of at least 1 KiB in either direction trigger a WAS
 });
 
 test('automatic merging requires all native suites and both gzip sizes without regressions', () => {
-    const times = new Map(['compile', 'evaluate', 'color', 'spatial'].map(s => [`default/${s}/case`, samples(100)]));
+    const times = new Map(['compile', 'evaluate', 'feature_ops', 'color', 'spatial'].map(s => [`default/${s}/case`, samples(100)]));
     const sizes = (['+simd128', '-simd128'] as const).map(mode => ({
         mode, format: 'gzip -4' as const, base: 8192, head: 8192,
     }));
@@ -117,7 +117,7 @@ test('WASM pairs alternate order, exclude warmups, and keep the highest measured
     assert.deepEqual(order, ['base', 'head', ...Array(10).fill(['base', 'head', 'head', 'base']).flat()]);
     assert.deepEqual(sample.memory, {mode: '-simd128', base: 25, head: 25});
     assert.deepEqual(sample.results.get('-simd128/tags/step/eval'), samples(120));
-    const native = new Map(['compile', 'evaluate', 'color', 'spatial'].map(s => [`default/${s}/case`, samples(100)]));
+    const native = new Map(['compile', 'evaluate', 'feature_ops', 'color', 'spatial'].map(s => [`default/${s}/case`, samples(100)]));
     const sizes = (['+simd128', '-simd128'] as const).map(mode => ({
         mode, format: 'gzip -4' as const, base: 8192, head: 8192,
     }));

@@ -5,7 +5,6 @@ import {resolve} from 'node:path';
 
 const dir = resolve(process.argv[2]);
 const version = JSON.parse(readFileSync(resolve(dir, 'package.json'), 'utf8')).version;
-if (version !== '27.6.0') throw Error('Expected MapLibre Style Spec 27.6.0');
 const {featureFilter} = createRequire(import.meta.url)(dir);
 const properties = [{}, ...[null, false, true, 0, 1, 2, '1', 'road', 'rail'].map(x => ({x}))];
 const zooms = [7.999999999999999, 8, 14.5];
