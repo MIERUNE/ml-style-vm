@@ -129,3 +129,25 @@ fn warmed_feature_evaluation() {
         assert_eq!([direct, batch, many, values], [(0, 0); 4], "{name}");
     }
 }
+
+#[test]
+fn scalar_color_ramps_return_values_without_allocating() {
+    let table = Arc::new(TagTable::new(vec!["x".into()], vec![Value::Number(0.5)], vec![0, 0]));
+    let f = Feature::new(Properties::tags(table, 0..2));
+    let mut ctx = EvalContext::new(&f);
+    for input in [json!(["zoom"]), json!(["number", ["get", "x"]])] {
+        let e = compile_expression(
+            &json!(["interpolate", ["linear"], input, 0, "red", 1, "blue"]),
+            &json!({"type":"color"}),
+            None,
+        )
+        .unwrap();
+        let counts = measure("direct color", || {
+            for i in 0..1024 {
+                ctx.set_zoom(i as f64 / 1023.);
+                black_box(e.evaluate_color(&ctx).unwrap());
+            }
+        });
+        assert_eq!(counts, (0, 0));
+    }
+}

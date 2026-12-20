@@ -29,6 +29,8 @@ fn prepared_ramps_match_direct_interpolation_and_keep_endpoints() {
                 let mut ctx = EvalContext::default();
                 ctx.set_zoom(v);
                 let single = expr.try_evaluate(&ctx);
+                let direct = expr.evaluate_color(&ctx);
+                assert_eq!(direct, effective_color(expr.evaluate(&ctx)));
                 if v.is_nan() {
                     assert_eq!(c.unwrap_err(), single.unwrap_err());
                     continue;
@@ -43,7 +45,7 @@ fn prepared_ramps_match_direct_interpolation_and_keep_endpoints() {
                     Color::interpolate(&colors[i], &colors[i + 1], t, space)
                 };
                 let Value::Color(actual) = single.unwrap() else { panic!() };
-                for color in [*actual, c.unwrap()] {
+                for color in [*actual, c.unwrap(), direct.unwrap()] {
                     assert_eq!(color.rgba().map(f64::to_bits), expected.rgba().map(f64::to_bits), "{op} {curve} {v}");
                 }
             }
@@ -75,4 +77,50 @@ fn sampling_uses_the_interpolation_input_and_preserves_dynamic_outputs() {
     assert!(dynamic.try_evaluate(&ctx).is_ok());
     ctx.set_zoom(0.5);
     assert!(dynamic.try_evaluate(&ctx).is_err());
+    assert_eq!(dynamic.evaluate_color(&ctx), effective_color(dynamic.evaluate(&ctx)));
+}
+
+fn effective_color(value: Value) -> Option<Color> {
+    match value {
+        Value::Color(c) => Some(*c),
+        _ => None,
+    }
+}
+
+#[test]
+fn color_output_observes_bindings_defaults_and_feature_selection() {
+    use ml_style_vm::{Feature, GlobalState, PropValue, Properties};
+    let bound = GlobalState::from_values(&json!({"offset": 0.25})).unwrap();
+    let spec = json!({"type":"color", "default":"#014589"});
+    let table = [
+        json!(["interpolate", ["linear"], ["+", ["global-state", "offset"], ["zoom"]], 0, "red", 2, "blue"]),
+        json!(["interpolate", ["linear"], ["number", ["get", "x"]], 0, "red", 2, "blue"]),
+        json!([
+            "interpolate",
+            ["linear"],
+            ["zoom"],
+            0,
+            ["match", ["get", "kind"], "road", "red", "black"],
+            2,
+            ["match", ["get", "kind"], "road", "blue", "white"]
+        ]),
+    ];
+    for input in table {
+        let e = compile_expression(&input, &spec, Some(&bound)).unwrap();
+        let prop = PropValue::from(e);
+        for data in [json!({"x":0.75,"kind":"road"}), json!({"x":"bad"}), json!({})] {
+            let Value::Object(obj) = Value::from_json(&data) else { unreachable!() };
+            let f = Feature::new(Properties::Object(obj));
+            let mut ctx =
+                EvalContext::new(&f).with_global_state(GlobalState::from_values(&json!({"offset":0.5})).unwrap());
+            for z in [0., 0.25, 1., 2., f64::NAN] {
+                ctx.set_zoom(z);
+                assert_eq!(prop.evaluate_color(&ctx), effective_color(prop.evaluate(&ctx)), "{input} at {z}");
+            }
+        }
+    }
+    let ctx = EvalContext::default();
+    assert_eq!(PropValue::from(Value::Number(3.)).evaluate_color(&ctx), None);
+    let red = Color::parse("red").unwrap();
+    assert_eq!(PropValue::from(Value::Color(red.into())).evaluate_color(&ctx), Some(red));
 }
