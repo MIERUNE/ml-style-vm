@@ -232,9 +232,14 @@ impl FilterBatch {
         let arena = Arena::default();
         let mut inputs = InputLayout::default();
         // The operands use distinct bits, so addition combines them exactly.
-        let mut budget = super::MAX_OPS;
+        // Bound unfactored IR growth while allowing shared outer conditions to
+        // collapse in `factor()`. `Function::build` enforces `MAX_OPS` afterward.
+        let mut budget = super::MAX_OPS * 8;
         let mut terms = Vec::with_capacity(filters.len());
         for (i, e) in filters.iter().enumerate() {
+            // Keep the per-filter AST node limit independent of batch size so
+            // larger batches are bounded by `budget`, `CAP`, and `order_strings`.
+            inputs.nodes = 0;
             // An evaluation error rejects the feature in this layer only.
             let test = super::Lowering {
                 arena: &arena,

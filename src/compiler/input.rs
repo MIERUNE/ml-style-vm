@@ -130,18 +130,19 @@ impl InputLayout {
         Some(CAP - self.context_inputs.len())
     }
     // A constant that keeps `rank(v) <op> threshold` equivalent to `v <op> s` for every string `v`.
-    pub(super) fn order_threshold(&mut self, arena: &Arena, s: &str) -> NodeId {
+    pub(super) fn order_threshold(&mut self, arena: &Arena, s: &str) -> Option<NodeId> {
         let index = match self.order_strings.binary_search_by(|k| crate::expr::js_string_cmp(k, s)) {
             Ok(i) => i,
             Err(i) => {
+                if self.order_strings.len() >= 256 {
+                    return None;
+                }
                 self.order_strings.insert(i, s.into());
-                // Raising the node limit in `count_node` needs another look at the `i16` rank cache.
-                debug_assert!(self.order_strings.len() <= 256, "the node limit bounds ordering literals");
                 arena.shift_thresholds(i);
                 i
             }
         };
-        arena.threshold(index)
+        Some(arena.threshold(index))
     }
     // Twice the number of smaller literals, plus one if `s` equals a literal.
     pub(super) fn rank(&self, s: &str) -> f64 {
