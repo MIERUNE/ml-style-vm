@@ -195,7 +195,9 @@ fn warmed_text_field_evaluation() {
         for f in [&empty_tags, &empty_obj] {
             let input = ctx.clone().with_feature(black_box(f));
             for _ in 0..5_000 {
-                assert!(matches!(direct_coalesce.evaluate(&input), Value::Formatted(f) if f.sections[0].text.is_empty()));
+                assert!(
+                    matches!(direct_coalesce.evaluate(&input), Value::Formatted(f) if f.sections[0].text.is_empty())
+                );
             }
         }
     });

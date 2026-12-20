@@ -28,6 +28,7 @@ pub(super) enum InputSource<'a> {
     Id,
     Field(InputField),
     Global(&'a str),
+    State(&'a str),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -45,6 +46,8 @@ pub(super) enum ContextInput {
     Property { key: Arc<str>, transform: InputTransform },
     // Compare original strings when two inputs may share the unknown string ID.
     Global { key: Arc<str>, compare_with: Option<Arc<str>> },
+    // A literal `feature-state` key, read from the context's state object.
+    State { key: Arc<str> },
 }
 
 #[derive(Default, Debug)]
@@ -108,6 +111,10 @@ impl InputLayout {
 
     pub(super) fn reads_dynamic_globals(&self) -> bool {
         self.context_inputs.iter().any(|v| matches!(v, ContextInput::Global { .. }))
+    }
+
+    pub(super) fn state(&mut self, key: &str) -> Option<usize> {
+        self.context(ContextInput::State { key: key.into() })
     }
 
     pub(super) fn id(&mut self) -> Option<usize> {
@@ -219,6 +226,10 @@ impl InputLayout {
                         }
                         InputTransform::Number => [NUM, value.to_js_number()],
                     }
+                }
+                ContextInput::State { key } => {
+                    let value = ctx.feature_state.and_then(|st| st.get(key)).unwrap_or(&Value::Null);
+                    encode(value.into(), |s| self.string_id(s))?
                 }
                 ContextInput::Global { key, compare_with } => {
                     let value = ctx.environment.globals.lookup_state(key, defaults);
@@ -347,6 +358,7 @@ variants!(ContextInput {
     0 => Id,
     1 => Property{key, transform},
     2 => Global{key, compare_with},
+    3 => State{key},
 });
 
 #[cfg(feature = "archive")]

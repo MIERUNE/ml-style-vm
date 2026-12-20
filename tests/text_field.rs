@@ -6,7 +6,10 @@ use ml_style_vm::{
     style::{Layout, Style},
 };
 use serde_json::{Value as Json, json};
-use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 
 fn object_feature(data: &Json) -> Feature {
     let Value::Object(props) = Value::from_json(data) else { unreachable!() };
@@ -37,8 +40,18 @@ fn formatted_text(v: &Value) -> &str {
 #[test]
 fn text_field_shapes_compile_to_label_and_preserve_edge_cases() {
     let americana = json!([
-        "let", "n", ["coalesce", ["get", "name_en"], ["get", "name"], ""],
-        ["join", ["split", ["join", ["split", ["join", ["split", ["to-string", ["var", "n"]], ";"], "\n"], " - "], "\n"], "/"], "\n"]
+        "let",
+        "n",
+        ["coalesce", ["get", "name_en"], ["get", "name"], ""],
+        [
+            "join",
+            [
+                "split",
+                ["join", ["split", ["join", ["split", ["to-string", ["var", "n"]], ";"], "\n"], " - "], "\n"],
+                "/"
+            ],
+            "\n"
+        ]
     ]);
     let cases = [
         (json!(["coalesce", ["get", "name_en"], ["get", "name"], ""]), true),
@@ -126,7 +139,8 @@ fn property_plan_caches_formatted_text_fields_and_invalidates_on_dictionary_chan
     let mut poi_scan = poi_plan.scan(&env);
     let mut camera_scan = camera_plan.scan(&env);
 
-    for (en, local) in [("Broadway", "ブロードウェイ"), ("Market St", "マーケット通り"), ("Broadway", "ブロードウェイ")] {
+    for (en, local) in [("Broadway", "ブロードウェイ"), ("Market St", "マーケット通り"), ("Broadway", "ブロードウェイ")]
+    {
         let dict = table(en, local);
         let both = Feature::new(Properties::tags(dict.clone(), 0..4));
         let local_only = Feature::new(Properties::tags(dict.clone(), 4..6));
@@ -165,7 +179,8 @@ fn property_plan_does_not_cache_host_callback_text_fields() {
         true
     };
     let env = Environment::at_zoom(12.).with_supported_script(&checker);
-    let plan = PropertyPlan::new([doc.layers()[0].layout(Layout::TextField), doc.layers()[0].layout(Layout::TextField)]);
+    let plan =
+        PropertyPlan::new([doc.layers()[0].layout(Layout::TextField), doc.layers()[0].layout(Layout::TextField)]);
     let mut scan = plan.scan(&env);
     let table = Arc::new(TagTable::new(vec!["name".into()], vec!["Tokyo".into()], vec![0, 0]));
     let f = Feature::new(Properties::tags(table, 0..2));

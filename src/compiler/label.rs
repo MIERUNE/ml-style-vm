@@ -192,12 +192,7 @@ impl Label {
             _ => Text::compile(e, None)?,
         };
         super::count(1);
-        Some(Arc::new(Self {
-            branches,
-            otherwise,
-            delims,
-            empty: Arc::new(Formatted::from(String::new())),
-        }))
+        Some(Arc::new(Self { branches, otherwise, delims, empty: Arc::new(Formatted::from(String::new())) }))
     }
 
     pub(super) fn evaluate(&self, props: &Properties) -> Option<Arc<Formatted>> {
@@ -217,7 +212,9 @@ impl Label {
                 let value = props.get(key).unwrap_or(PropertyRef::Null);
                 prop_to_string(value, true)?
             }
-            Text::First(keys, fallback, limit) => first_text(props, keys, fallback.as_deref(), *limit, !self.delims.is_empty())?,
+            Text::First(keys, fallback, limit) => {
+                first_text(props, keys, fallback.as_deref(), *limit, !self.delims.is_empty())?
+            }
             Text::Conditional(plan) => {
                 let matches = props.get(&plan.key).and_then(PropertyRef::as_str) == Some(&plan.expected);
                 first_text(props, if matches { &plan.yes } else { &plan.no }, None, false, !self.delims.is_empty())?
@@ -336,9 +333,7 @@ impl Text {
         match &input.node {
             Node::Literal(Value::String(s)) => Some(Self::Literal(s.clone())),
             Node::Coalesce(args) => {
-                if !limit
-                    && let Some(plan) = ConditionalKeys::compile(args)
-                {
+                if !limit && let Some(plan) = ConditionalKeys::compile(args) {
                     return Some(Self::Conditional(Box::new(plan)));
                 }
                 let mut keys = Vec::with_capacity(args.len());
@@ -580,8 +575,18 @@ mod tests {
             json!(["case", ["has", "name"], ["get", "name"], ""]),
             json!(["format", ["coalesce", ["get", "name_en"], ["get", "name"]], {}]),
             json!([
-                "let", "n", ["coalesce", ["get", "name_en"], ["get", "name"], ""],
-                ["join", ["split", ["join", ["split", ["join", ["split", ["to-string", ["var", "n"]], ";"], "\n"], " - "], "\n"], "/"], "\n"]
+                "let",
+                "n",
+                ["coalesce", ["get", "name_en"], ["get", "name"], ""],
+                [
+                    "join",
+                    [
+                        "split",
+                        ["join", ["split", ["join", ["split", ["to-string", ["var", "n"]], ";"], "\n"], " - "], "\n"],
+                        "/"
+                    ],
+                    "\n"
+                ]
             ]),
         ];
         for expr_json in cases {
