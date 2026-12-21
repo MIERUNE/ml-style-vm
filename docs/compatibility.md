@@ -1,6 +1,18 @@
 # MapLibre compatibility
 
-The [Style Specification v8](../reference/v8.json) defines property types and expression semantics. For cases it leaves open, we use the [Style Spec implementation and fixtures](https://github.com/maplibre/maplibre-style-spec/tree/825d7121b0540ab97ce2161d3b459b8a6c1bf7fb). We check rendering conventions against MapLibre GL JS 6.15.0. Native SDK behavior can differ and is outside the 0.1 compatibility target.
+The [Style Specification v8](../reference/v8.json) defines property types and
+expression semantics. For cases it leaves open, we use the
+[Style Spec implementation and fixtures](https://github.com/maplibre/maplibre-style-spec/tree/825d7121b0540ab97ce2161d3b459b8a6c1bf7fb).
+Native SDK behavior can differ and is outside the 0.1 compatibility target.
+
+## Reference versions
+
+| Question | Source |
+| --- | --- |
+| Which Style Spec JS version supplies the current reference and evaluation fixtures? | [Package version and upstream revision](../reference/style-spec.json) |
+| Where do inheritance and renderer fallback rules come from? | [Rule sources](../reference/compatibility.json) record Style Spec 26.4.4 and GL JS 6.15.0 for these decisions. |
+| Which filters use legacy syntax? | The [syntax fixture](development.md#filter-syntax) keeps its own Style Spec 26.4.4 and GL JS revisions. |
+| Which GL JS styles exercise the evaluator? | The [upstream workflow](../.github/workflows/upstream-oracle.yml) pins a separate render and query corpus. See [what the comparison checks](development.md#upstream-comparisons). |
 
 ## Missing values and explicit nulls
 
@@ -86,6 +98,15 @@ legacy stops evaluate to `Value::String`. A `format` expression produces
 `Value::Formatted` and preserves the section options. A bare null in the
 first position of `format` is a parse error. Later nulls and expressions
 that return null can still produce empty sections.
+
+## GeoJSON geometry
+
+`Feature::with_geojson_geometry` projects coordinates into the tile without
+clipping, simplifying, wrapping longitude or changing ring winding.
+GL JS tiles GeoJSON before evaluating `within` and `distance`. A line that
+crosses a tile edge, for example, can have a different nearest point after
+clipping. To reproduce a renderer's geometry, pass its tiled coordinates,
+extent and canonical tile ID to [`Feature::with_tile_geometry`](usage.md#supply-tile-coordinates).
 
 ## GeoJSON source filters
 

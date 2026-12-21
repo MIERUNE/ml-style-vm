@@ -4,8 +4,9 @@ Pass the changes for one user action to a single
 [`LayerEditor::apply_edits` call](../../usage.md#apply-a-batch-of-layer-edits).
 The editor compiles each changed layer once, assigns both sharing indices in
 drawing order and reports which layers may need new buckets. Hosts can retain
-programs on unchanged peers. A whole-document compile still handles changes
-to sources, paint, layer order and state defaults.
+programs on unchanged peers. The editor now supports paint changes as well.
+The timings below cover filter and zoom edits only. Changes to sources,
+layer order or state defaults still require a whole-document compile.
 
 ## Native VM results
 

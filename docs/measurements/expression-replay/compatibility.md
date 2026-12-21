@@ -81,18 +81,17 @@ and 1.5. For example, `tan(1)` is 1.5574077246549023 in V8 and
 
 Generate the six JSONL reports with the release build and package pin in
 the [original measurement](../expression-differential.md#reproduce).
-The generator used for this run was at `9083de4`. To cross-check the
-classification, build `expression_replay` in a separate checkout of
-[the classifier at 7c952de](https://github.com/MIERUNE/ml-style-vm/blob/7c952de8da57d96c826802fd51f2061bca91d84e/examples/expression_replay/known.rs).
-Set `classifier` to the absolute path of that release binary. Run the
-commands below from the checkout containing the tests and reports. The
-per-seed counts appear on stderr. Exit 1 is expected for each comparison
-that finds differences.
+The generator used for this run was at `9083de4`. The replay example
+labels confirmed causes with [`known.rs`](../../../examples/expression_replay/known.rs)
+(see [known causes](README.md#known-causes)), so replaying the reports
+cross-checks the table. The per-cause counts appear on stderr. Exit 1 is
+expected for each comparison that finds differences.
 
 ```sh
+run=target/release/examples/expression_replay
 for file in typed-3.jsonl typed-4.jsonl typed-5.jsonl basic-2.jsonl basic-3.jsonl basic-4.jsonl
 do
-    "$classifier" --compare < "$file" > "$file.classified"
+    "$run" --compare < "$file" > "$file.classified"
 done
 cargo test --locked --test compatibility expressions
 python3 docs/measurements/expression-replay/precision.py typed-3.jsonl typed-4.jsonl typed-5.jsonl
