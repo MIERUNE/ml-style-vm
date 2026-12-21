@@ -1,0 +1,542 @@
+diff --git a/crates/core/src/lib.rs b/crates/core/src/lib.rs
+index df2b3b1..83e3e9c 100644
+--- a/crates/core/src/lib.rs
++++ b/crates/core/src/lib.rs
+@@ -60,6 +60,51 @@ pub struct Resource {
+ }
+ 
+ /// What to render: a Web Mercator camera plus output size.
++pub mod prof {
++    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
++    pub const NAMES: [&str; 24] = ["render", "fill opaque pass", "fill draw", "FillBucket::new", "line draw", "LineBucket::new", "filtered_features", "place_symbols", "symbol layout", "symbol draw", "background", "placement::place", "mvt decode", "circle", "raster/dem", "fill outline pass", "sym populate", "sym layout_feature", "sym shape_text", "sym anchors", "sym add_symbol", "sym scaled_geometry", "sym glyph deps", "sym merge+sort"];
++    pub static T: [AtomicU64; 24] = [const { AtomicU64::new(0) }; 24];
++    pub static N: [AtomicU64; 24] = [const { AtomicU64::new(0) }; 24];
++    use std::alloc::{GlobalAlloc, Layout, System};
++    use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize};
++    pub static ON: AtomicBool = AtomicBool::new(false);
++    pub static CUR: AtomicUsize = AtomicUsize::new(0);
++    pub static PEAK: AtomicUsize = AtomicUsize::new(0);
++    pub static COUNT: AtomicUsize = AtomicUsize::new(0);
++    pub static NET: [AtomicI64; 24] = [const { AtomicI64::new(0) }; 24];
++    pub struct Counting;
++    unsafe impl GlobalAlloc for Counting {
++        unsafe fn alloc(&self, l: Layout) -> *mut u8 {
++            if ON.load(Relaxed) { let c = CUR.fetch_add(l.size(), Relaxed) + l.size(); PEAK.fetch_max(c, Relaxed); COUNT.fetch_add(1, Relaxed); }
++            unsafe { System.alloc(l) }
++        }
++        unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
++            if ON.load(Relaxed) { CUR.fetch_sub(l.size(), Relaxed); }
++            unsafe { System.dealloc(p, l) }
++        }
++        unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
++            if ON.load(Relaxed) {
++                if n > l.size() { let c = CUR.fetch_add(n - l.size(), Relaxed) + n - l.size(); PEAK.fetch_max(c, Relaxed); } else { CUR.fetch_sub(l.size() - n, Relaxed); }
++                COUNT.fetch_add(1, Relaxed);
++            }
++            unsafe { System.realloc(p, l, n) }
++        }
++    }
++    #[global_allocator]
++    static A: Counting = Counting;
++    pub struct G(usize, std::time::Instant, usize);
++    impl Drop for G { fn drop(&mut self) { T[self.0].fetch_add(self.1.elapsed().as_nanos() as u64, Relaxed); N[self.0].fetch_add(1, Relaxed); NET[self.0].fetch_add(CUR.load(Relaxed) as i64 - self.2 as i64, Relaxed); } }
++    pub fn t(i: usize) -> G { G(i, std::time::Instant::now(), CUR.load(Relaxed)) }
++    pub static SEG: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
++    pub fn seg(out: bool, len: u64) { let i = if out { 2 } else { 0 }; SEG[i].fetch_add(1, Relaxed); SEG[i + 1].fetch_add(len, Relaxed); }
++    pub const BF: usize = std::mem::size_of::<crate::render::BucketFeature>();
++    pub static EX: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
++    pub fn ex(i: usize) { EX[i].fetch_add(1, Relaxed); }
++    pub static PX: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
++    pub fn px(i: usize) { PX[i].fetch_add(1, Relaxed); }
++    pub fn take() -> Vec<(u64, u64)> { (0..24).map(|i| (T[i].swap(0, Relaxed), N[i].swap(0, Relaxed))).collect() }
++}
++
+ #[derive(Debug, Clone, Copy, PartialEq)]
+ pub struct View {
+     /// `[lng, lat]` in degrees.
+@@ -1931,6 +1976,7 @@ impl Renderer {
+         oldest: u64,
+         animation: Option<(&mut symbol::fade::Fades, f64)>,
+     ) -> Result<Vec<u8>, Error> {
++        let _p = prof::t(0);
+         if let Some(w) = self.active_warp().filter(|w| w.is_empty()) {
+             if let Some((fades, _)) = animation {
+                 *fades = Default::default();
+@@ -2138,12 +2184,14 @@ impl Renderer {
+             }
+             if layer.layer_type() == &LayerType::Background {
+                 if !opaque_drawn[i] {
++                    let _p = prof::t(10);
+                     render::draw_background(main, layer, lctx, render::Pass::All);
+                 }
+                 continue;
+             }
+             if layer.layer_type() == &LayerType::Symbol {
+                 if let Some(i) = placed.leaders[layer.layout_zoom_group_index()] {
++                    let _p = prof::t(9);
+                     symbol::draw::draw_symbol_layer(
+                         main,
+                         layer,
+@@ -2219,7 +2267,7 @@ impl Renderer {
+                         has_pattern,
+                     )
+                 }
+-                LayerType::Circle => render::draw_circle(dest, layer, lctx, tiles),
++                LayerType::Circle => { let _p = prof::t(13); render::draw_circle(dest, layer, lctx, tiles) }
+                 LayerType::Heatmap => {
+                     let colors = render::heatmap::draw_heatmap(dest, layer, lctx, tiles);
+                     render::heatmap::blend(dest, &colors, None);
+@@ -2273,6 +2321,7 @@ impl Renderer {
+     /// Lays out (or reuses) the symbol buckets of all symbol layers and places them, from the top
+     /// layer down. Layers with identical layout share their leader's buckets.
+     fn place_symbols<'a>(&'a self, ctx: &render::Ctx, frame: &mut FrameTiles<'a>) -> symbol::fade::Placed {
++        let _p = prof::t(7);
+         let t = ctx.transform;
+         let empty = mvt::Layer { name: String::new(), extent: 4096, features: vec![] };
+         // Symbols are laid out and placed for all layers before drawing (placement runs from
+@@ -2341,7 +2390,7 @@ impl Renderer {
+                 symbol::placement::LayerBuckets { layer, buckets, group }
+             })
+             .collect();
+-        let placements = symbol::placement::place(ctx, &placement_input, self.tiled());
++        let placements = { let _p = prof::t(11); symbol::placement::place(ctx, &placement_input, self.tiled()) };
+         symbol::fade::Placed { layers: symbol_layers, leaders, placements }
+     }
+ 
+diff --git a/crates/core/src/mvt.rs b/crates/core/src/mvt.rs
+index d33a766..4254f1b 100644
+--- a/crates/core/src/mvt.rs
++++ b/crates/core/src/mvt.rs
+@@ -303,6 +303,7 @@ pub fn decode(data: &[u8], keep: impl Fn(&[u8]) -> bool) -> Option<Vec<Layer>> {
+ }
+ 
+ pub fn decode_selected<'a>(data: &[u8], select: impl Fn(&str) -> Option<&'a PropertyKeys>) -> Option<Vec<Layer>> {
++    let _p = crate::prof::t(12);
+     let inflated;
+     let data = if data.starts_with(&[0x1f, 0x8b]) {
+         inflated = inflate_gzip(data)?;
+diff --git a/crates/core/src/render/line.rs b/crates/core/src/render/line.rs
+index 95736f9..62fbd45 100644
+--- a/crates/core/src/render/line.rs
++++ b/crates/core/src/render/line.rs
+@@ -596,6 +596,7 @@ struct LineBucket {
+ 
+ impl LineBucket {
+     fn new(layer: &Layer, ctx: &Ctx, tf: &TileFeatures) -> Self {
++        let _p = crate::prof::t(5);
+         let features = ctx.filtered_features(layer, tf, Some("line-sort-key"), false);
+         let mut paths = super::BucketPaths::default();
+         let overscaling = 2f64.powi(tf.tile.overscaled_z as i32 - tf.tile.canonical.z as i32);
+@@ -662,6 +663,7 @@ pub fn draw_line(
+     has_gradient: bool,
+     has_pattern: bool,
+ ) {
++    let _p = crate::prof::t(4);
+     let dpr = ctx.transform.pixel_ratio;
+     let keys = [
+         Paint::LineOpacity,
+diff --git a/crates/core/src/render/mod.rs b/crates/core/src/render/mod.rs
+index bf240fe..33bf9aa 100644
+--- a/crates/core/src/render/mod.rs
++++ b/crates/core/src/render/mod.rs
+@@ -797,6 +797,7 @@ impl FillPolygon {
+ 
+ impl FillBucket {
+     fn new(layer: &Layer, ctx: &Ctx, tf: &TileFeatures, meters: f64) -> Self {
++        let _p = crate::prof::t(3);
+         let mut rounding = (meters > 0.)
+             .then(|| Rounding { distance: rounded::tile_units(meters, tf.tile.canonical), ..Default::default() });
+         let features = ctx.filtered_features(layer, tf, Some("fill-sort-key"), false);
+@@ -1211,6 +1212,7 @@ impl<'a> Ctx<'a> {
+         sort_key_prop: Option<&str>,
+         with_geometry: bool,
+     ) -> Vec<BucketFeature> {
++        let _p = crate::prof::t(6);
+         if tf.layer.features.is_empty() {
+             return Vec::new();
+         }
+@@ -1258,6 +1260,7 @@ impl<'a> Ctx<'a> {
+                 }
+             }
+             out.push(BucketFeature { feature, id, ty: f.ty, geometry, sort_key, index });
++            crate::prof::px(1);
+         };
+         let mut cache = self.filter_matches.borrow_mut();
+         let matched = layer.filter_batch.as_ref().map(|batch| {
+@@ -1280,6 +1283,7 @@ impl<'a> Ctx<'a> {
+         if sort_key_prop.is_some_and(|p| !layer.layout(p).is_constant()) {
+             out.sort_by(|a, b| a.sort_key.partial_cmp(&b.sort_key).unwrap_or(std::cmp::Ordering::Equal));
+         }
++        if std::env::var_os("SHRINK").is_some() { out.shrink_to_fit(); }
+         out
+     }
+ 
+@@ -1555,6 +1559,7 @@ fn outside_clip(screen: &[[f64; 2]], [left, top, right, bottom]: [usize; 4]) ->
+ 
+ /// Returns whether anything was drawn in `Pass::Opaque`.
+ pub fn draw_fill(target: &mut Target, layer: &Layer, ctx: &Ctx, tiles: &[TileFeatures], pass: Pass) -> bool {
++    let _p = crate::prof::t(if pass == Pass::Opaque { 1 } else { 2 });
+     let has_outline_color = layer.paint_properties().is_set("fill-outline-color");
+     let has_pattern = layer.paint_properties().is_set("fill-pattern");
+     let constant_opaque = !has_pattern
+@@ -1920,10 +1925,31 @@ pub fn draw_fill(target: &mut Target, layer: &Layer, ctx: &Ctx, tiles: &[TileFea
+         (true, _) => occ[i] < layer_index || !cull && occ[i] != layer_index,
+         _ => true,
+     };
++    let _po = crate::prof::t(15);
+     for (tf, bucket, outlines, projected) in prepared {
+         let mut cache = projected.as_slice();
+         let to_screen = screen_of(tf);
+         let tp = pattern::TilePattern::new(ctx, &tf.tile);
++        // TEMP: undirected edges by color, counting the rings they appear in.
++        let key = |a: [f64; 2], b: [f64; 2]| {
++            let (a, b) = ((a[0] as i64, a[1] as i64), (b[0] as i64, b[1] as i64));
++            if a <= b { (a, b) } else { (b, a) }
++        };
++        let mut edges: HashMap<(((i64, i64), (i64, i64)), [u32; 4]), u32> = HashMap::default();
++        for (range, paint, _) in &outlines {
++            let FillPaint::Color(c) = paint else { continue };
++            let cb = c.map(|v| v.to_bits());
++            for polygon in &bucket.polygons[range.clone()] {
++                let points = &bucket.points[polygon.points.clone()];
++                let mut start = 0;
++                for &len in &bucket.ring_lens[polygon.ring_lens.clone()] {
++                    for k in start + 1..start + len {
++                        *edges.entry((key(points[k - 1], points[k]), cb)).or_default() += 1;
++                    }
++                    start += len;
++                }
++            }
++        }
+         for (range, paint, pattern_size) in outlines {
+             for polygon in &bucket.polygons[range] {
+                 if !ctx.transform.is_projected() && polygon.off_screen(&to_screen, target.clip) {
+@@ -1931,6 +1957,7 @@ pub fn draw_fill(target: &mut Target, layer: &Layer, ctx: &Ctx, tiles: &[TileFea
+                 }
+                 let points = &bucket.points[polygon.points.clone()];
+                 let rings = &bucket.ring_lens[polygon.ring_lens.clone()];
++                let cb = if let FillPaint::Color(c) = paint { Some(c.map(|v| v.to_bits())) } else { None };
+                 // Subdivision appends vertices used only by interior triangles.
+                 let points = if ctx.transform.is_projected() { &points[..rings.iter().sum()] } else { points };
+                 screen.clear();
+@@ -1967,7 +1994,13 @@ pub fn draw_fill(target: &mut Target, layer: &Layer, ctx: &Ctx, tiles: &[TileFea
+                                 },
+                             );
+                         };
+-                        for &[a, b] in ring.array_windows::<2>() {
++                        for (k, &[a, b]) in ring.array_windows::<2>().enumerate() {
++                            let (pa, pb) = (points[start + k], points[start + k + 1]);
++                            let out = (pa[0] < 0.0 && pb[0] < 0.0) || (pa[0] > EXTENT && pb[0] > EXTENT) || (pa[1] < 0.0 && pb[1] < 0.0) || (pa[1] > EXTENT && pb[1] > EXTENT);
++                            let on = (pa[0] == pb[0] && (pa[0] <= 0.0 || pa[0] >= EXTENT)) || (pa[1] == pb[1] && (pa[1] <= 0.0 || pa[1] >= EXTENT));
++                            let len = (b[0] - a[0]).abs().max((b[1] - a[1]).abs()) as u64;
++                            let shared = cb.is_some_and(|cb| edges.get(&(key(pa, pb), cb)).is_some_and(|&n| n >= 2));
++                            crate::prof::seg(shared, len);
+                             segment(a, b);
+                         }
+                         if open {
+diff --git a/crates/core/src/render/raster.rs b/crates/core/src/render/raster.rs
+index b8a2a69..d1c3f50 100644
+--- a/crates/core/src/render/raster.rs
++++ b/crates/core/src/render/raster.rs
+@@ -1132,13 +1132,20 @@ pub fn line(
+         let minor = if x_major { a[1] + dy * t_param } else { a[0] + dx * t_param };
+         let j = minor.floor() as i64;
+         let (x, y) = if x_major { (i, j) } else { (j, i) };
++        crate::prof::px(0);
+         if x < 0 || y < 0 || x >= t.w as i64 || y >= t.h as i64 {
+             continue;
+         }
+         let (x, y) = (x as usize, y as usize);
+-        if !t.visible(y * t.w + x) || !accept(x, y) {
++        if !t.visible(y * t.w + x) {
++            crate::prof::px(1);
+             continue;
+         }
++        if !accept(x, y) {
++            crate::prof::px(2);
++            continue;
++        }
++        crate::prof::px(3);
+         let dist = (j as f64 + 0.5 - minor).abs();
+         if let Some(col) = shade(dist, t_param) {
+             // Coverage changes along the edge, so repeated blend inputs are rare.
+diff --git a/crates/core/src/symbol/anchors.rs b/crates/core/src/symbol/anchors.rs
+index 0f57aba..091b4e2 100644
+--- a/crates/core/src/symbol/anchors.rs
++++ b/crates/core/src/symbol/anchors.rs
+@@ -218,19 +218,25 @@ fn resample(
+ /// that started it, even when a later part is prepended or bridges two chains.
+ pub fn merge_lines<'a>(items: impl IntoIterator<Item = (Option<String>, &'a mut Vec<Vec<P>>)>) {
+     use crate::hash::HashMap;
+-    let key = |text: &str, p: P| format!("{text}:{}:{}", p[0], p[1]);
+-    let (mut left, mut right): (HashMap<String, usize>, HashMap<String, usize>) = Default::default();
++    // Equal texts share an id; equal coordinates share their bits (they are integers in tile units).
++    let mut texts: HashMap<String, u32> = HashMap::default();
++    let key = |text: u32, p: P| (text, p[0].to_bits(), p[1].to_bits());
++    let (mut left, mut right): (HashMap<(u32, u64, u64), usize>, HashMap<(u32, u64, u64), usize>) = Default::default();
+     let mut parts: Vec<Vec<P>> = Vec::new();
+     let mut owners = Vec::new();
+     // A consumed chain has no chunks left.
+     let mut merged: Vec<(usize, Vec<usize>)> = Vec::new();
+     for (text, geometry) in items {
+         let owner = owners.len();
++        let text = text.filter(|t| !t.is_empty()).map(|t| {
++            let next = texts.len() as u32;
++            *texts.entry(t).or_insert(next)
++        });
+         for line in geometry.drain(..) {
+             let fi = parts.len();
+             parts.push(line);
+             let line = &parts[fi];
+-            let Some(text) = text.as_deref().filter(|t| !t.is_empty() && !line.is_empty()) else {
++            let Some(text) = text.filter(|_| !line.is_empty()) else {
+                 merged.push((owner, vec![fi]));
+                 continue;
+             };
+@@ -239,11 +245,11 @@ pub fn merge_lines<'a>(items: impl IntoIterator<Item = (Option<String>, &'a mut
+                 (Some(ri), Some(li)) if ri != li => {
+                     // mergeFromLeft: this line goes in front of `li`.
+                     left.remove(&rk);
+-                    left.insert(lk.clone(), li);
++                    left.insert(lk, li);
+                     merged[li].1.insert(0, fi);
+                     // mergeFromRight: `li` (now starting with this line) goes after `ri`.
+                     right.remove(&lk);
+-                    right.insert(rk.clone(), ri);
++                    right.insert(rk, ri);
+                     let chunks = std::mem::take(&mut merged[li].1);
+                     merged[ri].1.extend(chunks);
+                     left.remove(&lk);
+diff --git a/crates/core/src/symbol/layout.rs b/crates/core/src/symbol/layout.rs
+index 570ebae..d321eb4 100644
+--- a/crates/core/src/symbol/layout.rs
++++ b/crates/core/src/symbol/layout.rs
+@@ -421,6 +421,7 @@ pub fn glyph_dependencies(
+     tf: &TileFeatures,
+     out: &mut crate::symbol::glyphs::Dependencies,
+ ) -> Option<Vec<SymbolFeature>> {
++    let _p = crate::prof::t(22);
+     let style = LabelStyle::new(layer, ctx, &tf.tile);
+     if !style.has_text || tf.layer.features.is_empty() {
+         return None;
+@@ -563,6 +564,7 @@ impl Builder<'_> {
+     }
+ 
+     pub fn build(&self, tf: &TileFeatures, prepared: Option<Vec<SymbolFeature>>) -> SymbolBucket {
++        let _p = crate::prof::t(8);
+         let layer = self.layer;
+         let tile = tf.tile;
+         let zoom = tile.overscaled_z as f64;
+@@ -643,6 +645,7 @@ impl Builder<'_> {
+         res: &Resolved,
+         prepared: Option<Vec<SymbolFeature>>,
+     ) {
++        let _p = crate::prof::t(16);
+         let tile = tf.tile;
+         let has_icon = !self.layer.layout("icon-image").is_constant()
+             || self.lay("icon-image", None, &tile).as_str().is_some_and(|s| !s.is_empty())
+@@ -650,10 +653,10 @@ impl Builder<'_> {
+         let point = res.placement == "point";
+         let sort_prop = res.sort_by_key.then_some("symbol-sort-key");
+         let style = LabelStyle::new(self.layer, self.ctx, &tile);
+-        let mut features = prepared.unwrap_or_else(|| prepare_labels(self.layer, self.ctx, tf, &style));
++        let mut features = prepared.unwrap_or_else(|| { crate::prof::ex(5); prepare_labels(self.layer, self.ctx, tf, &style) });
+         features.retain_mut(|label| {
+             let f = &mut label.f;
+-            f.geometry = tf.scaled_geometry(f.index);
++            f.geometry = { let _p = crate::prof::t(21); tf.scaled_geometry(f.index) };
+             if point && !self.tiled && f.ty == GeomType::Point && f.geometry.iter().flatten().all(|p| is_outside(*p)) {
+                 return false;
+             }
+@@ -674,6 +677,7 @@ impl Builder<'_> {
+             label.sort_key = sort_key;
+             true
+         });
++        let _pm = crate::prof::t(23);
+         if res.placement == "line" {
+             anchors::merge_lines(features.iter_mut().map(|s| {
+                 let text = s.text.as_ref().map(|t| t.sections.iter().map(|s| s.text.as_str()).collect());
+@@ -699,6 +703,7 @@ impl Builder<'_> {
+         sdf_icons: &mut Option<bool>,
+         overscaling: f64,
+     ) {
++        let _p = crate::prof::t(17);
+         let tile = bucket.tile;
+         let f = &feature.f;
+         let get = |input: &'a LayoutInput| input.get(self.ctx, &tile, f);
+@@ -833,8 +838,11 @@ impl Builder<'_> {
+             bucket.icons_in_text |= s.icons_in_text;
+         }
+         if horizontal.is_empty() && vertical.is_none() && shaped_icon.is_none() {
++            crate::prof::ex(1);
++            if std::env::var_os("DUMPTEXT").is_some() { eprintln!("NOSHAPE layer={} text={:?} icon={:?}", self.layer.id(), feature.text.as_ref().map(|t| t.sections.iter().map(|s| s.text.as_str()).collect::<String>()), feature.icon); }
+             return;
+         }
++        crate::prof::ex(0);
+ 
+         // addFeature
+         let text_max_size = num(&get(&inputs.max_text));
+@@ -904,8 +912,10 @@ impl Builder<'_> {
+         };
+         let add = |bucket: &mut SymbolBucket, line: &[P], anchor: Anchor| {
+             if !self.tiled && is_outside([anchor.x, anchor.y]) {
++                crate::prof::ex(2);
+                 return;
+             }
++            crate::prof::ex(3);
+             self.add_symbol(bucket, feature, anchor, line, &ctx);
+         };
+         let geometry = &f.geometry;
+@@ -913,6 +923,7 @@ impl Builder<'_> {
+         match res.placement.as_str() {
+             "line" => {
+                 for line in anchors::clip_line(geometry, 0.0, 0.0, EXTENT, EXTENT) {
++                    let _pa = crate::prof::t(19);
+                     let found = anchors::line_anchors(
+                         &line,
+                         symbol_min_distance,
+@@ -1029,6 +1040,7 @@ impl Builder<'_> {
+         line: &[P],
+         c: &AddSymbol,
+     ) {
++        let _p = crate::prof::t(20);
+         let tile = bucket.tile;
+         let zoom = tile.overscaled_z as f64;
+         let f = &feature.f;
+diff --git a/crates/core/src/symbol/shaping.rs b/crates/core/src/symbol/shaping.rs
+index 3c5bee5..e7edad8 100644
+--- a/crates/core/src/symbol/shaping.rs
++++ b/crates/core/src/symbol/shaping.rs
+@@ -323,6 +323,7 @@ pub fn shape_text(
+     layout_text_size: f64,
+     layout_text_size_this_zoom: f64,
+ ) -> Option<Shaping> {
++    let _p = crate::prof::t(18);
+     if text.sections.is_empty() || matches!(text.sections.as_slice(), [s] if s.image.is_none() && s.text.is_empty()) {
+         return None;
+     }
+diff --git a/crates/core/tests/tmp_profile.rs b/crates/core/tests/tmp_profile.rs
+new file mode 100644
+index 0000000..8fc70f2
+--- /dev/null
++++ b/crates/core/tests/tmp_profile.rs
+@@ -0,0 +1,119 @@
++use ml2drender::{Renderer, View, prof};
++use std::path::Path;
++use std::sync::atomic::Ordering::Relaxed;
++
++use prof::{COUNT, CUR, ON, PEAK};
++fn mib(b: usize) -> f64 {
++    b as f64 / 1048576.0
++}
++
++fn tile(z: f64, x: f64, y: f64) -> [f64; 2] {
++    let n = 2f64.powf(z);
++    [x / n * 360.0 - 180.0, (std::f64::consts::PI * (1.0 - 2.0 * y / n)).sinh().atan().to_degrees()]
++}
++
++fn setup(style: &str, view: View) -> Renderer {
++    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/render/assets");
++    let mut s: serde_json::Value =
++        serde_json::from_str(&std::fs::read_to_string(assets.join("styles").join(style)).unwrap()).unwrap();
++    s["sources"]["maplibre"] =
++        serde_json::json!({"type": "vector", "tiles": ["local://tiles/{z}-{x}-{y}.mvt"], "maxzoom": 14});
++    let mut r = Renderer::new(&s.to_string(), view).unwrap();
++    for _ in 0..32 {
++        let needs = r.needs();
++        if needs.is_empty() {
++            break;
++        }
++        for res in needs {
++            let rel = res.url.strip_prefix("local://").unwrap_or(&res.url).split(['?', '#']).next().unwrap().replace("%20", " ");
++            let mut path = assets.join(&rel);
++            if std::env::var_os("SUBST_FONTS").is_some() && rel.starts_with("glyphs/") && !path.exists() {
++                let range = rel.rsplit('/').next().unwrap();
++                path = assets.join("glyphs/Open Sans Semibold,Arial Unicode MS Bold").join(range);
++            }
++            let bytes = std::fs::read(path).ok();
++            r.provide(&res.url, bytes.as_deref());
++        }
++    }
++    r
++}
++
++#[test]
++#[ignore]
++fn profile() {
++    let berlin = tile(14.0, 8803.0, 5375.0);
++    let v = |zoom: f64, bearing: f64, size: u32| View { center: berlin, zoom, bearing, width: size, height: size, pixel_ratio: 1.0, margin: 0, tiled: false };
++    let cases = [
++        ("bright z14 512", "bright-v9.json", v(14.0, 0.0, 512)),
++        ("bright z15 1024", "bright-v9.json", v(15.0, 0.0, 1024)),
++        ("bright z16.5 b17 1024", "bright-v9.json", v(16.5, 17.0, 1024)),
++        ("basic z15 1024", "basic-v9.json", v(15.0, 0.0, 1024)),
++    ];
++    println!("size_of BucketFeature {} ex::Feature {}", ml2drender::prof::BF, std::mem::size_of::<ml2drender::expression::Feature>());
++    let runs = 21;
++    for (name, style, view) in cases {
++        // Memory, counted once (allocation sizes do not depend on timing).
++        ON.store(true, Relaxed);
++        let base = CUR.load(Relaxed);
++        PEAK.store(base, Relaxed);
++        let mut r = setup(style, view);
++        let after_setup = CUR.load(Relaxed) - base;
++        let setup_peak = PEAK.load(Relaxed) - base;
++        let before = CUR.load(Relaxed);
++        PEAK.store(before, Relaxed);
++        let c0 = COUNT.load(Relaxed);
++        let rgba = r.render().unwrap();
++        let mem = [after_setup, setup_peak, PEAK.load(Relaxed) - before, CUR.load(Relaxed) - before - rgba.len(), COUNT.load(Relaxed) - c0, rgba.len()];
++        drop(rgba);
++        let c1 = COUNT.load(Relaxed);
++        PEAK.store(CUR.load(Relaxed), Relaxed);
++        let b2 = CUR.load(Relaxed);
++        let _ = r.render().unwrap();
++        let mem2 = [PEAK.load(Relaxed) - b2, COUNT.load(Relaxed) - c1];
++        let ex: Vec<u64> = prof::EX.iter().map(|a| a.swap(0, Relaxed)).collect();
++        println!("   layout_feature exits: shaped {} nothing shaped {} point outside tile {} point kept {} prepare_labels in render {}", ex[0], ex[1], ex[2], ex[3], ex[5]);
++        let net: Vec<i64> = prof::NET.iter().map(|a| a.swap(0, Relaxed)).collect();
++        print!("   net bytes kept by phase (both renders):");
++        for i in 0..24 { if net[i] != 0 { print!(" {}={:.2}MiB", prof::NAMES[i], net[i] as f64 / 1048576.0); } }
++        println!();
++        let sg: Vec<u64> = prof::SEG.iter().map(|a| a.swap(0, Relaxed)).collect();
++        let px: Vec<u64> = prof::PX.iter().map(|a| a.swap(0, Relaxed)).collect();
++        println!("   line pixels (2 renders): stepped {} in target {} hidden by depth {} outside tile mask {} drawn {}", px[0], px[0] - 0, px[1], px[2], px[3]);
++        println!("   outline segments (2 renders): not shared {} ({} px), shared by two same-colored rings {} ({} px)", sg[0], sg[1], sg[2], sg[3]);
++        drop(r);
++        ON.store(false, Relaxed);
++        let mut all: Vec<(Vec<(u64, u64)>, Vec<(u64, u64)>, [usize; 5])> = Vec::new();
++        for _ in 0..runs {
++            let _ = prof::take();
++            let mut r = setup(style, view);
++            let decode = prof::take();
++            let rgba = r.render().unwrap();
++            drop(rgba);
++            let mut first = prof::take();
++            first[12] = decode[12];
++            let _ = r.render().unwrap();
++            let again = prof::take();
++            all.push((first, again, [0; 5]));
++        }
++        all.sort_by_key(|v| v.0[0].0);
++        let (v, _, _) = &all[0];
++        let mut again2: Vec<_> = all.iter().map(|a| a.1.clone()).collect();
++        again2.sort_by_key(|a| a[0].0);
++        let again = &again2[0];
++        let total = v[0].0 as f64 / 1e6;
++        println!("== {name}: first render {total:.2} ms, second render {:.2} ms (fastest of {runs})", again[0].0 as f64 / 1e6);
++        println!(
++            "   memory: after resources {:.1} MiB (peak {:.1}), render peak +{:.1} MiB, kept after render {:.1} MiB, allocations in render {}",
++            mib(mem[0]), mib(mem[1]), mib(mem[2]), mib(mem[3]), mem[4]
++        );
++        println!("   output {:.1} MiB; second render: peak +{:.1} MiB, allocations {}", mib(mem[5]), mib(mem2[0]), mem2[1]);
++        for i in 1..24 {
++            if v[i].1 > 0 || again[i].1 > 0 {
++                println!(
++                    "  {:<20} {:>7.2} ms {:>5.1}% calls {:>4} | 2nd {:>6.2} ms calls {}",
++                    prof::NAMES[i], v[i].0 as f64 / 1e6, v[i].0 as f64 / 1e6 / total * 100.0, v[i].1, again[i].0 as f64 / 1e6, again[i].1
++                );
++            }
++        }
++    }
++}

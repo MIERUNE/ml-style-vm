@@ -1,0 +1,32 @@
+diff --git a/crates/core/src/render/line.rs b/crates/core/src/render/line.rs
+index 95736f9..43c2dcd 100644
+--- a/crates/core/src/render/line.rs
++++ b/crates/core/src/render/line.rs
+@@ -645,6 +645,9 @@ impl LineBucket {
+             b.vertices.shrink_to_fit();
+             lines.push((i, b));
+         }
++        // Buckets outlive the build, often for many renders. Drop the growth slack.
++        let mut features = features;
++        features.shrink_to_fit();
+         Self { features, lines, clips, max_line_length }
+     }
+ }
+diff --git a/crates/core/src/render/mod.rs b/crates/core/src/render/mod.rs
+index bf240fe..aa21427 100644
+--- a/crates/core/src/render/mod.rs
++++ b/crates/core/src/render/mod.rs
+@@ -938,7 +938,13 @@ impl FillBucket {
+             }
+             groups.push((i, first..polygons.len()));
+         }
++        // Buckets outlive the build, often for many renders. Drop the growth slack.
++        let (mut features, mut groups, mut polygons) = (features, groups, polygons);
++        features.shrink_to_fit();
++        groups.shrink_to_fit();
++        polygons.shrink_to_fit();
+         points.shrink_to_fit();
++        ring_lens.shrink_to_fit();
+         triangles.shrink_to_fit();
+         Self { features, groups, polygons, points, ring_lens, triangles, outline: Default::default() }
+     }

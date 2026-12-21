@@ -1,0 +1,293 @@
+diff --git a/crates/core/src/lib.rs b/crates/core/src/lib.rs
+index 84b0d27..90800f2 100644
+--- a/crates/core/src/lib.rs
++++ b/crates/core/src/lib.rs
+@@ -1955,6 +1955,7 @@ impl Renderer {
+         oldest: u64,
+         animation: Option<(&mut symbol::fade::Fades, f64)>,
+     ) -> Result<Vec<u8>, Error> {
++        reproject::PTAG.set(u32::MAX - 1);
+         if let Some(w) = self.active_warp().filter(|w| w.is_empty()) {
+             if let Some((fades, _)) = animation {
+                 *fades = Default::default();
+@@ -2117,6 +2118,8 @@ impl Renderer {
+             }
+         }
+         for (i, layer) in self.style.layers.iter().enumerate().skip(start) {
++            reproject::PTAG.set(i as u32);
++            reproject::PNAME.with(|m| { m.borrow_mut().insert(i as u32, format!("{} [{:?}]", layer.id(), layer.layer_type())); });
+             // Preserve layer order, including any overlays above symbols.
+             // A later opaque pass would require restoring the depth buffer too.
+             if layer.layer_type() == &LayerType::Symbol
+diff --git a/crates/core/src/render/mod.rs b/crates/core/src/render/mod.rs
+index e281174..6f86907 100644
+--- a/crates/core/src/render/mod.rs
++++ b/crates/core/src/render/mod.rs
+@@ -1388,7 +1388,10 @@ impl<'a> Ctx<'a> {
+ 
+     fn tile_smooth_entry(&self, tile: &RenderTile) -> (TileSmooth, Option<TileScreenQuad>) {
+         *self.smooth_tiles.borrow_mut().entry(*tile).or_insert_with(|| {
+-            self.transform.warp().map_or((TileSmooth::Rough, None), |warp| Self::grid_smoothness(warp, tile))
++            let t0 = std::time::Instant::now();
++            let r = self.transform.warp().map_or((TileSmooth::Rough, None), |warp| Self::grid_smoothness(warp, tile));
++            crate::reproject::PSMOOTH.with(|c| c.set((c.get().0 + t0.elapsed().as_nanos() as u64, c.get().1 + 1)));
++            r
+         })
+     }
+ 
+@@ -2086,6 +2089,7 @@ pub fn draw_fill(target: &mut Target, layer: &Layer, ctx: &Ctx, tiles: &[TileFea
+     let mut earcut_indices = Vec::new();
+     let mut checked = CheckedEdges::default();
+     let mut screen = Vec::new();
++    let mut pole_screen: Vec<Option<[f64; 2]>> = Vec::new();
+     let mut vary = Vec::new();
+     let vary_of = |vary: &mut Vec<[f32; 2]>,
+                    tp: &pattern::TilePattern,
+@@ -2499,8 +2503,21 @@ pub fn draw_fill(target: &mut Target, layer: &Layer, ctx: &Ctx, tiles: &[TileFea
+                         (tf.tile.canonical.y == (1u32 << tf.tile.canonical.z) - 1).then(|| warp.south_pole()).flatten();
+                     if north.is_some() || south.is_some() {
+                         let tile_tris = &triangles_buf[polygon.triangles.get().cloned().unwrap_or(0..0)];
+-                        let mut emit_pole = |a: [f64; 2], b: [f64; 2], pole: [f64; 2]| {
+-                            let (sa, sb) = (to_screen(a), to_screen(b));
++                        let cache_on = crate::reproject::POLE_CACHE.load(std::sync::atomic::Ordering::Relaxed);
++                        pole_screen.clear();
++                        pole_screen.resize(points.len(), None);
++                        let mut emit_pole = |ia: usize, ib: usize, pole: [f64; 2]| {
++                            let (a, b) = (points[ia], points[ib]);
++                            let tag = crate::reproject::PTAG.replace(9999);
++                            let (sa, sb) = if cache_on {
++                                (
++                                    *pole_screen[ia].get_or_insert_with(|| to_screen(a)),
++                                    *pole_screen[ib].get_or_insert_with(|| to_screen(b)),
++                                )
++                            } else {
++                                (to_screen(a), to_screen(b))
++                            };
++                            crate::reproject::PTAG.set(tag);
+                             if !(sa[0].is_finite() && sb[0].is_finite()) {
+                                 return;
+                             }
+@@ -2512,20 +2529,20 @@ pub fn draw_fill(target: &mut Target, layer: &Layer, ctx: &Ctx, tiles: &[TileFea
+                             draw_tri(p, v);
+                         };
+                         for t in tile_tris.as_chunks::<3>().0 {
+-                            let tri = [points[t[0]], points[t[1]], points[t[2]]];
+                             for i in 0..3 {
+-                                let (a, b) = (tri[i], tri[(i + 1) % 3]);
++                                let (ia, ib) = (t[i], t[(i + 1) % 3]);
++                                let (a, b) = (points[ia], points[ib]);
+                                 if let Some(pole) = north
+                                     && a[1] <= 0.0
+                                     && b[1] <= 0.0
+                                 {
+-                                    emit_pole(a, b, pole);
++                                    emit_pole(ia, ib, pole);
+                                 }
+                                 if let Some(pole) = south
+                                     && a[1] >= EXTENT
+                                     && b[1] >= EXTENT
+                                 {
+-                                    emit_pole(a, b, pole);
++                                    emit_pole(ia, ib, pole);
+                                 }
+                             }
+                         }
+diff --git a/crates/core/src/reproject.rs b/crates/core/src/reproject.rs
+index ccc5f1a..57d9705 100644
+--- a/crates/core/src/reproject.rs
++++ b/crates/core/src/reproject.rs
+@@ -950,6 +950,17 @@ impl Warp {
+ 
+     /// Mercator (world = 1) → CRS coordinates, unfolded like `world_to_screen`.
+     pub fn world_to_crs(&self, p: [f64; 2]) -> [f64; 2] {
++        PLOG.with(|l| {
++            if let Some(v) = l.borrow_mut().as_mut() {
++                v.push(([p[0].to_bits(), p[1].to_bits()], PTAG.get()));
++                if std::env::var_os("BTALL").is_some() {
++                    let bt = std::backtrace::Backtrace::force_capture().to_string();
++                    let fns: Vec<String> = bt.lines().filter(|l| l.contains("ml2drender::") && !l.contains("at ")).map(|l| l.trim().to_string()).skip(1).take(4).collect();
++                    let key = fns.join(" | ");
++                    PSITE.with(|m| m.borrow_mut().push(key));
++                }
++            }
++        });
+         self.proj.project_world_row(p[0] * 360.0 - 180.0, p[1], &self.rows)
+     }
+ 
+@@ -2405,3 +2416,13 @@ mod tests {
+         }
+     }
+ }
++
++thread_local! {
++    pub static PLOG: std::cell::RefCell<Option<Vec<([u64; 2], u32)>>> = const { std::cell::RefCell::new(None) };
++    pub static PNAME: std::cell::RefCell<std::collections::BTreeMap<u32, String>> = const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
++    pub static PSMOOTH: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0, 0)) };
++    pub static PSITE: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
++    pub static PTAG: std::cell::Cell<u32> = const { std::cell::Cell::new(u32::MAX) };
++}
++
++pub static POLE_CACHE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+diff --git a/crates/core/tests/tmp_projdup.rs b/crates/core/tests/tmp_projdup.rs
+new file mode 100644
+index 0000000..250c671
+--- /dev/null
++++ b/crates/core/tests/tmp_projdup.rs
+@@ -0,0 +1,157 @@
++use ml2drender::reproject::{PSITE, PLOG, PNAME, PSMOOTH, ProjectedView, TileMatrixSet};
++use ml2drender::{Renderer, View};
++use std::collections::{HashMap, HashSet};
++use std::path::Path;
++
++fn cpu() -> f64 {
++    let mut ts = libc_timespec { tv_sec: 0, tv_nsec: 0 };
++    unsafe { clock_gettime(16, &mut ts) };
++    ts.tv_sec as f64 * 1e3 + ts.tv_nsec as f64 / 1e6
++}
++#[repr(C)]
++struct libc_timespec { tv_sec: i64, tv_nsec: i64 }
++unsafe extern "C" { fn clock_gettime(clk: u32, ts: *mut libc_timespec) -> i32; }
++
++fn tile(z: f64, x: f64, y: f64) -> [f64; 2] {
++    let n = 2f64.powf(z);
++    [x / n * 360.0 - 180.0, (std::f64::consts::PI * (1.0 - 2.0 * y / n)).sinh().atan().to_degrees()]
++}
++
++fn run(name: &str, style: &str, view: View, crs: &str) {
++    if std::env::var("CASE").is_ok_and(|c| !name.contains(&c)) { return; }
++    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
++    let assets = root.join("fixtures/render/assets");
++    let mut s: serde_json::Value = if style.starts_with('{') {
++        serde_json::from_str(style).unwrap()
++    } else {
++        let mut s: serde_json::Value =
++            serde_json::from_str(&std::fs::read_to_string(assets.join("styles").join(style)).unwrap()).unwrap();
++        s["sources"]["maplibre"] =
++            serde_json::json!({"type": "vector", "tiles": ["local://tiles/{z}-{x}-{y}.mvt"], "maxzoom": 14});
++        s
++    };
++    if crs == "globe" {
++        s["projection"] = serde_json::json!({"type": "globe"});
++    }
++    let names: Vec<(String, String)> = s["layers"]
++        .as_array()
++        .unwrap()
++        .iter()
++        .map(|l| (l["id"].as_str().unwrap().to_string(), l["type"].as_str().unwrap_or("?").to_string()))
++        .collect();
++    let presets: serde_json::Value =
++        serde_json::from_str(&std::fs::read_to_string(root.join("examples/browser/src/projjson-presets.json")).unwrap())
++            .unwrap();
++    let mut r = Renderer::new(&s.to_string(), view).unwrap();
++    if crs != "globe" {
++    let projjson = presets.as_array().unwrap().iter().find(|p| p["label"].as_str().unwrap().contains(crs)).unwrap()
++        ["projjson"]
++        .clone();
++    let projjson = if projjson.is_string() { projjson.as_str().unwrap().to_string() } else { projjson.to_string() };
++    let grid = TileMatrixSet::parse(r#"{"origin":[-2e7,2e7],"extentAtZoom0":40075016.68557849}"#, &projjson).unwrap();
++    r.set_projected_view(&ProjectedView::camera(&projjson, &grid, &view).unwrap()).unwrap();
++    }
++    for _ in 0..32 {
++        let needs = r.needs();
++        if needs.is_empty() {
++            break;
++        }
++        for res in needs {
++            let rel = res.url.strip_prefix("local://").unwrap_or(&res.url).split(['?', '#']).next().unwrap().replace("%20", " ");
++            let mut path = assets.join(&rel);
++            if rel.starts_with("glyphs/") && !path.exists() {
++                path = assets.join("glyphs/Open Sans Semibold,Arial Unicode MS Bold").join(rel.rsplit('/').next().unwrap());
++            }
++            r.provide(&res.url, std::fs::read(path).ok().as_deref());
++        }
++    }
++    use std::sync::atomic::Ordering::Relaxed;
++    let reference = { ml2drender::reproject::POLE_CACHE.store(false, Relaxed); r.render().unwrap() };
++    ml2drender::reproject::POLE_CACHE.store(true, Relaxed);
++    assert!(r.render().unwrap() == reference, "pole cache changed the output");
++    let rounds: usize = std::env::var("ROUNDS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
++    let mut t = [Vec::new(), Vec::new()];
++    for k in 0..rounds * 2 {
++        let on = (k + k / 2) % 2 == 1;
++        ml2drender::reproject::POLE_CACHE.store(on, Relaxed);
++        let t0 = cpu();
++        let _ = r.render().unwrap();
++        t[on as usize].push(cpu() - t0);
++    }
++    if rounds > 0 {
++        let med = |v: &mut Vec<f64>| { v.sort_by(f64::total_cmp); v[v.len() / 2] };
++        let (a, b) = (med(&mut t[0].clone()), med(&mut t[1].clone()));
++        let faster = t[0].iter().zip(&t[1]).filter(|(x, y)| y < x).count();
++        println!("AB {name}: off {a:.3} ms, on {b:.3} ms ({:+.1}%), on faster in {faster}/{rounds} pairs", (b / a - 1.0) * 100.0);
++    }
++    ml2drender::reproject::POLE_CACHE.store(std::env::var_os("POLE_OFF").is_none(), Relaxed);
++    for pass in ["first", "second"] {
++        PLOG.with(|l| *l.borrow_mut() = Some(Vec::new()));
++        let _ = r.render().unwrap();
++        let log = PLOG.with(|l| l.borrow_mut().take().unwrap());
++        let sites = PSITE.with(|m| std::mem::take(&mut *m.borrow_mut()));
++        if !sites.is_empty() && pass == "first" {
++            let clean = |s: &str| { let mut out = String::new(); let mut d = 0; for c in s.chars() { match c { '<' => d += 1, '>' => d -= 1, _ if d == 0 => out.push(c), _ => {} } } out.split(" | ").map(|f| f.trim_start_matches(|c: char| c.is_ascii_digit() || c == ':' || c == ' ').to_string()).collect::<Vec<_>>().join(" <- ") };
++            let mut first_site: HashMap<[u64; 2], String> = HashMap::new();
++            let mut stats: HashMap<String, (usize, usize, HashMap<String, usize>)> = HashMap::new();
++            for ((p, _), site) in log.iter().zip(&sites) {
++                let site = clean(site);
++                let e = stats.entry(site.clone()).or_default();
++                e.0 += 1;
++                match first_site.get(p) {
++                    Some(f) => { e.1 += 1; *e.2.entry(f.clone()).or_default() += 1; }
++                    None => { first_site.insert(*p, site); }
++                }
++            }
++            let mut rows: Vec<_> = stats.into_iter().collect();
++            rows.sort_by_key(|r| std::cmp::Reverse(r.1.0));
++            for (site, (calls, dup, from)) in rows.iter().take(10) {
++                println!("SITE {calls:>7} calls {dup:>7} already projected  {site}");
++                let mut f: Vec<_> = from.iter().collect(); f.sort_by_key(|x| std::cmp::Reverse(*x.1));
++                for (fs, n) in f.iter().take(3) { println!("        {n:>7} first by {fs}"); }
++            }
++        }
++        let mut by_point: HashMap<[u64; 2], Vec<u32>> = HashMap::new();
++        for (p, tag) in &log {
++            let e = by_point.entry(*p).or_default();
++            if !e.contains(tag) {
++                e.push(*tag);
++            }
++        }
++        let unique = by_point.len();
++        let multi_layer = by_point.values().filter(|e| e.len() > 1).count();
++        let extra_cross: usize = by_point.values().map(|e| e.len() - 1).sum();
++        println!(
++            "== {name} [{pass} render] calls {} unique points {} (x{:.2}); points projected by >1 layer {} (extra layer projections {})",
++            log.len(),
++            unique,
++            log.len() as f64 / unique.max(1) as f64,
++            multi_layer,
++            extra_cross
++        );
++        let mut per: HashMap<u32, (usize, HashSet<[u64; 2]>)> = HashMap::new();
++        for (p, tag) in &log {
++            let e = per.entry(*tag).or_default();
++            e.0 += 1;
++            e.1.insert(*p);
++        }
++        let mut rows: Vec<_> = per.into_iter().collect();
++        rows.sort_by_key(|r| std::cmp::Reverse(r.1.0));
++        for (tag, (calls, set)) in rows.iter().take(16) {
++            let n = if *tag == u32::MAX { ("(needs/other)".into(), String::new()) } else if *tag == u32::MAX - 1 { ("(render, before layer loop)".into(), String::new()) } else { (PNAME.with(|m| m.borrow().get(tag).cloned().unwrap_or_default()), String::new()) };
++            println!("   {:>8} calls {:>8} unique (x{:.2})  {}{}", calls, set.len(), *calls as f64 / set.len() as f64, n.0, n.1);
++        }
++    }
++}
++
++#[test]
++#[ignore]
++fn projdup() {
++    let berlin = tile(14.0, 8803.0, 5375.0);
++    let v = View { center: berlin, zoom: 15.0, bearing: 0.0, width: 1024, height: 1024, pixel_ratio: 1.0, margin: 0, tiled: false };
++    run("bright LAEA Europe z15 1024", "bright-v9.json", v, "EPSG:3035");
++    let globe = r##"{"version":8,"sources":{"world":{"type":"vector","tiles":["local://tiles/{z}-{x}-{y}.mvt"],"maxzoom":0}},"layers":[{"id":"background","type":"background","paint":{"background-color":"#ffffff"}},{"id":"water","type":"fill","source":"world","source-layer":"water","paint":{"fill-color":"#2266cc"}},{"id":"admin","type":"line","source":"world","source-layer":"admin","paint":{"line-color":"#cc2222","line-width":2,"line-dasharray":[2,2]}}]}"##;
++    run("globe world pole z-0.5", globe, View { center: [0.0, 90.0], zoom: -0.5, width: 512, height: 512, ..v }, "globe");
++    run("globe world z1 berlin", globe, View { center: berlin, zoom: 1.0, width: 512, height: 512, ..v }, "globe");
++    run("bright globe z3 berlin", "bright-v9.json", View { center: berlin, zoom: 3.0, width: 512, height: 512, ..v }, "globe");
++}
