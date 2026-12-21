@@ -545,6 +545,7 @@ let style = json!({"layers": [
 ]});
 let mut editor = LayerEditor::new(&style)?;
 let changes = editor.apply_edits([
+    LayerEdit::Paint { id: "roads", property: "line-width", value: json!(3) },
     LayerEdit::Filter { id: "roads", filter: json!(["==", "class", "primary"]) },
     LayerEdit::ZoomRange { id: "roads", min: Some(8.), max: None },
     LayerEdit::Layout { id: "labels", property: "visibility", value: json!("none") },
@@ -555,17 +556,24 @@ assert_eq!(editor.layers()[0].min_zoom(), 8.);
 ```
 
 Operations run in input order. The last assignment to a field wins. Use JSON
-null to clear a filter or layout declaration and `None` to clear a zoom bound
+null to clear a filter, layout or paint declaration and `None` to clear a zoom bound
 (unlike MapLibre GL JS `setLayerZoomRange`, where `null` leaves the bound unchanged).
 The editor checks targets and bounds while staging edits, then validates only the
-touched layout properties and filter of each changed layer. A rejected batch leaves
-the previous revision usable. A batch with no changes returns two empty lists.
+touched properties and filter of each changed layer. A rejected batch leaves
+the previous revision usable. A batch with no changes returns empty lists.
 
-`edited` lists the layers recompiled once for the batch. `affected` also includes
-peers whose layout or zoom group may have changed. Both lists contain indices
-in drawing order. Refresh derived filter plans and invalidate cached buckets
-that depend on those groups. A new property read may require decoding a tile
-again if the host previously discarded that attribute.
+`edited` lists the layers recompiled once for the batch. `paint_only` is the
+subset whose filter, layout and zoom bounds stayed the same. `affected`
+includes the edited layers and peers in their old and new layout groups.
+All three lists contain indices in drawing order.
+
+Paint edits take effect immediately. The editor keeps the explicit paint
+declarations separately and reuses untouched programs. If the initial paint
+compile had errors, editing paint rechecks that section to track any remaining
+fallbacks. The host can retain filter plans for paint-only edits. Refresh any
+buckets whose geometry or feature requirements changed, including shared
+buckets. A new property read may require decoding a tile again if the host
+previously discarded that attribute. Transition timing stays with the host.
 
 ## Compile successive revisions
 

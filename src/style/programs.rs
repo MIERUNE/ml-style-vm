@@ -275,6 +275,24 @@ pub(super) fn compile_properties<'a, K: Builtin>(
     map
 }
 
+// LayerEditor checks membership before staging. A removed declaration gets a
+// fresh default, including the per-layer identity of arrays and objects.
+pub(super) fn edit_paint<'a>(
+    map: &mut PropertyMap<super::Paint>,
+    ty: &LayerType,
+    name: &str,
+    given: Option<&'a J>,
+    state: ExpressionState<'_>,
+    programs: &mut Programs<'a>,
+    report: Report<'_>,
+) {
+    use super::{Key, Paint, properties::Storage};
+    let slot = Paint::from_name(name).unwrap().slot();
+    let (value, how, fallback) = builtin_entry::<Paint>(ty.index().unwrap(), slot, given, state, programs).unwrap();
+    report_fallback(report, "paint", name, fallback);
+    map.write(slot, value, how);
+}
+
 fn report_fallback(report: Report<'_>, kind: &str, name: &str, fallback: Option<Fallback>) {
     match fallback {
         Some(Fallback::Invalid(errors)) => {

@@ -26,6 +26,15 @@ pub enum LayerEdit<'a> {
         /// Literal or expression. JSON null removes the declaration.
         value: J,
     },
+    /// Set a paint property immediately, without a transition.
+    Paint {
+        /// ID of the layer to edit.
+        id: &'a str,
+        /// Paint property name, such as `line-color`.
+        property: &'a str,
+        /// Literal, expression or legacy function. JSON null removes the declaration.
+        value: J,
+    },
     /// Replace a layer filter.
     Filter {
         /// ID of the layer to edit.
@@ -53,6 +62,9 @@ pub enum LayerEdit<'a> {
 pub struct LayerChanges {
     /// Declarations that changed and were recompiled.
     pub edited: Vec<usize>,
+    /// Subset of `edited` whose only changes were paint declarations. Their filter
+    /// programs are unchanged, but they may now require different feature data.
+    pub paint_only: Vec<usize>,
     /// The edited layers and peers in their old or new layout groups. Refresh group-dependent
     /// caches for these indices. A hash collision may include additional peers.
     pub affected: Vec<usize>,
@@ -66,6 +78,8 @@ struct Context {
 #[derive(Clone)]
 struct Definition {
     json: Arc<str>,
+    // Keep explicit paint separate so layout edits and group peers never decode it.
+    paint: Option<Arc<str>>,
     fingerprint: u64,
 }
 
@@ -78,9 +92,10 @@ fn at(i: usize, field: &str, message: impl Into<String>) -> Errors<Diagnostic> {
 }
 
 #[derive(Default)]
-struct Touched {
-    filter: bool,
-    layout: BTreeSet<String>,
+pub(super) struct Touched {
+    pub(super) filter: bool,
+    pub(super) layout: BTreeSet<String>,
+    pub(super) paint: BTreeSet<String>,
 }
 
 const STORED_FIELDS: [&str; 8] = ["id", "type", "source", "source-layer", "filter", "layout", "minzoom", "maxzoom"];
@@ -92,7 +107,14 @@ impl Definition {
             return Err(at(i, "id", "Layer exceeds the JSON nesting limit."));
         }
         let fingerprint = LayoutGroups::fingerprint(LayerInput::new(raw, None));
-        // Paint and metadata are immutable across layer edits; omit them from stored JSON.
+        // Removing and restoring a property can reorder declarations. Only the
+        // outer keys are unordered. Nested object order is observable in expressions.
+        let paint = match &raw["paint"] {
+            J::Null => None,
+            J::Object(map) if map.is_empty() => None,
+            J::Object(map) => Some(serde_json::to_string(&map.iter().collect::<BTreeMap<_, _>>()).unwrap().into()),
+            malformed => Some(malformed.to_string().into()),
+        };
         let mut compact = serde_json::Map::new();
         if let Some(fields) = raw.as_object() {
             for key in STORED_FIELDS {
@@ -101,7 +123,7 @@ impl Definition {
                 }
             }
         }
-        Ok(Self { json: J::Object(compact).to_string().into(), fingerprint })
+        Ok(Self { json: J::Object(compact).to_string().into(), paint, fingerprint })
     }
 
     fn decode(&self, i: usize) -> Result<J, Errors<Diagnostic>> {
@@ -122,6 +144,7 @@ impl Definition {
 ///     {"id": "labels", "type": "symbol", "source": "s"}
 /// ]}))?;
 /// let changes = editor.apply_edits([
+///     LayerEdit::Paint { id: "roads", property: "line-width", value: json!(3) },
 ///     LayerEdit::Filter { id: "roads", filter: json!(["==", "class", "primary"]) },
 ///     LayerEdit::Layout { id: "labels", property: "visibility", value: json!("none") },
 ///     LayerEdit::ZoomRange { id: "roads", min: Some(8.), max: None },
@@ -208,7 +231,7 @@ impl LayerEditor {
 
     /// Apply operations in input order, validating and compiling each final declaration once.
     /// Later writes to the same field win. Invalid targets, properties or zoom bounds, or
-    /// errors compiling the final layout or filter, leave the entire revision unchanged.
+    /// errors compiling the final paint, layout or filter, leave the entire revision unchanged.
     /// Empty batches and unchanged declarations return empty lists.
     pub fn apply_edits<'a>(
         &mut self,
@@ -218,7 +241,10 @@ impl LayerEditor {
         let mut touched: HashMap<usize, Touched> = HashMap::default();
         for edit in edits {
             let id = match &edit {
-                LayerEdit::Layout { id, .. } | LayerEdit::Filter { id, .. } | LayerEdit::ZoomRange { id, .. } => *id,
+                LayerEdit::Layout { id, .. }
+                | LayerEdit::Paint { id, .. }
+                | LayerEdit::Filter { id, .. }
+                | LayerEdit::ZoomRange { id, .. } => *id,
             };
             let Some(&i) = self.context.ids.get(id) else {
                 return Err(vec![error(DiagnosticCode::Structure, "layers", format!("Unknown layer {id:?}."))].into());
@@ -233,17 +259,34 @@ impl LayerEditor {
                 LayerEdit::Layout { property, .. } => {
                     mark.layout.insert((*property).into());
                 }
+                LayerEdit::Paint { property, .. } => {
+                    if mark.paint.is_empty()
+                        && let Some(paint) = &self.definitions[i].paint
+                    {
+                        raw["paint"] = paint.parse().map_err(|e: serde_json::Error| at(i, "paint", e.to_string()))?;
+                    }
+                    mark.paint.insert((*property).into());
+                }
                 LayerEdit::ZoomRange { .. } => {}
             }
             edit.apply(i, &self.layers[i], raw)?;
         }
 
         let mut updates = BTreeMap::new();
+        let mut paint_only = Vec::new();
         for (&i, raw) in &pending {
-            let def = Definition::new(i, raw)?;
-            if def.json != self.definitions[i].json {
-                updates.insert(i, def);
+            let old = &self.definitions[i];
+            let mut def = Definition::new(i, raw)?;
+            if touched[&i].paint.is_empty() {
+                def.paint = old.paint.clone();
             }
+            if def.json == old.json {
+                if def.paint == old.paint {
+                    continue;
+                }
+                paint_only.push(i);
+            }
+            updates.insert(i, def);
         }
         if updates.is_empty() {
             return Ok(LayerChanges::default());
@@ -251,19 +294,30 @@ impl LayerEditor {
         pending.retain(|i, _| updates.contains_key(i));
         // Resolve every split and merge against the final batch, in global layer order.
         // Visit each old/new bucket once, even when many edits share a layout.
+        let regroup = paint_only.len() != updates.len();
+        let mut affected = Vec::new();
         let mut visited = crate::hash::HashSet::default();
         for (&i, def) in &updates {
             for key in [self.definitions[i].fingerprint, def.fingerprint] {
                 if visited.insert(key)
                     && let Some(peers) = self.members.get(&key)
                 {
-                    for &j in peers {
-                        if let Entry::Vacant(entry) = pending.entry(j) {
-                            entry.insert(self.definitions[j].decode(j)?);
-                        }
-                    }
+                    affected.extend_from_slice(peers);
                 }
             }
+        }
+
+        // Each layer belongs to one bucket. Paint alone cannot split or merge
+        // groups, so report the peers without decoding their declarations.
+        affected.sort_unstable();
+        if regroup {
+            for &j in &affected {
+                if let Entry::Vacant(entry) = pending.entry(j) {
+                    entry.insert(self.definitions[j].decode(j)?);
+                }
+            }
+        } else {
+            visited.clear();
         }
 
         let mut errors = Vec::new();
@@ -281,33 +335,34 @@ impl LayerEditor {
                 let (layer, bits) = self.context.compiler.compile_edit(
                     raw,
                     old,
-                    mark.filter,
-                    !mark.layout.is_empty(),
+                    mark,
                     self.uncompiled[i],
                     &mut programs,
                     &mut |path, msg| {
                         let reported = (mark.filter && path.starts_with("filter"))
+                            || mark.paint.iter().any(|k| path.starts_with(&format!("paint[{k:?}]")))
                             || mark.layout.iter().any(|k| path.starts_with(&format!("layout[{k:?}]")));
                         if reported {
                             errors.push(error(DiagnosticCode::Compilation, format!("layers[{i}].{path}"), msg));
                         }
                     },
                 );
-                validation::check_edit(i, raw, &layer, mark.filter, &mark.layout, &mut errors);
+                validation::check_edit(i, raw, &layer, mark, &mut errors);
                 next_uncompiled.push((i, bits));
                 layer
             } else {
                 old.clone()
             };
-            groups.assign(i, LayerInput::new(raw, None), &mut layer);
+            if regroup {
+                groups.assign(i, LayerInput::new(raw, None), &mut layer);
+            }
             next.push((i, layer));
         }
         if !errors.is_empty() {
             return Err(errors.into());
         }
         drop(programs);
-        let changes =
-            LayerChanges { edited: updates.keys().copied().collect(), affected: pending.keys().copied().collect() };
+        let changes = LayerChanges { edited: updates.keys().copied().collect(), paint_only, affected };
         if next_cache.cached_expressions() > 0 {
             self.cache = Some(Arc::new(next_cache));
         }
@@ -346,19 +401,25 @@ impl LayerEdit<'_> {
                 obj[key] = value;
             }
         }
+        let layout = matches!(self, Self::Layout { .. });
         match self {
-            Self::Layout { property, value, .. } => {
-                if layer.layout_properties().get(property).is_none() {
-                    return Err(at(i, "layout", format!("Unknown layout property {property:?}.")));
+            Self::Layout { property, value, .. } | Self::Paint { property, value, .. } => {
+                let (section, known) = if layout {
+                    ("layout", layer.layout_properties().get(property).is_some())
+                } else {
+                    ("paint", layer.paint_properties().get(property).is_some())
+                };
+                if !known {
+                    return Err(at(i, section, format!("Unknown {section} property {property:?}.")));
                 }
-                if !raw["layout"].is_null() && !raw["layout"].is_object() {
-                    return Err(at(i, "layout", "Expected a property object."));
+                if !raw[section].is_null() && !raw[section].is_object() {
+                    return Err(at(i, section, "Expected a property object."));
                 }
-                if !value.is_null() || raw.get("layout").is_some() {
+                if !value.is_null() || raw.get(section).is_some() {
                     let clearing = value.is_null();
-                    set(&mut raw["layout"], property, value);
-                    if clearing && raw["layout"].as_object().is_some_and(|m| m.is_empty()) {
-                        raw.as_object_mut().unwrap().shift_remove("layout");
+                    set(&mut raw[section], property, value);
+                    if clearing && raw[section].as_object().is_some_and(|m| m.is_empty()) {
+                        raw.as_object_mut().unwrap().shift_remove(section);
                     }
                 }
             }

@@ -425,37 +425,42 @@ impl Report {
     }
 }
 
-// Source declarations, paint and layer identity are fixed for an edit batch.
+// Source declarations and layer identity are fixed for an edit batch.
 // Only validate the fields touched by this batch so pre-existing lenient fallbacks
 // on unrelated properties do not reject an otherwise valid edit.
 pub(super) fn check_edit(
     index: usize,
     layer: &J,
     program: &Layer,
-    check_filter: bool,
-    layout_keys: &BTreeSet<String>,
+    touched: &super::edits::Touched,
     errors: &mut Vec<Diagnostic>,
 ) {
     let path = LayerPath(index);
     let mut out = Report { diagnostics: Vec::new(), lint: false };
-    if check_filter {
+    if touched.filter {
         out.legacy_filter(path, layer);
         out.filter_state(path, layer, program);
     }
-    if !layout_keys.is_empty()
-        && let Some(layout) = layer.get("layout")
-    {
-        if let Some(map) = layout.as_object() {
-            let context =
-                DeclarationContext { path, ty: program.layer_type().name(), source: &J::Null, layout, paint: &J::Null };
-            let rules = &RULES[format!("layout_{}", context.ty)];
-            for key in layout_keys {
+    let context = DeclarationContext {
+        path,
+        ty: program.layer_type().name(),
+        source: &J::Null,
+        layout: &layer["layout"],
+        paint: &layer["paint"],
+    };
+    for (section, keys) in [("layout", &touched.layout), ("paint", &touched.paint)] {
+        if keys.is_empty() || layer.get(section).is_none() {
+            continue;
+        }
+        if let Some(map) = layer[section].as_object() {
+            let rules = &RULES[format!("{section}_{}", context.ty)];
+            for key in keys {
                 if let Some(v) = map.get(key) {
-                    out.property("layout", key, v, rules, &context, program);
+                    out.property(section, key, v, rules, &context, program);
                 }
             }
         } else {
-            out.error(Structure, format!("{path}.layout"), "Expected a property object.");
+            out.error(Structure, format!("{path}.{section}"), "Expected a property object.");
         }
     }
     errors.extend(out.diagnostics.into_iter().filter(|d| d.severity == Severity::Error));

@@ -76,6 +76,10 @@ fn rejection_keeps_all_layers_groups_and_cache_and_reports_document_indices() {
     editor.apply_edits([LayerEdit::Filter { id: "b", filter: json!(["==", "kind", "road"]) }]).unwrap();
     let before = editor.clone();
     for bad in [
+        LayerEdit::Paint { id: "d", property: "circle-radius", value: J::Null },
+        LayerEdit::Paint { id: "d", property: "line-color-transition", value: json!({}) },
+        LayerEdit::Paint { id: "d", property: "line-opacity", value: json!(1.2) },
+        LayerEdit::Paint { id: "d", property: "line-width", value: json!(["+", 1, "bad"]) },
         LayerEdit::Layout { id: "d", property: "visibility", value: json!("invalid") },
         LayerEdit::Layout { id: "d", property: "circle-radius", value: J::Null },
         LayerEdit::Filter { id: "d", filter: json!(["=="]) },
@@ -83,7 +87,13 @@ fn rejection_keeps_all_layers_groups_and_cache_and_reports_document_indices() {
         LayerEdit::ZoomRange { id: "d", min: Some(f64::NAN), max: None },
         LayerEdit::ZoomRange { id: "d", min: None, max: Some(25.) },
     ] {
-        let errors = editor.apply_edits([LayerEdit::Filter { id: "a", filter: json!(false) }, bad]).unwrap_err();
+        let errors = editor
+            .apply_edits([
+                LayerEdit::Paint { id: "b", property: "line-color", value: json!("blue") },
+                LayerEdit::Filter { id: "a", filter: json!(false) },
+                bad,
+            ])
+            .unwrap_err();
         assert!(errors.iter().all(|e| e.path.starts_with("layers[5].")), "{errors:?}");
         assert_eq!(before.members, editor.members);
         assert!(Arc::ptr_eq(before.cache.as_ref().unwrap(), editor.cache.as_ref().unwrap()));
@@ -232,4 +242,93 @@ fn constructor_and_staging_reject_malformed_and_overdepth_inputs() {
     assert!(
         bad_layout.apply_edits([LayerEdit::Layout { id: "a", property: "visibility", value: json!("none") }]).is_err()
     );
+}
+
+#[test]
+fn successive_paint_edits_preserve_siblings_and_match_fresh_layers() {
+    let mut doc = json!({"layers":[
+        {"id":"a","type":"line","source":"s","filter":true,
+         "paint":{"line-width":["+",1,["number",["get","w"],4]],"line-opacity":0.4}},
+        {"id":"b","ref":"a","paint":{"line-opacity":0.8}}
+    ]});
+    let mut editor = LayerEditor::new(&doc).unwrap();
+    let before = editor.clone();
+    let width = |e: &LayerEditor| e.layers()[0].paint("line-width").as_expression().unwrap().compiled.clone().unwrap();
+    let paint = |value| LayerEdit::Paint { id: "a", property: "line-opacity", value };
+    assert_eq!(editor.apply_edits([paint(json!(0.7)), paint(json!(0.4))]).unwrap(), LayerChanges::default());
+    assert_eq!(editor.apply_edits([paint(J::Null), paint(json!(0.4))]).unwrap(), LayerChanges::default());
+    for value in [
+        json!(0.75),
+        json!(["step", ["zoom"], 0.2, 5, 0.9]),
+        json!({"stops":[[0,0.1],[12,0.9]]}),
+        json!(["case", ["boolean", ["feature-state", "hover"], false], 0.2, 0.6]),
+        J::Null,
+    ] {
+        let changes = editor.apply_edits([paint(json!("bad")), paint(value.clone())]).unwrap();
+        assert_eq!(changes.edited, [0]);
+        assert_eq!(changes.paint_only, [0]);
+        assert_eq!(changes.affected, [0, 1]);
+        if value.is_null() {
+            doc["layers"][0]["paint"].as_object_mut().unwrap().shift_remove("line-opacity");
+        } else {
+            doc["layers"][0]["paint"]["line-opacity"] = value.clone();
+        }
+        compare(&editor, &doc);
+        let (fresh, errors) = CompiledLayers::compile(&doc);
+        assert!(errors.is_empty(), "{errors:?}");
+        let layer = &editor.layers()[0];
+        for k in ["line-opacity", "line-width"] {
+            assert_eq!(layer.paint_properties().declared(k), fresh[0].paint_properties().declared(k));
+            assert_eq!(layer.paint(k).dependencies(), fresh[0].paint(k).dependencies());
+            for z in [0., 6., 12.] {
+                let ctx = EvalContext::at_zoom(z);
+                assert_eq!(layer.paint(k).evaluate(&ctx).to_json(), fresh[0].paint(k).evaluate(&ctx).to_json());
+            }
+        }
+        assert!(Arc::ptr_eq(&width(&before), &width(&editor)));
+        assert!(Arc::ptr_eq(&before.layers()[1].data, &editor.layers()[1].data));
+        assert_eq!(editor.apply_edits([paint(value)]).unwrap(), LayerChanges::default());
+    }
+    assert_eq!(before.layers()[0].paint("line-opacity").evaluate(&EvalContext::default()).as_f64(), Some(0.4));
+}
+
+#[test]
+fn mixed_edits_keep_paint_across_layout_changes_and_track_geometry() {
+    let mut editor = LayerEditor::new(&sample()).unwrap();
+    let width = |value| LayerEdit::Paint { id: "a", property: "line-width", value };
+    let color = |value| LayerEdit::Paint { id: "a", property: "line-color", value };
+    let changes = editor
+        .apply_edits([
+            width(json!(["distance",{"type":"Point","coordinates":[0,0]}])),
+            LayerEdit::Filter { id: "a", filter: json!(false) },
+            color(json!("blue")),
+            LayerEdit::Paint { id: "b", property: "line-width", value: json!(2) },
+        ])
+        .unwrap();
+    assert_eq!(changes.paint_only, [3]);
+    assert!(editor.layers()[1].needs_geometry());
+    let group = editor.layers()[3].layout_group_index();
+    assert_ne!(group, 0);
+    editor.apply_edits([LayerEdit::Paint { id: "b", property: "line-width", value: json!(5) }]).unwrap();
+    assert_eq!(editor.layers()[3].layout_group_index(), group);
+    editor.apply_edits([LayerEdit::Layout { id: "a", property: "line-cap", value: json!("round") }]).unwrap();
+    editor.apply_edits([width(J::Null)]).unwrap();
+    assert!(!editor.layers()[1].needs_geometry());
+    assert!(editor.layers()[1].paint_properties().is_set("line-color"));
+    assert_eq!(editor.apply_edits([color(json!("blue"))]).unwrap(), LayerChanges::default());
+    editor.apply_edits([color(J::Null)]).unwrap();
+    assert_eq!(editor.apply_edits([color(json!("red")), color(J::Null)]).unwrap(), LayerChanges::default());
+}
+
+#[test]
+fn paint_fallbacks_clear_only_after_the_last_repair() {
+    let mut editor = LayerEditor::new(&json!({"layers":[{"id":"a","type":"line",
+        "paint":{"line-opacity":["+",1,"bad"],"line-width":["get"]}}]}))
+    .unwrap();
+    let set = |property, value| LayerEdit::Paint { id: "a", property, value };
+    assert!(editor.layers()[0].has_uncompiled_inputs());
+    editor.apply_edits([set("line-opacity", json!(0.5))]).unwrap();
+    assert!(editor.layers()[0].has_uncompiled_inputs());
+    editor.apply_edits([set("line-width", J::Null)]).unwrap();
+    assert!(!editor.layers()[0].has_uncompiled_inputs());
 }
