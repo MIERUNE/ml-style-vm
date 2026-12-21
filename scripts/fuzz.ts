@@ -7,17 +7,22 @@ const target = process.env.FUZZ_TARGET ?? 'expression';
 if (target !== 'expression' && target !== 'style' && target !== 'archive') {
     throw new Error('FUZZ_TARGET must be expression, style or archive.');
 }
-const features = target === 'archive' ? ['archive'] : ['internal-verify-vm'];
-if (target === 'style') features.push('internal-testing');
+const mutator = target === 'archive' ? 'raw' : (process.env.FUZZ_MUTATOR ?? 'typed');
+if (!['typed', 'mixed', 'raw'].includes(mutator)) throw new Error('FUZZ_MUTATOR must be typed, mixed or raw.');
 const root = join(process.env.CARGO_TARGET_DIR ?? 'target', 'fuzz');
 const out = target === 'expression' ? root : join(root, target);
 const corpus = join(out, 'corpus');
 const binary = join(out, target);
+const args = process.argv.slice(2);
+const testMutator = args.length === 1 && args[0] === '--test-mutator';
+const archive = target === 'archive' && !testMutator;
+const features = archive ? 'archive' : 'internal-verify-vm,internal-testing';
 const runtime = process.env.LIBFUZZER;
-if (!runtime) throw new Error('Set LIBFUZZER to the LLVM libclang_rt.fuzzer archive (see docs/development.md).');
+if (!runtime && !testMutator) throw new Error('Set LIBFUZZER to the LLVM libclang_rt.fuzzer archive (see docs/development.md).');
 
 const messages = execFileSync('cargo', [
-    'rustc', '--locked', '--release', '--target-dir', out, '--lib', '--features', features.join(','),
+    // Share the instrumented evaluator between the expression and style harnesses.
+    'rustc', '--locked', '--release', '--target-dir', archive ? out : root, '--lib', '--features', features,
     '--message-format=json-render-diagnostics', '--', '-Cpasses=sancov-module',
     '-Cllvm-args=-sanitizer-coverage-level=3', '-Cllvm-args=-sanitizer-coverage-inline-8bit-counters',
     '-Cllvm-args=-sanitizer-coverage-pc-table', '-Cllvm-args=-sanitizer-coverage-trace-compares',
@@ -39,14 +44,29 @@ for (const line of messages.trim().split('\n')) {
         externs.push('--extern', msg.target.name + '=' + lib);
     }
 }
+mkdirSync(out, {recursive: true});
+// Keep the C++ runtime after the static fuzzer archive for linkers using --as-needed.
+const link = runtime ? ['-Clink-arg=' + runtime, process.platform === 'darwin' ? '-Clink-arg=-lc++' : '-Clink-arg=-lstdc++'] : [];
+if (testMutator) {
+    const tests = join(root, 'mutator-tests');
+    // Compiler-backed tests need the coverage callbacks from libFuzzer.
+    if (!runtime) console.warn('Set LIBFUZZER to include the compiler checks.');
+    execFileSync('rustc', [
+        '--edition=2024', '--test', '--cfg', 'fuzz_typed', ...(runtime ? ['--cfg', 'verify_types', ...link] : []),
+        ...deps, ...externs, 'fuzz/mutator.rs', '-o', tests,
+    ], {stdio: 'inherit'});
+    execFileSync(tests, [], {stdio: 'inherit'});
+    process.exit(0);
+}
+// On macOS libFuzzer looks up the callback by name, so the linker would otherwise strip it.
+const symbol = process.platform === 'darwin' ? '_LLVMFuzzerCustomMutator' : 'LLVMFuzzerCustomMutator';
 execFileSync('rustc', [
-    '--edition=2024', '-O', '-Cpanic=abort', '-Clink-arg=' + runtime,
-    // Keep the C++ runtime after the static fuzzer archive for linkers using --as-needed.
-    process.platform === 'darwin' ? '-Clink-arg=-lc++' : '-Clink-arg=-lstdc++', ...deps, ...externs,
+    '--edition=2024', '-O', '-Cpanic=abort', ...link,
+    ...(mutator === 'raw' ? ['--cfg', 'fuzz_raw'] : ['-Clink-arg=-Wl,-u,' + symbol]),
+    ...(mutator === 'typed' ? ['--cfg', 'fuzz_typed'] : []), ...deps, ...externs,
     `fuzz/${target}.rs`, '-o', binary,
 ], {stdio: 'inherit'});
 
-const args = process.argv.slice(2);
 const env: NodeJS.ProcessEnv = {...process.env};
 if (args.every(arg => arg.startsWith('-'))) {
     mkdirSync(corpus, {recursive: true});

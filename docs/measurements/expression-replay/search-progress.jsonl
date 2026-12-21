@@ -1,0 +1,1 @@
+{"assertTrue":true,"expression":["let","i",["index-of","a",["get","s"]],["!=",["var","i"],["index-of","a",["get","s"],["+",["var","i"],1]]]],"spec":{"type":"boolean"},"cases":[{"feature":{"properties":{"s":"xaa"}}},{"feature":{"properties":{"s":"😀aa"}}}]}

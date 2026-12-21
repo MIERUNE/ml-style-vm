@@ -20,15 +20,37 @@ function collect(dir, out = []) {
     return out;
 }
 
-const zooms = [0, 5, 10, 14];
+const zooms = [0, 2.5, 5, 10, 13.75, 14, 22];
 const features = [
     {type: 1, id: 1, properties: {class: 'primary', name: 'A', rank: 2, color: '#ff0000', num: 1.5, flag: true}},
     {type: 2, id: 'two', properties: {class: 'secondary', name: '', rank: 0, num: -3, flag: false}},
     {type: 3, properties: {}},
+    {type: 1, id: 9007199254740993, properties: {class: null, name: 'Ä ö', rank: -0, num: '1.5', color: 'rgba(255,0,0,0.5)', flag: 'false', big: 1e21}},
 ];
 const featureState = {hover: true, color: '#00ff00', opacity: 0.5};
 const canonical = {z: 10, x: 512, y: 384};
 const availableImages = ['icon-a', 'dot'];
+
+// JSON drops the sign of zero; keep it, along with non-finite numbers, as strings.
+function num(v) {
+    if (Object.is(v, -0)) return '-0';
+    return Number.isFinite(v) ? v : String(v);
+}
+
+// The expression result before default substitution: a value, `null` (also for
+// `undefined`), or `{__error: true}` for a runtime error.
+function rawResult(norm, z, feat, spec) {
+    if (typeof norm.evaluateWithoutErrorHandling !== 'function') {
+        return serializeValue(norm.evaluate({zoom: z}, feat, featureState, canonical, availableImages), spec);
+    }
+    let val;
+    try {
+        val = norm.evaluateWithoutErrorHandling({zoom: z}, feat, featureState, canonical, availableImages);
+    } catch {
+        return {__error: true};
+    }
+    return val === null || val === undefined ? null : serializeValue(val, spec);
+}
 
 function serializeColor(c) {
     return {__type: 'color', rgba: [c.r, c.g, c.b, c.a]};
@@ -60,7 +82,7 @@ function serializeValue(v, spec) {
     }
     if (spec?.type === 'numberArray') {
         const arr = v && typeof v === 'object' && Array.isArray(v.values) ? v.values : Array.isArray(v) ? v : [v];
-        return {__type: 'numberArray', values: arr.map(x => (Number.isFinite(x) ? x : String(x)))};
+        return {__type: 'numberArray', values: arr.map(num)};
     }
     if (spec?.type === 'padding') {
         if (typeof v === 'number') return {__type: 'padding', values: [v, v, v, v]};
@@ -84,7 +106,7 @@ function serializeValue(v, spec) {
         return {__type: 'variableAnchorOffsetCollection', values: v.map(x => serializeValue(x))};
     }
     if (typeof v === 'boolean' || typeof v === 'string') return v;
-    if (typeof v === 'number') return Number.isFinite(v) ? v : String(v);
+    if (typeof v === 'number') return num(v);
     if (Array.isArray(v)) return v.map(x => serializeValue(x));
     if (typeof v === 'object') {
         if ('r' in v && 'g' in v && 'b' in v && 'a' in v && typeof v.r === 'number') {
@@ -163,13 +185,15 @@ for (const file of collect(stylesRoot)) {
                     if (!spec || raw === null || raw === undefined) continue;
                     const norm = expression.normalizePropertyExpression(raw, name, spec, globalState);
                     const results = [];
+                    const rawResults = [];
                     for (const z of zooms) {
                         for (const feat of features) {
                             const val = norm.evaluate({zoom: z}, feat, featureState, canonical, availableImages);
                             results.push(serializeValue(val, spec));
+                            rawResults.push(rawResult(norm, z, feat, spec));
                         }
                     }
-                    entries.push({li, kind: section, name, results});
+                    entries.push({li, kind: section, name, results, raw: rawResults});
                 }
             }
         }
