@@ -344,6 +344,7 @@ fn upstream_gl_js_style_corpus_differential() {
     let mut js_invalid_rs_valid = Vec::new();
     let mut rs_invalid_js_valid = Vec::new();
     let mut entries_checked = 0usize;
+    let mut missing_layers = Vec::new();
     let mut eval_mismatches = Vec::new();
     #[cfg_attr(not(feature = "archive"), allow(unused_mut))]
     let mut archive_mismatches: Vec<String> = Vec::new();
@@ -393,9 +394,11 @@ fn upstream_gl_js_style_corpus_differential() {
         for entry in js_row["entries"].as_array().expect("missing entries") {
             let li = entry["li"].as_u64().unwrap() as usize;
             let Some(id) = raw_layers.get(li).and_then(|l| l.get("id")).and_then(Json::as_str) else {
+                missing_layers.push(format!("{rel} L{li}: missing layer id"));
                 continue;
             };
             let Some(&layer) = layer_by_id.get(id) else {
+                missing_layers.push(format!("{rel} L{li} ({id}): layer dropped by Rust Style::parse_lenient"));
                 continue;
             };
             let kind = entry["kind"].as_str().unwrap();
@@ -457,7 +460,10 @@ fn upstream_gl_js_style_corpus_differential() {
             }
 
             #[cfg(feature = "archive")]
-            if let Some(&restored_layer) = restored_by_id.get(id) {
+            {
+                let restored_layer = restored_by_id
+                    .get(id)
+                    .unwrap_or_else(|| panic!("{rel} L{li} ({id}): layer missing after archive restore"));
                 let restored_actual = eval_layer(restored_layer);
                 if actual != restored_actual {
                     archive_mismatches.push(format!(
@@ -488,6 +494,17 @@ fn upstream_gl_js_style_corpus_differential() {
         rs_invalid_js_valid.iter().filter(|(f, _)| !KNOWN_RS_INVALID_JS_VALID.contains(&f.as_str())).collect();
     assert!(unexpected_js_invalid.is_empty(), "unexpected JS-invalid / Rust-valid styles: {unexpected_js_invalid:?}",);
     assert!(unexpected_rs_invalid.is_empty(), "unexpected Rust-invalid / JS-valid styles: {unexpected_rs_invalid:?}",);
+    assert!(
+        missing_layers.is_empty(),
+        "oracle layers missing from compiled Rust styles ({}):\n{}",
+        missing_layers.len(),
+        missing_layers.iter().take(10).cloned().collect::<Vec<_>>().join("\n"),
+    );
+    assert!(
+        entries_checked >= min_styles,
+        "only {entries_checked} differential entries checked across {} styles (expected at least {min_styles})",
+        js_rows.len(),
+    );
     assert!(
         eval_mismatches.is_empty(),
         "JS vs Rust evaluation mismatches ({}):\n{}",
