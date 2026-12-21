@@ -3,13 +3,23 @@
 // against `ml-style-vm` (`tests/upstream_corpus.rs`).
 //
 // Usage: node scripts/corpus-oracle.mjs PATH_TO_STYLE_SPEC PATH_TO_STYLES_DIR
+// ML_GL_JS_ROOT optionally points to the pinned GL JS source tree.
 import {readdirSync, readFileSync, statSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {join, relative, resolve} from 'node:path';
 
 const specDir = resolve(process.argv[2]);
-const stylesRoot = resolve(process.argv[3]);
-const {Color, expression, featureFilter, latest, validateStyleMin} = createRequire(import.meta.url)(specDir);
+const require = createRequire(import.meta.url);
+const pin = require('../reference/style-spec.json').version;
+const pkg = require(join(specDir, 'package.json'));
+if (pkg.name !== '@maplibre/maplibre-gl-style-spec' || pkg.version !== pin) {
+    throw new Error(`Expected @maplibre/maplibre-gl-style-spec@${pin}, found ${pkg.name}@${pkg.version}`);
+}
+const {Color, derefLayers, expression, featureFilter, groupByLayout, isExpression, latest, validateStyleMin} = require(specDir);
+const glRoot = process.env.ML_GL_JS_ROOT;
+if (glRoot === '') throw new Error('ML_GL_JS_ROOT must not be empty');
+const resolveTokens = glRoot ? require(resolve(glRoot, 'src/util/resolve_tokens.ts')).resolveTokens : undefined;
+if (glRoot && typeof resolveTokens !== 'function') throw new Error('Missing GL JS resolveTokens export');
 
 function collect(dir, out = []) {
     for (const name of readdirSync(dir).sort()) {
@@ -20,7 +30,6 @@ function collect(dir, out = []) {
     return out;
 }
 
-const zooms = [0, 2.5, 5, 10, 13.75, 14, 22];
 const features = [
     {type: 1, id: 1, properties: {class: 'primary', name: 'A', rank: 2, color: '#ff0000', num: 1.5, flag: true}},
     {type: 2, id: 'two', properties: {class: 'secondary', name: '', rank: 0, num: -3, flag: false}},
@@ -144,14 +153,7 @@ function serializeValue(v, spec) {
 const origWarn = console.warn;
 console.warn = () => {};
 
-for (const file of collect(stylesRoot)) {
-    const rel = relative(stylesRoot, file).replaceAll('\\', '/');
-    let doc;
-    try {
-        doc = JSON.parse(readFileSync(file, 'utf8'));
-    } catch {
-        continue;
-    }
+function evaluateStyle(doc, zooms) {
     const validationErrors = validateStyleMin(doc, latest).map(e => e.message);
     const globalState = {};
     if (doc.state && typeof doc.state === 'object') {
@@ -186,18 +188,64 @@ for (const file of collect(stylesRoot)) {
                     const norm = expression.normalizePropertyExpression(raw, name, spec, globalState);
                     const results = [];
                     const rawResults = [];
+                    // SymbolStyleLayer.getValueAndResolveTokens expands literal and camera
+                    // strings only. Let GL JS itself interpret braces and feature values.
+                    const symbol = ltype === 'symbol' && section === 'layout' && (name === 'text-field' || name === 'icon-image');
+                    const expand = symbol && !isExpression(raw) && (norm.kind === 'constant' || norm.kind === 'camera');
+                    const resolved = resolveTokens && expand ? [] : undefined;
                     for (const z of zooms) {
                         for (const feat of features) {
                             const val = norm.evaluate({zoom: z}, feat, featureState, canonical, availableImages);
                             results.push(serializeValue(val, spec));
                             rawResults.push(rawResult(norm, z, feat, spec));
+                            if (resolved) resolved.push(val ? resolveTokens(feat.properties, val) : val);
                         }
                     }
-                    entries.push({li, kind: section, name, results, raw: rawResults});
+                    entries.push({li, kind: section, name, results, raw: rawResults, resolved});
                 }
             }
         }
     }
-    process.stdout.write(JSON.stringify({file: rel, valid: validationErrors.length === 0, errors: validationErrors, entries}) + '\n');
+    const layers = Array.isArray(doc.layers) ? doc.layers : [];
+    const groups = groupByLayout(derefLayers(layers)).map(group => group.map(layer => layer.id));
+    return {valid: validationErrors.length === 0, errors: validationErrors, groups, entries};
+}
+
+if (process.argv[3] === '--symbol-fixture') {
+    if (!resolveTokens) throw new Error('Set ML_GL_JS_ROOT to regenerate the symbol fixture');
+    // Cover both branches of symbol substitution in one mixed layout/paint row.
+    const style = {
+        version: 8,
+        sources: {s: {type: 'vector', tiles: ['https://example.org/{z}/{x}/{y}.pbf']}},
+        layers: [
+            {
+                id: 'labels', type: 'symbol', source: 's', 'source-layer': 'places',
+                layout: {
+                    'text-field': '{{name}}/{class}/{rank}/{flag}/{missing}',
+                    'icon-image': ['literal', 'pin-{name}'],
+                },
+                paint: {'text-opacity': ['case', ['boolean', ['feature-state', 'hover'], false], ['case', ['has', 'rank'], 0.75, 0.25], 0]},
+            },
+            {id: 'shared', ref: 'labels'},
+        ],
+    };
+    const {groups, entries} = evaluateStyle(style, [0]);
+    const columns = entries.map(({kind, name, results, resolved}) => ({kind, name, results, resolved}));
+    const rows = columns.map(c => JSON.stringify(c)).join(',\n    ');
+    console.log(`{\n  "style": ${JSON.stringify(style)},\n  "groups": ${JSON.stringify(groups)},\n  "columns": [\n    ${rows}\n  ]\n}`);
+} else {
+    const stylesRoot = resolve(process.argv[3]);
+    for (const file of collect(stylesRoot)) {
+        const rel = relative(stylesRoot, file).replaceAll('\\', '/');
+        const raw = readFileSync(file, 'utf8');
+        let doc;
+        try {
+            doc = JSON.parse(raw);
+        } catch {
+            continue;
+        }
+        const row = evaluateStyle(doc, [0, 2.5, 5, 10, 13.75, 14, 22]);
+        process.stdout.write(JSON.stringify({file: rel, ...row}) + '\n');
+    }
 }
 console.warn = origWarn;
