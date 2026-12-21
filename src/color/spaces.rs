@@ -34,20 +34,17 @@ pub(super) fn rgb_to_lab([r, g, b, alpha]: [f64; 4]) -> [f64; 4] {
 
 pub(super) fn lab_to_rgb([l, a, b, alpha]: [f64; 4]) -> [f64; 4] {
     let lab2xyz = |t: f64| if t > T1 { t * t * t } else { T2 * (t - T0) };
-    let xyz2rgb = |x: f64| {
-        let abs = x.abs();
-        if abs <= 0.00304 { 12.92 * x } else { js_sign(x) * (1.055 * math::powf(abs, 1.0 / 2.4) - 0.055) }
-    };
     let y = (l + 16.0) / 116.0;
     let x = if a.is_nan() { y } else { y + a / 500.0 };
     let z = if b.is_nan() { y } else { y - b / 200.0 };
     let (y, x, z) = (YN * lab2xyz(y), XN * lab2xyz(x), ZN * lab2xyz(z));
-    [
-        xyz2rgb(3.1338561 * x - 1.6168667 * y - 0.4906146 * z),
-        xyz2rgb(-0.9787684 * x + 1.9161415 * y + 0.033454 * z),
-        xyz2rgb(0.0719453 * x - 0.2289914 * y + 1.4052427 * z),
-        alpha,
-    ]
+    let linear = [
+        3.1338561 * x - 1.6168667 * y - 0.4906146 * z,
+        -0.9787684 * x + 1.9161415 * y + 0.033454 * z,
+        0.0719453 * x - 0.2289914 * y + 1.4052427 * z,
+    ];
+    let [r, g, b] = encode_rgb(linear, 0.00304);
+    [r, g, b, alpha]
 }
 
 /// Linearize sRGB, preserving the sign for extended-gamut channels.
@@ -57,8 +54,23 @@ fn srgb_to_linear(x: f64) -> f64 {
 }
 
 fn linear_to_srgb(x: f64) -> f64 {
+    encode_channel(x, 0.0031308)
+}
+
+#[inline]
+fn encode_channel(x: f64, cutoff: f64) -> f64 {
     let abs = x.abs();
-    if abs > 0.0031308 { js_sign(x) * (1.055 * math::powf(abs, 1.0 / 2.4) - 0.055) } else { 12.92 * x }
+    if abs > cutoff { js_sign(x) * (1.055 * math::powf(abs, 1.0 / 2.4) - 0.055) } else { 12.92 * x }
+}
+
+// Lab and OKLCH use slightly different breakpoints in the Style Spec.
+#[inline]
+fn encode_rgb([r, g, b]: [f64; 3], cutoff: f64) -> [f64; 3] {
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+    if let Some([red, green]) = super::gamma::encode_pair(r, g, cutoff) {
+        return [red, green, encode_channel(b, cutoff)];
+    }
+    [r, g, b].map(|x| encode_channel(x, cutoff))
 }
 
 /// Use ECMAScript sign semantics so zero does not return a unit sign.
@@ -138,13 +150,28 @@ pub(super) fn rgb_to_oklch(rgb: [f64; 4]) -> [f64; 4] {
     [l, c, constrain_angle(math::atan2(b, a).to_degrees()), alpha]
 }
 
+// Share argument reduction across both Cartesian components on Wasm.
+#[inline]
+fn hue_sin_cos(degrees: f64) -> (f64, f64) {
+    let radians = if degrees.is_nan() { 0.0 } else { degrees.to_radians() };
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+    {
+        super::hue::sin_cos(radians)
+    }
+    #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
+    {
+        (math::sin(radians), math::cos(radians))
+    }
+}
+
 /// Retain out-of-gamut channels for interpolation. Cap extreme chroma to keep the conversion finite.
 pub(super) fn oklch_to_rgb([l, c, h, alpha]: [f64; 4]) -> [f64; 4] {
-    let hue = if h.is_nan() { 0.0 } else { h.to_radians() };
+    let (sin, cos) = hue_sin_cos(h);
     let chroma = c.min(1e6);
-    let lms = multiply(&OKLAB_TO_LMS, [l, chroma * math::cos(hue), chroma * math::sin(hue)]);
-    let [r, g, b] = multiply(&XYZ_TO_LINEAR_SRGB, multiply(&LMS_TO_XYZ, lms.map(|v| v * v * v)));
-    [linear_to_srgb(r), linear_to_srgb(g), linear_to_srgb(b), alpha]
+    let lms = multiply(&OKLAB_TO_LMS, [l, chroma * cos, chroma * sin]);
+    let linear = multiply(&XYZ_TO_LINEAR_SRGB, multiply(&LMS_TO_XYZ, lms.map(|v| v * v * v)));
+    let [r, g, b] = encode_rgb(linear, 0.0031308);
+    [r, g, b, alpha]
 }
 
 pub(super) fn oklab_to_rgb([l, a, b, alpha]: [f64; 4]) -> [f64; 4] {
@@ -172,8 +199,8 @@ pub(super) fn rgb_to_hcl(rgb: [f64; 4]) -> [f64; 4] {
 }
 
 pub(super) fn hcl_to_rgb([h, c, l, alpha]: [f64; 4]) -> [f64; 4] {
-    let h = if h.is_nan() { 0.0 } else { h.to_radians() };
-    lab_to_rgb([l, math::cos(h) * c, math::sin(h) * c, alpha])
+    let (sin, cos) = hue_sin_cos(h);
+    lab_to_rgb([l, cos * c, sin * c, alpha])
 }
 
 pub(super) fn hsl_to_rgb([h, s, l, alpha]: [f64; 4]) -> [f64; 4] {

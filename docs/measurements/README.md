@@ -46,6 +46,7 @@ numbers across runs. The [open issues](../issues/README.md) track follow-up work
 | [Value layout](value-size.md) | Native and Wasm value sizes and renderer heap use |
 | [Label expressions](let-split-text-field.md) | Evaluation of `let`, `split`, `join` and `at` in labels |
 | [Scalar color evaluation](direct-color.md) | Cost of returning colors directly |
+| [Wasm color interpolation](wasm-color-hue.md) | SIMD hue and sRGB conversion, numerical checks and paired color ramp timings |
 | [CSS color names](css-names.md) | Lookup strategies for named colors |
 | [Property and operator names](keyword-lookup.md) | Property lookup and recognition of expression special forms |
 | [ICU4X collation](intl-collator.md) | Wasm size with optional locale data |
