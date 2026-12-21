@@ -191,6 +191,13 @@ impl<K: Key> PropertyMap<K> {
             .chain(self.extra.iter().map(|e| &e.1))
     }
 
+    // Include shared defaults and custom properties, just like values().
+    pub(crate) fn named_values(&self) -> impl Iterator<Item = (&str, &PropValue)> {
+        let keys = self.ty.map_or(&[][..], K::slots);
+        let typed = keys.iter().enumerate().filter_map(|(i, k)| Some((k.as_ref()?.name(), self.slot(i)?.0)));
+        typed.chain(self.extra.iter().map(|e| (e.0.as_str(), &e.1)))
+    }
+
     /// Iterate over properties explicitly present in the layer.
     pub fn declarations(&self) -> impl Iterator<Item = (&str, Declared)> {
         let keys = self.ty.map_or(&[][..], K::slots);
