@@ -174,6 +174,14 @@ records the GL JS revision used for the render and query styles.
 
 ### Generated expressions
 
+The [expression property tests](measurements/expression-diff-oracle.md)
+check eight expression families and specification invariants offline.
+Set `ML_STYLE_SPEC` to run the same suite against a persistent Node process.
+
+```sh
+ML_STYLE_SPEC="$PKG" PROPTEST_CASES=256 cargo test --locked --release --all-features --test expression_properties
+```
+
 The [expression replay example](measurements/expression-replay/README.md)
 compares parsing, values and runtime errors with Style Spec JS. It reduces
 disagreements to JSONL inputs that can be replayed with the same runner.
