@@ -129,6 +129,8 @@ impl TileBinding {
     }
 
     fn build(&self, schema: &InputLayout, table: &Arc<TagTable>, dict: &mut BoundDictionary) {
+        #[cfg(feature = "internal-filter-profile")]
+        crate::filter_profile::update(|p| p.bytecode_binds += 1);
         dict.table = Arc::downgrade(table);
         property_slots(schema, table, &mut dict.slots);
         #[cfg(any(test, feature = "internal-testing"))]
