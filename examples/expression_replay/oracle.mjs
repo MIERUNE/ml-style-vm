@@ -41,6 +41,8 @@ function encodeNumber(v) {
 function encodeValue(v) {
     if (v === null) return {t: 'null'};
     if (v === undefined) return {t: 'undefined'};
+    // `["get", "constructor"]` reaches Object.prototype in Style Spec JS 27.6.0.
+    if (typeof v === 'function') return {t: 'function', name: v.name};
     if (typeof v === 'boolean') return {t: 'bool', v};
     if (typeof v === 'number') return encodeNumber(v);
     if (typeof v === 'string') {

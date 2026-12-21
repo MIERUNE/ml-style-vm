@@ -42,6 +42,36 @@ For six contexts and additional operators, add `--generator typed` or
 node examples/expression_replay/oracle.mjs "$ML_STYLE_SPEC" < "$data/controls.jsonl"
 ```
 
+### Known causes
+
+[`known.rs`](../../../examples/expression_replay/known.rs) labels a reduced
+report with `known` only after confirming the cause. For `match-label`, the JS
+error path must point at a `match` label named like an `Object.prototype`
+member. For `inherited-property` and `rgba-array`, replacing only the
+suspected lookup key or array conversion must leave the Rust result
+unchanged and make both engines agree. `projection-null` covers a JS
+`TypeError` for a null `projectionDefinition` property. The mere presence of
+an operator or name is not enough. The stderr summary counts each cause, and
+`--compare --new-only` prints and fails only on unlabelled reports. When the
+first differing case has a known cause, `--new-only` checks the later cases
+of the same request too.
+
+With Style Spec 27.6.0 at `5d51f7b`:
+
+| Generator | Seed | Differences | match-label | inherited-property | rgba-array | New |
+|---|---:|---:|---:|---:|---:|---:|
+| typed | 3 | 1,478 | 1,160 | 235 | 0 | 83 |
+| basic | 2 | 76 | 7 | 68 | 1 | 0 |
+
+The new reports are rounding differences: near-zero channels after HCL
+interpolation, numbers printed by `concat`, and one-ULP `tan` differences
+amplified by later operations (see the
+[extended measurements](../expression-differential.md#results)).
+
+```sh
+"$run" --generate 20000 --generator typed --seed 3 --compare --new-only > new.jsonl
+```
+
 ## What the comparison measures
 
 One JSON line describes a standalone expression compiled once per engine,
