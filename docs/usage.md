@@ -692,7 +692,12 @@ name and JSON metadata. Use `center()`, `center_altitude()`, `zoom()`,
 object gives a 300 ms duration and a 0 ms delay. `font_faces()` lists
 families in document order. A URL string becomes one face with an empty
 Unicode range list. Use `Style::into_parts()` to take ownership of these
-fields. Rebuild cached version 14 archives from the source style for version 15.
+fields.
+
+With the optional `archive` feature, include `archive::format_key()` in the
+cache key alongside the input and compilation options. The renderer API
+changes bump the format from 18 to 19. Recompile older cached styles from
+the original JSON when the format key changes.
 
 ## Evaluate map-wide properties
 
