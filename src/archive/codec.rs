@@ -632,7 +632,7 @@ macro_rules! slice {
         }
     )*};
 }
-slice!(f64, crate::color::Color, (f64, u32), (Arc<str>, Expression, Expression));
+slice!(f64, crate::color::Color, (f64, u32), crate::source::ClusterProperty);
 macro_rules! read_map {
     () => {
         fn get(r: &mut Reader<'_>) -> Result<Self> {

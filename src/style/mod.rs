@@ -41,8 +41,45 @@ pub(crate) use tokens::token_ranges;
 pub use validation::{Diagnostic, DiagnosticCode, Severity, lint, validate};
 
 use crate::{Expression, Object, PropValue, Value, hash::HashMap, source::Source};
+use alloc::borrow::Cow;
 use alloc::sync::Arc;
 use serde_json::Value as J;
+
+/// A MapLibre style JSON input accepted by [`Style::parse`].
+///
+/// Implemented for owned [`serde_json::Value`], borrowed `&serde_json::Value`,
+/// and [`alloc::borrow::Cow<'_, serde_json::Value>`]. Passing an owned value
+/// moves `sources` and `metadata` into the compiled [`Style`], avoiding a second
+/// copy of inline GeoJSON data; moved collections keep their spare capacity.
+/// Passing a borrowed value leaves the caller's document intact and copies those
+/// retained fields.
+#[expect(private_bounds, reason = "Only JSON style values may be passed to Style::parse")]
+pub trait StyleInput<'a>: SealedStyleInput<'a> {}
+
+pub(crate) trait SealedStyleInput<'a> {
+    fn into_cow(self) -> Cow<'a, J>;
+}
+
+impl SealedStyleInput<'static> for J {
+    fn into_cow(self) -> Cow<'static, J> {
+        Cow::Owned(self)
+    }
+}
+impl StyleInput<'static> for J {}
+
+impl<'a> SealedStyleInput<'a> for &'a J {
+    fn into_cow(self) -> Cow<'a, J> {
+        Cow::Borrowed(self)
+    }
+}
+impl<'a> StyleInput<'a> for &'a J {}
+
+impl<'a> SealedStyleInput<'a> for Cow<'a, J> {
+    fn into_cow(self) -> Cow<'a, J> {
+        self
+    }
+}
+impl<'a> StyleInput<'a> for Cow<'a, J> {}
 
 // Look up the original definition once per ref. Do not follow ref chains.
 // Duplicate IDs use the last definition, including forward references.
@@ -370,7 +407,7 @@ impl Style {
 
     /// Compile with defaults for invalid properties and no filter for invalid filters.
     /// Skips validation. Use [`Self::parse`] to reject invalid styles.
-    pub fn parse_lenient(mut style: J) -> Style {
+    pub fn parse_lenient(style: J) -> Style {
         let compiler = LayerCompiler::new(&style);
         let compiled = CompiledStyle {
             geojson: geojson_options(&style, &compiler.global_state().0, |_, _, _| {}),
@@ -378,23 +415,36 @@ impl Style {
             layers: compiler.compile(),
             global_state: compiler.global_state().clone(),
         };
-        let sources = style.get_mut("sources").map(J::take);
-        let metadata = style.get_mut("metadata").map(J::take);
-        Self::assemble(&style, sources, metadata, compiled)
+        Self::assemble_owned(style, compiled)
     }
 
     /// Validate and compile a complete style using the same checks as [`validate`].
     /// On error, return all diagnostics, including warnings. Warnings alone are accepted.
     ///
-    /// Use [`StyleCompiler::compile`] to inspect warnings and reuse programs across edits.
+    /// Pass an owned `serde_json::Value` to move `sources` and `metadata` into the
+    /// compiled style without copying large inline GeoJSON documents (moved collections
+    /// keep their spare capacity). Pass `&serde_json::Value` to keep the input for
+    /// later edits. Use [`StyleCompiler::compile`] to inspect warnings and reuse
+    /// programs across edits.
     #[doc(alias = "compile_style")]
-    pub fn parse(style: impl core::borrow::Borrow<J>) -> Result<Style, crate::Errors<Diagnostic>> {
-        let input = style.borrow();
-        let (compiled, diagnostics) = validation::check(input, false);
+    pub fn parse<'a>(style: impl StyleInput<'a>) -> Result<Style, crate::Errors<Diagnostic>> {
+        let style = style.into_cow();
+        let (compiled, diagnostics) = validation::check(&style, false);
         if diagnostics.iter().any(|d| d.severity == Severity::Error) {
             return Err(diagnostics.into());
         }
-        Ok(Self::assemble(input, input.get("sources").cloned(), input.get("metadata").cloned(), compiled))
+        Ok(match style {
+            Cow::Owned(owned) => Self::assemble_owned(owned, compiled),
+            Cow::Borrowed(input) => {
+                Self::assemble(input, input.get("sources").cloned(), input.get("metadata").cloned(), compiled)
+            }
+        })
+    }
+
+    fn assemble_owned(mut style: J, compiled: CompiledStyle) -> Style {
+        let sources = style.get_mut("sources").map(J::take);
+        let metadata = style.get_mut("metadata").map(J::take);
+        Self::assemble(&style, sources, metadata, compiled)
     }
 
     fn assemble(style: &J, sources: Option<J>, metadata: Option<J>, mut compiled: CompiledStyle) -> Style {
