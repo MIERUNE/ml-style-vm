@@ -409,7 +409,10 @@ For a compact tile row, borrow the same `Properties` passed to `Matcher`
 and supply its geometry type and optional ID in `FeatureParts`. A string ID
 can borrow a `&str` via `Some(name.into())`. Use
 `scan.evaluate_parts_with_state(parts, &state)` for per-feature state.
-Both methods leave the row with the caller. Coordinates still require a full `Feature`.
+Use the same input with `EvalContext::with_feature_parts` or
+`set_feature_parts` for individual expressions and properties. Switching
+inputs clears feature state. Attach it after selecting the new row.
+Coordinates still require a full `Feature`.
 
 Output order follows the request, including duplicate keys. Consume the returned
 slice before the next call. Keep one scan per worker. It shares identical scalar
@@ -547,6 +550,12 @@ root state defaults stay fixed. The editor stores compact layer declarations
 and compiled programs. It resolves legacy `ref` inheritance once at initialization.
 Source data, including inline GeoJSON, stays with the host.
 
+When loading both the document and an editor, use
+`Style::parse_lenient_with_editor(json)`. They share the initial compiled
+programs. If the declarations cannot be edited, the document is still
+available and the editor is `None`. Later edits affect the editor's
+revision. Look up a layer with `editor.layer(id)` or `editor.layer_index(id)`.
+
 ```rust
 use ml_style_vm::style::{LayerEdit, LayerEditor};
 use serde_json::json;
@@ -572,14 +581,20 @@ null to clear a filter, layout or paint declaration and `None` to clear a zoom b
 (unlike MapLibre GL JS `setLayerZoomRange`, where `null` leaves the bound unchanged).
 The editor checks targets and bounds while staging edits, then validates only the
 touched layout properties, paint properties and filter of each changed layer. A rejected batch leaves
-the previous revision usable. A batch with no changes returns two empty lists.
+the previous revision usable. A batch with no changes returns empty lists.
 
 `edited` lists the layers recompiled once for the batch. `affected` also includes
 peers whose layout or zoom group may have changed (paint-only edits leave layout
-groups unchanged). Both lists contain indices
-in drawing order. Refresh derived filter plans and invalidate cached buckets
-that depend on those groups. A new property read may require decoding a tile
-again if the host previously discarded that attribute.
+groups unchanged). The lists `filter_edited`, `layout_edited`, `paint_edited`
+and `zoom_edited` identify the fields that changed in the final revision.
+All lists contain indices in drawing order.
+
+Pass the edited indices for which `changes.is_paint_only(i)` is false to
+`editor.layers().filter_groups_for_layers(&indices)`. Replace every returned
+handle, including peers and entries that are now `None`. A paint-only edit
+can keep its filter but still require new feature attributes, coordinates or
+mesh data. A new property read may require decoding a tile again if the host
+previously discarded that attribute.
 
 ## Compile successive revisions
 

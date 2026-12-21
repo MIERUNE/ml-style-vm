@@ -376,7 +376,7 @@ impl PropertyScan<'_> {
         parts: FeatureParts<'f>,
         state: impl Into<Option<&'f crate::Object>>,
     ) -> &[Value] {
-        self.evaluate_row(Some(ScanInput::Parts(&parts)), state.into())
+        self.evaluate_row(Some(ScanInput::Parts(parts)), state.into())
     }
 
     fn evaluate_row(&mut self, input: Option<ScanInput<'_>>, state: Option<&crate::Object>) -> &[Value] {

@@ -404,3 +404,108 @@ fn paint_edit_updates_needs_geometry_and_uncompiled_inputs() {
     editor.apply_edits([LayerEdit::Paint { id: "a", property: "line-width", value: J::Null }]).unwrap();
     assert!(!editor.layers()[0].needs_geometry());
 }
+
+#[test]
+fn changes_report_edit_categories_and_lookup_helpers() {
+    let mut editor = LayerEditor::new(&sample()).unwrap();
+    assert_eq!(editor.layer_index("a"), Some(1));
+    assert_eq!(editor.layer_index("missing"), None);
+    assert_eq!(editor.layer("a").map(Layer::id), Some("a"));
+    assert!(editor.layer("missing").is_none());
+
+    // Paint-only edit, even paired with a cancelled layout edit, stays paint-only.
+    let changes = editor
+        .apply_edits([
+            LayerEdit::Layout { id: "a", property: "visibility", value: json!("none") },
+            LayerEdit::Layout { id: "a", property: "visibility", value: J::Null },
+            LayerEdit::Paint { id: "a", property: "line-width", value: json!(5) },
+        ])
+        .unwrap();
+    assert_eq!(changes.edited, [1]);
+    assert_eq!(changes.affected, [1]);
+    assert!(changes.filter_edited.is_empty());
+    assert!(changes.layout_edited.is_empty());
+    assert_eq!(changes.paint_edited, [1]);
+    assert!(changes.zoom_edited.is_empty());
+    assert!(changes.is_paint_only(1));
+    assert!(!changes.is_paint_only(0));
+
+    // Mixed batch classifies each kind independently.
+    let mixed = editor
+        .apply_edits([
+            LayerEdit::Filter { id: "a", filter: json!(["==", "class", "road"]) },
+            LayerEdit::Layout { id: "other", property: "visibility", value: json!("none") },
+            LayerEdit::Paint { id: "b", property: "line-color", value: json!("#00ff00") },
+            LayerEdit::ZoomRange { id: "d", min: Some(2.), max: Some(12.) },
+        ])
+        .unwrap();
+    assert_eq!(mixed.filter_edited, [1]);
+    assert_eq!(mixed.layout_edited, [2]);
+    assert_eq!(mixed.paint_edited, [3]);
+    assert_eq!(mixed.zoom_edited, [5]);
+    assert!(!mixed.is_paint_only(1));
+    assert!(!mixed.is_paint_only(2));
+    assert!(mixed.is_paint_only(3));
+    assert!(!mixed.is_paint_only(5));
+}
+
+#[test]
+fn parse_lenient_with_editor_shares_layers_and_falls_back_on_uneditable_styles() {
+    let inline = json!({
+        "version": 8,
+        "sources": {"s": {"type": "geojson", "data": {"type": "FeatureCollection", "features": []}}},
+        "layers": [
+            {"id": "a", "type": "line", "source": "s", "filter": ["==", "kind", "road"]},
+            {"id": "b", "ref": "a", "paint": {"line-color": "red"}}
+        ]
+    });
+    let (style, editor) = crate::style::Style::parse_lenient_with_editor(inline);
+    let mut editor = editor.expect("editable style returns LayerEditor");
+    assert_eq!(style.layers().len(), 2);
+    assert!(Arc::ptr_eq(&style.layers()[0].data, &editor.layers()[0].data));
+    assert!(Arc::ptr_eq(&style.layers()[1].data, &editor.layers()[1].data));
+    assert_eq!(style.sources().len(), 1);
+    let changes = editor.apply_edits([LayerEdit::Paint { id: "b", property: "line-width", value: json!(3) }]).unwrap();
+    assert!(changes.is_paint_only(1));
+
+    // Duplicate IDs cannot be edited, but still produce a lenient Style.
+    let dup = json!({"layers": [
+        {"id": "dup", "type": "background"},
+        {"id": "dup", "type": "background"}
+    ]});
+    let (style, editor) = crate::style::Style::parse_lenient_with_editor(dup);
+    assert!(editor.is_none());
+    assert_eq!(style.layers().len(), 2);
+}
+
+#[test]
+fn filter_groups_for_layers_rebuilds_only_touched_source_layers() {
+    let mut editor = LayerEditor::new(&sample()).unwrap();
+    let changes = editor
+        .apply_edits([
+            LayerEdit::Filter { id: "a", filter: json!(["==", "class", "road"]) },
+            LayerEdit::Filter { id: "d", filter: J::Null },
+        ])
+        .unwrap();
+    let updated = editor.layers().filter_groups_for_layers(&changes.edited);
+    // Only source "s" layers (indices 1, 3, 4, 5) are rebuilt; background (0) and source "t" (2) are untouched.
+    let indices: Vec<_> = updated.iter().map(|(i, _)| *i).collect();
+    assert_eq!(indices, [1, 3, 4, 5]);
+    assert!(updated[0].1.is_some()); // a (index 1) keeps filter batching
+    assert!(updated[1].1.is_some()); // b (index 3)
+    assert!(updated[2].1.is_some()); // c (index 4)
+    assert!(updated[3].1.is_none()); // d (index 5) removed its filter
+
+    let full = editor.layers().filter_groups();
+    let road =
+        crate::Properties::Object(Arc::new([("class".into(), crate::Value::from("road"))].into_iter().collect()));
+    let env = crate::Environment::at_zoom(6.);
+    let group_a = updated[0].1.as_ref().unwrap();
+    let full_a = full[1].as_ref().unwrap();
+    assert_eq!(group_a.index(), full_a.index());
+    assert_eq!(group_a.slot(), full_a.slot());
+    let m_partial = group_a.evaluate_many(&env, core::slice::from_ref(&road), |p| (p, crate::GeometryType::LineString));
+    let m_full = full_a.evaluate_many(&env, core::slice::from_ref(&road), |p| (p, crate::GeometryType::LineString));
+    assert_eq!(m_partial.features(group_a.slot()), m_full.features(full_a.slot()));
+    assert_eq!(m_partial.features(group_a.slot()), [0]);
+}

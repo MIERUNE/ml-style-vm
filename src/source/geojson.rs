@@ -41,8 +41,11 @@ pub struct GeoJsonOptions {
     /// Assign identifiers from feature order.
     pub generate_id: bool,
     /// Name of the property used as the feature ID during GeoJSON evaluation.
-    /// Only the string form of `promoteId` is used for GeoJSON.
+    /// Only the string form of `promoteId` populates this field.
     pub promote_id: Option<String>,
+    /// Property name from an object-form `promoteId` keyed by `"_geojsonTileLayer"`.
+    /// Unlike [`Self::promote_id`], MapLibre GL JS applies this only when the property exists.
+    pub layer_promote_id: Option<String>,
     /// Compute distances along lines for line gradients.
     pub line_metrics: bool,
     /// Present when the style enables clustering.
@@ -103,6 +106,7 @@ impl GeoJsonOptions {
             attribution: source["attribution"].as_str().map(str::to_owned),
             generate_id: source["generateId"] == true,
             promote_id: source["promoteId"].as_str().map(str::to_owned),
+            layer_promote_id: source["promoteId"]["_geojsonTileLayer"].as_str().map(str::to_owned),
             line_metrics: source["lineMetrics"] == true,
             cluster,
             filter,
@@ -274,6 +278,7 @@ record!(GeoJsonOptions {
     tolerance,
     generate_id,
     promote_id,
+    layer_promote_id,
     line_metrics,
     cluster,
     filter,

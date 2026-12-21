@@ -120,7 +120,7 @@ const TILE_FIELDS: [&str; 9] =
     ["tiles", "minzoom", "maxzoom", "scheme", "bounds", "tileSize", "encoding", "sparse", "attribution"];
 
 /// A vector, raster or raster-dem source before TileJSON resolution.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct TiledSource {
     /// TileJSON document to fetch, including when the style also lists `tiles`.
