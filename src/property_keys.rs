@@ -1,4 +1,4 @@
-//! Static analysis of feature property reads on the compiled tree.
+//! Static analysis of feature property and global state reads on the compiled tree.
 
 use crate::property::PropertyRepr;
 use crate::style::{Layer, Layout, Style, token_ranges};
@@ -50,7 +50,49 @@ impl PropertyKeys {
     }
 }
 
+/// Global state references grouped by the part of a layer that reads them.
+/// A key may occur in several groups. Visibility is separate from other layout values.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct LayerGlobalStateKeys {
+    /// Keys used by the layer filter.
+    pub filter: BTreeSet<String>,
+    /// Keys used by layout properties other than visibility.
+    pub layout: BTreeSet<String>,
+    /// Keys used by paint properties.
+    pub paint: BTreeSet<String>,
+    /// Keys used by the visibility expression.
+    pub visibility: BTreeSet<String>,
+}
+
 impl Expression {
+    /// Literal `global-state` keys referenced in any branch or binding of this
+    /// expression or filter. Includes keys whose values were bound at compile
+    /// time, even when no runtime global state dependency remains.
+    pub fn global_state_keys(&self) -> BTreeSet<String> {
+        let mut keys = BTreeSet::new();
+        self.collect_global_state_keys(&mut keys);
+        keys
+    }
+
+    fn collect_global_state_keys(&self, keys: &mut BTreeSet<String>) {
+        self.all_global_state_keys(|key| {
+            keys.insert(key.to_owned());
+            true
+        });
+    }
+
+    // Incremental compilation can stop on the first changed default without allocating a set.
+    pub(crate) fn all_global_state_keys(&self, mut predicate: impl FnMut(&str) -> bool) -> bool {
+        fn visit(e: &Expr, predicate: &mut impl FnMut(&str) -> bool) -> Option<()> {
+            if let Node::GlobalState(key) = &e.node {
+                return predicate(key).then_some(());
+            }
+            e.try_each_child(|child| visit(child, predicate))
+        }
+        visit(&self.expr, &mut predicate).is_some()
+    }
+
     /// Feature properties read by this expression or filter, including legacy filters.
     /// A computed key or `["properties"]` requires [`PropertyKeys::All`]. An explicit
     /// object argument to `get` or `has` is traversed for its own feature reads.
@@ -84,6 +126,12 @@ impl Expression {
 }
 
 impl PropValue {
+    /// Global state keys referenced by this property. Constants and legacy
+    /// stop functions have no global state reads.
+    pub fn global_state_keys(&self) -> BTreeSet<String> {
+        self.as_expression().map(Expression::global_state_keys).unwrap_or_default()
+    }
+
     /// Feature properties read when evaluating the value, including legacy functions.
     /// Use [`Layer::property_keys`] to include subsequent text and icon token substitution.
     pub fn property_keys(&self) -> PropertyKeys {
@@ -121,6 +169,34 @@ impl PropValue {
 }
 
 impl Layer {
+    /// Group global state references for selective invalidation. Returns
+    /// `None` for incomplete layers, where skipping an update may be unsafe.
+    /// Call once per style revision and retain the result across state changes.
+    pub fn global_state_keys(&self) -> Option<LayerGlobalStateKeys> {
+        if self.has_uncompiled_inputs() {
+            return None;
+        }
+        let mut keys = LayerGlobalStateKeys::default();
+        if let Some(filter) = self.filter() {
+            filter.collect_global_state_keys(&mut keys.filter);
+        }
+        for (name, value) in self.layout_properties().named_values() {
+            if let Some(expr) = value.as_expression() {
+                expr.collect_global_state_keys(if name == "visibility" {
+                    &mut keys.visibility
+                } else {
+                    &mut keys.layout
+                });
+            }
+        }
+        for value in self.paint_properties().values() {
+            if let Some(expr) = value.as_expression() {
+                expr.collect_global_state_keys(&mut keys.paint);
+            }
+        }
+        Some(keys)
+    }
+
     /// Union of filter, layout and paint reads, including `{name}` substitutions in
     /// `text-field` and `icon-image`. Uncompiled declarations require [`PropertyKeys::All`].
     pub fn property_keys(&self) -> PropertyKeys {
