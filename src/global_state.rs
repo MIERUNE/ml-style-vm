@@ -70,7 +70,8 @@ impl GlobalState {
     /// style defaults, so they are ignored during comparison.
     /// Use [cache_eq](Self::cache_eq) for expression cache invalidation.
     pub fn structural_eq(&self, other: &Self) -> bool {
-        self.overrides_eq(other, Value::structural_eq)
+        let mut comparison = crate::value::StructuralEq::default();
+        self.overrides_eq(other, |a, b| comparison.values(a, b))
     }
 
     /// Compare overrides for reuse with the same defaults and other evaluation inputs.
@@ -110,7 +111,7 @@ impl GlobalState {
         removed_or_changed.chain(added)
     }
 
-    fn overrides_eq(&self, other: &Self, equal: impl Fn(&Value, &Value) -> bool) -> bool {
+    fn overrides_eq<'a>(&'a self, other: &'a Self, mut equal: impl FnMut(&'a Value, &'a Value) -> bool) -> bool {
         if Arc::ptr_eq(&self.0, &other.0) {
             return true;
         }
