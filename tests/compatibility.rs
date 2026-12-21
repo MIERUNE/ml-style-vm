@@ -91,3 +91,83 @@ fn layout_groups_match_upstream_group_by_layout() {
         assert_eq!(actual, case["groups"], "{name}");
     }
 }
+
+mod expressions {
+    use ml_style_vm::{EvalContext, Feature, Object, Properties, Value, compile_expression};
+    use serde_json::{Value as Json, json};
+    use std::sync::Arc;
+
+    fn evaluate(expr: &Json, ctx: &EvalContext<'_>) -> Value {
+        compile_expression(expr, &Json::Null, None).unwrap().try_evaluate(ctx).unwrap()
+    }
+
+    // JavaScript Object.prototype names are ordinary data keys, including when set to null.
+    #[test]
+    fn lookups_distinguish_missing_null_and_explicit_keys() {
+        for key in ["__proto__", "constructor", "toString", "hasOwnProperty"] {
+            let get = compile_expression(&json!(["get", key]), &Json::Null, None).unwrap();
+            let has = compile_expression(&json!(["has", key]), &Json::Null, None).unwrap();
+            let state = compile_expression(&json!(["feature-state", key]), &Json::Null, None).unwrap();
+            for input in [None, Some(Value::Null), Some(Value::from("road"))] {
+                let mut properties = Object::new();
+                let mut feature_state = Object::new();
+                if let Some(value) = &input {
+                    properties.insert(key.into(), value.clone());
+                    feature_state.insert(key.into(), Value::from("selected"));
+                }
+                let feature = Feature::new(Properties::Object(Arc::new(properties)));
+                let ctx = EvalContext::new(&feature).with_feature_state(&feature_state);
+                assert_eq!(has.try_evaluate(&ctx).unwrap().as_bool(), Some(input.is_some()), "{key}");
+                assert!(get.try_evaluate(&ctx).unwrap().structural_eq(input.as_ref().unwrap_or(&Value::Null)), "{key}");
+                let actual = state.try_evaluate(&ctx).unwrap();
+                if input.is_some() {
+                    assert_eq!(actual.as_str(), Some("selected"), "{key}");
+                } else {
+                    assert!(actual.is_null(), "{key}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn match_accepts_prototype_names_and_rejects_real_duplicates() {
+        let input = json!(["get", "kind"]);
+        let expr = json!(["match", input, "__proto__", 1, ["constructor", "toString", "hasOwnProperty"], 2, 0]);
+        let compiled = compile_expression(&expr, &Json::Null, None).unwrap();
+        for (key, expected) in
+            [("__proto__", 1.), ("constructor", 2.), ("toString", 2.), ("hasOwnProperty", 2.), ("other", 0.)]
+        {
+            let mut props = Object::new();
+            props.insert("kind".into(), Value::from(key));
+            let feature = Feature::new(Properties::Object(Arc::new(props)));
+            let value = compiled.try_evaluate(&EvalContext::new(&feature)).unwrap();
+            assert_eq!(value.as_f64(), Some(expected), "{key}");
+        }
+        let duplicate = json!(["match", input, ["road", "__proto__"], 1, "__proto__", 2, 0]);
+        let Err(errors) = compile_expression(&duplicate, &Json::Null, None) else { panic!("duplicate accepted") };
+        assert_eq!(errors[0].path, "[4]");
+        assert_eq!(errors[0].message, "Branch labels must be unique.");
+    }
+
+    #[test]
+    fn color_arrays_preserve_straight_channels_and_premultiply_once() {
+        for alpha in [0., 0.25, 0.5, 1.] {
+            let channels = json!([64, 32, 16, alpha]);
+            let mut props = Object::new();
+            props.insert("paint".into(), Value::from_json(&channels));
+            let feature = Feature::new(Properties::Object(Arc::new(props)));
+            let ctx = EvalContext::new(&feature);
+            for arg in [json!(["literal", channels]), json!(["get", "paint"])] {
+                let expr = json!(["to-color", arg]);
+                let value = evaluate(&expr, &ctx);
+                let color = value.as_color().unwrap();
+                assert_eq!(
+                    color.premultiplied_rgba(),
+                    [64. / 255. * alpha, 32. / 255. * alpha, 16. / 255. * alpha, alpha]
+                );
+                let round_trip = evaluate(&json!(["to-rgba", expr]), &ctx);
+                assert!(round_trip.structural_eq(&Value::from_json(&channels)), "{arg} at alpha {alpha}");
+            }
+        }
+    }
+}

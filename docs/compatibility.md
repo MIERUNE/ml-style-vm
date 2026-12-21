@@ -17,6 +17,36 @@ For label templates, `resolve_tokens` replaces an absent property with
 an empty string and an explicit null with the text `null`.
 Expression conversion still follows the expression language's string conversion rules.
 
+## Property names and match labels
+
+Feature properties, explicit objects and feature state contain only the
+keys supplied by the caller. Names such as `__proto__`, `constructor`,
+`toString` and `hasOwnProperty` are valid data. For an absent key, `has`
+returns false and `get` and `feature-state` return null. For a property set
+to null, `has` returns true. A `match` label with any of these names selects
+its branch like any other string. Repeating the same label, even in a
+different group, is a parse error.
+
+Style Spec JS 27.6.0 can find inherited names when reading a property or
+checking for duplicate labels. The VM follows the supplied data and the
+labels in the expression. A style shared across engines can avoid these
+differences by choosing names outside JavaScript's object prototype.
+
+## Color arrays and alpha
+
+`to-color` reads `[r, g, b, a]` as straight RGB channels in the range
+0–255 and alpha in the range 0–1. Omitting alpha gives 1. The VM multiplies
+RGB by alpha once for compositing. `to-rgba` returns the straight channels,
+preserving the original RGB even when alpha is zero.
+
+For example, `["to-rgba", ["to-color", ["literal", [64, 32, 16, 0.5]]]]`
+returns `[64, 32, 16, 0.5]` in the VM. Style Spec JS 27.6.0 treats the array
+as premultiplied and returns `[128, 64, 32, 0.5]`. For a portable expression
+with separate channels, use `["rgba", 64, 32, 16, 0.5]`.
+
+The [replay measurements](measurements/expression-replay/compatibility.md)
+and [Rust compatibility tests](../tests/compatibility.rs) cover both decisions.
+
 ## Source URLs
 
 Fetch `TiledSource::url` when present, even if the style also supplies

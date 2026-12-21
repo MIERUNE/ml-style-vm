@@ -79,9 +79,11 @@ the parser with the VM, so independent Style Spec comparisons still matter.
   [extended generators](../measurements/expression-differential.md) add
   six contexts, typed operator combinations and rejection cases. The
   210,000-request run found differences for inherited JS property names,
-  RGBA array conversion and numeric precision. Deciding how to handle
-  inherited names, testing full styles and promoting confirmed cases into
-  `tests/compatibility/` remain open.
+  RGBA array conversion and numeric precision. The [compatibility guide](../compatibility.md#property-names-and-match-labels)
+  and [regression tests](../../tests/compatibility.rs) record the decisions
+  for lookups, labels and color arrays. The [remaining 261 reports](../measurements/expression-replay/compatibility.md#remaining-reports)
+  include mixed causes and amplified rounding differences. Investigating
+  these and testing full styles remain open.
 
 ## Checks before adoption
 
