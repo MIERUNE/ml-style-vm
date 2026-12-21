@@ -15,6 +15,14 @@ attribute decoding, composite endpoints and typed output on three fixtures.
 Americana exceeds 3× and Liberty stays below 2×. Worker integration, layout
 sharing, rich text fidelity and feature-state updates remain open.
 
+## Layer edits, 2026-12-21
+
+`LayerEditor::apply_edits` accepts layout, filter and zoom changes for multiple
+layers in a single revision. It reports the layers it recompiled and peers in
+their old and new layout groups. The renderer still owns resource requests,
+bucket invalidation and frame boundaries. Paint edits, transitions and changes
+to layer order remain outside this API. See the [native measurements](../measurements/layer-edits/README.md).
+
 ## Calls and coverage
 
 | Phase and source | Work unit | Existing VM support | Remaining work |

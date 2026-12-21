@@ -116,6 +116,17 @@ impl<K: Key> PropertyMap<K> {
         PropertyMap { ty, index, written: Vec::new(), defaults, extra: Vec::new(), key: PhantomData }
     }
 
+    pub(super) fn clone_map(&self) -> Self {
+        PropertyMap {
+            ty: self.ty,
+            index: self.index.clone(),
+            written: self.written.clone(),
+            defaults: self.defaults.clone(),
+            extra: self.extra.clone(),
+            key: PhantomData,
+        }
+    }
+
     pub(super) fn insert(&mut self, name: &str, value: PropValue, how: Option<Declared>) {
         match K::from_name(name).filter(|k| self.has_slot(*k)) {
             Some(k) => self.write(k.slot(), value, how),
