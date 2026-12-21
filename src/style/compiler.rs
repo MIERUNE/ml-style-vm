@@ -108,6 +108,7 @@ impl<'a> LayerCompiler<'a> {
         old: &Layer,
         recompile_filter: bool,
         recompile_layout: bool,
+        recompile_paint: bool,
         mut uncompiled: u8,
         programs: &mut Programs<'b>,
         report: Report<'_>,
@@ -140,7 +141,15 @@ impl<'a> LayerCompiler<'a> {
         } else {
             old.data.layout.clone_map()
         };
-        let paint = old.data.paint.clone_map();
+        let paint = if recompile_paint {
+            uncompiled &= !UNCOMPILED_PAINT;
+            compile_properties::<Paint>(None, state, input.paint, &ty, programs, &mut |path, message| {
+                uncompiled |= UNCOMPILED_PAINT;
+                report(path, message);
+            })
+        } else {
+            old.data.paint.clone_map()
+        };
         let needs_geometry = filter.as_ref().is_some_and(|f| f.needs_geometry())
             || layout.values().chain(paint.values()).any(PropValue::needs_geometry);
         let has_uncompiled_inputs = ty.index().is_none() || uncompiled != 0;
