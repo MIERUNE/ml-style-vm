@@ -1,5 +1,6 @@
-use super::{Builtin, Declared, LayerType, PropertyMap, compiler::Report};
+use super::{Builtin, Declared, LayerType, PropertyMap};
 use crate::{Expression, Object, ParseError, PropValue, Spec, Value, hash::HashMap};
+use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::hash::{BuildHasher, Hash, Hasher};
@@ -194,18 +195,26 @@ pub(super) fn builtin_spec<K: Builtin>(index: usize, name: &str) -> Option<&'sta
     (key.types() >> index & 1 != 0).then(|| &crate::keys::SPECS[K::IDS[index][key.slot()] as usize])
 }
 
+type PropertyReport<'r> = &'r mut dyn FnMut(&str, ParseError);
+
 pub(super) fn compile_properties<'a, K: Builtin>(
     spec: Option<&'a J>,
     state: ExpressionState<'_>,
     given: &'a J,
     ty: &LayerType,
     programs: &mut Programs<'a>,
-    report: Report<'_>,
+    report: PropertyReport<'_>,
 ) -> PropertyMap<K> {
     let kind = K::KIND;
     let written = given.as_object().into_iter().flatten();
-    let unknown = |report: Report<'_>, name: &str| {
-        report(format!("{kind}[{name:?}]"), format!("Unknown {kind} property {name:?} for {:?}.", ty.name()));
+    let unknown = |report: PropertyReport<'_>, name: &str| {
+        report(
+            name,
+            ParseError {
+                path: String::new(),
+                message: format!("Unknown {kind} property {name:?} for {:?}.", ty.name()),
+            },
+        );
     };
     if let Some(spec) = spec {
         let mut map = PropertyMap::new(ty.index(), Arc::new([]));
@@ -275,16 +284,17 @@ pub(super) fn compile_properties<'a, K: Builtin>(
     map
 }
 
-fn report_fallback(report: Report<'_>, kind: &str, name: &str, fallback: Option<Fallback>) {
+fn report_fallback(report: PropertyReport<'_>, kind: &str, name: &str, fallback: Option<Fallback>) {
     match fallback {
         Some(Fallback::Invalid(errors)) => {
             for error in errors {
-                report(format!("{kind}[{name:?}]{}", error.path), error.message);
+                report(name, error);
             }
         }
-        Some(Fallback::Value) => {
-            report(format!("{kind}[{name:?}]"), format!("Could not compile {kind} property {name:?}."))
-        }
+        Some(Fallback::Value) => report(
+            name,
+            ParseError { path: String::new(), message: format!("Could not compile {kind} property {name:?}.") },
+        ),
         None => {}
     }
 }

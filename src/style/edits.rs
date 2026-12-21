@@ -1,7 +1,11 @@
 //! Atomic edits to a fixed set of style layers.
 use super::{
     CompiledLayers, Diagnostic, DiagnosticCode, Layer, LayerCompiler, Severity, StyleCompiler,
-    compatibility::LayerInput, compiler::LayoutGroups, incremental::Reuse, programs::Programs, validation,
+    compatibility::LayerInput,
+    compiler::{LayoutGroups, Target, Uncompiled},
+    incremental::Reuse,
+    programs::Programs,
+    validation,
 };
 use crate::{Errors, hash::HashMap};
 use alloc::collections::{BTreeMap, BTreeSet, btree_map::Entry};
@@ -87,11 +91,21 @@ fn at(i: usize, field: &str, message: impl Into<String>) -> Errors<Diagnostic> {
 }
 
 #[derive(Default)]
-struct Touched {
-    filter: bool,
-    layout: BTreeSet<String>,
-    paint: BTreeSet<String>,
+pub(super) struct Touched {
+    pub(super) filter: bool,
+    pub(super) layout: BTreeSet<String>,
+    pub(super) paint: BTreeSet<String>,
     zoom: bool,
+}
+
+impl Touched {
+    fn contains(&self, target: Target<'_>) -> bool {
+        match target {
+            Target::Filter => self.filter,
+            Target::Layout(name) => self.layout.contains(name),
+            Target::Paint(name) => self.paint.contains(name),
+        }
+    }
 }
 
 const STORED_FIELDS: [&str; 9] =
@@ -146,7 +160,7 @@ impl Definition {
 pub struct LayerEditor {
     context: Arc<Context>,
     definitions: Vec<Definition>,
-    uncompiled: Vec<u8>,
+    uncompiled: Vec<Uncompiled>,
     members: HashMap<u64, Vec<usize>>,
     layers: CompiledLayers,
     cache: Option<Arc<StyleCompiler>>,
@@ -305,25 +319,24 @@ impl LayerEditor {
             let old = &self.layers[i];
             let mut layer = if updates.contains_key(&i) {
                 let mark = &touched[&i];
-                let (layer, bits) = self.context.compiler.compile_edit(
+                let (layer, failures) = self.context.compiler.compile_edit(
                     raw,
                     old,
-                    mark.filter,
-                    !mark.layout.is_empty(),
-                    !mark.paint.is_empty(),
+                    mark,
                     self.uncompiled[i],
                     &mut programs,
-                    &mut |path, msg| {
-                        let reported = (mark.filter && path.starts_with("filter"))
-                            || mark.layout.iter().any(|k| path.starts_with(&format!("layout[{k:?}]")))
-                            || mark.paint.iter().any(|k| path.starts_with(&format!("paint[{k:?}]")));
-                        if reported {
-                            errors.push(error(DiagnosticCode::Compilation, format!("layers[{i}].{path}"), msg));
+                    &mut |target, problem| {
+                        if mark.contains(target) {
+                            errors.push(error(
+                                DiagnosticCode::Compilation,
+                                format!("layers[{i}].{target}{}", problem.path),
+                                problem.message,
+                            ));
                         }
                     },
                 );
-                validation::check_edit(i, raw, &layer, mark.filter, &mark.layout, &mark.paint, &mut errors);
-                next_uncompiled.push((i, bits));
+                validation::check_edit(i, raw, &layer, mark, &mut errors);
+                next_uncompiled.push((i, failures));
                 layer
             } else {
                 old.clone()
@@ -347,8 +360,8 @@ impl LayerEditor {
         if next_cache.cached_expressions() > 0 {
             self.cache = Some(Arc::new(next_cache));
         }
-        for (i, bits) in next_uncompiled {
-            self.uncompiled[i] = bits;
+        for (i, failures) in next_uncompiled {
+            self.uncompiled[i] = failures;
         }
         for (i, def) in updates {
             if self.definitions[i].fingerprint != def.fingerprint {
@@ -382,21 +395,25 @@ impl LayerEdit<'_> {
                 obj[key] = value;
             }
         }
+        let set_property = |raw: &mut J, section: &str, property: &str, value: J| {
+            if !raw[section].is_null() && !raw[section].is_object() {
+                return Err(at(i, section, "Expected a property object."));
+            }
+            let clearing = value.is_null();
+            if !clearing || raw.get(section).is_some() {
+                set(&mut raw[section], property, value);
+                if clearing && raw[section].as_object().is_some_and(|m| m.is_empty()) {
+                    raw.as_object_mut().unwrap().shift_remove(section);
+                }
+            }
+            Ok(())
+        };
         match self {
             Self::Layout { property, value, .. } => {
                 if layer.layout_properties().get(property).is_none() {
                     return Err(at(i, "layout", format!("Unknown layout property {property:?}.")));
                 }
-                if !raw["layout"].is_null() && !raw["layout"].is_object() {
-                    return Err(at(i, "layout", "Expected a property object."));
-                }
-                if !value.is_null() || raw.get("layout").is_some() {
-                    let clearing = value.is_null();
-                    set(&mut raw["layout"], property, value);
-                    if clearing && raw["layout"].as_object().is_some_and(|m| m.is_empty()) {
-                        raw.as_object_mut().unwrap().shift_remove("layout");
-                    }
-                }
+                set_property(raw, "layout", property, value)?;
             }
             Self::Paint { property, value, .. } => {
                 if layer.paint_properties().get(property).is_none()
@@ -404,16 +421,7 @@ impl LayerEdit<'_> {
                 {
                     return Err(at(i, "paint", format!("Unknown paint property {property:?}.")));
                 }
-                if !raw["paint"].is_null() && !raw["paint"].is_object() {
-                    return Err(at(i, "paint", "Expected a property object."));
-                }
-                if !value.is_null() || raw.get("paint").is_some() {
-                    let clearing = value.is_null();
-                    set(&mut raw["paint"], property, value);
-                    if clearing && raw["paint"].as_object().is_some_and(|m| m.is_empty()) {
-                        raw.as_object_mut().unwrap().shift_remove("paint");
-                    }
-                }
+                set_property(raw, "paint", property, value)?;
             }
             Self::Filter { filter, .. } => set(raw, "filter", filter),
             Self::ZoomRange { min, max, .. } => {

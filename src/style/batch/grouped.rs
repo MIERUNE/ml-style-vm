@@ -1,6 +1,12 @@
 //! Reuse matching layer indices and optional line paint rows in feature order. Look up local
 //! dictionary IDs first, then consult the scan's cache by attribute value.
-use super::*;
+use super::{LayerScan, Property, PropertyPlan};
+#[cfg(test)]
+use crate::Feature;
+use crate::{
+    Dependencies as D, EvalContext, Properties, PropertyKeys, Value, expr::ScanInput, hash::HashMap, style::Paint,
+};
+use alloc::{string::String, sync::Arc, vec::Vec};
 use core::ops::Range;
 
 pub(super) const SAMPLE: usize = 32;
@@ -34,12 +40,8 @@ impl GroupKeys {
         }
         let allowed = D::FEATURE_PROPERTIES | D::GEOMETRY_TYPE | D::ZOOM | D::GLOBAL_STATE;
         let mut names = alloc::collections::BTreeSet::new();
-        let expressions = filters.iter().chain(properties.programs.iter().map(|p| &p.expr));
-        let direct = properties.direct.iter().filter(|p| p.as_literal().is_none());
-        for (deps, keys) in expressions
-            .map(|e| (e.dependencies(), e.property_keys()))
-            .chain(direct.map(|p| (p.dependencies(), p.property_keys())))
-        {
+        let filter_inputs = filters.iter().map(|e| (e.dependencies(), e.property_keys()));
+        for (deps, keys) in filter_inputs.chain(properties.group_inputs()) {
             let PropertyKeys::Known(keys) = keys else { return None };
             if !allowed.contains(deps) {
                 return None;
@@ -53,38 +55,25 @@ impl GroupKeys {
     }
 }
 
-pub(super) enum Input<'a> {
-    Full(&'a Feature),
-    Parts(&'a Properties, crate::GeometryType),
-}
-
-impl<'a> Input<'a> {
-    fn parts(&self) -> (&'a Properties, Option<crate::GeometryType>) {
-        match self {
-            Self::Full(f) => (&f.properties, f.geometry_type),
-            Self::Parts(p, ty) => (p, Some(*ty)),
-        }
-    }
-}
-
 impl LayerScan<'_> {
     // Return the processed prefix. The caller sends the untouched suffix to
     // the normal bulk evaluator on a dictionary change or a cache limit.
-    pub(super) fn grouped_prefix<'a>(
+    #[cfg(test)]
+    fn grouped_prefix<'a>(
         &mut self,
         ctx: &mut EvalContext<'a>,
         features: &'a [Feature],
         visit: &mut impl FnMut(usize, usize, &[Value]),
     ) -> usize {
-        self.grouped_inputs(ctx, features.len(), |i| Input::Full(&features[i]), visit)
+        self.grouped_inputs(ctx, features.len(), |i| ScanInput::Full(&features[i]), visit)
     }
 
-    // Probe both row caches using borrowed tags. Only a miss needs a Feature.
+    // Probe both row caches before binding a full or borrowed input.
     pub(super) fn grouped_inputs<'a>(
         &mut self,
         ctx: &mut EvalContext<'a>,
         len: usize,
-        at: impl Fn(usize) -> Input<'a>,
+        at: impl Fn(usize) -> ScanInput<'a>,
         visit: &mut impl FnMut(usize, usize, &[Value]),
     ) -> usize {
         let Some(names) = &self.plan.group_keys else {
@@ -93,7 +82,7 @@ impl LayerScan<'_> {
         if len < SAMPLE || !ctx.environment.globals.zoom.is_finite() || !self.filter_zoom.is_finite() {
             return 0;
         }
-        let Properties::Tags(first) = at(0).parts().0 else {
+        let Properties::Tags(first) = at(0).properties() else {
             return 0;
         };
         let table = first.table();
@@ -127,22 +116,17 @@ impl LayerScan<'_> {
                 sample *= 2;
             }
             let input = at(i);
-            let (properties, ty) = input.parts();
-            let Properties::Tags(tags) = properties else {
+            let Properties::Tags(tags) = input.properties() else {
                 return i;
             };
             if !Arc::ptr_eq(tags.table(), table) {
                 return i;
             }
             let mut key = [0u16; MAX_KEYS + 1];
-            key[MAX_KEYS] = ty.map_or(0, |t| t as u16 + 1);
-            // Zero means absent. As in Properties::get the last valid tag wins.
-            for (k, v) in tags.pairs() {
-                if let Some(&Some(slot)) = slots.get(k as usize)
-                    && (v as usize) < table.values.len()
-                {
-                    key[slot] = v as u16 + 1;
-                }
+            key[MAX_KEYS] = input.geometry_type().map_or(0, |t| t as u16 + 1);
+            // Zero means absent.
+            for (slot, v) in table.bound_pairs(tags.raw_pairs(), &slots) {
+                key[slot] = v as u16 + 1;
             }
             if let Some(range) = cache.get(&key) {
                 #[cfg(feature = "internal-filter-profile")]
@@ -168,21 +152,8 @@ impl LayerScan<'_> {
             } else {
                 #[cfg(feature = "internal-filter-profile")]
                 crate::filter_profile::update(|p| p.grouped_misses += 1);
-                let (feature, local);
-                let current = match input {
-                    Input::Full(f) => {
-                        ctx.set_feature(f);
-                        &*ctx
-                    }
-                    Input::Parts(p, ty) => {
-                        #[cfg(feature = "internal-filter-profile")]
-                        crate::filter_profile::update(|p| p.owned_features += 1);
-                        feature = Feature::new(p.clone()).with_geometry_type(ty);
-                        local = EvalContext { feature: Some(&feature), ..ctx.clone() };
-                        &local
-                    }
-                };
-                self.evaluate_context(current, |layer, row| {
+                ctx.set_input(input);
+                self.evaluate_context(ctx, |layer, row| {
                     visit(i, layer, row);
                     if layers.len() < max_rows {
                         layers.push(layer);
@@ -205,7 +176,7 @@ impl LayerScan<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{GeometryType, style::Style};
+    use crate::{Environment, GeometryType, TagTable, plan::LayerPlan, style::Style};
     use alloc::vec;
     use serde_json::json;
 

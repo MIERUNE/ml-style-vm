@@ -263,3 +263,25 @@ fn scalar_color_ramps_return_values_without_allocating() {
         assert_eq!(counts, (0, 0));
     }
 }
+
+#[test]
+fn matcher_fallback_borrows_input_rows() {
+    use ml_style_vm::{GeometryType, plan::Matcher};
+
+    // Reading geometry type disables the single-key tag shortcut. No output
+    // indices are needed, so a temporary per-input buffer would dominate.
+    let (layers, errors) = CompiledLayers::compile(&json!({"layers":[
+        {"id":"points","type":"circle","source":"s",
+         "filter":["all",["==",["geometry-type"],"Point"],["has","rank"]]}
+    ]}));
+    assert!(errors.is_empty(), "{errors:?}");
+    let matcher = Matcher::new(&layers).unwrap();
+    let table = Arc::new(TagTable::new(vec!["rank".into()], vec![Value::Number(1.)], vec![0, 0]));
+    let rows = vec![Properties::tags(table, 0..2); 10_000];
+    let mut scan = matcher.scan(&ml_style_vm::Environment::default());
+    let (_, bytes) = measure("matcher borrowed fallback", || {
+        let found = scan.evaluate_many(black_box(&rows), |p| (p, GeometryType::LineString));
+        assert!(found.features(0).is_empty());
+    });
+    assert!(bytes < rows.len(), "unexpected per-row allocation: {bytes} bytes");
+}

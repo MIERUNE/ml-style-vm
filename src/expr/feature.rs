@@ -337,7 +337,11 @@ impl TagRange {
     /// Key and value indices in tag order, including repeated keys and indices
     /// outside the dictionary. [Properties::get] reads the last valid pair for a key.
     pub fn pairs(&self) -> impl DoubleEndedIterator<Item = (u32, u32)> + ExactSizeIterator + Clone + '_ {
-        self.table.pairs(self.start, self.end).unwrap_or_default().iter().map(|&[k, v]| (k, v))
+        self.raw_pairs().iter().map(|&[k, v]| (k, v))
+    }
+
+    pub(crate) fn raw_pairs(&self) -> &[[u32; 2]] {
+        self.table.pairs(self.start, self.end).unwrap_or_default()
     }
 }
 
@@ -451,6 +455,31 @@ impl TagTable {
         self.values.get(index as usize).map(TagValue::as_property_ref)
     }
 
+    // Scan backwards for a single key. A later invalid value cannot shadow
+    // a valid pair, including when several key IDs share the same name.
+    #[inline]
+    pub(crate) fn last_value_index(&self, tags: &[[u32; 2]], matches: impl Fn(usize) -> bool) -> Option<usize> {
+        tags.iter().rev().find_map(|&[k, v]| {
+            let value = v as usize;
+            (matches(k as usize) && value < self.values.len()).then_some(value)
+        })
+    }
+
+    // For multiple slots, visit valid pairs in tag order. Assigning each
+    // slot on every visit gives the same result as last_value_index.
+    #[inline]
+    pub(crate) fn bound_pairs<'a>(
+        &self,
+        tags: &'a [[u32; 2]],
+        slots: &'a [Option<usize>],
+    ) -> impl Iterator<Item = (usize, u32)> + 'a {
+        let len = self.values.len();
+        tags.iter().filter_map(move |&[k, v]| {
+            let slot = (*slots.get(k as usize)?)?;
+            ((v as usize) < len).then_some((slot, v))
+        })
+    }
+
     #[inline]
     pub(crate) fn pairs(&self, start: u32, end: u32) -> Option<&[[u32; 2]]> {
         let range = self.tags.get(start as usize..end as usize)?;
@@ -461,6 +490,8 @@ impl TagTable {
 impl Feature {
     /// Create a feature from object or tile properties.
     pub fn new(properties: Properties) -> Self {
+        #[cfg(feature = "internal-filter-profile")]
+        crate::filter_profile::update(|p| p.owned_features += 1);
         Self { properties, ..Self::default() }
     }
 
@@ -537,15 +568,12 @@ impl Properties {
     pub fn get(&self, key: &str) -> Option<PropertyRef<'_>> {
         match self {
             Properties::Object(o) => o.get(key).map(PropertyRef::from),
-            Properties::Tags(crate::TagRange { table, start, end }) => {
-                table.pairs(*start, *end)?.iter().rev().find_map(|&[k, v]| {
-                    let name = table.keys.get(k as usize)?;
-                    if name.as_ref() == key {
-                        table.values.get(v as usize).map(TagValue::as_property_ref)
-                    } else {
-                        None
-                    }
-                })
+            Properties::Tags(tags) => {
+                let table = tags.table();
+                let index = table.last_value_index(tags.raw_pairs(), |k| {
+                    table.keys.get(k).is_some_and(|name| name.as_ref() == key)
+                })?;
+                Some(table.values[index].as_property_ref())
             }
         }
     }
