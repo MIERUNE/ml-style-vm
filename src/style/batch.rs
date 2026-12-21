@@ -142,7 +142,7 @@ impl PropertyPlan {
             let mut memo = Memo::None;
             // Array and object identity can be observable. Host callbacks must
             // run for every evaluation, even when the program is shared.
-            if matches!(expr.expr.ty, Type::Number | Type::Boolean | Type::String | Type::Color)
+            if matches!(expr.expr.ty, Type::Number | Type::Boolean | Type::String | Type::Color | Type::Formatted)
                 && !expr.dependencies().intersects(D::HOST_CALLBACKS)
             {
                 let next = programs.len();
@@ -177,7 +177,7 @@ impl PropertyPlan {
     fn enable_row_reuse(&mut self) -> bool {
         if self.keys.len() > ROW_KEYS
             || self.outputs.len() > 8
-            || self.programs.len() < 2
+            || (self.programs.len() < 2 && !self.programs.iter().any(|p| p.expr.expr.ty == Type::Formatted))
             || !self.programs.iter().any(|p| matches!(p.memo, Memo::None))
             || self.direct.iter().any(|p| p.as_literal().is_none())
         {
@@ -185,7 +185,7 @@ impl PropertyPlan {
         }
         let mut extra = Vec::new();
         for p in &self.programs {
-            if !matches!(p.expr.expr.ty, Type::Number | Type::Boolean | Type::String | Type::Color)
+            if !matches!(p.expr.expr.ty, Type::Number | Type::Boolean | Type::String | Type::Color | Type::Formatted)
                 || !(D::FEATURE_PROPERTIES | D::ZOOM | D::GLOBAL_STATE).contains(p.expr.dependencies())
             {
                 return false;
