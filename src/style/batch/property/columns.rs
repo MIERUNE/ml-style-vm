@@ -5,6 +5,7 @@ use alloc::sync::Arc;
 
 /// One caller-owned column. Each row holds either z or the pair (z, z + 1).
 pub enum PaintColumn<'a, const N: usize> {
+    /// One numeric paint value per zoom endpoint, in selection order.
     Number(&'a mut [[f32; N]]),
     /// Premultiplied sRGB channels followed by alpha.
     Color(&'a mut [[[f32; 4]; N]]),
