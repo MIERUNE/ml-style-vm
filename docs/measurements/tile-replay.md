@@ -118,6 +118,23 @@ comparison with `node scripts/bench.ts "$BASE"` in the same checkouts.
 Both comparisons predate the follow-up that checks for a scan input
 before resolving its properties.
 
+### Repeated inputs on Wasm with SIMD
+
+At `4ab7a9e` the [expression benchmark](https://github.com/MIERUNE/ml-style-vm/actions/runs/50920952973)
+reported no significant slowdowns. The [tile replay](https://github.com/MIERUNE/ml-style-vm/actions/runs/50920953921)
+still showed 12.94%–28.43% slower roads filters with SIMD than `5d51f7b`.
+Local arm64 runs showed a smaller filter difference and slower paint on
+the same repeated inputs. The follow-up iterates over bound tags directly
+and visits cached filter hits without computing empty value slices.
+
+To reproduce the local comparison, run the command in [Local runs](#local-runs)
+on the follow-up with `BASE` set to `4ab7a9e`, then to `5d51f7b`. Inspect
+the `+simd128` lane. On macOS arm64 with Rust 1.100.1 and Node 26.13.0,
+the four roads paint phases took 33.7%–37.6% less time than at `4ab7a9e`.
+No same-binary comparison met both thresholds. Against `5d51f7b`, six
+names filter phases improved by 5.0%–8.0% and no slowdown met both
+thresholds. The local results do not predict other runners.
+
 ### Wasm benchmark sizes
 
 Build each checkout with the same toolchain. For each benchmark, take
