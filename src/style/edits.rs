@@ -26,6 +26,15 @@ pub enum LayerEdit<'a> {
         /// Literal or expression. JSON null removes the declaration.
         value: J,
     },
+    /// Set a paint property.
+    Paint {
+        /// ID of the layer to edit.
+        id: &'a str,
+        /// Paint property name, such as `fill-color` or `line-width-transition`.
+        property: &'a str,
+        /// Literal or expression. JSON null removes the declaration.
+        value: J,
+    },
     /// Replace a layer filter.
     Filter {
         /// ID of the layer to edit.
@@ -81,9 +90,12 @@ fn at(i: usize, field: &str, message: impl Into<String>) -> Errors<Diagnostic> {
 struct Touched {
     filter: bool,
     layout: BTreeSet<String>,
+    paint: BTreeSet<String>,
+    zoom: bool,
 }
 
-const STORED_FIELDS: [&str; 8] = ["id", "type", "source", "source-layer", "filter", "layout", "minzoom", "maxzoom"];
+const STORED_FIELDS: [&str; 9] =
+    ["id", "type", "source", "source-layer", "filter", "layout", "paint", "minzoom", "maxzoom"];
 
 impl Definition {
     fn new(i: usize, raw: &J) -> Result<Self, Errors<Diagnostic>> {
@@ -92,7 +104,7 @@ impl Definition {
             return Err(at(i, "id", "Layer exceeds the JSON nesting limit."));
         }
         let fingerprint = LayoutGroups::fingerprint(LayerInput::new(raw, None));
-        // Paint and metadata are immutable across layer edits; omit them from stored JSON.
+        // Metadata and extensions are immutable across layer edits; omit them from stored JSON.
         let mut compact = serde_json::Map::new();
         if let Some(fields) = raw.as_object() {
             for key in STORED_FIELDS {
@@ -208,7 +220,7 @@ impl LayerEditor {
 
     /// Apply operations in input order, validating and compiling each final declaration once.
     /// Later writes to the same field win. Invalid targets, properties or zoom bounds, or
-    /// errors compiling the final layout or filter, leave the entire revision unchanged.
+    /// errors compiling the final layout, paint or filter, leave the entire revision unchanged.
     /// Empty batches and unchanged declarations return empty lists.
     pub fn apply_edits<'a>(
         &mut self,
@@ -218,7 +230,10 @@ impl LayerEditor {
         let mut touched: HashMap<usize, Touched> = HashMap::default();
         for edit in edits {
             let id = match &edit {
-                LayerEdit::Layout { id, .. } | LayerEdit::Filter { id, .. } | LayerEdit::ZoomRange { id, .. } => *id,
+                LayerEdit::Layout { id, .. }
+                | LayerEdit::Paint { id, .. }
+                | LayerEdit::Filter { id, .. }
+                | LayerEdit::ZoomRange { id, .. } => *id,
             };
             let Some(&i) = self.context.ids.get(id) else {
                 return Err(vec![error(DiagnosticCode::Structure, "layers", format!("Unknown layer {id:?}."))].into());
@@ -233,7 +248,10 @@ impl LayerEditor {
                 LayerEdit::Layout { property, .. } => {
                     mark.layout.insert((*property).into());
                 }
-                LayerEdit::ZoomRange { .. } => {}
+                LayerEdit::Paint { property, .. } => {
+                    mark.paint.insert((*property).into());
+                }
+                LayerEdit::ZoomRange { .. } => mark.zoom = true,
             }
             edit.apply(i, &self.layers[i], raw)?;
         }
@@ -251,8 +269,17 @@ impl LayerEditor {
         pending.retain(|i, _| updates.contains_key(i));
         // Resolve every split and merge against the final batch, in global layer order.
         // Visit each old/new bucket once, even when many edits share a layout.
+        // Paint-only edits do not affect layout or zoom groups.
         let mut visited = crate::hash::HashSet::default();
         for (&i, def) in &updates {
+            let mark = &touched[&i];
+            if !mark.filter
+                && mark.layout.is_empty()
+                && !mark.zoom
+                && self.definitions[i].fingerprint == def.fingerprint
+            {
+                continue;
+            }
             for key in [self.definitions[i].fingerprint, def.fingerprint] {
                 if visited.insert(key)
                     && let Some(peers) = self.members.get(&key)
@@ -283,23 +310,32 @@ impl LayerEditor {
                     old,
                     mark.filter,
                     !mark.layout.is_empty(),
+                    !mark.paint.is_empty(),
                     self.uncompiled[i],
                     &mut programs,
                     &mut |path, msg| {
                         let reported = (mark.filter && path.starts_with("filter"))
-                            || mark.layout.iter().any(|k| path.starts_with(&format!("layout[{k:?}]")));
+                            || mark.layout.iter().any(|k| path.starts_with(&format!("layout[{k:?}]")))
+                            || mark.paint.iter().any(|k| path.starts_with(&format!("paint[{k:?}]")));
                         if reported {
                             errors.push(error(DiagnosticCode::Compilation, format!("layers[{i}].{path}"), msg));
                         }
                     },
                 );
-                validation::check_edit(i, raw, &layer, mark.filter, &mark.layout, &mut errors);
+                validation::check_edit(i, raw, &layer, mark.filter, &mark.layout, &mark.paint, &mut errors);
                 next_uncompiled.push((i, bits));
                 layer
             } else {
                 old.clone()
             };
-            groups.assign(i, LayerInput::new(raw, None), &mut layer);
+            let regroup = visited.contains(&self.definitions[i].fingerprint)
+                || updates.get(&i).is_some_and(|def| visited.contains(&def.fingerprint));
+            if regroup {
+                groups.assign(i, LayerInput::new(raw, None), &mut layer);
+            } else {
+                layer.layout_group_index = old.layout_group_index;
+                layer.layout_zoom_group_index = old.layout_zoom_group_index;
+            }
             next.push((i, layer));
         }
         if !errors.is_empty() {
@@ -359,6 +395,23 @@ impl LayerEdit<'_> {
                     set(&mut raw["layout"], property, value);
                     if clearing && raw["layout"].as_object().is_some_and(|m| m.is_empty()) {
                         raw.as_object_mut().unwrap().shift_remove("layout");
+                    }
+                }
+            }
+            Self::Paint { property, value, .. } => {
+                if layer.paint_properties().get(property).is_none()
+                    && !validation::paint_transition(layer.layer_type().name(), property)
+                {
+                    return Err(at(i, "paint", format!("Unknown paint property {property:?}.")));
+                }
+                if !raw["paint"].is_null() && !raw["paint"].is_object() {
+                    return Err(at(i, "paint", "Expected a property object."));
+                }
+                if !value.is_null() || raw.get("paint").is_some() {
+                    let clearing = value.is_null();
+                    set(&mut raw["paint"], property, value);
+                    if clearing && raw["paint"].as_object().is_some_and(|m| m.is_empty()) {
+                        raw.as_object_mut().unwrap().shift_remove("paint");
                     }
                 }
             }

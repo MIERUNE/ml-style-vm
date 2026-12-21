@@ -22,10 +22,21 @@ fn compare(editor: &LayerEditor, doc: &J) {
         assert_eq!(a.layout_group_index(), b.layout_group_index(), "layout of {}", a.id());
         assert_eq!(a.layout_zoom_group_index(), b.layout_zoom_group_index(), "zoom of {}", a.id());
         assert_eq!((a.min_zoom(), a.max_zoom()), (b.min_zoom(), b.max_zoom()));
+        assert_eq!(a.needs_geometry(), b.needs_geometry(), "needs_geometry of {}", a.id());
+        assert_eq!(a.has_uncompiled_inputs(), b.has_uncompiled_inputs(), "uncompiled of {}", a.id());
         for zoom in [0., 1., 4., 6., 12.] {
             let ctx = EvalContext::at_zoom(zoom);
             assert_eq!(a.is_hidden(&ctx), b.is_hidden(&ctx));
             assert_eq!(a.filter().map(|f| f.evaluate(&ctx).to_json()), b.filter().map(|f| f.evaluate(&ctx).to_json()));
+            for (name, pa) in a.paint_properties().named_values() {
+                let pb = b.paint_properties().get(name).unwrap();
+                assert_eq!(
+                    pa.evaluate(&ctx).to_json(),
+                    pb.evaluate(&ctx).to_json(),
+                    "paint {name} of {} at z{zoom}",
+                    a.id()
+                );
+            }
         }
     }
 }
@@ -232,4 +243,144 @@ fn constructor_and_staging_reject_malformed_and_overdepth_inputs() {
     assert!(
         bad_layout.apply_edits([LayerEdit::Layout { id: "a", property: "visibility", value: json!("none") }]).is_err()
     );
+    let mut bad_paint = LayerEditor::new(&json!({"layers":[{"id":"a","type":"line","paint":123}]})).unwrap();
+    assert!(bad_paint.apply_edits([LayerEdit::Paint { id: "a", property: "line-width", value: json!(2) }]).is_err());
+}
+
+#[test]
+fn paint_only_edit_preserves_layout_groups_and_peer_layers() {
+    let mut doc = sample();
+    let mut editor = LayerEditor::new(&doc).unwrap();
+    let before = editor.clone();
+    let filter_a = before.layers()[1].filter().unwrap().clone();
+
+    let changes = editor
+        .apply_edits([
+            LayerEdit::Paint {
+                id: "a",
+                property: "line-width",
+                value: json!(["interpolate", ["linear"], ["zoom"], 0, 1, 10, 8]),
+            },
+            LayerEdit::Paint { id: "a", property: "line-color", value: json!("#ff0000") },
+        ])
+        .unwrap();
+    assert_eq!(changes.edited, [1]);
+    assert_eq!(changes.affected, [1]);
+    assert_eq!(editor.layers()[1].layout_group_index(), before.layers()[1].layout_group_index());
+    assert_eq!(editor.layers()[1].layout_zoom_group_index(), before.layers()[1].layout_zoom_group_index());
+    assert!(Arc::ptr_eq(&before.layers()[3].data, &editor.layers()[3].data));
+    assert!(Arc::ptr_eq(&filter_a, editor.layers()[1].filter().unwrap()));
+
+    doc["layers"][1]["paint"] =
+        json!({"line-width": ["interpolate", ["linear"], ["zoom"], 0, 1, 10, 8], "line-color": "#ff0000"});
+    compare(&editor, &doc);
+
+    // Clearing all paint properties restores defaults and drops the empty paint object.
+    let changes = editor
+        .apply_edits([
+            LayerEdit::Paint { id: "a", property: "line-width", value: J::Null },
+            LayerEdit::Paint { id: "a", property: "line-color", value: J::Null },
+        ])
+        .unwrap();
+    assert_eq!(changes.edited, [1]);
+    assert_eq!(changes.affected, [1]);
+    compare(&editor, &sample());
+
+    // Cancelling paint edits is a no-op.
+    let cancel = editor
+        .apply_edits([
+            LayerEdit::Paint { id: "a", property: "line-width", value: json!(5) },
+            LayerEdit::Paint { id: "a", property: "line-width", value: J::Null },
+        ])
+        .unwrap();
+    assert_eq!(cancel, LayerChanges::default());
+}
+
+#[test]
+fn paint_edit_combined_with_peer_layout_edit_regroups_correctly() {
+    let mut doc = sample();
+    let mut editor = LayerEditor::new(&doc).unwrap();
+    let changes = editor
+        .apply_edits([
+            LayerEdit::Paint { id: "a", property: "line-width", value: json!(6) },
+            LayerEdit::Layout { id: "b", property: "visibility", value: json!("none") },
+        ])
+        .unwrap();
+    assert_eq!(changes.edited, [1, 3]);
+    assert_eq!(changes.affected, [1, 3]);
+    doc["layers"][1]["paint"] = json!({"line-width": 6});
+    doc["layers"][3]["layout"] = json!({"visibility": "none"});
+    compare(&editor, &doc);
+}
+
+#[test]
+fn paint_transitions_and_validation_reject_atomically() {
+    let mut editor = LayerEditor::new(&sample()).unwrap();
+
+    editor
+        .apply_edits([LayerEdit::Paint {
+            id: "a",
+            property: "line-width-transition",
+            value: json!({"duration": 300, "delay": 50}),
+        }])
+        .unwrap();
+    editor.apply_edits([LayerEdit::Paint { id: "a", property: "line-width-transition", value: J::Null }]).unwrap();
+    compare(&editor, &sample());
+
+    let before = editor.clone();
+    for bad in [
+        LayerEdit::Paint { id: "d", property: "fill-color", value: json!("#000") },
+        LayerEdit::Paint { id: "d", property: "unknown-transition", value: json!({"duration": 100}) },
+        LayerEdit::Paint { id: "d", property: "line-width-transition", value: json!({"duration": -1}) },
+        LayerEdit::Paint { id: "d", property: "line-width", value: json!("wide") },
+        LayerEdit::Paint { id: "d", property: "line-width", value: json!(-1) },
+        LayerEdit::Paint { id: "d", property: "line-width", value: json!(["=="]) },
+    ] {
+        let errors = editor
+            .apply_edits([LayerEdit::Paint { id: "a", property: "line-width", value: json!(4) }, bad])
+            .unwrap_err();
+        assert!(errors.iter().all(|e| e.path.starts_with("layers[5].")), "{errors:?}");
+        for (a, b) in before.layers().iter().zip(editor.layers()) {
+            assert!(Arc::ptr_eq(&a.data, &b.data));
+        }
+    }
+
+    let mut raster = LayerEditor::new(&json!({"layers":[
+        {"id":"r","type":"raster","source":"s","paint":{"raster-resampling":"nearest"}}
+    ]}))
+    .unwrap();
+    assert!(
+        raster.apply_edits([LayerEdit::Paint { id: "r", property: "resampling", value: json!("linear") }]).is_err()
+    );
+}
+
+#[test]
+fn paint_edit_updates_needs_geometry_and_uncompiled_inputs() {
+    let doc = json!({"layers":[
+        {"id":"a","type":"line","source":"s","paint":{"line-width":["=="]}}
+    ]});
+    let mut editor = LayerEditor::new(&doc).unwrap();
+    assert!(editor.layers()[0].has_uncompiled_inputs());
+    assert!(!editor.layers()[0].needs_geometry());
+
+    // Unrelated valid paint edit succeeds while pre-existing bad paint stays uncompiled.
+    editor.apply_edits([LayerEdit::Paint { id: "a", property: "line-color", value: json!("#00ff00") }]).unwrap();
+    assert!(editor.layers()[0].has_uncompiled_inputs());
+
+    // Fixing the bad paint property clears has_uncompiled_inputs.
+    editor.apply_edits([LayerEdit::Paint { id: "a", property: "line-width", value: json!(3) }]).unwrap();
+    assert!(!editor.layers()[0].has_uncompiled_inputs());
+
+    // Adding and removing a geometry-dependent paint expression updates needs_geometry.
+    editor
+        .apply_edits([LayerEdit::Paint {
+            id: "a",
+            property: "line-width",
+            value: json!(["case", ["<", ["distance", {"type": "Point", "coordinates": [0, 0]}], 10], 4, 1]),
+        }])
+        .unwrap();
+    assert!(editor.layers()[0].needs_geometry());
+
+    editor.apply_edits([LayerEdit::Paint { id: "a", property: "line-width", value: J::Null }]).unwrap();
+    assert!(!editor.layers()[0].needs_geometry());
 }

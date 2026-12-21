@@ -425,7 +425,7 @@ impl Report {
     }
 }
 
-// Source declarations, paint and layer identity are fixed for an edit batch.
+// Source declarations and layer identity are fixed for an edit batch.
 // Only validate the fields touched by this batch so pre-existing lenient fallbacks
 // on unrelated properties do not reject an otherwise valid edit.
 pub(super) fn check_edit(
@@ -434,6 +434,7 @@ pub(super) fn check_edit(
     program: &Layer,
     check_filter: bool,
     layout_keys: &BTreeSet<String>,
+    paint_keys: &BTreeSet<String>,
     errors: &mut Vec<Diagnostic>,
 ) {
     let path = LayerPath(index);
@@ -442,21 +443,36 @@ pub(super) fn check_edit(
         out.legacy_filter(path, layer);
         out.filter_state(path, layer, program);
     }
-    if !layout_keys.is_empty()
-        && let Some(layout) = layer.get("layout")
-    {
-        if let Some(map) = layout.as_object() {
-            let context =
-                DeclarationContext { path, ty: program.layer_type().name(), source: &J::Null, layout, paint: &J::Null };
-            let rules = &RULES[format!("layout_{}", context.ty)];
-            for key in layout_keys {
-                if let Some(v) = map.get(key) {
-                    out.property("layout", key, v, rules, &context, program);
+    let ty = program.layer_type().name();
+    let context = DeclarationContext {
+        path,
+        ty,
+        source: &J::Null,
+        layout: layer.get("layout").unwrap_or(&J::Null),
+        paint: layer.get("paint").unwrap_or(&J::Null),
+    };
+    for (section, keys) in [("layout", layout_keys), ("paint", paint_keys)] {
+        if !keys.is_empty()
+            && let Some(props) = layer.get(section)
+        {
+            if let Some(map) = props.as_object() {
+                let rules = &RULES[format!("{section}_{ty}")];
+                for key in keys {
+                    if let Some(v) = map.get(key) {
+                        out.property(section, key, v, rules, &context, program);
+                    }
                 }
+            } else {
+                out.error(Structure, format!("{path}.{section}"), "Expected a property object.");
             }
-        } else {
-            out.error(Structure, format!("{path}.layout"), "Expected a property object.");
         }
+    }
+    if ty == "raster"
+        && (paint_keys.contains("resampling") || paint_keys.contains("raster-resampling"))
+        && crate::value::json_truthy(&layer["paint"]["resampling"])
+        && crate::value::json_truthy(&layer["paint"]["raster-resampling"])
+    {
+        out.error(Structure, format!("{path}.paint"), "Specify only one of resampling and raster-resampling.");
     }
     errors.extend(out.diagnostics.into_iter().filter(|d| d.severity == Severity::Error));
 }
