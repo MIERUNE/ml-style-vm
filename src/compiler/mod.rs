@@ -235,7 +235,7 @@ impl Program {
     }
     pub(super) fn evaluate_color(&self, ctx: &EvalContext, defaults: Option<&Object>) -> Option<crate::color::Color> {
         let ramp = self.ramp.as_ref()?;
-        if ctx.properties().is_none() && !self.inputs.uses_globals {
+        if ctx.input.is_none() && !self.inputs.uses_globals {
             return None;
         }
         let zoom = ctx.environment.globals.zoom;
@@ -353,7 +353,7 @@ pub(super) fn dispatch_with(
     palette: Palette<'_>,
     local: Option<&mut tile_inputs::BoundDictionary>,
 ) -> Option<Value> {
-    if ctx.properties().is_none() && !program?.inputs.uses_globals {
+    if ctx.input.is_none() && !program?.inputs.uses_globals {
         return None;
     }
     count(2);

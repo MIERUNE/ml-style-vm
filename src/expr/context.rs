@@ -188,6 +188,7 @@ pub(crate) enum ScanInput<'a> {
 }
 
 impl<'a> ScanInput<'a> {
+    #[inline]
     pub(crate) fn properties(self) -> &'a Properties {
         match self {
             Self::Full(f) => &f.properties,
@@ -196,6 +197,7 @@ impl<'a> ScanInput<'a> {
         }
     }
 
+    #[inline]
     pub(crate) fn geometry_type(self) -> Option<GeometryType> {
         match self {
             Self::Full(f) => f.geometry_type,
@@ -305,6 +307,7 @@ impl<'a> EvalContext<'a> {
         self.set_input(feature.into().map(ScanInput::Full));
     }
 
+    #[inline]
     pub(crate) fn set_input(&mut self, input: impl Into<Option<ScanInput<'a>>>) {
         self.input = input.into();
         self.feature_state = None;
@@ -383,6 +386,7 @@ impl<'a> EvalContext<'a> {
         Value::image(name, available)
     }
 
+    #[inline]
     pub(crate) fn properties(&self) -> Option<&'a Properties> {
         self.input.map(ScanInput::properties)
     }
@@ -395,7 +399,25 @@ impl<'a> EvalContext<'a> {
         }
     }
 
+    #[inline]
     pub(crate) fn geometry_type(&self) -> Option<GeometryType> {
         self.input?.geometry_type()
     }
+}
+
+#[test]
+fn switching_to_filter_input_clears_the_previous_feature_and_state() {
+    let feature = Feature::default().with_id(Value::Number(7.)).with_geometry_type(GeometryType::Point);
+    let state = Object::default();
+    let props = Properties::default();
+    let mut ctx = EvalContext::new(&feature).with_feature_state(&state);
+    assert_eq!(ctx.feature_id().and_then(PropertyRef::as_f64), Some(7.));
+    ctx.set_input(ScanInput::Filter(&props, GeometryType::LineString));
+    assert!(ctx.feature().is_none() && ctx.feature_state().is_none() && ctx.feature_id().is_none());
+    assert!(core::ptr::eq(ctx.properties().unwrap(), &props));
+    assert_eq!(ctx.geometry_type(), Some(GeometryType::LineString));
+    ctx.set_feature(&feature);
+    assert_eq!(ctx.feature_id().and_then(PropertyRef::as_f64), Some(7.));
+    assert_eq!(ctx.geometry_type(), Some(GeometryType::Point));
+    assert!(ctx.feature_state().is_none());
 }
