@@ -137,7 +137,7 @@ mod tests {
         style["layers"][0]["filter"][2] = json!("path");
         let paths = LayerCompiler::new(&style).compile_filtered();
         let path = feature("path");
-        let ctx = EvalContext { feature: Some(&path), ..Default::default() };
+        let ctx = EvalContext::new(&path);
         assert!(roads[0].select(&ctx).is_none());
         let original = roads[0].layer().paint(Paint::LineWidth).as_expression().unwrap();
         assert_eq!(original.evaluate(&ctx).as_f64(), Some(2.));
@@ -202,7 +202,7 @@ mod tests {
         assert_eq!(layers[1].overrides.len(), 1);
         assert!(layers[2].overrides.is_empty() && layers[3].overrides.is_empty());
         let road = feature("road");
-        let mut ctx = EvalContext { feature: Some(&road), ..Default::default() };
+        let mut ctx = EvalContext::new(&road);
         for zoom in [0., 3.75, 10., 12., f64::NAN] {
             ctx.environment.globals.zoom = zoom;
             let original = layers[1].layer().paint(Paint::LineWidth).as_expression().unwrap();

@@ -396,6 +396,7 @@ fn plan_compatibility_tracks_order_filters_constants_and_selected_programs() {
     for (path, value) in [
         ("/layers/1/paint/line-width", json!(-0.0)),
         ("/layers/1/paint/line-width", json!(3)),
+        ("/layers/1/paint/line-width", json!(["number", ["get", "w"], 0])),
         ("/layers/0/filter", json!(["has", "other"])),
         ("/state/width/default", json!(4)),
     ] {

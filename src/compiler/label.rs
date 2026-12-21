@@ -459,7 +459,7 @@ mod tests {
             (json!({}), ""),
         ] {
             let f = feature(data);
-            let ctx = EvalContext { feature: Some(&f), ..Default::default() };
+            let ctx = EvalContext::new(&f);
             let got = program.evaluate(&f.properties).unwrap();
             assert_eq!(got.sections[0].text, expected);
             verify(&got, e.eval_tree(&ctx).unwrap());
@@ -525,7 +525,7 @@ mod tests {
             (json!({}), ""),
         ] {
             for f in [feature(data.clone()), crate::compiler::checks::feature(data)] {
-                let ctx = EvalContext { feature: Some(&f), ..Default::default() };
+                let ctx = EvalContext::new(&f);
                 let got = plan.evaluate(&f.properties).unwrap();
                 assert_eq!(got.sections[0].text, expected);
                 verify(&got, e.eval_tree(&ctx).unwrap());
@@ -548,7 +548,7 @@ mod tests {
         let e = compile(json!(["coalesce", key, ["case", test, ["get", "a"], ["get", "b"]], ["get", "c"]]));
         assert!(e.label.is_none());
         let f = feature(json!({"c":"unused"}));
-        let ctx = EvalContext { feature: Some(&f), ..Default::default() };
+        let ctx = EvalContext::new(&f);
         let Value::Formatted(v) = e.eval_tree(&ctx).unwrap() else { unreachable!() };
         assert_eq!(v.sections[0].text, "");
     }
@@ -557,7 +557,7 @@ mod tests {
     fn concat_limits_and_error_paths_match_the_tree() {
         let e = compile(json!(["concat", ["get", "prefix"], "!", ["get", "name"]]));
         let f = feature(json!({"name":"x".repeat(MAX_BUILT_STRING)}));
-        let ctx = EvalContext { feature: Some(&f), ..Default::default() };
+        let ctx = EvalContext::new(&f);
         assert!(e.label.as_ref().unwrap().evaluate(&f.properties).is_none());
         assert_eq!(e.try_evaluate(&ctx).unwrap_err(), e.eval_tree(&ctx).unwrap_err());
         let get = compile(json!(["get", "name"]));

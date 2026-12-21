@@ -248,11 +248,11 @@ fn fill_ordered(
 
 // Memoize successful single-string evaluations by the ID visible to compiled code.
 // Unlisted strings share an ID, but a tree fallback may still distinguish their original values.
-type ResultCell<const N: usize> = crate::sync::OnceLock<(f64, [f64; N])>;
+type ResultCell = crate::sync::OnceLock<f64>;
 
-pub(super) struct StringResultCache<const N: usize>(Box<[ResultCell<N>]>);
+pub(super) struct StringResultCache(Box<[ResultCell]>);
 
-impl<const N: usize> StringResultCache<N> {
+impl StringResultCache {
     pub(super) fn new(schema: &InputLayout) -> Self {
         #[cfg(any(test, feature = "internal-testing"))]
         let enabled = schema.binding.strategy >= 3;
@@ -268,16 +268,14 @@ impl<const N: usize> StringResultCache<N> {
     }
 
     #[inline]
-    pub(super) fn cell(&self, frame: &InputFrame) -> Option<&ResultCell<N>> {
+    pub(super) fn cell(&self, frame: &InputFrame) -> Option<&ResultCell> {
         if self.0.is_empty() || frame[0][0] != super::STR {
             return None;
         }
         // Cache slot zero is reserved for strings with no literal ID.
         self.0.get((frame[0][1] + 1.) as usize)
     }
-}
 
-impl StringResultCache<0> {
     // A previously interned string in the same tile can index a single-input
     // result directly, without materializing the VM frame.
     #[inline]
@@ -311,7 +309,7 @@ impl StringResultCache<0> {
                 if id == UNSEEN {
                     return None;
                 }
-                return Some(self.0.get((id + 1) as usize)?.get()?.0);
+                return self.0.get((id + 1) as usize)?.get().copied();
             }
         }
         None
@@ -321,7 +319,7 @@ impl StringResultCache<0> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{EvalContext, Expression, Feature, Globals, Properties, Value, compile_expression};
+    use crate::{EvalContext, Expression, Feature, Properties, Value, compile_expression};
     use serde_json::{Value as Json, json};
 
     fn expression(source: Json) -> Expression {
@@ -339,11 +337,7 @@ mod tests {
     }
 
     fn eval(expr: &Expression, feature: &Feature, zoom: f64) -> f64 {
-        let ctx = EvalContext {
-            feature: Some(feature),
-            environment: crate::Environment::new(Globals { zoom, ..Default::default() }),
-            ..Default::default()
-        };
+        let ctx = EvalContext::at_zoom(zoom).with_feature(feature);
         let result = expr.compiled.as_ref().unwrap().eval(&ctx).unwrap().as_f64().unwrap();
         assert_eq!(result.to_bits(), expr.expr.evaluate(&ctx).unwrap().as_f64().unwrap().to_bits());
         result
@@ -383,7 +377,7 @@ mod tests {
             let _lock = crate::sync::try_lock(&p.inputs.binding.current).unwrap();
             for (table, value) in [(&a, 2.), (&b, 1.), (&a, 2.)] {
                 let f = feature(table, 0, 2);
-                let ctx = EvalContext { feature: Some(&f), ..Default::default() };
+                let ctx = EvalContext::new(&f);
                 assert_eq!(scan.evaluate(&ctx).as_f64(), Some(value));
                 assert_eq!(scan.bindings.original.table.as_ptr(), Arc::as_ptr(table));
             }
@@ -426,7 +420,7 @@ mod tests {
         for table in [&a, &b, &a] {
             for (start, low, high) in [(0, 1., 3.), (4, 2., 4.)] {
                 let f = feature(table, start, start + 4);
-                let mut ctx = EvalContext { feature: Some(&f), ..Default::default() };
+                let mut ctx = EvalContext::new(&f);
                 for (zoom, expected) in [(14., high), (8., low), (14., high)] {
                     ctx.environment.globals.zoom = zoom;
                     crate::compiler::counts();
@@ -467,7 +461,7 @@ mod tests {
         let f = feature(&t, 0, 16);
         assert_eq!(eval(&e, &f, 1.), 0.);
         let e = expression(json!(["number", ["get", "n"]]));
-        let ctx = EvalContext { feature: Some(&f), ..Default::default() };
+        let ctx = EvalContext::new(&f);
         assert!(e.compiled.as_ref().unwrap().eval(&ctx).is_none());
     }
 
@@ -496,7 +490,7 @@ mod tests {
         // If a guard fails, do not populate the cache entry for unknown strings.
         let e = expression(json!(["match", ["get", "class"], "other", 9, ["number", ["get", "class"]]]));
         let program = e.compiled.as_ref().unwrap();
-        let ctx = EvalContext { feature: Some(&a), ..Default::default() };
+        let ctx = EvalContext::new(&a);
         assert!(program.eval(&ctx).is_none());
         assert!(program.function.results.0[0].get().is_none());
     }
@@ -519,7 +513,7 @@ mod tests {
             let p = e.compiled.as_ref().unwrap();
             for (end, class) in [(2, "road"), (4, "other"), (6, "other"), (8, "road"), (10, "")] {
                 let f = feature(&table, 0, end);
-                let ctx = EvalContext { feature: Some(&f), ..Default::default() };
+                let ctx = EvalContext::new(&f);
                 let expected = target == class;
                 assert!(matches!(p.eval(&ctx), Some(Value::Bool(b)) if b == expected));
                 let hit = p.function.results.lookup(&p.inputs.binding, None, Some(&f.properties));

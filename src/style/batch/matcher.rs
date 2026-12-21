@@ -1,10 +1,11 @@
 //! Owned, layer-major results for filters over properties and geometry types.
-use super::{
-    D, DEFAULT_TILE_BUDGET, Environment, Feature, HashMap, Layer, LayerPlan, LayerScan, Properties, tiles::TileCache,
-};
+use super::{LayerPlan, LayerScan, layer::DEFAULT_TILE_BUDGET, tiles::TileCache};
 use crate::{
-    GeometryType, PropertyRef, Value,
+    Dependencies as D, Environment, EvalContext, GeometryType, Properties, PropertyRef, Value,
     analysis::{EqualityKey, FilterInputs},
+    expr::ScanInput,
+    hash::HashMap,
+    style::Layer,
     sync::{Mutex, try_lock},
 };
 use alloc::{string::String, sync::Arc, vec, vec::Vec};
@@ -156,7 +157,7 @@ impl Matcher {
                 if !Arc::ptr_eq(table, tags.table()) {
                     return i;
                 }
-                let value = tag_index(tags, &keys, missing);
+                let value = tag_index(tags, &keys);
                 let slot = &mut memo[value];
                 if *slot == usize::MAX {
                     *slot = table
@@ -186,13 +187,7 @@ impl Matcher {
                 if !Arc::ptr_eq(table, tags.table()) {
                     return i;
                 }
-                for (k, v) in tags.pairs() {
-                    if let Some(Some(j)) = keys.get(k as usize)
-                        && (v as usize) < missing
-                    {
-                        values[*j] = Some(v);
-                    }
-                }
+                table.visit_bound_pairs(tags.raw_pairs(), &keys, |slot, value| values[slot] = Some(value));
                 for (j, (_, map)) in maps.iter().enumerate() {
                     let slot = if let Some(v) = values[j].take() {
                         let entry = &mut memo[v as usize];
@@ -255,21 +250,19 @@ impl MatcherScan<'_> {
             }
         }
         if let Some(scan) = &mut self.remaining {
-            let make = |f: &T| {
-                let (p, k) = parts(f);
-                #[cfg(feature = "internal-filter-profile")]
-                crate::filter_profile::update(|p| p.owned_features += 1);
-                Feature::new(p.clone()).with_geometry_type(k)
+            let at = |i: usize| {
+                let (properties, kind) = parts(&features[i]);
+                ScanInput::Filter(properties, kind)
             };
+            let mut ctx = EvalContext::from(&scan.environment);
             if let Some(info) = &m.classes
                 && let Some((ids, first)) =
                     classify(features, &parts, info, m.slots.len(), scan.plan.group_keys.is_some())
             {
                 #[cfg(feature = "internal-filter-profile")]
                 crate::filter_profile::update(|p| p.classified_rows += first.len());
-                let input: Vec<_> = first.iter().map(|&i| make(&features[i])).collect();
                 let mut hits = vec![Vec::new(); first.len()];
-                scan.evaluate_many(&input, |i, s, _| hits[i].push(m.slots[s])).expect("validated matcher inputs");
+                scan.evaluate_batch(ctx, first.len(), |i| at(first[i]), |i, s, _| hits[i].push(m.slots[s]));
                 for (i, id) in ids.into_iter().enumerate() {
                     for &slot in &hits[id] {
                         indices[slot].push(i);
@@ -284,26 +277,17 @@ impl MatcherScan<'_> {
                 if reuse && let Some(cache) = try_lock(&m.warm).and_then(|mut slot| slot.take()) {
                     scan.tiles = cache;
                 }
-                let start = if reuse {
-                    let mut ctx = crate::EvalContext::from(&scan.environment);
-                    scan.grouped_inputs(
-                        &mut ctx,
-                        features.len(),
-                        |i| {
-                            let (p, k) = parts(&features[i]);
-                            super::grouped::Input::Parts(p, k)
-                        },
-                        &mut |i, s, _| indices[m.slots[s]].push(i),
-                    )
-                } else if scan.plan.group_keys.is_none() {
-                    visit_tag_prefix(scan, features, &parts, &m.slots, &mut indices)
-                } else {
-                    0
-                };
+                let mut hit = |i, s: usize, _: &[Value]| indices[m.slots[s]].push(i);
+                let start = if reuse { scan.grouped_inputs(&mut ctx, features.len(), at, &mut hit) } else { 0 };
                 if start < features.len() {
-                    let input: Vec<_> = features[start..].iter().map(make).collect();
-                    scan.evaluate_many(&input, |i, s, _| indices[m.slots[s]].push(start + i))
-                        .expect("validated matcher inputs");
+                    // A dictionary switch can start another reusable run. Keep
+                    // the normal batch dispatch and resume at the original index.
+                    scan.evaluate_batch(
+                        ctx,
+                        features.len() - start,
+                        |i| at(start + i),
+                        |i, s, row| hit(start + i, s, row),
+                    );
                 }
                 if reuse
                     && let Some(mut slot) = try_lock(&m.warm)
@@ -315,26 +299,6 @@ impl MatcherScan<'_> {
         }
         Matches { indices, rows: m.rows.clone(), len: features.len() }
     }
-}
-
-// Keep short-filter dispatch out of the grouped scan's hot path.
-#[inline(never)]
-fn visit_tag_prefix<T>(
-    scan: &mut LayerScan<'_>,
-    features: &[T],
-    parts: &impl Fn(&T) -> (&Properties, GeometryType),
-    slots: &[usize],
-    indices: &mut [Vec<usize>],
-) -> usize {
-    // A cache row with no hits is skipped, so all layers must have a filter.
-    if !matches!(&scan.plan.selection, super::LayerSelection::Direct(rows) if rows.iter().all(Option::is_some)) {
-        return 0;
-    }
-    let mut ctx = crate::EvalContext::from(&scan.environment);
-    ctx.set_zoom(scan.filter_zoom);
-    scan.filters.visit_matching_inputs(&ctx, features, parts, &mut |i, row| {
-        scan.plan.selection.visit(row, &mut scan.accepted, |s| indices[slots[s]].push(i));
-    })
 }
 
 fn class_inputs(layers: &[&Layer]) -> Option<FilterInputs> {
@@ -350,16 +314,13 @@ fn class_inputs(layers: &[&Layer]) -> Option<FilterInputs> {
     (properties.len() <= MAX_KEYS).then_some(FilterInputs { properties, geometry_type })
 }
 
-// Return a distinct sentinel for absence. Invalid pairs cannot shadow an
-// earlier valid value, even with repeated names in the dictionary.
-fn tag_index(tags: &crate::TagRange, keys: &[bool], missing: usize) -> usize {
-    tags.pairs()
-        .rev()
-        .find_map(|(k, v)| (keys.get(k as usize) == Some(&true) && (v as usize) < missing).then_some(v as usize))
-        .unwrap_or(missing)
+// An extra dictionary index represents absence, distinct from a null value.
+fn tag_index(tags: &crate::TagRange, keys: &[bool]) -> usize {
+    let table = tags.table();
+    table.last_value_index(tags.raw_pairs(), |k| keys.get(k) == Some(&true)).unwrap_or(table.values.len())
 }
 
-// Assign class IDs before constructing owned Features for the residual plan.
+// Assign class IDs so the residual plan visits one representative per class.
 fn classify_tags<T>(
     features: &[T],
     parts: &impl Fn(&T) -> (&Properties, GeometryType),
@@ -389,14 +350,7 @@ fn classify_tags<T>(
         if !alloc::sync::Arc::ptr_eq(table, tags.table()) {
             return None;
         }
-        let value = tags
-            .pairs()
-            .rev()
-            .find_map(|(k, v)| {
-                let v = v as usize;
-                (v < missing && slots.get(k as usize) == Some(&true)).then_some(v)
-            })
-            .unwrap_or(missing);
+        let value = tag_index(tags, &slots);
         if seen[value] == usize::MAX {
             seen[value] = first.len();
             first.push(i);

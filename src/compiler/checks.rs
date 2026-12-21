@@ -1,6 +1,6 @@
 use super::*;
 use crate::GeometryType;
-use crate::{Expression, Feature, Globals, Properties, compile_expression};
+use crate::{Expression, Feature, Properties, compile_expression};
 use serde_json::{Value as Json, json};
 
 /// Bytecode instruction count when the expression compiled to the VM.
@@ -147,11 +147,7 @@ fn image_choices_resolve_only_explicit_images_and_check_availability_on_each_cal
         for kind in ["explicit", "implicit", "empty", "unknown"] {
             for f in [feature(json!({"kind":kind})), object_feature(json!({"kind":kind}))] {
                 for available_images in [None, Some(names.as_slice()), None] {
-                    let ctx = EvalContext {
-                        feature: Some(&f),
-                        environment: crate::Environment { available_images, ..Default::default() },
-                        ..Default::default()
-                    };
+                    let ctx = crate::Environment { available_images, ..Default::default() }.context().with_feature(&f);
                     let expected = expr.eval_tree(&ctx).unwrap();
                     let actual = expr.compiled.as_ref().unwrap().eval(&ctx).unwrap();
                     assert!(same_value(&actual, &expected), "{kind}: {actual:?} vs {expected:?}");
@@ -183,7 +179,7 @@ fn constant_array_choices_preserve_literal_identity() {
         let program = expr.compiled.as_ref().expect("constant arrays should compile");
         for props in [json!({"kind":"a"}), json!({"kind":1}), json!({})] {
             let f = feature(props);
-            let ctx = EvalContext { feature: Some(&f), ..Default::default() };
+            let ctx = EvalContext::new(&f);
             assert!(same_value(&program.eval(&ctx).unwrap(), &expr.eval_tree(&ctx).unwrap()));
         }
     }
@@ -214,7 +210,7 @@ fn coalesced_match_and_color_positions_agree_with_the_tree() {
             json!({"x":3}),
         ] {
             for f in [feature(props.clone()), object_feature(props)] {
-                let ctx = EvalContext { feature: Some(&f), ..Default::default() };
+                let ctx = EvalContext::new(&f);
                 let expected = programs[0].expr.evaluate(&ctx);
                 for e in &programs[1..] {
                     if let Ok(value) = &expected {
@@ -326,11 +322,7 @@ fn differential() {
             {
                 f.geometry_type = geometry_type;
                 for zoom in [0., 1., 2.0_f64.next_down(), 2., 2.0_f64.next_up(), 4., f64::NAN] {
-                    let ctx = EvalContext {
-                        feature: Some(&f),
-                        environment: crate::Environment::new(Globals { zoom, ..Default::default() }),
-                        ..Default::default()
-                    };
+                    let ctx = EvalContext::at_zoom(zoom).with_feature(&f);
                     let reference = exprs[0].try_evaluate(&ctx);
                     for e in &exprs[1..] {
                         let actual = e.try_evaluate(&ctx);
@@ -368,7 +360,7 @@ fn global_inputs_follow_the_context_and_do_not_cache_previous_results() {
                     json!({}),
                     Json::Null,
                 ] {
-                    let mut ctx = EvalContext { feature: Some(&f), ..Default::default() };
+                    let mut ctx = EvalContext::new(&f);
                     if let Value::Object(o) = Value::from_json(&state) {
                         ctx.environment.globals.global_state = Some(crate::GlobalState(o));
                     }
@@ -402,7 +394,7 @@ fn global_and_feature_slots_share_the_frame_budget() {
     // Repeated keys should still fit once the frame is full.
     args.push(json!(["global-state", "g1"]));
     let f = feature(json!({"rank": 10}));
-    let mut ctx = EvalContext { feature: Some(&f), ..Default::default() };
+    let mut ctx = EvalContext::new(&f);
     let Value::Object(o) = Value::from_json(&state) else { unreachable!() };
     ctx.environment.globals.global_state = Some(crate::GlobalState(o));
     let e = compile_expression(&Json::Array(args.clone()), &spec, None).unwrap();
@@ -435,7 +427,7 @@ fn bound_globals_are_local_to_each_filter_in_a_batch() {
         let mask = batch.evaluate(9., GeometryType::Point, &f.properties);
         for (i, slot) in batch.slots().enumerate() {
             assert_eq!(mask.get(slot), Some(i == hit));
-            let ctx = EvalContext { feature: Some(&f), ..Default::default() };
+            let ctx = EvalContext::new(&f);
             let e = &filters[i];
             assert!(matches!(e.evaluate(&ctx), Value::Bool(v) if v == (i == hit)));
             assert!(matches!(e.compiled.as_ref().unwrap().function.code, Code::Bytecode(_)));
@@ -485,7 +477,7 @@ fn bound_global_errors_are_lazy_and_keep_their_original_paths() {
     let f = feature(json!({"x":1}));
     ctx.set_feature(&f);
     assert!(program.eval(&ctx).is_none());
-    let mut reference = EvalContext { feature: Some(&f), ..Default::default() };
+    let mut reference = EvalContext::new(&f);
     reference.environment.globals.global_state = e.global_state.clone().map(crate::GlobalState);
     assert_eq!(e.try_evaluate(&ctx).unwrap_err(), e.expr.evaluate(&reference).unwrap_err());
     assert_eq!(e.evaluate(&ctx).as_f64(), Some(-1.));
@@ -517,7 +509,7 @@ fn match_labels_compare_as_values() {
         };
         let f = object_feature(json!({ "x": x }));
         for e in exprs {
-            let ctx = EvalContext { feature: Some(&f), ..Default::default() };
+            let ctx = EvalContext::new(&f);
             let actual = e.try_evaluate(&ctx).unwrap();
             assert!(actual.strict_eq(&Value::from(expected)), "{s}, {x}: {actual:?}");
         }
@@ -561,7 +553,7 @@ fn filter_batches_reject_type_errors_that_end_the_predicate() {
                 json!({"class":"road","x":2}),
             ] {
                 for f in [feature(f.clone()), object_feature(f)] {
-                    let ctx = EvalContext { feature: Some(&f), ..Default::default() };
+                    let ctx = EvalContext::new(&f);
                     let reference = e.try_evaluate(&ctx);
                     let actual = batch.evaluate(0., GeometryType::Point, &f.properties).get(slot);
                     match reference {
@@ -592,11 +584,7 @@ fn interpolation_keeps_guards_in_the_selected_interval() {
             (json!({"x": 1, "y": 2}), f64::NAN, false),
         ] {
             let f = make(props);
-            let ctx = EvalContext {
-                feature: Some(&f),
-                environment: crate::Environment::new(Globals { zoom, ..Default::default() }),
-                ..Default::default()
-            };
+            let ctx = EvalContext::at_zoom(zoom).with_feature(&f);
             let expected = exprs[0].try_evaluate(&ctx);
             for e in &exprs[1..] {
                 assert_eq!(e.compiled.as_ref().unwrap().eval(&ctx).is_some(), fast);
@@ -618,7 +606,7 @@ fn lazy_guards_and_fallback() {
     let invalid = feature(json!({"x":"seven"}));
     for e in &exprs[1..] {
         let code = e.compiled.as_ref().unwrap();
-        let mut ctx = EvalContext { feature: Some(&empty), ..Default::default() };
+        let mut ctx = EvalContext::new(&empty);
         assert!(matches!(code.eval(&ctx), Some(Value::Number(7.))));
         ctx.set_feature(&invalid);
         assert!(code.eval(&ctx).is_none());
@@ -627,8 +615,8 @@ fn lazy_guards_and_fallback() {
     let fallback = compile_expression(&json!(["to-number", ["get", "x"]]), &json!({"type":"number"}), None).unwrap();
     let f = feature(json!({"x":"17"}));
     let program = fallback.compiled.as_ref().unwrap();
-    assert!(program.eval(&EvalContext { feature: Some(&f), ..Default::default() }).is_none());
-    assert!(matches!(fallback.evaluate(&EvalContext { feature: Some(&f), ..Default::default() }), Value::Number(17.)));
+    assert!(program.eval(&EvalContext::new(&f)).is_none());
+    assert!(matches!(fallback.evaluate(&EvalContext::new(&f)), Value::Number(17.)));
     let mut expr = vec![json!("+")];
     for i in 0..=CAP {
         expr.push(json!(["number", ["get", format!("x{i}")]]))
@@ -645,7 +633,7 @@ fn a_whole_expression_is_the_unit_of_compilation() {
     let compiled = e.compiled.as_ref().unwrap();
     assert!(matches!(compiled.function.code, Code::Bytecode(_)));
     for (f, expected) in [(object_feature(json!({})), 7.), (feature(json!({"x":3})), 4.)] {
-        let ctx = EvalContext { feature: Some(&f), ..Default::default() };
+        let ctx = EvalContext::new(&f);
         assert!(matches!(e.evaluate(&ctx), Value::Number(n) if n == expected));
     }
     assert!(matches!(compiled.function.code, Code::Bytecode(_)));
@@ -757,7 +745,7 @@ fn large_match_lookup_returns_typed_constants() {
         for props in [json!({"x":10}), json!({"x":99}), json!({"x":1}), json!({"x":100}), json!({"x":"10"}), json!({})]
         {
             for f in [object_feature(props.clone()), feature(props)] {
-                let ctx = EvalContext { feature: Some(&f), ..Default::default() };
+                let ctx = EvalContext::new(&f);
                 let expected = tree.try_evaluate(&ctx);
                 for expr in [&ir, &vm] {
                     let actual = expr.try_evaluate(&ctx);
@@ -819,11 +807,7 @@ fn large_numeric_match_uses_lookup_in_a_zoom_curve() {
         for zoom in [12.0, 13.0, 15.25, 17.0, 18.0] {
             let prepared = vm.prepare_zoom(zoom);
             assert!(prepared.program.is_some());
-            let ctx = EvalContext {
-                feature: Some(&f),
-                environment: crate::Environment::new(Globals { zoom, ..Default::default() }),
-                ..Default::default()
-            };
+            let ctx = EvalContext::at_zoom(zoom).with_feature(&f);
             let expected = tree.evaluate(&ctx).as_f64().unwrap().to_bits();
             assert_eq!(ir.evaluate(&ctx).as_f64().unwrap().to_bits(), expected);
             assert_eq!(vm.evaluate(&ctx).as_f64().unwrap().to_bits(), expected);
@@ -869,11 +853,7 @@ fn check_scaled_stops(base: &Json, middle: &Json) {
             json!({}),
         ] {
             let f = feature(props);
-            let ctx = EvalContext {
-                feature: Some(&f),
-                environment: crate::Environment::new(Globals { zoom, ..Default::default() }),
-                ..Default::default()
-            };
+            let ctx = EvalContext::at_zoom(zoom).with_feature(&f);
             let expected = tree.try_evaluate(&ctx);
             for actual in [ir.try_evaluate(&ctx), vm.try_evaluate(&ctx), prepared.try_evaluate(&ctx)] {
                 assert!(same_result(&expected, &actual), "{zoom}: {expected:?} vs {actual:?}");
@@ -891,11 +871,7 @@ fn independent_curves_do_not_share_locals_or_hoist_conditional_guards() {
     let lazy = json!(["case", ["has", "missing"], ["number", ["get", "missing"]], ["+", curve("x"), curve("y")]]);
     let [tree, ir, vm] = expressions(&lazy, "number");
     let f = feature(json!({"x":2,"y":7}));
-    let ctx = EvalContext {
-        feature: Some(&f),
-        environment: crate::Environment::new(Globals { zoom: 5., ..Default::default() }),
-        ..Default::default()
-    };
+    let ctx = EvalContext::at_zoom(5.).with_feature(&f);
     for expr in [&tree, &ir, &vm] {
         assert_eq!(expr.try_evaluate(&ctx).unwrap().as_f64(), Some(13.5));
     }
