@@ -116,15 +116,16 @@ fn shrinking_keeps_the_same_failure_including_when_cases_move() {
     assert_eq!(report["case"], 0);
 }
 
-fn check_reduction(js: &mut Oracle, req: &J, failure: diff::Difference) -> J {
+/// Reduce, check that the report replays, and return it with its known cause.
+fn check_reduction(js: &mut Oracle, req: &J, failure: diff::Difference) -> (J, Option<&'static str>) {
     let kind = failure.kind;
-    let mut report = diff::shrink(req, failure, |candidate| js.check(candidate)).unwrap();
-    let input = report["input"].take();
-    let Comparison::Difference(replayed) = js.check(&input).unwrap() else { panic!("lost difference") };
+    let report = diff::shrink(req, failure, |candidate| js.check(candidate)).unwrap();
+    let Comparison::Difference(replayed) = js.check(&report["input"]).unwrap() else { panic!("lost difference") };
     assert_eq!(replayed.kind, kind);
     assert_eq!(replayed.rust, report["rust"]);
     assert_eq!(replayed.js, report["js"]);
-    input
+    let cause = super::known::cause(&report, js).unwrap();
+    (report["input"].clone(), cause)
 }
 
 #[test]
@@ -145,12 +146,14 @@ fn live_oracle_replays_controls_and_compares_typed_values() {
     }
     let controls = include_str!("../../docs/measurements/expression-replay/controls.jsonl");
     assert_eq!(controls.lines().count(), 3);
-    for (line, expected) in controls.lines().zip(["value", "parse", "exception"]) {
+    let causes = ["rgba-array", "match-label", "projection-null"];
+    for ((line, expected), cause) in controls.lines().zip(["value", "parse", "exception"]).zip(causes) {
         let req: J = serde_json::from_str(line).unwrap();
         let Comparison::Difference(diff) = js.check(&req).unwrap() else { panic!("missing difference for {req}") };
         assert_eq!(diff.kind, expected);
-        let reduced = check_reduction(&mut js, &req, diff);
+        let (reduced, known) = check_reduction(&mut js, &req, diff);
         assert!(reduced.to_string().len() < req.to_string().len());
+        assert_eq!(known, Some(cause), "{req}");
     }
 }
 
@@ -184,9 +187,16 @@ fn extended_controls_replay_without_suppressing_numeric_text() {
     let path = std::path::PathBuf::from(std::env::var_os("ML_STYLE_SPEC").expect("set ML_STYLE_SPEC"));
     let mut js = Oracle::start(&path).unwrap();
     let controls = include_str!("../../docs/measurements/expression-replay/edge-cases.jsonl");
-    let expected = ["value", "value", "parse", "value", "value", "value"];
+    let expected = [
+        ("value", Some("inherited-property")),
+        ("value", Some("inherited-property")),
+        ("parse", Some("match-label")),
+        ("value", Some("rgba-array")),
+        ("value", None),
+        ("value", None),
+    ];
     assert_eq!(controls.lines().count(), expected.len());
-    for (i, (line, kind)) in controls.lines().zip(expected).enumerate() {
+    for (i, (line, (kind, cause))) in controls.lines().zip(expected).enumerate() {
         let req: J = serde_json::from_str(line).unwrap();
         let failure = match js.check(&req).unwrap() {
             Comparison::Difference(d) => d,
@@ -195,6 +205,28 @@ fn extended_controls_replay_without_suppressing_numeric_text() {
             _ => panic!("missing difference for {req}"),
         };
         assert_eq!(failure.kind, kind);
-        check_reduction(&mut js, &req, failure);
+        assert_eq!(check_reduction(&mut js, &req, failure).1, cause, "{req}");
+    }
+}
+
+#[test]
+#[ignore = "requires ML_STYLE_SPEC pointing at the pinned JS package"]
+fn known_causes_are_confirmed_and_new_cases_stay_visible() {
+    let path = std::path::PathBuf::from(std::env::var_os("ML_STYLE_SPEC").expect("set ML_STYLE_SPEC"));
+    let mut js = Oracle::start(&path).unwrap();
+    for op in ["get", "has"] {
+        let req = json!({"expression":[op,"constructor"],"cases":[{}]});
+        let Comparison::Difference(d) = js.check(&req).unwrap() else { panic!("expected inherited property") };
+        assert_eq!(super::classify(&mut js, &req, d, false).unwrap()["known"], "inherited-property");
+        let own = json!({"expression":[op,"constructor"],"cases":[{"feature":{"properties":{"constructor":"rail"}}}]});
+        assert_eq!(js.check(&own).unwrap(), Comparison::Match);
+    }
+    // The second case differs for an unrelated reason. The known first case must not hide it.
+    let req = json!({"expression":["case",["has","first"],["to-boolean",["get","__proto__"]],["==",["tan",["tan",1.5]],27.962463501397636]],
+        "cases":[{"feature":{"properties":{"first":true}}},{}]});
+    for new_only in [false, true] {
+        let Comparison::Difference(d) = js.check(&req).unwrap() else { panic!("no difference") };
+        let report = super::classify(&mut js, &req, d, new_only).unwrap();
+        assert_eq!(report.get("known").is_none(), new_only, "{report}");
     }
 }
