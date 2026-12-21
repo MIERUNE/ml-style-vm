@@ -223,6 +223,26 @@ fn unrelated_lenient_fallbacks_do_not_block_valid_edits() {
 }
 
 #[test]
+fn edit_diagnostics_match_fresh_compilation_for_the_touched_property() {
+    let mut doc = json!({"layers":[
+        {"id":"a","type":"line","source":"s","paint":{"line-color":["=="]}}
+    ]});
+    let mut editor = LayerEditor::new(&doc).unwrap();
+    let bad = json!(["+", 1, "bad"]);
+    doc["layers"][0]["paint"]["line-width"] = bad.clone();
+    let (_, diagnostics) = CompiledLayers::compile(&doc);
+    let expected: Vec<_> = diagnostics.iter().filter(|d| d.path == r#"layers[0].paint["line-width"][2]"#).collect();
+    assert_eq!(expected.len(), 1, "{diagnostics:?}");
+    let errors = editor.apply_edits([LayerEdit::Paint { id: "a", property: "line-width", value: bad }]).unwrap_err();
+    let actual: Vec<_> = errors.iter().filter(|d| d.code == DiagnosticCode::Compilation).collect();
+    assert_eq!(actual, expected);
+    editor.apply_edits([LayerEdit::Paint { id: "a", property: "line-width", value: json!(2) }]).unwrap();
+    assert!(editor.layers()[0].has_uncompiled_inputs());
+    editor.apply_edits([LayerEdit::Paint { id: "a", property: "line-color", value: J::Null }]).unwrap();
+    assert!(!editor.layers()[0].has_uncompiled_inputs());
+}
+
+#[test]
 fn constructor_and_staging_reject_malformed_and_overdepth_inputs() {
     assert!(LayerEditor::new(&json!({})).is_err());
     assert!(LayerEditor::new(&json!({"layers":[{}]})).is_err());
