@@ -10,6 +10,8 @@ use alloc::{
     vec::Vec,
 };
 
+#[cfg(feature = "internal-testing")]
+pub(crate) mod columns;
 #[cfg(test)]
 mod tests;
 
@@ -60,6 +62,40 @@ struct Program {
     memo: Memo,
     // Only repeated scalar outputs need storage across rows of a feature.
     shared: Option<usize>,
+}
+
+impl Program {
+    #[inline]
+    fn value(
+        &self,
+        prepared: &PreparedExpression<'_>,
+        state: &mut State,
+        ctx: &EvalContext<'_>,
+        bound: bool,
+        tags: &[Option<u32>],
+    ) -> Value {
+        let eval =
+            |state: &mut State| prepared.evaluate_with_defaults(ctx, Some(&mut state.bindings), Some(&mut state.color));
+        match self.memo {
+            Memo::Camera => state
+                .camera
+                .get_or_insert_with(|| prepared.evaluate_with_defaults(ctx, Some(&mut state.bindings), None))
+                .clone(),
+            Memo::Tag(slot) if bound => {
+                let key = tags[slot];
+                if let Some(value) = state.dictionary.get(&key) {
+                    value.clone()
+                } else {
+                    let value = eval(state);
+                    if state.dictionary.len() < 64 {
+                        state.dictionary.insert(key, value.clone());
+                    }
+                    value
+                }
+            }
+            _ => eval(state),
+        }
+    }
 }
 
 /// An ordered selection of properties, possibly drawn from multiple layers.
@@ -515,30 +551,7 @@ impl PropertyRows<'_> {
             {
                 state.color = Some(old);
             }
-            let eval = |state: &mut State| {
-                self.programs[i].evaluate_with_defaults(ctx, Some(&mut state.bindings), Some(&mut state.color))
-            };
-            let value = match program.memo {
-                Memo::Camera => state
-                    .camera
-                    .get_or_insert_with(|| {
-                        self.programs[i].evaluate_with_defaults(ctx, Some(&mut state.bindings), None)
-                    })
-                    .clone(),
-                Memo::Tag(slot) if bound => {
-                    let key = self.tags[slot];
-                    if let Some(value) = state.dictionary.get(&key) {
-                        value.clone()
-                    } else {
-                        let value = eval(state);
-                        if state.dictionary.len() < 64 {
-                            state.dictionary.insert(key, value.clone());
-                        }
-                        value
-                    }
-                }
-                _ => eval(state),
-            };
+            let value = program.value(&self.programs[i], state, ctx, bound, &self.tags);
             if let Some(slot) = program.shared {
                 self.touched.push(slot);
                 self.shared[slot] = Some(value.clone());

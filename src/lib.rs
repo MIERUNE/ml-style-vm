@@ -123,6 +123,8 @@ pub mod internal_testing {
         fused::{FILTERS, FUSION},
         tile_inputs::STRATEGY,
     };
+    #[cfg(feature = "internal-testing")]
+    pub use crate::style::batch::property::columns::{PaintColumn, write_paint_columns};
 }
 mod compound;
 mod convert;

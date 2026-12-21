@@ -21,6 +21,14 @@ the z+1 composite paint pass is 28–31% of native property time on Americana
 only remove shared per-feature overhead, estimated at about a third of that.
 Fold P1 into the P0 column design rather than adding a separate API.
 
+The [P0/P1 prototype](../measurements/composite-endpoints.md#typed-paint-columns-and-paired-endpoints)
+now writes caller-owned f32 number and premultiplied color columns. Compared
+with packing `PropertyScan` rows on native arm64, paired composite paint
+took 8.5% and 9.7% less time on two Americana tiles. Every output bit matched.
+Scalar programs still produce `Value` internally. Keep the prototype behind
+`internal-testing` until we measure renderer packing, Wasm and transfer costs.
+Direct typed VM results and internal copy traffic remain open.
+
 P2 update (2026-12-21, [state-update.md](../measurements/state-update.md)): literal
 `feature-state` VM compilation (PR #57), per-layer `global-state` and `feature-state`
 key extraction (PRs #71, #73), `PropertyPlan::dependencies()` (PR #76), and
