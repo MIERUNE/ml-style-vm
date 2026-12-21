@@ -190,9 +190,10 @@ impl FilterBatch {
             zoom: Option<f64>,
             out: &mut Vec<(core::ops::Range<usize>, FilterBatch)>,
         ) {
+            let min_split = if zoom.is_some() { 1 } else { 2 };
             if let Some(batch) = FilterBatch::build(filters, zoom) {
                 out.push((start..start + filters.len(), batch));
-            } else if filters.len() > 2 {
+            } else if filters.len() > min_split {
                 // A shared frame or program can exceed the budget even if each predicate fits.
                 let (left, right) = filters.split_at(filters.len() / 2);
                 split(left, start, zoom, out);
@@ -201,6 +202,7 @@ impl FilterBatch {
         }
 
         let eligible = if zoom.is_some() { Self::can_specialize } else { Self::supports };
+        let min_split = if zoom.is_some() { 1 } else { 2 };
         let mut out = Vec::new();
         let mut pos = 0;
         while pos < filters.len() {
@@ -221,7 +223,7 @@ impl FilterBatch {
                 split(&filters[pos..pos + count], pos, zoom, &mut out);
             } else if let Some(batch) = Self::finish(arena, inputs, terms) {
                 out.push((pos..pos + count, batch));
-            } else if count > 2 {
+            } else if count > min_split {
                 let slice = &filters[pos..pos + count];
                 let (left, right) = slice.split_at(slice.len() / 2);
                 split(left, pos, zoom, &mut out);
@@ -404,5 +406,46 @@ mod tests {
     #[test]
     fn signed_zero_constants_differ() {
         assert!(!same(&[], &Op::Const(0.), &Op::Const(-0.)));
+    }
+
+    #[test]
+    fn zoom_specialized_pair_splits_into_singletons_when_combined_ops_overflow() {
+        use super::FilterBatch;
+        use crate::{EvalContext, Feature, GeometryType, Properties, Value, compile_filter};
+        use serde_json::{Value as Json, json};
+
+        let big_zoom_filter = |key: &str| {
+            let mut any = vec![json!("any")];
+            for i in 0..30 {
+                any.push(json!(["<", ["number", ["get", key], ["get", "k2"], ["get", "k3"], 0], i]));
+            }
+            compile_filter(&json!(["all", [">=", ["zoom"], 8], Json::Array(any)]), None).unwrap()
+        };
+
+        let f0 = big_zoom_filter("a");
+        let f1 = big_zoom_filter("b");
+        assert!(FilterBatch::build(&[&f0], Some(10.0)).is_some(), "f0 must fit individually");
+        assert!(FilterBatch::build(&[&f1], Some(10.0)).is_some(), "f1 must fit individually");
+        assert!(
+            FilterBatch::build(&[&f0, &f1], Some(10.0)).is_none(),
+            "combined pair must exceed MAX_OPS to exercise the count == 2 split"
+        );
+
+        let batches = FilterBatch::compile_batches(&[&f0, &f1], Some(10.0));
+        assert_eq!(batches.len(), 2);
+        assert_eq!(batches[0].0, 0..1);
+        assert_eq!(batches[1].0, 1..2);
+
+        for (a, b) in [(0.0, 0.0), (50.0, 100.0), (500.0, -5.0)] {
+            let Value::Object(obj) = Value::from_json(&json!({"a": a, "b": b})) else { unreachable!() };
+            let props = Properties::Object(obj);
+            let feature = Feature::new(props.clone()).with_geometry_type(GeometryType::Point);
+            let ctx = EvalContext::at_zoom(10.0).with_feature(&feature);
+            for (idx, expr) in [&f0, &f1].into_iter().enumerate() {
+                let got = batches[idx].1.evaluate(10.0, GeometryType::Point, &props);
+                let matched = got.matching_indices().unwrap().next().is_some();
+                assert_eq!(matched, expr.evaluate(&ctx).is_truthy(), "idx={idx} a={a} b={b}");
+            }
+        }
     }
 }
