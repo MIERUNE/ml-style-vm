@@ -99,10 +99,14 @@ preserving program-local slot assignments. Value encodings remain local.
 - **Observation**: `fuzz/style.rs` currently compares `ml-style-vm`'s internal paths against its own tree evaluator, while upstream compatibility checks (`tests/compatibility/*.json`) are static snapshots.
 - **Idea**: Build a persistent Node.js oracle running `@maplibre/maplibre-gl-style-spec` alongside `ml-style-vm` (native CLI or WASM), driven by a grammar-based generator covering expressions, filters, legacy functions, `validateStyleMin`, and `resolveTokens`. This directly catches spec edge cases (such as `["format", null]`, `vertical-align: ""`, `number-format` validation) automatically.
 
-### 4.2 Structure-aware fuzzing (`arbitrary::Arbitrary`)
-- **Location**: `fuzz/expression.rs`, `fuzz/style.rs`.
-- **Observation**: Raw byte mutations discard most inputs at `serde_json::from_slice`, starving deep compiler paths (`ColorMatch`, `Ranges`, `InSet`, `CSE`, `prune_by_filter`, `archive`).
-- **Idea**: Add structure-aware fuzz targets generating valid typed ASTs, style documents, `TagTable` layouts, and mutated `Archive` payloads via `arbitrary`.
+### 4.2 Structure-aware fuzzing
+
+The two expression inputs now support type-directed mutation and generation
+for numbers, booleans, strings and colors in `fuzz/typed.rs`. Both targets
+also retain byte and unrestricted JSON edits. [Measurements](../measurements/fuzz-seeds.md#typed-mutations)
+compare compiled results and coverage under a fixed CPU budget.
+Varying whole style documents and `TagTable` layouts and structure-aware
+archive mutation remain open.
 
 ### 4.3 Real-style VM fallback & coverage dashboard
 - **Idea**: Add a `ml-style` / bench script mode that aggregates `Expression::explain()` across the real-style corpus (Americana, Liberty, Bright, GSI, swisstopo), reporting `% Constant / Compiled / Interpreted` per layer type and the exact rejection reason (node cap, slot cap, unsupported op), tracked across PRs to prioritize compiler work quantitatively.
