@@ -369,7 +369,7 @@ fn geojson_expression_errors_preserve_valid_cluster_properties() {
         assert!(src.options.filter.is_none());
         let props = &src.options.cluster.as_ref().unwrap().properties;
         assert_eq!(props.len(), 1);
-        assert_eq!(&*props[0].0, "valid");
+        assert_eq!(&*props[0].name, "valid");
     }
 }
 
@@ -395,8 +395,9 @@ fn document_binds_state_in_geojson_filters_and_cluster_expressions() {
             let Source::GeoJson(src) = &doc.sources()[0].1 else { unreachable!() };
             assert!(!src.options.filter.as_ref().unwrap().evaluate(&ctx).is_truthy());
             assert_eq!(src.options.filter.as_ref().unwrap().evaluate(&EvalContext::default()).is_truthy(), scale == 3);
-            let (_, map, reduce) = &src.options.cluster.as_ref().unwrap().properties[0];
-            for expr in [map, reduce] {
+            let prop = &src.options.cluster.as_ref().unwrap().properties[0];
+            assert_eq!(&*prop.name, "v");
+            for expr in [&prop.map, &prop.reduce] {
                 assert_eq!(expr.evaluate(&ctx).as_f64(), Some(99.));
                 assert_eq!(expr.evaluate(&EvalContext::default()).as_f64(), Some(scale as f64));
             }
@@ -441,7 +442,7 @@ fn cluster_expression_context_is_checked_only_for_enabled_clusters() {
         let Source::GeoJson(s) = &doc.sources()[0].1 else { unreachable!() };
         let props = &s.options.cluster.as_ref().unwrap().properties;
         assert_eq!(props.len(), 1);
-        assert_eq!(&*props[0].0, "valid");
+        assert_eq!(&*props[0].name, "valid");
     }
 }
 

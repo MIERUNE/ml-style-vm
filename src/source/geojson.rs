@@ -146,6 +146,18 @@ fn source_filter(input: &Json, state: Option<&Arc<Object>>) -> Result<Expression
         })
 }
 
+/// A compiled `clusterProperties` entry.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct ClusterProperty {
+    /// Output property name written onto clustered features.
+    pub name: Arc<str>,
+    /// Expression evaluated on each input feature to produce its mapped value.
+    pub map: Expression,
+    /// Expression combining `["accumulated"]` with the next mapped property value.
+    pub reduce: Expression,
+}
+
 /// Parameters for grouping nearby points.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
@@ -156,8 +168,8 @@ pub struct ClusterOptions {
     pub min_points: u32,
     /// Clustering radius in pixels.
     pub radius: f64,
-    /// Each entry stores the property name, map expression and reduce expression.
-    pub properties: Arc<[(Arc<str>, Expression, Expression)]>,
+    /// Compiled `clusterProperties` entries in style declaration order.
+    pub properties: Arc<[ClusterProperty]>,
 }
 
 impl ClusterOptions {
@@ -180,7 +192,7 @@ fn cluster_property(
     name: &str,
     definition: &Json,
     state: Option<&Arc<Object>>,
-) -> Result<(Arc<str>, Expression, Expression), Vec<ParseError>> {
+) -> Result<ClusterProperty, Vec<ParseError>> {
     let Some([reducer, mapper, ..]) = definition.as_array().map(Vec::as_slice) else {
         return Err(vec![ParseError { path: String::new(), message: "Expected [reducer, mapper].".into() }]);
     };
@@ -227,7 +239,7 @@ fn cluster_property(
         Ok(expression)
     };
     match (compile(reducer, 0), compile(mapper, 1)) {
-        (Ok(reduce), Ok(map)) => Ok((Arc::from(name), map, reduce)),
+        (Ok(reduce), Ok(map)) => Ok(ClusterProperty { name: Arc::from(name), map, reduce }),
         _ => Err(errors),
     }
 }
@@ -259,8 +271,9 @@ mod tests {
             }
         }));
         let cluster = options.cluster.unwrap();
-        let names: Vec<_> = cluster.properties.iter().map(|(name, _, _)| name.as_ref()).collect();
+        let names: Vec<_> = cluster.properties.iter().map(|p| p.name.as_ref()).collect();
         assert_eq!(names, ["sum", "peak"]);
+        assert_eq!(cluster.properties[1].map.evaluate(&crate::EvalContext::default()).as_f64(), Some(3.0));
     }
 }
 
@@ -279,6 +292,9 @@ record!(GeoJsonOptions {
     filter,
     attribution
 });
+
+#[cfg(feature = "archive")]
+record!(ClusterProperty { name, map, reduce });
 
 #[cfg(feature = "archive")]
 record!(ClusterOptions { max_zoom, min_points, radius, properties });

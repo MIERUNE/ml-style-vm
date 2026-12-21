@@ -5,7 +5,7 @@ use alloc::string::String;
 mod geojson;
 mod tiled;
 
-pub use geojson::{ClusterOptions, GeoJsonOptions, GeoJsonSource};
+pub use geojson::{ClusterOptions, ClusterProperty, GeoJsonOptions, GeoJsonSource};
 pub use tiled::{DemEncoding, PromoteId, TileEncoding, TileJson, TiledSource, VectorEncoding};
 
 use serde_json::{Map, Value as Json};
