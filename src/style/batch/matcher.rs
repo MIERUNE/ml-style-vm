@@ -235,6 +235,8 @@ impl MatcherScan<'_> {
     /// Match a slice without retaining it. The accessor must return the same
     /// properties and type for repeated calls on the same feature during evaluation.
     pub fn evaluate_many<T>(&mut self, features: &[T], parts: impl Fn(&T) -> (&Properties, GeometryType)) -> Matches {
+        #[cfg(feature = "internal-filter-profile")]
+        crate::filter_profile::update(|p| p.matcher_inputs += features.len());
         let m = self.matcher;
         let mut indices = vec![Vec::new(); m.row_count];
         if let Some(row) = m.all {
@@ -255,12 +257,16 @@ impl MatcherScan<'_> {
         if let Some(scan) = &mut self.remaining {
             let make = |f: &T| {
                 let (p, k) = parts(f);
+                #[cfg(feature = "internal-filter-profile")]
+                crate::filter_profile::update(|p| p.owned_features += 1);
                 Feature::new(p.clone()).with_geometry_type(k)
             };
             if let Some(info) = &m.classes
                 && let Some((ids, first)) =
                     classify(features, &parts, info, m.slots.len(), scan.plan.group_keys.is_some())
             {
+                #[cfg(feature = "internal-filter-profile")]
+                crate::filter_profile::update(|p| p.classified_rows += first.len());
                 let input: Vec<_> = first.iter().map(|&i| make(&features[i])).collect();
                 let mut hits = vec![Vec::new(); first.len()];
                 scan.evaluate_many(&input, |i, s, _| hits[i].push(m.slots[s])).expect("validated matcher inputs");

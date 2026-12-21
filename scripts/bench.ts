@@ -10,7 +10,7 @@ const pairs = 20;
 const headRoot = resolve(import.meta.dirname, '..');
 
 // Use the same workloads on both revisions, but each crate's own sources and lockfile.
-function prepare(root: string, dir: string) {
+export function prepare(root: string, dir: string) {
     mkdirSync(dir);
     for (const file of ['Cargo.toml', 'Cargo.lock']) copyFileSync(join(root, file), join(dir, file));
     // Cargo resolves workspace members and declared examples even in a bench-only build.
@@ -26,9 +26,9 @@ function prepare(root: string, dir: string) {
     return legacy;
 }
 
-function build(dir: string, config: 'default' | WasmMode, evaluate = false) {
+export function build(dir: string, config: 'default' | WasmMode, evaluate = false, only?: string[]) {
     const wasm = config === '-simd128' || config === '+simd128';
-    const targets = wasm ? (evaluate ? ['styles', 'evaluate'] : ['styles']) : suites;
+    const targets = only ?? (wasm ? (evaluate ? ['styles', 'evaluate'] : ['styles']) : suites);
     const args = [
         'build', '--release', '--locked', '--manifest-path', join(dir, 'Cargo.toml'),
         '--target-dir', join(dir, 'target'), '--message-format=json',
@@ -88,7 +88,7 @@ function run(path: string) {
 
 // Instantiate afresh each round so module compilation and retained heap space
 // do not enter the timed Rust loops. The module itself is warmed before sampling.
-function wasmRunner(path: string) {
+export function wasmRunner(path: string) {
     const module = new WebAssembly.Module(readFileSync(path));
     const decoder = new TextDecoder();
     return () => {
@@ -107,7 +107,7 @@ function wasmRunner(path: string) {
     };
 }
 
-export function measureWasm(mode: WasmMode, before: ReturnType<typeof wasmRunner>, after: ReturnType<typeof wasmRunner>) {
+export function measurePairs<T extends WasmMode | 'native'>(mode: T, before: ReturnType<typeof wasmRunner>, after: ReturnType<typeof wasmRunner>) {
     const results: Results = new Map();
     const memory = {mode, base: 0, head: 0};
     before();
@@ -116,11 +116,11 @@ export function measureWasm(mode: WasmMode, before: ReturnType<typeof wasmRunner
         const [base, head] = i % 2 === 0 ? [before(), after()] : [after(), before()].reverse();
         memory.base = Math.max(memory.base, base.pages);
         memory.head = Math.max(memory.head, head.pages);
-        if (!base.times.size || base.times.size !== head.times.size) throw new Error('Different or empty WASM workloads');
+        if (!base.times.size || base.times.size !== head.times.size) throw new Error('Different or empty workloads');
         for (const [name, time] of base.times) {
             const key = `${mode}/${name}`;
             const value = head.times.get(name);
-            if (value === undefined) throw new Error(`Missing WASM case: ${key}`);
+            if (value === undefined) throw new Error(`Missing benchmark case: ${key}`);
             const samples = results.get(key) ?? [];
             samples.push({base: time, head: value});
             results.set(key, samples);
@@ -159,7 +159,7 @@ function measure(baseRoot: string) {
         }
     }
     // Across the scan API migration, the styles harness also changes its entry points.
-    const evaluation: ReturnType<typeof measureWasm>[] = [];
+    const evaluation: ReturnType<typeof measurePairs>[] = [];
     const wasm = wasmModes.flatMap<WasmSize>(mode => {
         const [baseStyle, baseEval] = build(baseDir, mode, !legacy);
         const [headStyle, headEval] = build(headDir, mode, !legacy);
@@ -167,7 +167,7 @@ function measure(baseRoot: string) {
         const head = wasmSizes(headStyle);
         if (!legacy) {
             console.error(`Comparing WASM evaluation (${mode})`);
-            evaluation.push(measureWasm(mode, wasmRunner(baseEval), wasmRunner(headEval)));
+            evaluation.push(measurePairs(mode, wasmRunner(baseEval), wasmRunner(headEval)));
         }
         return [
             {mode, format: 'gzip -4', base: base.gzip, head: head.gzip},
@@ -222,7 +222,7 @@ function duration(ns: number) {
     return ns.toFixed(2) + ' ns';
 }
 
-function timingTable(results: Results, base: string, head: string, title: string) {
+export function timingTable(results: Results, base: string, head: string, title: string) {
     const rows = changes(results);
     const lines = [
         '## ' + title,
@@ -245,7 +245,7 @@ function timingTable(results: Results, base: string, head: string, title: string
     return {lines, rows};
 }
 
-export function report(results: Results, base = 'Base', head = 'Head', wasm?: WasmSize[], evaluation: ReturnType<typeof measureWasm>[] = []) {
+export function report(results: Results, base = 'Base', head = 'Head', wasm?: WasmSize[], evaluation: ReturnType<typeof measurePairs>[] = []) {
     const {lines, rows} = timingTable(results, base, head, 'Native benchmarks');
     let changed = rows.length > 0;
     if (evaluation.length) {
@@ -304,7 +304,9 @@ if (import.meta.main) {
     const markdown = legacy ? summary + '\nThe base uses its pre-migration benchmark harness. WASM size changes include the switch from dedicated renderer APIs to scans.\n' : summary;
     if (process.env.ML_STYLE_BENCH_RESULTS) {
         const samples = samplesReport({results, wasm, evaluation});
-        writeFileSync(process.env.ML_STYLE_BENCH_RESULTS, JSON.stringify(samples) + '\n');
+        writeFileSync(process.env.ML_STYLE_BENCH_RESULTS, JSON.stringify({...samples, baseSha: process.env.BASE_SHA, headSha: process.env.HEAD_SHA,
+            rustc: execFileSync('rustc', ['-Vv'], {encoding: 'utf8'}), node: process.version,
+            pairOrder: 'base first on even zero-based indices'}) + '\n');
     }
     console.log(markdown);
     const {GITHUB_STEP_SUMMARY, GITHUB_OUTPUT} = process.env;

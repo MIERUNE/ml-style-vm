@@ -127,6 +127,8 @@ impl Group {
             prev.zooms = zooms;
             return prev.matcher.clone();
         }
+        #[cfg(feature = "internal-filter-profile")]
+        crate::filter_profile::update(|p| p.matcher_plans += 1);
         let mut matcher = Matcher::new(slots.iter().map(|&i| &self.layers[i])).expect("validated filter group");
         if slots.len() < self.layers.len() {
             // Map compact results back to stable slots once per selection, not once per tile.

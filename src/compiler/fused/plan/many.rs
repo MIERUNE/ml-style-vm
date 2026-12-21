@@ -242,6 +242,8 @@ impl FilterWorker {
             |f| parts(f).0,
             |plan, cache, item, row| {
                 let (properties, kind) = parts(item);
+                #[cfg(feature = "internal-filter-profile")]
+                crate::filter_profile::update(|p| p.owned_features += 1);
                 let feature = Feature::new(properties.clone()).with_geometry_type(kind);
                 plan.evaluate_local(&EvalContext { feature: Some(&feature), ..ctx.clone() }, row, Some(cache));
             },
