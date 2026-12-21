@@ -129,6 +129,12 @@ impl Color {
         [clip(r), clip(g), clip(b), a]
     }
 
+    pub(crate) fn structural_eq(&self, other: &Self) -> bool {
+        self.premultiplied_rgba().map(f64::to_bits) == other.premultiplied_rgba().map(f64::to_bits)
+            && self.rgba().map(f64::to_bits) == other.rgba().map(f64::to_bits)
+            && self.unclipped_rgb().map(f64::to_bits) == other.unclipped_rgb().map(f64::to_bits)
+    }
+
     fn unclipped_rgb(&self) -> [f64; 4] {
         match self.extra {
             Extra::Unclipped(u) | Extra::UnclippedOriginal(u) => u,

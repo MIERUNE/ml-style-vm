@@ -73,6 +73,15 @@ impl Object {
     pub fn values(&self) -> impl ExactSizeIterator<Item = &Value> {
         self.0.values()
     }
+
+    /// Deep structural equality for cache and state diffing.
+    ///
+    /// Two objects are structurally equal when they have the same keys in the same
+    /// insertion order and every corresponding value satisfies [`Value::structural_eq`].
+    pub fn structural_eq(&self, other: &Self) -> bool {
+        self.0.len() == other.0.len()
+            && self.0.iter().zip(other.0.iter()).all(|((ka, va), (kb, vb))| ka == kb && va.structural_eq(vb))
+    }
 }
 
 impl fmt::Debug for Object {
