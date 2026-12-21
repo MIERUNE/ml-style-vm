@@ -315,7 +315,8 @@ impl OracleProcess {
     }
 
     fn query(&mut self, request: &J) -> OracleResponse {
-        serde_json::to_writer(&mut self.stdin, request).expect("write oracle request");
+        let payload = serde_json::to_string(request).expect("serialize oracle request");
+        self.stdin.write_all(payload.as_bytes()).expect("write oracle request");
         self.stdin.write_all(b"\n").expect("write oracle newline");
         self.stdin.flush().expect("flush oracle stdin");
         let mut line = String::new();
