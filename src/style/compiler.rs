@@ -101,13 +101,11 @@ impl<'a> LayerCompiler<'a> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn compile_edit<'b>(
         &self,
         raw: &'b J,
         old: &Layer,
-        recompile_filter: bool,
-        recompile_layout: bool,
+        touched: &super::edits::Touched,
         mut uncompiled: u8,
         programs: &mut Programs<'b>,
         report: Report<'_>,
@@ -115,7 +113,7 @@ impl<'a> LayerCompiler<'a> {
         let input = LayerInput::new(raw, None);
         let ty = old.data.ty.clone();
         let state = self.expression_state();
-        let filter = if recompile_filter {
+        let filter = if touched.filter {
             uncompiled &= !UNCOMPILED_FILTER;
             compile_filter(input.filter, state, &ty, programs, &mut |path, message| {
                 uncompiled |= UNCOMPILED_FILTER;
@@ -124,7 +122,7 @@ impl<'a> LayerCompiler<'a> {
         } else {
             old.data.filter.clone()
         };
-        let layout = if recompile_layout {
+        let layout = if !touched.layout.is_empty() {
             uncompiled &= !UNCOMPILED_LAYOUT;
             compile_properties::<Layout>(
                 None,
@@ -140,7 +138,15 @@ impl<'a> LayerCompiler<'a> {
         } else {
             old.data.layout.clone_map()
         };
-        let paint = old.data.paint.clone_map();
+        let paint = if touched.paint.is_empty() {
+            old.data.paint.clone_map()
+        } else {
+            uncompiled &= !UNCOMPILED_PAINT;
+            compile_properties::<Paint>(None, state, input.paint, &ty, programs, &mut |path, message| {
+                uncompiled |= UNCOMPILED_PAINT;
+                report(path, message);
+            })
+        };
         let needs_geometry = filter.as_ref().is_some_and(|f| f.needs_geometry())
             || layout.values().chain(paint.values()).any(PropValue::needs_geometry);
         let has_uncompiled_inputs = ty.index().is_none() || uncompiled != 0;

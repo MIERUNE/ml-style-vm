@@ -5,7 +5,9 @@ Pass the changes for one user action to a single
 The editor compiles each changed layer once, assigns both sharing indices in
 drawing order and reports which layers may need new buckets. Hosts can retain
 programs on unchanged peers. A whole-document compile still handles changes
-to sources, paint, layer order and state defaults.
+to sources, layer order and state defaults. The editor now accepts paint edits
+as well. The measurements below predate this addition and cover layout,
+filter and zoom edits.
 
 ## Native VM results
 

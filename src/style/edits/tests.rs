@@ -233,3 +233,71 @@ fn constructor_and_staging_reject_malformed_and_overdepth_inputs() {
         bad_layout.apply_edits([LayerEdit::Layout { id: "a", property: "visibility", value: json!("none") }]).is_err()
     );
 }
+
+#[test]
+fn paint_edits_keep_other_declarations_across_revisions_and_restore_defaults() {
+    let mut doc = json!({"state":{"size":{"default":9}},"layers":[
+        {"id":"a","type":"circle","source":"s","paint":{"circle-opacity":0.5}},
+        {"id":"b","ref":"a","paint":{"circle-radius":2}}
+    ]});
+    let mut editor = LayerEditor::new(&doc).unwrap();
+    let original = editor.clone();
+    let paint = |value| LayerEdit::Paint { id: "a", property: "circle-radius", value };
+    let expr = json!(["coalesce", ["get", "width"], ["global-state", "size"]]);
+    let changes = editor.apply_edits([paint(json!("invalid")), paint(expr.clone())]).unwrap();
+    assert_eq!(changes.edited, [0]);
+    assert_eq!(changes.affected, [0, 1]);
+    doc["layers"][0]["paint"]["circle-radius"] = expr.clone();
+    compare(&editor, &doc);
+    let radius = |e: &LayerEditor, i: usize| {
+        e.layers()[i].paint("circle-radius").evaluate(&EvalContext::default()).as_f64().unwrap()
+    };
+    assert_eq!(radius(&editor, 0), 9.);
+    assert_eq!(radius(&editor, 1), 2.);
+    assert_eq!(radius(&original, 0), 5.);
+    assert!(!editor.layers()[0].paint("circle-radius").is_feature_constant());
+    assert_eq!(editor.apply_edits([paint(expr)]).unwrap(), LayerChanges::default());
+    editor.apply_edits([LayerEdit::Filter { id: "a", filter: json!(true) }]).unwrap();
+    editor
+        .apply_edits([
+            LayerEdit::Paint { id: "a", property: "circle-color", value: json!("red") },
+            LayerEdit::Layout { id: "a", property: "visibility", value: json!("none") },
+        ])
+        .unwrap();
+    assert_eq!(radius(&editor, 0), 9.);
+    assert_eq!(editor.layers()[0].paint("circle-opacity").evaluate(&EvalContext::default()).as_f64(), Some(0.5));
+    editor.apply_edits([paint(J::Null)]).unwrap();
+    assert_eq!(radius(&editor, 0), 5.);
+    assert!(!editor.layers()[0].paint_properties().is_set("circle-radius"));
+    assert!(editor.layers()[0].paint_properties().is_set("circle-color"));
+    assert!(editor.layers()[0].is_hidden(&EvalContext::default()));
+    assert_eq!(editor.apply_edits([paint(J::Null)]).unwrap(), LayerChanges::default());
+}
+
+#[test]
+fn paint_errors_roll_back_mixed_batches_and_preserve_unrelated_fallbacks() {
+    let mut editor = LayerEditor::new(&json!({"layers":[
+        {"id":"a","type":"line","paint":{"line-color":"bad"}},
+        {"id":"b","type":"line"}
+    ]}))
+    .unwrap();
+    let set = |property, value| LayerEdit::Paint { id: "a", property, value };
+    editor.apply_edits([set("line-width", json!(3))]).unwrap();
+    assert!(editor.layers()[0].has_uncompiled_inputs());
+    for invalid in [
+        set("line-cap", json!("round")),
+        set("circle-radius", json!(3)),
+        set("line-width", json!(-1)),
+        set("line-width", json!(["get"])),
+        set("line-width-transition", json!({"duration":1})),
+    ] {
+        let errors = editor.apply_edits([LayerEdit::Filter { id: "b", filter: json!(false) }, invalid]).unwrap_err();
+        assert!(errors.iter().any(|d| d.path.starts_with("layers[0].paint")));
+        assert!(editor.layers()[1].filter().is_none());
+        assert_eq!(editor.layers()[0].paint("line-width").evaluate(&EvalContext::default()).as_f64(), Some(3.));
+    }
+    editor.apply_edits([set("line-color", json!("blue"))]).unwrap();
+    assert!(!editor.layers()[0].has_uncompiled_inputs());
+    let mut bad = LayerEditor::new(&json!({"layers":[{"id":"a","type":"line","paint":false}]})).unwrap();
+    assert!(bad.apply_edits([set("line-width", json!(4))]).is_err());
+}

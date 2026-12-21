@@ -26,6 +26,15 @@ pub enum LayerEdit<'a> {
         /// Literal or expression. JSON null removes the declaration.
         value: J,
     },
+    /// Set a paint property without starting a transition.
+    Paint {
+        /// ID of the layer to edit.
+        id: &'a str,
+        /// Paint property name, such as `circle-radius`.
+        property: &'a str,
+        /// Literal or expression. JSON null removes the declaration.
+        value: J,
+    },
     /// Replace a layer filter.
     Filter {
         /// ID of the layer to edit.
@@ -66,6 +75,8 @@ struct Context {
 #[derive(Clone)]
 struct Definition {
     json: Arc<str>,
+    // Layout edits and group comparisons never need to parse paint declarations.
+    paint: Option<Arc<str>>,
     fingerprint: u64,
 }
 
@@ -78,9 +89,10 @@ fn at(i: usize, field: &str, message: impl Into<String>) -> Errors<Diagnostic> {
 }
 
 #[derive(Default)]
-struct Touched {
-    filter: bool,
-    layout: BTreeSet<String>,
+pub(super) struct Touched {
+    pub(super) filter: bool,
+    pub(super) layout: BTreeSet<String>,
+    pub(super) paint: BTreeSet<String>,
 }
 
 const STORED_FIELDS: [&str; 8] = ["id", "type", "source", "source-layer", "filter", "layout", "minzoom", "maxzoom"];
@@ -92,7 +104,7 @@ impl Definition {
             return Err(at(i, "id", "Layer exceeds the JSON nesting limit."));
         }
         let fingerprint = LayoutGroups::fingerprint(LayerInput::new(raw, None));
-        // Paint and metadata are immutable across layer edits; omit them from stored JSON.
+        let paint = raw.get("paint").map(|p| p.to_string().into());
         let mut compact = serde_json::Map::new();
         if let Some(fields) = raw.as_object() {
             for key in STORED_FIELDS {
@@ -101,7 +113,7 @@ impl Definition {
                 }
             }
         }
-        Ok(Self { json: J::Object(compact).to_string().into(), fingerprint })
+        Ok(Self { json: J::Object(compact).to_string().into(), paint, fingerprint })
     }
 
     fn decode(&self, i: usize) -> Result<J, Errors<Diagnostic>> {
@@ -124,6 +136,7 @@ impl Definition {
 /// let changes = editor.apply_edits([
 ///     LayerEdit::Filter { id: "roads", filter: json!(["==", "class", "primary"]) },
 ///     LayerEdit::Layout { id: "labels", property: "visibility", value: json!("none") },
+///     LayerEdit::Paint { id: "roads", property: "line-width", value: json!(3) },
 ///     LayerEdit::ZoomRange { id: "roads", min: Some(8.), max: None },
 /// ])?;
 /// assert_eq!(changes.edited, [0, 1]);
@@ -208,7 +221,7 @@ impl LayerEditor {
 
     /// Apply operations in input order, validating and compiling each final declaration once.
     /// Later writes to the same field win. Invalid targets, properties or zoom bounds, or
-    /// errors compiling the final layout or filter, leave the entire revision unchanged.
+    /// errors compiling a changed property or filter, leave the entire revision unchanged.
     /// Empty batches and unchanged declarations return empty lists.
     pub fn apply_edits<'a>(
         &mut self,
@@ -218,7 +231,10 @@ impl LayerEditor {
         let mut touched: HashMap<usize, Touched> = HashMap::default();
         for edit in edits {
             let id = match &edit {
-                LayerEdit::Layout { id, .. } | LayerEdit::Filter { id, .. } | LayerEdit::ZoomRange { id, .. } => *id,
+                LayerEdit::Layout { id, .. }
+                | LayerEdit::Paint { id, .. }
+                | LayerEdit::Filter { id, .. }
+                | LayerEdit::ZoomRange { id, .. } => *id,
             };
             let Some(&i) = self.context.ids.get(id) else {
                 return Err(vec![error(DiagnosticCode::Structure, "layers", format!("Unknown layer {id:?}."))].into());
@@ -233,6 +249,14 @@ impl LayerEditor {
                 LayerEdit::Layout { property, .. } => {
                     mark.layout.insert((*property).into());
                 }
+                LayerEdit::Paint { property, .. } => {
+                    if mark.paint.is_empty()
+                        && let Some(json) = &self.definitions[i].paint
+                    {
+                        raw["paint"] = json.parse::<J>().map_err(|e| at(i, "paint", e.to_string()))?;
+                    }
+                    mark.paint.insert((*property).into());
+                }
                 LayerEdit::ZoomRange { .. } => {}
             }
             edit.apply(i, &self.layers[i], raw)?;
@@ -240,8 +264,12 @@ impl LayerEditor {
 
         let mut updates = BTreeMap::new();
         for (&i, raw) in &pending {
-            let def = Definition::new(i, raw)?;
-            if def.json != self.definitions[i].json {
+            let old = &self.definitions[i];
+            let mut def = Definition::new(i, raw)?;
+            if touched[&i].paint.is_empty() {
+                def.paint = old.paint.clone();
+            }
+            if def.json != old.json || def.paint != old.paint {
                 updates.insert(i, def);
             }
         }
@@ -281,19 +309,19 @@ impl LayerEditor {
                 let (layer, bits) = self.context.compiler.compile_edit(
                     raw,
                     old,
-                    mark.filter,
-                    !mark.layout.is_empty(),
+                    mark,
                     self.uncompiled[i],
                     &mut programs,
                     &mut |path, msg| {
                         let reported = (mark.filter && path.starts_with("filter"))
-                            || mark.layout.iter().any(|k| path.starts_with(&format!("layout[{k:?}]")));
+                            || mark.layout.iter().any(|k| path.starts_with(&format!("layout[{k:?}]")))
+                            || mark.paint.iter().any(|k| path.starts_with(&format!("paint[{k:?}]")));
                         if reported {
                             errors.push(error(DiagnosticCode::Compilation, format!("layers[{i}].{path}"), msg));
                         }
                     },
                 );
-                validation::check_edit(i, raw, &layer, mark.filter, &mark.layout, &mut errors);
+                validation::check_edit(i, raw, &layer, mark, &mut errors);
                 next_uncompiled.push((i, bits));
                 layer
             } else {
@@ -346,21 +374,35 @@ impl LayerEdit<'_> {
                 obj[key] = value;
             }
         }
+        fn property(
+            raw: &mut J,
+            i: usize,
+            section: &str,
+            key: &str,
+            value: J,
+            known: bool,
+        ) -> Result<(), Errors<Diagnostic>> {
+            if !known {
+                return Err(at(i, section, format!("Unknown {section} property {key:?}.")));
+            }
+            if !raw[section].is_null() && !raw[section].is_object() {
+                return Err(at(i, section, "Expected a property object."));
+            }
+            if !value.is_null() || raw.get(section).is_some() {
+                let clearing = value.is_null();
+                set(&mut raw[section], key, value);
+                if clearing && raw[section].as_object().is_some_and(|m| m.is_empty()) {
+                    raw.as_object_mut().unwrap().shift_remove(section);
+                }
+            }
+            Ok(())
+        }
         match self {
-            Self::Layout { property, value, .. } => {
-                if layer.layout_properties().get(property).is_none() {
-                    return Err(at(i, "layout", format!("Unknown layout property {property:?}.")));
-                }
-                if !raw["layout"].is_null() && !raw["layout"].is_object() {
-                    return Err(at(i, "layout", "Expected a property object."));
-                }
-                if !value.is_null() || raw.get("layout").is_some() {
-                    let clearing = value.is_null();
-                    set(&mut raw["layout"], property, value);
-                    if clearing && raw["layout"].as_object().is_some_and(|m| m.is_empty()) {
-                        raw.as_object_mut().unwrap().shift_remove("layout");
-                    }
-                }
+            Self::Layout { property: key, value, .. } => {
+                property(raw, i, "layout", key, value, layer.layout_properties().get(key).is_some())?;
+            }
+            Self::Paint { property: key, value, .. } => {
+                property(raw, i, "paint", key, value, layer.paint_properties().get(key).is_some())?;
             }
             Self::Filter { filter, .. } => set(raw, "filter", filter),
             Self::ZoomRange { min, max, .. } => {
