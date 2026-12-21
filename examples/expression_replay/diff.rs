@@ -315,6 +315,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn numeric_tolerance_does_not_apply_to_strings() {
+        let text = |s: &str| json!({"status":"ok","results":[{"ok":{"t":"str","v":s}}]});
+        for (a, b) in [
+            ("01", "1"),
+            ("road-01", "road-1"),
+            ("-0", "0"),
+            ("1e3", "1000"),
+            ("tan=1.557407724654902", "tan=1.5574077246549023"),
+        ] {
+            assert!(
+                matches!(
+                    compare(&text(a), &text(b), 1).unwrap(),
+                    Comparison::Difference(Difference { kind: "value", .. })
+                ),
+                "{a:?} vs {b:?}"
+            );
+        }
+        assert_eq!(compare(&text("01"), &text("01"), 1).unwrap(), Comparison::Match);
+    }
+
+    #[test]
     fn strict_numeric_bounds_and_distinct_outcomes() {
         let n = |ulps| json!({"t":"num","v":f64::from_bits(1.0_f64.to_bits()+ulps)});
         assert!(equivalent(&n(0), &n(4), false));

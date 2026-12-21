@@ -33,6 +33,9 @@ Exit 0 means no difference, 1 means failures were found, and 2 indicates an
 input or setup error. The five comparison commands above returned 1 here.
 Use `--generate COUNT --seed N` alone to save the original requests. Both
 standalone evaluators accept requests and reports containing an `input`.
+For six contexts and additional operators, add `--generator typed` or
+`--generator basic` to `--generate`. See the
+[extended measurements](../expression-differential.md) for seeds and controls.
 
 ```sh
 "$run" < "$data/controls.jsonl"
@@ -63,7 +66,8 @@ empty feature state and no available images. Feature types use MVT codes 1–3.
   this protocol.
 - The [comparator](../../../examples/expression_replay/diff.rs) allows 4 ULPs
   for finite nonzero numbers of the same sign and 64 for color channels.
-  Zero must match exactly. It counts mutual parse rejections separately.
+  Zero and strings must match exactly, including digits inside strings.
+  It counts mutual parse rejections separately.
   Two runtime errors agree regardless of wording. A JS exception is distinct
   from a runtime error. Invalid responses abort the comparison.
 - Each failing request produces one report for the first differing case.
@@ -103,6 +107,13 @@ The 8-bit check is diagnostic and does not suppress failures.
 | 6224 | 29 | 2.420e-16 | 558 | yes |
 | 9288 | 35 | 1.401e-15 | 13,234,314 | yes |
 | 17336 | 26 | 6.245e-16 | 90 | yes |
+
+The table above uses the debug profile. On `d30f430`, running the same
+20,000 requests with `cargo build --locked --release -p ml-style-vm --example expression_replay`
+and `target/release/examples/expression_replay` produced 71 differences.
+The generated JSONL was byte-identical across profiles. All 71 involved HCL
+and agreed after rounding premultiplied RGBA to 8 bits. The largest absolute
+channel difference was 1.402e-15 or less.
 
 The independent [positive controls](controls.jsonl) all reproduced after
 reduction. They are excluded from the generated sample.
