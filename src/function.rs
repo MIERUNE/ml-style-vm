@@ -282,8 +282,8 @@ impl LegacyFunction {
     }
 
     pub fn evaluate(&self, ctx: &EvalContext) -> Value {
-        let (zoom, feature) = (ctx.environment.globals.zoom, ctx.feature);
-        let input = || feature?.properties.get(self.property()?);
+        let zoom = ctx.environment.globals.zoom;
+        let input = || ctx.properties()?.get(self.property()?);
         match &self.domain {
             Domain::Camera(table) => table.evaluate(&Value::Number(zoom), self.base, self),
             Domain::Source(table) => {

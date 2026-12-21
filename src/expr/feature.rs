@@ -79,6 +79,18 @@ pub struct Feature {
     pub(crate) geometry_tile: Option<CanonicalTileId>,
 }
 
+/// Borrowed input for a [property scan](crate::plan::PropertyScan::evaluate_parts).
+/// Use a full [Feature] when an expression needs coordinates.
+#[derive(Clone, Copy, Debug)]
+pub struct FeatureParts<'a> {
+    /// Object attributes or a range of tags in a shared dictionary.
+    pub properties: &'a Properties,
+    /// Geometry kind for `geometry-type`, if known.
+    pub geometry_type: Option<GeometryType>,
+    /// Feature identifier, independent of the attribute dictionary.
+    pub id: Option<PropertyRef<'a>>,
+}
+
 /// Feature attributes stored in an object or as pairs of indices into a shared tile dictionary.
 #[derive(Debug, Clone)]
 #[non_exhaustive]

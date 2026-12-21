@@ -199,15 +199,12 @@ impl InputLayout {
         if self.context_inputs.is_empty() {
             return Some(());
         }
-        let property = |key: &str| {
-            ctx.feature.and_then(|f| property_value(&f.properties, key)).unwrap_or(crate::PropertyRef::Null)
-        };
+        let property =
+            |key: &str| ctx.properties().and_then(|p| property_value(p, key)).unwrap_or(crate::PropertyRef::Null);
         for (dst, input) in frame.iter_mut().rev().zip(&self.context_inputs) {
             *dst = match input {
                 ContextInput::Id => {
-                    encode(ctx.feature.and_then(|f| f.id.as_ref()).unwrap_or(&Value::Null).into(), |s| {
-                        self.string_id(s)
-                    })?
+                    encode(ctx.feature_id().unwrap_or(crate::PropertyRef::Null), |s| self.string_id(s))?
                 }
                 ContextInput::Property { key, transform } => {
                     let value = property(key);
