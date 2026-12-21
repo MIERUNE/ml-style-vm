@@ -27,11 +27,25 @@ Because `Node::Var` (`src/expr/mod.rs:953`) deserializes `bound: Arc<Expr>` with
 | 22 | 460 B | OK | `Number(4194304.0)` | 426.958 ms |
 | 40 | 784 B | `Err(Limit)` (`height > 192`) | — | — |
 
-## Suggested fix (for `src/archive/codec.rs`)
+## Archive decoder resolution
 
-1. Track a `weights: [Vec<usize>; Tag::Style as usize]` table alongside `heights` in `Tables`, accumulating `self.weight = self.weight.saturating_add(w)` inside `Reader::index` and returning `Err(Limit)` if a single record's expanded weight exceeds an explicit cap (e.g. `MAX_EXPANDED_WEIGHT`, verified against Americana/Liberty/Bright/GSI so no real style is rejected).
-2. Alternatively (or additionally) for `Node::Var`, verify during `Archive::restore` that every `Node::Var` pointer is dominated by an enclosing `Node::Let` binding with `referenced == true` whenever referenced more than once.
+The tables above describe the original decoder. `src/archive/codec.rs` now
+tracks the expanded weight of references and rejects records above
+`MAX_WEIGHT = 262_144`. Run `cargo test --locked --features archive --lib rejects_exponential`
+to check the array, object and binding cases.
 
-## Reproduction
+## Reproduction at `6a1eeeb`
 
 Build an archive with header `MSEA`, `version`/`schema`/`release` from `ml_style_vm::archive::format_key()`, valid `crc32fast` checksum over strings + record table + payload, and `depth` records of `Tag::Array` (`5`, `[2, 13, k-1, 13, k-1]`) or `Tag::Binding` (`4`, `Compound("+", [Var(k-1), Var(k-1)])`) referenced by one root `Tag::Expression` (`0`) record. Pass the bytes to `Expression::from_archive(Archive::from_bytes(&bytes)?)` and time `evaluate()` / `to_json()` for `depth = 10..22`.
+
+## Structural comparison of runtime values
+
+Run `cargo test --locked --lib value::equality` to compare independently
+allocated Rust values without going through the archive decoder.
+
+- Two depth-60 binary DAGs with identical sharing have 2^60 logical leaves.
+  The comparison records 60 distinct container pairs. A separate case checks
+  that a shared node paired with a different peer is compared again.
+- Two chains of 16,384 arrays, objects and variable anchor collections compare
+  equal with matching leaves and unequal for opposite signs of zero. The test
+  retains the intermediate nodes to isolate comparison from recursive drop.

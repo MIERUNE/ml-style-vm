@@ -1,0 +1,3 @@
+{"expression":["case",["has","dummy"],["literal",[0,0,0,1]],["to-rgba",["to-color",["literal",[64,32,16,0.5]]]]],"cases":[{"zoom":4,"feature":{"properties":{"dummy":true}}},{"zoom":7,"feature":{"properties":{"unused":1}}}]}
+{"expression":["match",["get","s"],"constructor",1,2],"spec":{"type":"number"},"cases":[{"zoom":1,"feature":{"properties":{"s":"road"}}}]}
+{"expression":["get","projection"],"spec":{"type":"projectionDefinition"},"cases":[{"zoom":0,"feature":{"properties":{"projection":null}}}]}
