@@ -178,6 +178,33 @@ impl<'a> From<&Environment<'a>> for EvalContext<'a> {
     }
 }
 
+// Borrow the data required by each kind of scan. Only full features can
+// supply coordinates, and filter matches never need a feature ID.
+#[derive(Clone, Copy)]
+pub(crate) enum ScanInput<'a> {
+    Full(&'a Feature),
+    Parts(&'a FeatureParts<'a>),
+    Filter(&'a Properties, GeometryType),
+}
+
+impl<'a> ScanInput<'a> {
+    pub(crate) fn properties(self) -> &'a Properties {
+        match self {
+            Self::Full(f) => &f.properties,
+            Self::Parts(p) => p.properties,
+            Self::Filter(properties, _) => properties,
+        }
+    }
+
+    pub(crate) fn geometry_type(self) -> Option<GeometryType> {
+        match self {
+            Self::Full(f) => f.geometry_type,
+            Self::Parts(p) => p.geometry_type,
+            Self::Filter(_, kind) => Some(kind),
+        }
+    }
+}
+
 /// Inputs for one evaluation. Build it once with [`EvalContext::at_zoom`] and the `with_`
 /// methods, then reuse it across features with [`EvalContext::set_feature`].
 #[derive(Clone, Default)]
@@ -194,9 +221,7 @@ pub struct EvalContext<'a> {
     /// Running result read by `accumulated`.
     pub accumulated: Option<Value>,
 
-    pub(crate) feature: Option<&'a Feature>,
-    // Only property scans can supply parts. Never set alongside a full feature.
-    pub(crate) parts: Option<&'a FeatureParts<'a>>,
+    pub(crate) input: Option<ScanInput<'a>>,
     pub(crate) feature_state: Option<&'a Object>,
     /// Tile used to locate feature geometry for spatial expressions.
     pub canonical: Option<CanonicalTileId>,
@@ -264,7 +289,10 @@ impl<'a> EvalContext<'a> {
 
     /// The current feature, if any.
     pub fn feature(&self) -> Option<&'a Feature> {
-        self.feature
+        match self.input {
+            Some(ScanInput::Full(f)) => Some(f),
+            _ => None,
+        }
     }
 
     /// State supplied for the current evaluation.
@@ -274,8 +302,11 @@ impl<'a> EvalContext<'a> {
 
     /// Select a feature and clear the previous feature state. Pass `None` to clear both.
     pub fn set_feature(&mut self, feature: impl Into<Option<&'a Feature>>) {
-        self.parts = None;
-        self.feature = feature.into();
+        self.set_input(feature.into().map(ScanInput::Full));
+    }
+
+    pub(crate) fn set_input(&mut self, input: impl Into<Option<ScanInput<'a>>>) {
+        self.input = input.into();
         self.feature_state = None;
     }
 
@@ -303,7 +334,7 @@ impl<'a> EvalContext<'a> {
     }
 
     pub(super) fn spatial_input(&self) -> Option<(&[Vec<[f64; 2]>], CanonicalTileId)> {
-        let feature = self.feature?;
+        let feature = self.feature()?;
         Some((feature.geometry()?, feature.geometry_tile().or(self.canonical)?))
     }
 
@@ -353,14 +384,18 @@ impl<'a> EvalContext<'a> {
     }
 
     pub(crate) fn properties(&self) -> Option<&'a Properties> {
-        self.feature.map(|f| &f.properties).or_else(|| self.parts.map(|p| p.properties))
+        self.input.map(ScanInput::properties)
     }
 
     pub(crate) fn feature_id(&self) -> Option<PropertyRef<'a>> {
-        self.feature.and_then(|f| f.id.as_ref().map(PropertyRef::from)).or_else(|| self.parts?.id)
+        match self.input? {
+            ScanInput::Full(f) => f.id.as_ref().map(PropertyRef::from),
+            ScanInput::Parts(p) => p.id,
+            ScanInput::Filter(..) => None,
+        }
     }
 
     pub(crate) fn geometry_type(&self) -> Option<GeometryType> {
-        self.feature.and_then(|f| f.geometry_type).or_else(|| self.parts?.geometry_type)
+        self.input?.geometry_type()
     }
 }

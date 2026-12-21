@@ -24,7 +24,7 @@ fn shared_layers_prepare_once_and_keep_independent_zoom_views() {
         properties: Properties::Object(Object::from_iter([("w".into(), Value::Number(2.))]).into()),
         ..Default::default()
     };
-    let mut ctx = EvalContext { feature: Some(&feature), ..Default::default() };
+    let mut ctx = EvalContext::new(&feature);
     for (zoom, expected) in [(11., 4.), (13., 8.), (14., 10.), (10., 2.)] {
         ctx.environment.globals.zoom = zoom;
         assert_eq!(left.evaluate(&ctx).as_f64(), Some(expected));
@@ -56,7 +56,7 @@ fn filters_layout_and_legacy_properties_use_the_actual_context() {
     assert!(layer.layout(Layout::IconSize).as_legacy_function().is_some());
     let props = Object::from_iter([("class".into(), Value::from("city")), ("size".into(), Value::Number(17.))]);
     let feature = Feature { properties: Properties::Object(props.into()), ..Default::default() };
-    let mut ctx = EvalContext { feature: Some(&feature), ..Default::default() };
+    let mut ctx = EvalContext::new(&feature);
     for zoom in [12., 8.] {
         ctx.environment.globals.zoom = zoom;
         assert_eq!(predicate.evaluate(&ctx).is_truthy(), zoom >= 10.);

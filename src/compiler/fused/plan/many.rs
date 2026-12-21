@@ -1,6 +1,7 @@
 //! A row in the caller's output is the storage for an already evaluated
 //! combination of tag values. Its offset is only valid during this call.
 use super::{FilterPlan, FilterWorker};
+use crate::expr::ScanInput;
 use crate::hash::Entry;
 use crate::{EvalContext, Feature, Properties, hash::HashMap};
 use crate::{GeometryType, TagTable};
@@ -87,27 +88,20 @@ fn stop_sampling(i: usize, unique: usize, width: usize) -> bool {
     (i == EARLY_SAMPLE && width <= 16 && unique == i) || (i == SAMPLE && unique > 3 * SAMPLE / 4)
 }
 
-// The last valid pair wins. Use the dictionary length for a missing value.
-fn value_index(tags: &[[u32; 2]], slots: &[Option<usize>], missing: usize) -> usize {
-    tags.iter()
-        .rev()
-        .find_map(|&[k, v]| {
-            let value = v as usize;
-            (slots.get(k as usize) == Some(&Some(0)) && value < missing).then_some(value)
-        })
-        .unwrap_or(missing)
+fn value_index(table: &TagTable, tags: &[[u32; 2]], slots: &[Option<usize>]) -> usize {
+    table.last_value_index(tags, |k| slots.get(k) == Some(&Some(0))).unwrap_or(table.values.len())
 }
 
 // Keep the dictionary-indexed loop separate from the general hash lookup.
 #[inline(never)]
 fn one_key<'a>(
-    run: &'a [Feature],
+    run: impl Iterator<Item = ScanInput<'a>>,
     table: &crate::TagTable,
     slots: &[Option<usize>],
     seen: &mut Vec<usize>,
     rows: &mut [bool],
     width: usize,
-    evaluate: &mut impl FnMut(&'a Feature, &mut [bool]),
+    evaluate: &mut impl FnMut(ScanInput<'a>, &mut [bool]),
 ) -> (usize, usize) {
     let missing = table.values.len();
     seen.clear();
@@ -115,13 +109,13 @@ fn one_key<'a>(
     let mut unique = 0;
     let mut done = 0;
     let mut copied = 0;
-    for (i, feature) in run.iter().enumerate() {
+    for (i, feature) in run.enumerate() {
         if stop_sampling(i, unique, width) {
             break;
         }
-        let Properties::Tags(crate::TagRange { start, end, .. }) = feature.properties else { unreachable!() };
-        let Some(tags) = table.pairs(start, end) else { break };
-        let index = value_index(tags, slots, missing);
+        let Properties::Tags(crate::TagRange { start, end, .. }) = feature.properties() else { break };
+        let Some(tags) = table.pairs(*start, *end) else { break };
+        let index = value_index(table, tags, slots);
         let previous = &mut seen[index];
         if *previous == usize::MAX {
             evaluate(feature, &mut rows[done..done + width]);
@@ -137,26 +131,26 @@ fn one_key<'a>(
 }
 
 fn memoize<'a, K: Copy + Eq + core::hash::Hash>(
-    run: &'a [Feature],
+    run: impl Iterator<Item = ScanInput<'a>>,
     table: &crate::TagTable,
     rows: &mut [bool],
     width: usize,
-    evaluate: &mut impl FnMut(&'a Feature, &mut [bool], K),
+    evaluate: &mut impl FnMut(ScanInput<'a>, &mut [bool], K),
     seen: &mut HashMap<K, usize>,
-    key_for: impl Fn(&Feature, &[[u32; 2]]) -> Option<K>,
+    key_for: impl Fn(ScanInput<'a>, &[[u32; 2]]) -> Option<K>,
 ) -> (usize, usize) {
     let mut done = 0;
     let mut copied = 0;
     seen.clear();
     seen.reserve(EARLY_SAMPLE);
-    for (i, f) in run.iter().enumerate() {
+    for (i, f) in run.enumerate() {
         // Narrow plans need frequent hits to repay the lookup.
         // Give wider, more expensive plans the full sample.
         if stop_sampling(i, seen.len(), width) {
             break;
         }
-        let Properties::Tags(crate::TagRange { start, end, .. }) = f.properties else { unreachable!() };
-        let Some(tags) = table.pairs(start, end) else { break };
+        let Properties::Tags(crate::TagRange { start, end, .. }) = f.properties() else { break };
+        let Some(tags) = table.pairs(*start, *end) else { break };
         let Some(key) = key_for(f, tags) else { break };
         let room = seen.len() < MAX_ROWS;
         match seen.entry(key) {
@@ -211,59 +205,20 @@ impl FilterPlan {
 impl FilterWorker {
     // Stream hits from the first dictionary without writing a feature-by-filter
     // matrix. The caller resumes ordinary evaluation at the returned index.
-    pub(crate) fn visit_matching_prefix(
+    pub(crate) fn visit_matching_prefix<'a>(
         &mut self,
-        ctx: &EvalContext,
-        features: &[Feature],
+        ctx: &EvalContext<'a>,
+        len: usize,
+        at: impl Fn(usize) -> ScanInput<'a>,
         visit: &mut impl FnMut(usize, &[bool]),
     ) -> usize {
-        let mut current = EvalContext { feature: None, ..ctx.clone() };
-        self.visit_cached_rows::<false, _>(
-            features,
-            |f| &f.properties,
-            |plan, cache, feature, row| {
-                current.set_feature(feature);
-                plan.evaluate_local(&current, row, Some(cache));
-            },
-            visit,
-        )
-    }
-
-    // A tag-cache hit only needs properties. Construct a temporary feature on a miss.
-    pub(crate) fn visit_matching_inputs<T>(
-        &mut self,
-        ctx: &EvalContext,
-        features: &[T],
-        parts: &impl Fn(&T) -> (&Properties, GeometryType),
-        visit: &mut impl FnMut(usize, &[bool]),
-    ) -> usize {
-        self.visit_cached_rows::<true, _>(
-            features,
-            |f| parts(f).0,
-            |plan, cache, item, row| {
-                let (properties, kind) = parts(item);
-                #[cfg(feature = "internal-filter-profile")]
-                crate::filter_profile::update(|p| p.owned_features += 1);
-                let feature = Feature::new(properties.clone()).with_geometry_type(kind);
-                plan.evaluate_local(&EvalContext { feature: Some(&feature), ..ctx.clone() }, row, Some(cache));
-            },
-            visit,
-        )
-    }
-
-    fn visit_cached_rows<'a, const BORROWED: bool, T>(
-        &mut self,
-        features: &'a [T],
-        properties: impl Fn(&'a T) -> &'a Properties,
-        mut evaluate_row: impl FnMut(&super::Interval, &mut super::ScanCache, &'a T, &mut [bool]),
-        visit: &mut impl FnMut(usize, &[bool]),
-    ) -> usize {
+        let mut current = ctx.clone();
         let plan = &*self.plan;
         let width = plan.filter_count();
-        if features.len() < SAMPLE || width > SHORT_ROW {
+        if len < SAMPLE || width > SHORT_ROW {
             return 0;
         }
-        let Properties::Tags(first) = properties(&features[0]) else { return 0 };
+        let Properties::Tags(first) = at(0).properties() else { return 0 };
         let table = first.table();
         let missing = table.values.len();
         let Some(inputs) = plan.batch_inputs.get_or_init(|| Inputs::collect(plan)) else { return 0 };
@@ -276,9 +231,8 @@ impl FilterWorker {
         }
         let scratch = self.many.get_or_insert_with(Box::default);
         scratch.bind(table, inputs, (usize::BITS - missing.leading_zeros()) as usize, 0);
-        let direct = missing < MAX_DENSE_VALUES
-            && missing <= features.len().saturating_mul(4)
-            && !scratch.slots.contains(&Some(1));
+        let direct =
+            missing < MAX_DENSE_VALUES && missing <= len.saturating_mul(4) && !scratch.slots.contains(&Some(1));
         if direct {
             scratch.single.clear();
             scratch.single.resize(missing + 1, None);
@@ -289,12 +243,13 @@ impl FilterWorker {
             scratch.pairs.resize(MAX_ROWS, (u32::MAX, [false; SHORT_ROW]));
         }
         let mut misses = 0;
-        for (i, feature) in features.iter().enumerate() {
-            // On high-cardinality inputs prefer a single contiguous feature buffer.
-            if BORROWED && stop_sampling(i, misses, width) {
+        for i in 0..len {
+            let feature = at(i);
+            // Avoid probing the cache on high-cardinality matcher inputs.
+            if matches!(feature, ScanInput::Filter(..)) && stop_sampling(i, misses, width) {
                 return i;
             }
-            let Properties::Tags(range) = properties(feature) else { return i };
+            let Properties::Tags(range) = feature.properties() else { return i };
             if !Arc::ptr_eq(range.table(), table) {
                 return i;
             }
@@ -302,20 +257,17 @@ impl FilterWorker {
             let mut evaluate = || {
                 let mut row = [false; SHORT_ROW];
                 misses += 1;
-                evaluate_row(plan, &mut self.cache, feature, &mut row[..width]);
+                current.set_input(feature);
+                plan.evaluate_local(&current, &mut row[..width], Some(&mut self.cache));
                 row
             };
             let row = if direct {
-                let index = value_index(tags, &scratch.slots, missing);
+                let index = value_index(table, tags, &scratch.slots);
                 *scratch.single[index].get_or_insert_with(evaluate)
             } else {
                 let mut ids = [0u16; 2];
-                for &[k, v] in tags {
-                    if let Some(&Some(slot)) = scratch.slots.get(k as usize)
-                        && (v as usize) < missing
-                    {
-                        ids[slot] = v as u16 + 1;
-                    }
+                for (slot, v) in table.bound_pairs(tags, &scratch.slots) {
+                    ids[slot] = v as u16 + 1;
                 }
                 let key = u32::from(ids[0]) | (u32::from(ids[1]) << 16);
                 // Direct-mapped cache. Collisions evict a row, never alias it.
@@ -330,7 +282,7 @@ impl FilterWorker {
                 visit(i, &row[..width]);
             }
         }
-        features.len()
+        len
     }
 
     /// Like [FilterPlan::evaluate_many], retaining worker-local dictionary bindings
@@ -339,30 +291,47 @@ impl FilterWorker {
     /// # Panics
     /// Panics unless the output has one boolean per feature and filter.
     pub fn evaluate_many(&mut self, ctx: &EvalContext, features: &[Feature], out: &mut [bool]) -> usize {
+        self.evaluate_rows(ctx, features.len(), |i| ScanInput::Full(&features[i]), out)
+    }
+
+    pub(crate) fn evaluate_rows<'a>(
+        &mut self,
+        ctx: &EvalContext<'a>,
+        len: usize,
+        at: impl Fn(usize) -> ScanInput<'a>,
+        out: &mut [bool],
+    ) -> usize {
         let plan = &*self.plan;
         let width = plan.filter_count();
-        assert_eq!(features.len().checked_mul(width), Some(out.len()));
-        if width == 0 || features.is_empty() {
+        assert_eq!(len.checked_mul(width), Some(out.len()));
+        if width == 0 || len == 0 {
             return 0;
         }
-        let mut current = EvalContext { feature: None, ..ctx.clone() };
+        let mut current = ctx.clone();
         let mut evaluate = |cache: &mut super::ScanCache, f, row: &mut [bool]| {
-            current.set_feature(f);
+            current.set_input(f);
             plan.evaluate_local(&current, row, Some(cache));
         };
         let mut copied = 0;
-        let mut offset = 0;
-        for run in features.chunk_by(|a, b| match (&a.properties, &b.properties) {
-            (Properties::Tags(a), Properties::Tags(b)) => Arc::ptr_eq(a.table(), b.table()),
-            (Properties::Object(_), Properties::Object(_)) => true,
-            _ => false,
-        }) {
-            let len = run.len() * width;
-            let rows = &mut out[offset..offset + len];
-            offset += len;
+        let mut start = 0;
+        while start < len {
+            let first = at(start).properties();
+            let mut end = start + 1;
+            while end < len
+                && match (first, at(end).properties()) {
+                    (Properties::Tags(a), Properties::Tags(b)) => Arc::ptr_eq(a.table(), b.table()),
+                    (Properties::Object(_), Properties::Object(_)) => true,
+                    _ => false,
+                }
+            {
+                end += 1;
+            }
+            let run = (start..end).map(&at);
+            let rows = &mut out[start * width..end * width];
+            start = end;
             let mut done = 0;
             if (run.len() >= SAMPLE || (width >= 8 && run.len() >= EARLY_SAMPLE))
-                && let Properties::Tags(crate::TagRange { table, .. }) = &run[0].properties
+                && let Properties::Tags(crate::TagRange { table, .. }) = first
                 && table.keys.len() <= 1024
                 && table.values.len() <= u32::MAX as usize
                 && let Some(inputs) = plan.batch_inputs.get_or_init(|| Inputs::collect(plan))
@@ -380,7 +349,7 @@ impl FilterWorker {
                     && table.values.len() <= run.len().saturating_mul(2)
                 {
                     let (written, reused) =
-                        one_key(run, table, slots, &mut scratch.dense, rows, width, &mut |f, row| {
+                        one_key(run.clone(), table, slots, &mut scratch.dense, rows, width, &mut |f, row| {
                             evaluate(&mut self.cache, f, row)
                         });
                     done = written;
@@ -407,9 +376,9 @@ impl FilterWorker {
                         if dispatch.is_some() && cache.is_empty() {
                             cache.resize(table.values.len() + 1, None);
                         }
-                        let mut local = EvalContext { feature: None, ..ctx.clone() };
+                        let mut local = ctx.clone();
                         memoize(
-                            run,
+                            run.clone(),
                             table,
                             rows,
                             width,
@@ -427,19 +396,19 @@ impl FilterWorker {
                                     };
                                     value.equality_key().and_then(|k| groups.get(&k).cloned())
                                 });
-                                local.set_feature(f);
+                                local.set_input(f);
                                 row.fill(false);
                                 #[cfg(feature = "internal-filter-profile")]
                                 crate::filter_profile::update(|p| p.before_dispatch += plan.filters.len());
-                                plan.common.run(&plan.filters, &local, f, row, Some(&mut self.cache));
+                                plan.common.run(&plan.filters, &local, f.properties(), row, Some(&mut self.cache));
                                 if let Some(g) = group {
-                                    g.run(&plan.filters, &local, f, row, Some(&mut self.cache));
+                                    g.run(&plan.filters, &local, f.properties(), row, Some(&mut self.cache));
                                 }
                             },
                             &mut scratch.packed,
                             |f, tags| {
                                 let mut key = if inputs.geometry {
-                                    match f.geometry_type {
+                                    match f.geometry_type() {
                                         None => 0u64,
                                         Some(GeometryType::Point) => 1,
                                         Some(GeometryType::LineString) => 2,
@@ -464,7 +433,7 @@ impl FilterWorker {
                         )
                     } else {
                         memoize(
-                            run,
+                            run.clone(),
                             table,
                             rows,
                             width,
@@ -472,15 +441,10 @@ impl FilterWorker {
                             &mut scratch.wide,
                             |f, tags| {
                                 let mut values = [u32::MAX; MAX_KEYS];
-                                // As in Properties::get, the last valid tag for a key wins.
-                                for pair in tags {
-                                    if let Some(&Some(slot)) = slots.get(pair[0] as usize)
-                                        && (pair[1] as usize) < table.values.len()
-                                    {
-                                        values[slot] = pair[1];
-                                    }
+                                for (slot, v) in table.bound_pairs(tags, slots) {
+                                    values[slot] = v;
                                 }
-                                Some((values, if inputs.geometry { f.geometry_type } else { None }))
+                                Some((values, if inputs.geometry { f.geometry_type() } else { None }))
                             },
                         )
                     };
@@ -488,7 +452,7 @@ impl FilterWorker {
                     copied += reused;
                 }
             }
-            for (f, row) in run[done / width..].iter().zip(rows[done..].chunks_exact_mut(width)) {
+            for (f, row) in run.skip(done / width).zip(rows[done..].chunks_exact_mut(width)) {
                 evaluate(&mut self.cache, f, row);
             }
         }
