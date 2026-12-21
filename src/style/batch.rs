@@ -72,6 +72,7 @@ pub struct PropertyPlan {
     outputs: Vec<Output>,
     shared_count: usize,
     keys: HashMap<String, usize>,
+    inputs: D,
     reuse_rows: bool,
 }
 
@@ -148,7 +149,9 @@ impl PropertyPlan {
         let mut programs: Vec<Program> = Vec::new();
         let mut shared_count = 0;
         let mut outputs = Vec::new();
+        let mut inputs = D::default();
         for p in properties {
+            inputs = inputs | p.dependencies();
             let crate::property::PropertyRepr::Expr(expr) = &p.0 else {
                 outputs.push(Output::Direct(direct.len()));
                 direct.push(p.clone());
@@ -184,7 +187,7 @@ impl PropertyPlan {
             outputs.push(Output::Expression(programs.len()));
             programs.push(Program { expr: expr.clone(), memo, shared: None });
         }
-        Self { direct, programs, outputs, keys, shared_count, reuse_rows: false }
+        Self { direct, programs, outputs, keys, shared_count, inputs, reuse_rows: false }
     }
 
     // Only cache complete scalar rows with a small, statically known input set.
@@ -227,6 +230,13 @@ impl PropertyPlan {
     /// Number of values returned per feature, including repeated selections.
     pub fn output_count(&self) -> usize {
         self.outputs.len()
+    }
+
+    /// Union of evaluation inputs read by the selected properties.
+    /// Callers can check `plan.dependencies().contains(Dependencies::FEATURE_STATE)`
+    /// to skip per-feature state lookups when no selected property reads feature state.
+    pub fn dependencies(&self) -> D {
+        self.inputs
     }
 
     /// Bind display zoom, global state and images for this scan.
@@ -688,6 +698,11 @@ impl LayerPlan {
     /// Number of input layers, including unfiltered layers and layers sharing a filter.
     pub fn layer_count(&self) -> usize {
         self.bindings.len()
+    }
+
+    /// Union of evaluation inputs read by all filters and selected properties in this plan.
+    pub fn dependencies(&self) -> D {
+        self.inputs
     }
 
     /// Select existing layers from a [`super::Style`], including incremental
