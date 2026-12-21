@@ -63,6 +63,24 @@ impl GlobalState {
     pub fn values(&self) -> &Object {
         &self.0
     }
+
+    /// Compare two global-state snapshots structurally by effective override values.
+    ///
+    /// Keys mapped to `Value::Null` behave identically to absent keys when overriding
+    /// style defaults, so they are ignored during comparison.
+    pub fn structural_eq(&self, other: &Self) -> bool {
+        if Arc::ptr_eq(&self.0, &other.0) {
+            return true;
+        }
+        let count_a = self.0.iter().filter(|(_, v)| !v.is_null()).count();
+        let count_b = other.0.iter().filter(|(_, v)| !v.is_null()).count();
+        count_a == count_b
+            && self
+                .0
+                .iter()
+                .filter(|(_, v)| !v.is_null())
+                .all(|(k, va)| other.0.get(k).is_some_and(|vb| va.structural_eq(vb)))
+    }
 }
 
 impl From<Arc<Object>> for GlobalState {

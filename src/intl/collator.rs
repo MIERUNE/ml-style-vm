@@ -10,7 +10,7 @@ mod icu;
 /// The built-in comparison approximates search collation, with tailored
 /// weights for German umlauts and the Swedish alphabet. The optional
 /// `intl-collator` feature uses ICU4X for locale-sensitive comparison.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Collator {
     /// Whether letter case affects comparison.
     pub case_sensitive: bool,

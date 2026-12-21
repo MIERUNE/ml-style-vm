@@ -114,6 +114,24 @@ impl Formatted {
     }
 }
 
+impl From<bool> for Value {
+    fn from(value: bool) -> Self {
+        Self::Bool(value)
+    }
+}
+
+impl From<f64> for Value {
+    fn from(value: f64) -> Self {
+        Self::Number(value)
+    }
+}
+
+impl From<Color> for Value {
+    fn from(color: Color) -> Self {
+        Self::Color(Arc::new(color))
+    }
+}
+
 impl From<&str> for Value {
     fn from(text: &str) -> Self {
         Self::String(Arc::from(text))
@@ -149,6 +167,11 @@ impl Value {
         Self::ResolvedImage(Arc::new(ResolvedImage { name, available }))
     }
 
+    /// Read a boolean without coercion.
+    pub fn as_bool(&self) -> Option<bool> {
+        if let Value::Bool(b) = self { Some(*b) } else { None }
+    }
+
     /// Read a number without coercion.
     pub fn as_f64(&self) -> Option<f64> {
         if let Value::Number(n) = self { Some(*n) } else { None }
@@ -157,6 +180,51 @@ impl Value {
     /// Borrow string contents without coercion.
     pub fn as_str(&self) -> Option<&str> {
         if let Value::String(s) = self { Some(s) } else { None }
+    }
+
+    /// Borrow a style color without coercion.
+    pub fn as_color(&self) -> Option<&Color> {
+        if let Value::Color(c) = self { Some(c) } else { None }
+    }
+
+    /// Borrow a formatted label without coercion.
+    pub fn as_formatted(&self) -> Option<&Formatted> {
+        if let Value::Formatted(f) = self { Some(f) } else { None }
+    }
+
+    /// Borrow a resolved image reference without coercion.
+    pub fn as_resolved_image(&self) -> Option<&ResolvedImage> {
+        if let Value::ResolvedImage(img) = self { Some(img) } else { None }
+    }
+
+    /// Read padding sides `[top, right, bottom, left]` without coercion.
+    pub fn as_padding(&self) -> Option<[f64; 4]> {
+        if let Value::Padding(p) = self { Some(**p) } else { None }
+    }
+
+    /// Borrow a numeric property array without coercion.
+    pub fn as_number_array(&self) -> Option<&[f64]> {
+        if let Value::NumberArray(a) = self { Some(a) } else { None }
+    }
+
+    /// Borrow a color property array without coercion.
+    pub fn as_color_array(&self) -> Option<&[Color]> {
+        if let Value::ColorArray(a) = self { Some(a) } else { None }
+    }
+
+    /// Borrow an expression array without coercion.
+    pub fn as_array(&self) -> Option<&[Value]> {
+        if let Value::Array(a) = self { Some(a) } else { None }
+    }
+
+    /// Borrow an object dictionary without coercion.
+    pub fn as_object(&self) -> Option<&Object> {
+        if let Value::Object(o) = self { Some(o) } else { None }
+    }
+
+    /// Borrow a projection transition definition without coercion.
+    pub fn as_projection(&self) -> Option<&ProjectionDefinition> {
+        if let Value::ProjectionDefinition(p) = self { Some(p) } else { None }
     }
 
     /// Whether the value is null.
@@ -260,6 +328,71 @@ impl Value {
         }
     }
 
+    /// Deep structural equality for cache and state diffing.
+    ///
+    /// Unlike [`Self::strict_eq`] (which follows JS `===` reference identity on arrays/objects
+    /// and ignores style values), this compares every variant by value:
+    /// numbers compare by IEEE-754 bit pattern (distinguishing `-0.0` from `+0.0` and treating
+    /// identical `NaN` bit patterns as equal), arrays and objects compare element-wise
+    /// (preserving object key order), and colors compare both premultiplied and unclipped
+    /// interpolation channels.
+    pub fn structural_eq(&self, other: &Value) -> bool {
+        fn color_exact_eq(a: &Color, b: &Color) -> bool {
+            a == b
+                && a.premultiplied_rgba().map(f64::to_bits) == b.premultiplied_rgba().map(f64::to_bits)
+                && a.rgba().map(f64::to_bits) == b.rgba().map(f64::to_bits)
+        }
+        fn opt_f64_eq(a: Option<f64>, b: Option<f64>) -> bool {
+            a.map(f64::to_bits) == b.map(f64::to_bits)
+        }
+        fn opt_color_eq(a: Option<&Color>, b: Option<&Color>) -> bool {
+            match (a, b) {
+                (None, None) => true,
+                (Some(x), Some(y)) => color_exact_eq(x, y),
+                _ => false,
+            }
+        }
+        match (self, other) {
+            (Value::Null, Value::Null) => true,
+            (Value::Bool(a), Value::Bool(b)) => a == b,
+            (Value::Number(a), Value::Number(b)) => a.to_bits() == b.to_bits(),
+            (Value::String(a), Value::String(b)) => a == b,
+            (Value::Color(a), Value::Color(b)) => Arc::ptr_eq(a, b) || color_exact_eq(a, b),
+            (Value::Collator(a), Value::Collator(b)) => Arc::ptr_eq(a, b) || a == b,
+            (Value::Formatted(a), Value::Formatted(b)) => {
+                Arc::ptr_eq(a, b)
+                    || (a.sections.len() == b.sections.len()
+                        && a.sections.iter().zip(&b.sections).all(|(x, y)| {
+                            x.text == y.text
+                                && x.image == y.image
+                                && opt_f64_eq(x.scale, y.scale)
+                                && x.font_stack == y.font_stack
+                                && opt_color_eq(x.text_color.as_ref(), y.text_color.as_ref())
+                                && x.vertical_align == y.vertical_align
+                        }))
+            }
+            (Value::Padding(a), Value::Padding(b)) => a.map(f64::to_bits) == b.map(f64::to_bits),
+            (Value::NumberArray(a), Value::NumberArray(b)) => {
+                Arc::ptr_eq(a, b)
+                    || (a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.to_bits() == y.to_bits()))
+            }
+            (Value::ColorArray(a), Value::ColorArray(b)) => {
+                Arc::ptr_eq(a, b) || (a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| color_exact_eq(x, y)))
+            }
+            (Value::VariableAnchorOffsetCollection(a), Value::VariableAnchorOffsetCollection(b))
+            | (Value::Array(a), Value::Array(b)) => {
+                Arc::ptr_eq(a, b) || (a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.structural_eq(y)))
+            }
+            (Value::ResolvedImage(a), Value::ResolvedImage(b)) => Arc::ptr_eq(a, b) || a == b,
+            (Value::ProjectionDefinition(a), Value::ProjectionDefinition(b)) => {
+                Arc::ptr_eq(a, b)
+                    || (a.from == b.from && a.to == b.to && a.transition.to_bits() == b.transition.to_bits())
+            }
+            (Value::Object(a), Value::Object(b)) => Arc::ptr_eq(a, b) || a.structural_eq(b),
+            _ => false,
+        }
+    }
+
     /// Numeric coercion for `to-number`. NaN lets the caller try the next argument.
     pub fn to_js_number(&self) -> f64 {
         match self {
@@ -342,5 +475,85 @@ mod size_tests {
 
         assert!(size_of::<Value>() <= MAX_VALUE_SIZE, "Value is {} bytes", size_of::<Value>());
         assert!(size_of::<Option<Value>>() <= MAX_VALUE_SIZE, "Option<Value> is {} bytes", size_of::<Option<Value>>());
+    }
+
+    #[test]
+    fn typed_accessors_and_conversions_round_trip() {
+        use super::{Formatted, Object, ProjectionDefinition, ResolvedImage};
+        use crate::GlobalState;
+        use crate::color::Color;
+        use alloc::sync::Arc;
+
+        assert_eq!(Value::from(true).as_bool(), Some(true));
+        assert_eq!(Value::from(true).as_f64(), None);
+        assert_eq!(Value::from(3.5).as_f64(), Some(3.5));
+        assert_eq!(Value::from("hi").as_str(), Some("hi"));
+        let red = Color::new(1.0, 0.0, 0.0, 1.0);
+        assert_eq!(Value::from(red).as_color(), Some(&red));
+
+        let fmt = Value::Formatted(Arc::new(Formatted::from(alloc::string::String::from("abc"))));
+        assert_eq!(fmt.as_formatted().map(|f| f.sections[0].text.as_str()), Some("abc"));
+
+        let img = Value::ResolvedImage(Arc::new(ResolvedImage { name: "pin".into(), available: true }));
+        assert_eq!(img.as_resolved_image().map(|i| (i.name.as_str(), i.available)), Some(("pin", true)));
+
+        let pad = Value::padding([1.0, 2.0, 3.0, 4.0]);
+        assert_eq!(pad.as_padding(), Some([1.0, 2.0, 3.0, 4.0]));
+
+        let nums = Value::NumberArray(Arc::from([1.0, 2.5]));
+        assert_eq!(nums.as_number_array(), Some(&[1.0, 2.5][..]));
+
+        let cols = Value::ColorArray(Arc::from([red]));
+        assert_eq!(cols.as_color_array(), Some(&[red][..]));
+
+        let arr = Value::Array(Arc::from([Value::from(1.0), Value::from("x")]));
+        assert_eq!(arr.as_array().map(|a| a.len()), Some(2));
+
+        let mut obj = Object::new();
+        obj.insert("k".into(), Value::from(true));
+        let obj_val = Value::Object(Arc::new(obj));
+        assert_eq!(obj_val.as_object().and_then(|o| o.get("k")).and_then(Value::as_bool), Some(true));
+
+        let proj = Value::ProjectionDefinition(Arc::new(ProjectionDefinition {
+            from: "vertical-perspective".into(),
+            to: "mercator".into(),
+            transition: 0.5,
+        }));
+        assert_eq!(proj.as_projection().map(|p| p.transition), Some(0.5));
+
+        // Structural equality checks all variants by value and distinguishes -0.0 / +0.0 and key order.
+        assert!(Value::from(0.0).structural_eq(&Value::from(0.0)));
+        assert!(!Value::from(0.0).structural_eq(&Value::from(-0.0)));
+        assert!(Value::from(f64::NAN).structural_eq(&Value::from(f64::NAN)));
+        assert!(Value::from(red).structural_eq(&Value::from(red)));
+        assert!(
+            !Value::from(Color::new(1.0, 0.0, 0.0, 0.0)).structural_eq(&Value::from(Color::new(0.0, 1.0, 0.0, 0.0)))
+        );
+        assert!(Value::padding([1.0, 2.0, 3.0, 4.0]).structural_eq(&Value::padding([1.0, 2.0, 3.0, 4.0])));
+        assert!(!Value::padding([0.0, 0.0, 0.0, 0.0]).structural_eq(&Value::padding([-0.0, 0.0, 0.0, 0.0])));
+
+        let a1 = Value::Array(Arc::from([Value::from(1.0), Value::from(red)]));
+        let a2 = Value::Array(Arc::from([Value::from(1.0), Value::from(red)]));
+        assert!(!a1.strict_eq(&a2));
+        assert!(a1.structural_eq(&a2));
+
+        let mut o1 = Object::new();
+        o1.insert("a".into(), Value::from(1.0));
+        o1.insert("b".into(), Value::from(2.0));
+        let mut o2 = Object::new();
+        o2.insert("a".into(), Value::from(1.0));
+        o2.insert("b".into(), Value::from(2.0));
+        let mut o3 = Object::new();
+        o3.insert("b".into(), Value::from(2.0));
+        o3.insert("a".into(), Value::from(1.0));
+        assert!(o1.structural_eq(&o2));
+        assert!(!o1.structural_eq(&o3));
+
+        // GlobalState::structural_eq ignores null entries (same as absent keys) and key order.
+        let g1 = GlobalState::from_values(&serde_json::json!({"a": 1, "b": "x"})).unwrap();
+        let g2 = GlobalState::from_values(&serde_json::json!({"b": "x", "a": 1, "c": null})).unwrap();
+        let g3 = GlobalState::from_values(&serde_json::json!({"a": 2, "b": "x"})).unwrap();
+        assert!(g1.structural_eq(&g2));
+        assert!(!g1.structural_eq(&g3));
     }
 }
