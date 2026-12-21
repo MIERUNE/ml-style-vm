@@ -322,17 +322,27 @@ pub(super) fn dispatch_local(
     palette: Palette<'_>,
 ) -> Option<Value> {
     if let Some(label) = &expression.label {
-        count(2);
-        let Some(formatted) = label.evaluate(ctx.properties()?) else {
-            count(4);
-            return None;
-        };
-        count(3);
-        #[cfg(feature = "internal-verify-vm")]
-        label::verify(&formatted, expression.eval_tree(ctx).unwrap());
-        return Some(Value::Formatted(formatted));
+        return dispatch_label(expression, label, ctx);
     }
     dispatch_with(expression, ctx, ctx.environment.globals.zoom, expression.compiled.as_deref(), palette, local)
+}
+
+// Keep label handling out of the Wasm dispatcher to reduce code size.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn dispatch_label(
+    #[cfg_attr(not(feature = "internal-verify-vm"), allow(unused_variables))] expression: &super::Expression,
+    label: &label::Label,
+    ctx: &EvalContext,
+) -> Option<Value> {
+    count(2);
+    let Some(formatted) = label.evaluate(ctx.properties()?) else {
+        count(4);
+        return None;
+    };
+    count(3);
+    #[cfg(feature = "internal-verify-vm")]
+    label::verify(&formatted, expression.eval_tree(ctx).unwrap());
+    Some(Value::Formatted(formatted))
 }
 
 pub(super) fn dispatch_with(
