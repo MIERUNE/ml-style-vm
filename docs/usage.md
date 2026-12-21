@@ -350,15 +350,17 @@ Reuse the plan across zooms while the filter list is unchanged. Each scan binds 
 
 ## Evaluate selected properties
 
-`Layer::prepare_properties` accepts paint keys, layout keys, or a mixture using
-`Property::Paint` and `Property::Layout`. It returns `None` if any key is
-unavailable. Use `PropertyPlan::new` with borrowed property values to select
-outputs from different layers without applying their filters. The plan owns
-the selection and shares the compiled expressions. It can be stored alongside
-the document or retained after the document is dropped.
+`Layer::property_plan` accepts paint keys, layout keys, or a mixture using
+`Property::Paint` and `Property::Layout`, substituting `Value::Null` for any
+unavailable key so callers do not need a separate scalar fallback path. Use
+`Layer::prepare_properties` when unavailable keys should return `None`, or
+`PropertyPlan::new` with borrowed property values to select outputs from
+different layers without applying their filters. The plan owns the selection
+and shares the compiled expressions. It can be stored alongside the document
+or retained after the document is dropped.
 
 ```rust
-use ml_style_vm::{Feature, Properties, Value, style::{Style, Paint}};
+use ml_style_vm::{Feature, FeatureParts, GeometryType, Properties, PropertyRef, Value, style::{Style, Paint}};
 use serde_json::json;
 
 let doc = Style::parse(json!({"version": 8,
@@ -366,7 +368,7 @@ let doc = Style::parse(json!({"version": 8,
     "layers":[{"id":"points","type":"circle","source":"map","source-layer":"points","paint":{
     "circle-radius":["number",["get","size"],2], "circle-opacity":0.8
 }}]})).unwrap();
-let plan = doc.layers()[0].prepare_properties([Paint::CircleRadius, Paint::CircleOpacity]).unwrap();
+let plan = doc.layers()[0].property_plan([Paint::CircleRadius, Paint::CircleOpacity]);
 let env = ml_style_vm::Environment::at_zoom(12.);
 let mut scan = plan.scan(&env);
 let feature = Feature::new(Properties::Object(
@@ -375,7 +377,20 @@ let feature = Feature::new(Properties::Object(
 let row = scan.evaluate(&feature);
 assert_eq!(row[0].as_f64(), Some(6.));
 assert_eq!(row[1].as_f64(), Some(0.8));
+
+let parts = FeatureParts {
+    properties: &feature.properties,
+    geometry_type: Some(GeometryType::Point),
+    id: Some(PropertyRef::Number(17.)),
+};
+assert_eq!(scan.evaluate_parts(parts)[0].as_f64(), Some(6.));
 ```
+
+For a compact tile row, borrow the same `Properties` passed to `Matcher`
+and supply its geometry type and optional ID in `FeatureParts`. A string ID
+can borrow a `&str` via `Some(name.into())`. Use
+`scan.evaluate_parts_with_state(parts, &state)` for per-feature state.
+Both methods leave the row with the caller. Coordinates still require a full `Feature`.
 
 Output order follows the request, including duplicate keys. Consume the returned
 slice before the next call. Keep one scan per worker. It shares identical scalar
@@ -387,7 +402,7 @@ feature state, geometry, image availability or script support prevent whole-row 
 Create a new scan for a different
 zoom, global state or host callbacks. Use `scan.evaluate_with_state(&feature, &state)`
 for per-feature state and `scan.set_tile(tile)` for unbound geometry. Set sample
-inputs such as `scan.line_progress` before evaluating a gradient.
+inputs such as `scan.line_progress` or `scan.distance_from_camera` before evaluating.
 
 ## Evaluate a group of layers
 

@@ -6,9 +6,9 @@ mod tiles;
 
 use super::{Key, Layer, Layout, Paint};
 use crate::{
-    CanonicalTileId, Dependencies as D, Environment, EvalContext, Feature, PreparedBindings, PreparedExpression,
-    PropValue, Properties, PropertyKeys, TagTable, Type, Value, compiler::fused::FilterWorker, hash::HashMap,
-    plan::FilterPlan,
+    CanonicalTileId, Dependencies as D, Environment, EvalContext, Feature, FeatureParts, PreparedBindings,
+    PreparedExpression, PropValue, Properties, PropertyKeys, TagTable, Type, Value, compiler::fused::FilterWorker,
+    hash::HashMap, plan::FilterPlan,
 };
 use alloc::string::String;
 use alloc::sync::{Arc, Weak};
@@ -76,9 +76,24 @@ pub struct PropertyPlan {
 }
 
 impl Layer {
-    /// Returns None if any requested key is unavailable for the layer.
+    /// Prepare a reusable plan for the requested properties in caller order.
+    ///
+    /// Returns `None` if any requested key is unavailable for this layer
+    /// (for example a property from another layer type or an incomplete custom reference).
+    /// Call [`Self::property_plan`] to always produce a plan, substituting `Value::Null`
+    /// for unavailable keys.
     pub fn prepare_properties<K: Into<Property>>(&self, keys: impl IntoIterator<Item = K>) -> Option<PropertyPlan> {
         keys.into_iter().map(|k| k.into().get(self)).collect::<Option<Vec<_>>>().map(PropertyPlan::new)
+    }
+
+    /// Prepare a reusable plan for the requested properties in caller order.
+    ///
+    /// Unlike [`Self::prepare_properties`], unavailable keys evaluate to [`Value::Null`]
+    /// instead of returning `None`, so callers do not need a separate scalar fallback path.
+    pub fn property_plan<K: Into<Property>>(&self, keys: impl IntoIterator<Item = K>) -> PropertyPlan {
+        let missing = PropValue::from(Value::Null);
+        let props: Vec<&PropValue> = keys.into_iter().map(|k| k.into().get(self).unwrap_or(&missing)).collect();
+        PropertyPlan::new(props)
     }
 }
 
@@ -224,6 +239,7 @@ impl PropertyPlan {
             heatmap_density: None,
             elevation: None,
             line_progress: None,
+            distance_from_camera: None,
             accumulated: None,
         }
     }
@@ -306,6 +322,9 @@ pub struct PropertyScan<'a> {
     pub elevation: Option<f64>,
     /// Current position along a line gradient.
     pub line_progress: Option<f64>,
+    /// Optional per-sample override for `distance-from-camera`.
+    /// When `None`, falls back to the environment's `globals.distance_from_camera`.
+    pub distance_from_camera: Option<f64>,
     /// Accumulator for the current cluster reduction.
     pub accumulated: Option<Value>,
 }
@@ -327,10 +346,33 @@ impl PropertyScan<'_> {
         feature: impl Into<Option<&'f Feature>>,
         state: impl Into<Option<&'f crate::Object>>,
     ) -> &[Value] {
-        let feature = feature.into();
+        self.evaluate_row(feature.into(), None, state.into())
+    }
+
+    /// Evaluate a borrowed row without constructing a [`Feature`] or cloning its properties.
+    /// Spatial expressions see no coordinates, just as for a feature without geometry.
+    pub fn evaluate_parts(&mut self, parts: FeatureParts<'_>) -> &[Value] {
+        self.evaluate_parts_with_state(parts, None)
+    }
+
+    /// Like [`Self::evaluate_parts`], with the current feature's state.
+    pub fn evaluate_parts_with_state<'f>(
+        &mut self,
+        parts: FeatureParts<'f>,
+        state: impl Into<Option<&'f crate::Object>>,
+    ) -> &[Value] {
+        self.evaluate_row(None, Some(&parts), state.into())
+    }
+
+    fn evaluate_row(
+        &mut self,
+        feature: Option<&Feature>,
+        parts: Option<&FeatureParts<'_>>,
+        state: Option<&crate::Object>,
+    ) -> &[Value] {
         let rows = &mut self.rows;
         let previous = rows.table.as_ptr();
-        let bound = rows.bind(feature);
+        let bound = rows.bind(feature.map(|f| &f.properties).or_else(|| parts.map(|p| p.properties)));
         let cache = &mut self.cache;
         let mut insert = None;
         if bound
@@ -346,8 +388,12 @@ impl PropertyScan<'_> {
             }
         }
         let mut ctx = EvalContext::from(&self.environment);
+        if let Some(distance) = self.distance_from_camera {
+            ctx.environment.globals.distance_from_camera = distance;
+        }
         ctx.set_feature(feature);
-        ctx.set_feature_state(state.into());
+        ctx.parts = parts;
+        ctx.set_feature_state(state);
         ctx.canonical = self.tile;
         ctx.heatmap_density = self.heatmap_density;
         ctx.elevation = self.elevation;
@@ -376,14 +422,14 @@ struct PropertyRows<'a> {
 }
 
 impl PropertyRows<'_> {
-    fn bind(&mut self, feature: Option<&Feature>) -> bool {
+    fn bind(&mut self, properties: Option<&Properties>) -> bool {
         for i in self.touched.drain(..) {
             self.shared[i] = None;
         }
         if self.tags.is_empty() {
             return false;
         }
-        let Some(Properties::Tags(crate::TagRange { table, start, end })) = feature.map(|f| &f.properties) else {
+        let Some(Properties::Tags(crate::TagRange { table, start, end })) = properties else {
             return false;
         };
         let Some(pairs) = table.pairs(*start, *end) else { return false };
@@ -944,7 +990,7 @@ impl LayerPlan {
         let mut bound = None;
         self.selection.visit(matches, accepted, |row| {
             if filter_zoom.is_finite() && ctx.environment.globals.zoom.is_finite() {
-                let ready = *bound.get_or_insert_with(|| properties.bind(ctx.feature));
+                let ready = *bound.get_or_insert_with(|| properties.bind(ctx.properties()));
                 properties.row(ctx, ready, row * width..(row + 1) * width);
             } else {
                 properties.output.clear();

@@ -107,19 +107,19 @@ impl Evaluator {
             Self::Call(f, key) => return f(ctx, args, key),
             Self::GetProperty(key) => return Ok(feature_property(ctx, key)),
             Self::HasProperty(key) => has_feature_property(ctx, key),
-            Self::PropertyIn(index) => ctx
-                .feature
-                .and_then(|f| f.properties.get(&filter_key(&args[0])))
-                .and_then(|value| match value {
-                    PropertyRef::String(s) => index.string_position(&s),
-                    PropertyRef::Number(n) => index.position(&Value::Number(n)),
-                    _ => None,
-                })
-                .is_some(),
-            Self::IdIn(index) => ctx.feature.and_then(|f| f.id.as_ref()).and_then(|id| index.position(id)).is_some(),
-            Self::TypeIn(index) => {
-                ctx.feature.and_then(|f| f.geometry_type).and_then(|ty| index.string_position(ty.as_str())).is_some()
+            Self::PropertyIn(index) | Self::IdIn(index) => {
+                let value = if matches!(self, Self::IdIn(_)) {
+                    ctx.feature_id()
+                } else {
+                    ctx.properties().and_then(|p| p.get(&filter_key(&args[0])))
+                };
+                match value {
+                    Some(PropertyRef::String(s)) => index.string_position(&s).is_some(),
+                    Some(PropertyRef::Number(n)) => index.position(&Value::Number(n)).is_some(),
+                    _ => false,
+                }
             }
+            Self::TypeIn(index) => ctx.geometry_type().and_then(|ty| index.string_position(ty.as_str())).is_some(),
         };
         Ok(Value::Bool(hit))
     }
@@ -201,11 +201,11 @@ fn legacy_filter_property(ctx: &TreeContext, k: &Expr) -> Value {
 }
 
 fn feature_property(ctx: &TreeContext, key: &str) -> Value {
-    ctx.feature.and_then(|f| f.properties.get(key)).map(crate::PropertyRef::to_value).unwrap_or(Value::Null)
+    ctx.properties().and_then(|p| p.get(key)).map(crate::PropertyRef::to_value).unwrap_or(Value::Null)
 }
 
 fn has_feature_property(ctx: &TreeContext, key: &str) -> bool {
-    ctx.feature.is_some_and(|f| f.properties.contains_key(key))
+    ctx.properties().is_some_and(|p| p.contains_key(key))
 }
 
 // MapLibre reads these globals as `angle || 0`, including for negative zero.
@@ -214,15 +214,15 @@ fn camera_angle(value: f64) -> Value {
 }
 
 fn feature_id(ctx: &TreeContext) -> Value {
-    ctx.feature.and_then(|f| f.id.clone()).unwrap_or(Value::Null)
+    ctx.feature_id().map(PropertyRef::to_value).unwrap_or(Value::Null)
 }
 
 fn geometry_type(ctx: &TreeContext) -> Value {
-    ctx.feature.and_then(|f| f.geometry_type).map_or(Value::Null, |ty| Value::from(ty.as_str()))
+    ctx.geometry_type().map_or(Value::Null, |ty| Value::from(ty.as_str()))
 }
 
 fn feature_properties(ctx: &TreeContext) -> Arc<Object> {
-    ctx.feature.map(|f| f.properties.to_object()).unwrap_or_default()
+    ctx.properties().map(|p| p.to_object()).unwrap_or_default()
 }
 
 const NUMBER: Type = Type::Number;

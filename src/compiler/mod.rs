@@ -235,7 +235,7 @@ impl Program {
     }
     pub(super) fn evaluate_color(&self, ctx: &EvalContext, defaults: Option<&Object>) -> Option<crate::color::Color> {
         let ramp = self.ramp.as_ref()?;
-        if ctx.feature.is_none() && !self.inputs.uses_globals {
+        if ctx.properties().is_none() && !self.inputs.uses_globals {
             return None;
         }
         let zoom = ctx.environment.globals.zoom;
@@ -250,18 +250,12 @@ impl Program {
         local: Option<&mut tile_inputs::BoundDictionary>,
         defaults: Option<&Object>,
     ) -> Option<f64> {
-        let props = ctx.feature.map(|f| &f.properties);
+        let props = ctx.properties();
         if let Some(x) = self.function.results.lookup(&self.inputs.binding, local.as_deref(), props) {
             Some(x)
         } else {
             let mut frame = [[0.; 2]; CAP];
-            self.inputs.fill(
-                local,
-                zoom_input,
-                ctx.feature.and_then(|f| f.geometry_type).map(GeometryType::as_str),
-                props,
-                &mut frame,
-            )?;
+            self.inputs.fill(local, zoom_input, ctx.geometry_type().map(GeometryType::as_str), props, &mut frame)?;
             self.inputs.fill_context(ctx, defaults, &mut frame)?;
             self.function.eval(&frame, &mut [])
         }
@@ -329,7 +323,7 @@ pub(super) fn dispatch_local(
 ) -> Option<Value> {
     if let Some(label) = &expression.label {
         count(2);
-        let Some(formatted) = label.evaluate(&ctx.feature?.properties) else {
+        let Some(formatted) = label.evaluate(ctx.properties()?) else {
             count(4);
             return None;
         };
@@ -349,7 +343,7 @@ pub(super) fn dispatch_with(
     palette: Palette<'_>,
     local: Option<&mut tile_inputs::BoundDictionary>,
 ) -> Option<Value> {
-    if ctx.feature.is_none() && !program?.inputs.uses_globals {
+    if ctx.properties().is_none() && !program?.inputs.uses_globals {
         return None;
     }
     count(2);
