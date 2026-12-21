@@ -106,6 +106,13 @@ pub(super) struct Reuse<'a> {
     pub(super) keys: Vec<Arc<[u8]>>,
 }
 
+impl<'a> Reuse<'a> {
+    // Layer edits cannot change the root state or replace its defaults.
+    pub(super) fn fixed_state(previous: &'a StyleCompiler, next: &'a mut StyleCompiler) -> Self {
+        Self { previous, next, same_state: true, keys: Vec::new() }
+    }
+}
+
 fn unchanged(expr: &Expression, old: &J, new: &J) -> bool {
     expr.all_global_state_keys(|key| Syntax(&old[key]["default"]) == Syntax(&new[key]["default"]))
 }

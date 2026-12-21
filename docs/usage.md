@@ -528,6 +528,44 @@ The plan accepts one set of keys common to every selected layer. Build separate 
 for different property selections. Property values are evaluated before any
 renderer-specific token substitution.
 
+## Apply a batch of layer edits
+
+Use `style::LayerEditor` when the layer IDs, drawing order, source bindings and
+root state defaults stay fixed. The editor stores compact layer declarations
+and compiled programs. It resolves legacy `ref` inheritance once at initialization.
+Source data, including inline GeoJSON, stays with the host.
+
+```rust
+use ml_style_vm::style::{LayerEdit, LayerEditor};
+use serde_json::json;
+
+let style = json!({"layers": [
+    {"id":"roads", "type":"line", "source":"s"},
+    {"id":"labels", "type":"symbol", "source":"s"}
+]});
+let mut editor = LayerEditor::new(&style)?;
+let changes = editor.apply_edits([
+    LayerEdit::Filter { id: "roads", filter: json!(["==", "class", "primary"]) },
+    LayerEdit::ZoomRange { id: "roads", min: Some(8.), max: None },
+    LayerEdit::Layout { id: "labels", property: "visibility", value: json!("none") },
+])?;
+assert_eq!(changes.edited, [0, 1]);
+assert_eq!(editor.layers()[0].min_zoom(), 8.);
+# Ok::<(), ml_style_vm::Errors<ml_style_vm::style::Diagnostic>>(())
+```
+
+Operations run in input order. The last assignment to a field wins. Use JSON
+null to clear a filter or layout declaration and `None` to clear a zoom bound.
+The editor checks targets and bounds while staging edits, then validates the
+final layout and filter of each changed layer. A rejected batch leaves the
+previous revision usable. A batch with no changes returns two empty lists.
+
+`edited` lists the layers recompiled once for the batch. `affected` also includes
+peers whose layout or zoom group may have changed. Both lists contain indices
+in drawing order. Refresh derived filter plans and invalidate cached buckets
+that depend on those groups. A new property read may require decoding a tile
+again if the host previously discarded that attribute.
+
 ## Compile successive revisions
 
 Compiled styles and layers are read-only. Use `doc.layers()` to borrow layers in compilation order and `doc.global_state()` to inspect the declared defaults. Consume the style with `doc.into_parts()` to move resources such as inline GeoJSON into a renderer. The resulting `CompiledLayers` preserves the order of `doc.layers()`. When moving layers into another collection, keep this order if you use `layout_group_index()` or `layout_zoom_group_index()` as indices.

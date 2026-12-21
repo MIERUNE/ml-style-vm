@@ -9,6 +9,7 @@ mod analysis;
 pub(crate) mod batch;
 mod compatibility;
 mod compiler;
+mod edits;
 #[cfg(test)]
 mod filtered;
 mod incremental;
@@ -29,6 +30,7 @@ pub use crate::keys::{LayerType, Layout, Light, Paint, Projection, Sky, Terrain,
 pub use analysis::{SourceRequirements, StyleRequirements};
 pub use batch::Property;
 use compiler::LayerCompiler;
+pub use edits::{LayerChanges, LayerEdit, LayerEditor};
 #[cfg(test)]
 use filtered::FilteredLayer;
 pub use incremental::{Compilation, StyleCompiler};
@@ -115,7 +117,7 @@ fn inherited<'a>(layer: &'a J, parent: Option<&'a J>, key: &str) -> Option<&'a J
 ///     layers.reverse();
 /// }
 /// ```
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct CompiledLayers(Vec<Layer>);
 
 impl core::ops::Deref for CompiledLayers {

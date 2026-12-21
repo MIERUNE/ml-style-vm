@@ -398,6 +398,44 @@ impl DeclarationContext<'_> {
     }
 }
 
+impl Report {
+    fn legacy_filter(&mut self, path: LayerPath, layer: &J) {
+        if let Some(value) = layer.get("filter")
+            && crate::check_expression_depth(value).is_ok()
+            && crate::filter::is_legacy(value)
+        {
+            filter::check(self, value, &format!("{path}.filter"));
+        }
+    }
+
+    fn filter_state(&mut self, path: LayerPath, layer: &J, program: &Layer) {
+        if layer.get("filter").is_some()
+            && program.filter().is_some_and(|e| e.dependencies().contains(crate::Dependencies::FEATURE_STATE))
+        {
+            self.error(Compilation, format!("{path}.filter"), "Layer filters cannot use feature-state.");
+        }
+    }
+}
+
+// Source declarations, paint and layer identity are fixed for an edit batch.
+pub(super) fn check_edit(index: usize, layer: &J, program: &Layer, errors: &mut Vec<Diagnostic>) {
+    let path = LayerPath(index);
+    let mut out = Report { diagnostics: Vec::new(), lint: false };
+    out.legacy_filter(path, layer);
+    out.filter_state(path, layer, program);
+    if let Some(layout) = layer.get("layout") {
+        let context = DeclarationContext {
+            path,
+            ty: program.layer_type().name(),
+            source: &J::Null,
+            layout,
+            paint: &layer["paint"],
+        };
+        out.properties("layout", layout, &context, program);
+    }
+    errors.extend(out.diagnostics.into_iter().filter(|d| d.severity == Severity::Error));
+}
+
 pub(super) fn check(style: &J, lint: bool) -> (CompiledStyle, Vec<Diagnostic>) {
     check_with_cache(style, lint, None)
 }
@@ -461,12 +499,7 @@ pub(super) fn check_with_cache<'a>(
                 }
             }
         }
-        if let Some(value) = layer.get("filter")
-            && crate::check_expression_depth(value).is_ok()
-            && crate::filter::is_legacy(value)
-        {
-            filter::check(&mut out, value, &format!("{path}.filter"));
-        }
+        out.legacy_filter(path, layer);
         if layer.get("ref").is_some() && parent.is_none_or(|p| p.get("ref").is_some() || !p["type"].is_string()) {
             out.error(
                 InvalidReference,
@@ -557,15 +590,7 @@ pub(super) fn check_with_cache<'a>(
                 out.properties(section, props, &context, program);
             }
         }
-        if layer.get("filter").is_some()
-            && program
-                .data
-                .filter
-                .as_ref()
-                .is_some_and(|e| e.dependencies().contains(crate::Dependencies::FEATURE_STATE))
-        {
-            out.error(Compilation, format!("{path}.filter"), "Layer filters cannot use feature-state.");
-        }
+        out.filter_state(path, layer, program);
         if lint {
             check_filter(&mut out, program, path);
         }

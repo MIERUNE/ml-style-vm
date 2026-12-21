@@ -76,6 +76,27 @@ impl<'a> LayerCompiler<'a> {
         }
     }
 
+    // Keep the already parsed state defaults without borrowing the initial document.
+    pub(super) fn into_edit_context(self) -> LayerCompiler<'static> {
+        LayerCompiler {
+            spec: None,
+            layers: &[],
+            parents: LayerRefs::default(),
+            state: self.state,
+            separate_state: self.separate_state,
+        }
+    }
+
+    pub(super) fn compile_edit<'b>(
+        &self,
+        raw: &'b J,
+        ty: LayerType,
+        programs: &mut Programs<'b>,
+        report: Report<'_>,
+    ) -> Layer {
+        compile_layer_as(None, self.expression_state(), LayerInput::new(raw, None), ty, programs, report)
+    }
+
     /// Return compiled layers in their original order, omitting entries without a layer type.
     /// [`Layer::layout_group_index`] and [`Layer::layout_zoom_group_index`] index the returned collection after omissions.
     /// Consume the collection in order to preserve these indices.
@@ -151,8 +172,7 @@ impl<'a> LayerCompiler<'a> {
         mut finish: impl FnMut(usize, usize, &Layer, &J),
     ) -> Vec<Layer> {
         let mut layers = Vec::with_capacity(self.layers.len());
-        let mut layouts = HashMap::default();
-        let mut refs = HashMap::default();
+        let mut groups = LayoutGroups::default();
         let mut programs = Programs::default();
         programs.reuse = reuse;
         for (index, definition) in self.layers.iter().enumerate() {
@@ -174,29 +194,44 @@ impl<'a> LayerCompiler<'a> {
                 }
                 layer
             };
-            // Preserve missing vs explicit null and compare the original JSON, including
-            // nested expressions. A ref group refines a layout group by its zoom bounds.
-            let layout = input.layout_key();
-            let zoom = input.zoom_key();
-            // Never hash or compare an over-depth declaration, even after it
-            // fell back to a default. A layout wraps each expression in a map.
-            let bounded = |value: &J| match value.as_object() {
-                Some(fields) => fields.values().all(|v| crate::check_expression_depth(v).is_ok()),
-                None => crate::check_expression_depth(value).is_ok(),
-            };
-            if layout.iter().chain(&zoom).flatten().copied().all(bounded) {
-                let layout_key = Prehashed::new(LayoutKey(layout));
-                layer.layout_group_index = *layouts.entry(layout_key).or_insert(layers.len());
-                let key = (layer.layout_group_index, zoom);
-                layer.layout_zoom_group_index = *refs.entry(key).or_insert(layers.len());
-            } else {
-                layer.layout_group_index = layers.len();
-                layer.layout_zoom_group_index = layers.len();
-            }
+            groups.assign(layers.len(), input, &mut layer);
             finish(index, layers.len(), &layer, input.paint);
             layers.push(layer);
         }
         layers
+    }
+}
+
+/// Full and partial compilations use the same equality and original layer order.
+#[derive(Default)]
+pub(super) struct LayoutGroups<'a> {
+    layouts: HashMap<Prehashed<LayoutKey<'a, 5>>, usize>,
+    zooms: HashMap<(usize, [Option<&'a J>; 2]), usize>,
+}
+
+impl<'a> LayoutGroups<'a> {
+    pub(super) fn assign(&mut self, index: usize, input: LayerInput<'a>, layer: &mut Layer) {
+        let layout = input.layout_key();
+        let zoom = input.zoom_key();
+        // Never hash an over-depth declaration, even when it fell back to a default.
+        let bounded = |value: &J| match value.as_object() {
+            Some(fields) => fields.values().all(|v| crate::check_expression_depth(v).is_ok()),
+            None => crate::check_expression_depth(value).is_ok(),
+        };
+        if layout.iter().chain(&zoom).flatten().copied().all(bounded) {
+            let key = Prehashed::new(LayoutKey(layout));
+            layer.layout_group_index = *self.layouts.entry(key).or_insert(index);
+            layer.layout_zoom_group_index = *self.zooms.entry((layer.layout_group_index, zoom)).or_insert(index);
+        } else {
+            layer.layout_group_index = index;
+            layer.layout_zoom_group_index = index;
+        }
+    }
+
+    // Candidate lookup only. assign() always checks exact syntax, even on collisions.
+    pub(super) fn fingerprint(input: LayerInput<'_>) -> u64 {
+        use core::hash::BuildHasher;
+        crate::hash::KeyState::default().hash_one(LayoutKey(input.layout_key()))
     }
 }
 
