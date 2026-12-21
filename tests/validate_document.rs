@@ -70,7 +70,8 @@ fn checked_owned_loading_moves_inline_data_and_metadata() {
     let [(id, Source::GeoJson(g)), (_, Source::Vector(_))] = doc.sources() else { panic!() };
     assert_eq!(id, "g");
     assert_eq!(g.data["features"].as_array().unwrap().as_ptr(), features);
-    assert!(g.options.filter.as_ref().unwrap().evaluate(&EvalContext::default()).is_truthy());
+    // As in GL JS, the source filter reads `global-state` as null.
+    assert!(!g.options.filter.as_ref().unwrap().evaluate(&EvalContext::default()).is_truthy());
     assert_eq!(doc.layers()[0].id(), "places");
     // Cow<'_, Value> works for both borrowed and owned variants.
     let cow_input = std::borrow::Cow::Owned(json!({"version": 8, "sources": {}, "layers": []}));
@@ -406,7 +407,7 @@ fn geojson_expression_errors_preserve_valid_cluster_properties() {
 }
 
 #[test]
-fn document_binds_state_in_geojson_filters_and_cluster_expressions() {
+fn geojson_filters_and_cluster_expressions_read_global_state_as_null() {
     use ml_style_vm::{EvalContext, GlobalState, source::Source, style::StyleCompiler};
     let mut style = json!({"version":8,"layers":[],"state":{"scale":{"default":3}},
         "sources":{"points":{"type":"geojson","data":"points.json","cluster":true,
@@ -425,13 +426,15 @@ fn document_binds_state_in_geojson_filters_and_cluster_expressions() {
             incremental.compile(&style).into_parts().0,
         ] {
             let Source::GeoJson(src) = &doc.sources()[0].1 else { unreachable!() };
-            assert!(!src.options.filter.as_ref().unwrap().evaluate(&ctx).is_truthy());
-            assert_eq!(src.options.filter.as_ref().unwrap().evaluate(&EvalContext::default()).is_truthy(), scale == 3);
-            let prop = &src.options.cluster.as_ref().unwrap().properties[0];
-            assert_eq!(&*prop.name, "v");
-            for expr in [&prop.map, &prop.reduce] {
-                assert_eq!(expr.evaluate(&ctx).as_f64(), Some(99.));
-                assert_eq!(expr.evaluate(&EvalContext::default()).as_f64(), Some(scale as f64));
+            // GL JS evaluates these without global state: neither the declared default
+            // nor an override in the context is visible.
+            for ctx in [&ctx, &EvalContext::default()] {
+                assert!(!src.options.filter.as_ref().unwrap().evaluate(ctx).is_truthy());
+                let prop = &src.options.cluster.as_ref().unwrap().properties[0];
+                assert_eq!(&*prop.name, "v");
+                for expr in [&prop.map, &prop.reduce] {
+                    assert!(expr.evaluate(ctx).to_json().is_null());
+                }
             }
         }
     }

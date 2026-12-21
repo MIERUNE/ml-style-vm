@@ -40,7 +40,7 @@ pub use tokens::resolve_tokens;
 pub(crate) use tokens::token_ranges;
 pub use validation::{Diagnostic, DiagnosticCode, Severity, lint, validate};
 
-use crate::{Expression, Object, PropValue, Value, hash::HashMap, source::Source};
+use crate::{Expression, PropValue, Value, hash::HashMap, source::Source};
 use alloc::borrow::Cow;
 use alloc::sync::Arc;
 use serde_json::Value as J;
@@ -260,7 +260,6 @@ pub struct StyleParts {
 // GeoJSON data into the document. Validation and assembly share the programs.
 fn geojson_options(
     style: &J,
-    state: &Arc<Object>,
     mut report: impl FnMut(&str, String, String),
 ) -> HashMap<String, crate::source::GeoJsonOptions> {
     style["sources"]
@@ -269,9 +268,8 @@ fn geojson_options(
         .flatten()
         .filter(|(_, source)| source["type"] == "geojson")
         .map(|(id, source)| {
-            let options = crate::source::GeoJsonOptions::compile(source, Some(state), &mut |path, message| {
-                report(id, path, message)
-            });
+            let options =
+                crate::source::GeoJsonOptions::compile(source, &mut |path, message| report(id, path, message));
             (id.clone(), options)
         })
         .collect()
@@ -410,7 +408,7 @@ impl Style {
     pub fn parse_lenient(style: J) -> Style {
         let compiler = LayerCompiler::new(&style);
         let compiled = CompiledStyle {
-            geojson: geojson_options(&style, &compiler.global_state().0, |_, _, _| {}),
+            geojson: geojson_options(&style, |_, _, _| {}),
             sections: root::sections(&style, &compiler.global_state().0, &mut |_, _, _| {}),
             layers: compiler.compile(),
             global_state: compiler.global_state().clone(),
