@@ -93,17 +93,20 @@ jobs:
             ~/.cargo/registry/cache
             target
           key: upstream-oracle-diff-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}
-      - name: Run differential filter proptests against Style Spec JS
+      - name: Run differential filter and expression proptests against Style Spec JS
         env:
           PROPTEST_CASES: "256"
           VERSION: ${{ steps.pin.outputs.version }}
         run: |
           ML_STYLE_SPEC="$HOME/.cache/ml-style-vm/style-spec-oracle/node_modules/@maplibre/maplibre-gl-style-spec" \
             cargo test --locked --all-features --test matcher_properties
+          ML_STYLE_SPEC="$HOME/.cache/ml-style-vm/style-spec-oracle/node_modules/@maplibre/maplibre-gl-style-spec" \
+            cargo test --locked --release --all-features --test expression_properties
           {
             echo "### Style Spec JS oracle (\`@maplibre/maplibre-gl-style-spec@$VERSION\`)"
             echo "- Checked-in JS oracle fixtures: 5/5 verified (zero drift)"
             echo "- Differential filter proptests: \`PROPTEST_CASES=$PROPTEST_CASES\` passed"
+            echo "- Differential expression proptests: \`PROPTEST_CASES=$PROPTEST_CASES\` passed"
           } >> "$GITHUB_STEP_SUMMARY"
 
   gl-js-styles:
