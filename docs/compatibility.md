@@ -66,6 +66,11 @@ a source expression fails because it compares a string with a number.
 that omits the invalid filter. This can admit additional features.
 Use strict parsing when the filter must be applied.
 
+GeoJSON source `filter` and `clusterProperties` expressions do not bind the
+style's declared `state` defaults. Matching MapLibre GL JS
+(`geojson_worker_source.ts`), `["global-state", ...]` evaluates to `null`
+unless global state is explicitly passed in `EvalContext`.
+
 ## Legacy composite functions
 
 Consider a symbol size that goes from 1 at zoom 0 to 10 at zoom 2 for the same feature, with an exponential base of 2. At zoom 1, the result depends on the operation.

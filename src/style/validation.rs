@@ -416,7 +416,7 @@ pub(super) fn check_with_cache<'a>(
     // Diagnostics use JSON indices. Sharing indices count only compiled layers.
     let mut source_indices = Vec::with_capacity(style["layers"].as_array().map_or(0, Vec::len));
     let (layers, issues) = compiler.compile_cached(reuse, |source| source_indices.push(source));
-    let geojson = super::geojson_options(style, &compiler.global_state().0, |id, field, message| {
+    let geojson = super::geojson_options(style, |id, field, message| {
         out.error(Compilation, format!("sources[{id:?}].{field}"), message);
     });
     let compiled = CompiledStyle { geojson, sections, layers, global_state: compiler.global_state().clone() };

@@ -1,6 +1,6 @@
 //! GeoJSON source options and expressions evaluated by the data provider.
 
-use crate::{Dependencies, Expression, Object, ParseError, create, value::js_round};
+use crate::{Dependencies, Expression, ParseError, create, value::js_round};
 use alloc::borrow::ToOwned;
 use alloc::string::String;
 use alloc::sync::Arc;
@@ -54,14 +54,15 @@ pub struct GeoJsonOptions {
 impl GeoJsonOptions {
     /// Parse source options independently of the potentially large `data` field.
     /// Invalid filters are omitted. Use [crate::style::validate] for diagnostics.
-    /// Standalone expressions read global state from the evaluation context.
-    /// A compiled document binds its declared defaults instead.
+    /// Source `filter` and `clusterProperties` expressions do not bind the style's
+    /// declared `state` defaults, matching MapLibre GL JS (where `global-state`
+    /// evaluates to `null` unless supplied via [`crate::EvalContext`]).
     pub fn from_json(source: &Json) -> Self {
-        Self::compile(source, None, &mut |_, _| {})
+        Self::compile(source, &mut |_, _| {})
     }
 
-    pub(crate) fn compile(source: &Json, state: Option<&Arc<Object>>, report: &mut dyn FnMut(String, String)) -> Self {
-        let filter = source.get("filter").and_then(|v| match source_filter(v, state) {
+    pub(crate) fn compile(source: &Json, report: &mut dyn FnMut(String, String)) -> Self {
+        let filter = source.get("filter").and_then(|v| match source_filter(v) {
             Ok(expression) => Some(Arc::new(expression)),
             Err(errors) => {
                 for e in errors {
@@ -81,7 +82,7 @@ impl GeoJsonOptions {
                     if definition.as_array().is_some_and(|pair| pair.len() > 2) {
                         report(format!("clusterProperties[{name:?}]"), "Expected [reducer, mapper].".into());
                     }
-                    match cluster_property(name, definition, state) {
+                    match cluster_property(name, definition) {
                         Ok(property) => compiled.push(property),
                         Err(errors) => {
                             for e in errors {
@@ -110,7 +111,7 @@ impl GeoJsonOptions {
 }
 
 // Source filters use boolean expressions, not legacy layer filter syntax.
-fn source_filter(input: &Json, state: Option<&Arc<Object>>) -> Result<Expression, Vec<ParseError>> {
+fn source_filter(input: &Json) -> Result<Expression, Vec<ParseError>> {
     if !input.is_boolean() && !input.is_array() {
         return Err(vec![ParseError {
             path: String::new(),
@@ -118,7 +119,7 @@ fn source_filter(input: &Json, state: Option<&Arc<Object>>) -> Result<Expression
         }]);
     }
     create(input, &json!({"type": "boolean"}), None, false)
-        .and_then(|mut expr| {
+        .and_then(|expr| {
             let deps = expr.dependencies();
             if deps.intersects(Dependencies::CAMERA_FILTER_INPUTS | Dependencies::FEATURE_STATE) {
                 let message = if deps.contains(Dependencies::FEATURE_STATE) {
@@ -127,9 +128,6 @@ fn source_filter(input: &Json, state: Option<&Arc<Object>>) -> Result<Expression
                     crate::CAMERA_FILTER_ERROR
                 };
                 return Err(vec![ParseError { path: String::new(), message: message.into() }]);
-            }
-            if deps.contains(Dependencies::GLOBAL_STATE) {
-                expr.dynamic_defaults = state.cloned();
             }
             Ok(expr)
         })
@@ -188,11 +186,7 @@ impl ClusterOptions {
 
 // The style writes [reduce, map]. A string reducer is shorthand for combining
 // the accumulated value with the mapped property of the next feature.
-fn cluster_property(
-    name: &str,
-    definition: &Json,
-    state: Option<&Arc<Object>>,
-) -> Result<ClusterProperty, Vec<ParseError>> {
+fn cluster_property(name: &str, definition: &Json) -> Result<ClusterProperty, Vec<ParseError>> {
     let Some([reducer, mapper, ..]) = definition.as_array().map(Vec::as_slice) else {
         return Err(vec![ParseError { path: String::new(), message: "Expected [reducer, mapper].".into() }]);
     };
@@ -206,23 +200,16 @@ fn cluster_property(
     };
     let mut errors = Vec::new();
     let mut compile = |input: &Json, index: usize| {
-        let expression = create(input, &Json::Null, None, false)
-            .map(|mut expr| {
-                if expr.dependencies().contains(Dependencies::GLOBAL_STATE) {
-                    expr.dynamic_defaults = state.cloned();
+        let expression = create(input, &Json::Null, None, false).map_err(|issues| {
+            for mut e in issues {
+                // A shorthand operator has no child positions in the source.
+                if index == 0 && shorthand {
+                    e.path.clear();
                 }
-                expr
-            })
-            .map_err(|issues| {
-                for mut e in issues {
-                    // A shorthand operator has no child positions in the source.
-                    if index == 0 && shorthand {
-                        e.path.clear();
-                    }
-                    e.path.insert_str(0, &format!("[{index}]"));
-                    errors.push(e);
-                }
-            })?;
+                e.path.insert_str(0, &format!("[{index}]"));
+                errors.push(e);
+            }
+        })?;
         if expression.dependencies().intersects(Dependencies::CAMERA_FILTER_INPUTS) {
             errors.push(ParseError { path: format!("[{index}]"), message: crate::CAMERA_FILTER_ERROR.into() });
             return Err(());

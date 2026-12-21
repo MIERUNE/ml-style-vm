@@ -49,7 +49,7 @@ fn checked_loading_preserves_diagnostics_and_distinguishes_errors_from_warnings(
 
 #[test]
 fn checked_owned_loading_moves_inline_data_and_metadata() {
-    use ml_style_vm::{EvalContext, source::Source};
+    use ml_style_vm::{EvalContext, GlobalState, source::Source};
     let input = json!({
         "version":8, "metadata":{"description":"Places"}, "state":{"show":{"default":true}},
         "sources":{
@@ -70,7 +70,10 @@ fn checked_owned_loading_moves_inline_data_and_metadata() {
     let [(id, Source::GeoJson(g)), (_, Source::Vector(_))] = doc.sources() else { panic!() };
     assert_eq!(id, "g");
     assert_eq!(g.data["features"].as_array().unwrap().as_ptr(), features);
-    assert!(g.options.filter.as_ref().unwrap().evaluate(&EvalContext::default()).is_truthy());
+    let filter = g.options.filter.as_ref().unwrap();
+    assert!(!filter.evaluate(&EvalContext::default()).is_truthy());
+    let ctx = EvalContext::default().with_global_state(GlobalState::from_values(&json!({"show": true})).unwrap());
+    assert!(filter.evaluate(&ctx).is_truthy());
     assert_eq!(doc.layers()[0].id(), "places");
     // Cow<'_, Value> works for both borrowed and owned variants.
     let cow_input = std::borrow::Cow::Owned(json!({"version": 8, "sources": {}, "layers": []}));
@@ -406,7 +409,7 @@ fn geojson_expression_errors_preserve_valid_cluster_properties() {
 }
 
 #[test]
-fn document_binds_state_in_geojson_filters_and_cluster_expressions() {
+fn document_does_not_bind_state_defaults_in_geojson_expressions() {
     use ml_style_vm::{EvalContext, GlobalState, source::Source, style::StyleCompiler};
     let mut style = json!({"version":8,"layers":[],"state":{"scale":{"default":3}},
         "sources":{"points":{"type":"geojson","data":"points.json","cluster":true,
@@ -415,7 +418,8 @@ fn document_binds_state_in_geojson_filters_and_cluster_expressions() {
         }}
     });
     let mut incremental = StyleCompiler::default();
-    let ctx = EvalContext::default().with_global_state(GlobalState::from_values(&json!({"scale":99})).unwrap());
+    let ctx_match = EvalContext::default().with_global_state(GlobalState::from_values(&json!({"scale":3})).unwrap());
+    let ctx_other = EvalContext::default().with_global_state(GlobalState::from_values(&json!({"scale":99})).unwrap());
     for scale in [3, 7] {
         style["state"]["scale"]["default"] = json!(scale);
         for doc in [
@@ -425,13 +429,16 @@ fn document_binds_state_in_geojson_filters_and_cluster_expressions() {
             incremental.compile(&style).into_parts().0,
         ] {
             let Source::GeoJson(src) = &doc.sources()[0].1 else { unreachable!() };
-            assert!(!src.options.filter.as_ref().unwrap().evaluate(&ctx).is_truthy());
-            assert_eq!(src.options.filter.as_ref().unwrap().evaluate(&EvalContext::default()).is_truthy(), scale == 3);
+            let filter = src.options.filter.as_ref().unwrap();
+            assert!(!filter.evaluate(&EvalContext::default()).is_truthy());
+            assert!(filter.evaluate(&ctx_match).is_truthy());
+            assert!(!filter.evaluate(&ctx_other).is_truthy());
             let prop = &src.options.cluster.as_ref().unwrap().properties[0];
             assert_eq!(&*prop.name, "v");
             for expr in [&prop.map, &prop.reduce] {
-                assert_eq!(expr.evaluate(&ctx).as_f64(), Some(99.));
-                assert_eq!(expr.evaluate(&EvalContext::default()).as_f64(), Some(scale as f64));
+                assert!(expr.evaluate(&EvalContext::default()).is_null());
+                assert_eq!(expr.evaluate(&ctx_match).as_f64(), Some(3.));
+                assert_eq!(expr.evaluate(&ctx_other).as_f64(), Some(99.));
             }
         }
     }
