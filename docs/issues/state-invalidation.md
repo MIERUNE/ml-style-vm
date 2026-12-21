@@ -7,6 +7,14 @@ Complements the P2 row in
 [renderer-cooperation-and-roadmap.md](renderer-cooperation-and-roadmap.md#renderer-api-priorities)
 and the state rows of the [GL JS call-site audit](gl-js-api.md).
 
+## Comparing state inputs
+
+Use `Value::cache_eq` for individual state values and `GlobalState::cache_eq` for
+overrides with unchanged defaults. Structural equality alone cannot justify
+skipping evaluation. For example, `["==", ["global-state", "x"], ["global-state", "y"]]`
+changes from true to false when two keys sharing one array receive separate
+copies. Reproduce with `cargo test --lib cache_comparison_preserves_identity`.
+
 ## How GL JS 6.23.0 invalidates state
 
 Checked in GL JS source `09dcd1c` and Style Spec 27.6.0 `dist/index.cjs`.

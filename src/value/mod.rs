@@ -328,7 +328,22 @@ impl Value {
         }
     }
 
-    /// Deep structural equality for cache and state diffing.
+    /// Compare a state input before reusing an expression result with all other inputs unchanged.
+    ///
+    /// Arrays and objects must share storage because expression equality observes their
+    /// identity. Other values use [structural equality](Self::structural_eq), including
+    /// the distinction between positive and negative zero.
+    pub fn cache_eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Array(a), Self::Array(b))
+            | (Self::VariableAnchorOffsetCollection(a), Self::VariableAnchorOffsetCollection(b)) => Arc::ptr_eq(a, b),
+            (Self::Object(a), Self::Object(b)) => Arc::ptr_eq(a, b),
+            _ => self.structural_eq(other),
+        }
+    }
+
+    /// Deep structural equality. Use [cache_eq](Self::cache_eq) when deciding whether
+    /// an expression can observe a change in a state input.
     ///
     /// Unlike [`Self::strict_eq`] (which follows JS `===` reference identity on arrays/objects
     /// and ignores style values), this compares every variant by value:
@@ -337,18 +352,13 @@ impl Value {
     /// (preserving object key order), and colors compare both premultiplied and unclipped
     /// interpolation channels.
     pub fn structural_eq(&self, other: &Value) -> bool {
-        fn color_exact_eq(a: &Color, b: &Color) -> bool {
-            a == b
-                && a.premultiplied_rgba().map(f64::to_bits) == b.premultiplied_rgba().map(f64::to_bits)
-                && a.rgba().map(f64::to_bits) == b.rgba().map(f64::to_bits)
-        }
         fn opt_f64_eq(a: Option<f64>, b: Option<f64>) -> bool {
             a.map(f64::to_bits) == b.map(f64::to_bits)
         }
         fn opt_color_eq(a: Option<&Color>, b: Option<&Color>) -> bool {
             match (a, b) {
                 (None, None) => true,
-                (Some(x), Some(y)) => color_exact_eq(x, y),
+                (Some(x), Some(y)) => x.structural_eq(y),
                 _ => false,
             }
         }
@@ -357,7 +367,7 @@ impl Value {
             (Value::Bool(a), Value::Bool(b)) => a == b,
             (Value::Number(a), Value::Number(b)) => a.to_bits() == b.to_bits(),
             (Value::String(a), Value::String(b)) => a == b,
-            (Value::Color(a), Value::Color(b)) => Arc::ptr_eq(a, b) || color_exact_eq(a, b),
+            (Value::Color(a), Value::Color(b)) => Arc::ptr_eq(a, b) || a.structural_eq(b),
             (Value::Collator(a), Value::Collator(b)) => Arc::ptr_eq(a, b) || a == b,
             (Value::Formatted(a), Value::Formatted(b)) => {
                 Arc::ptr_eq(a, b)
@@ -377,7 +387,7 @@ impl Value {
                     || (a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.to_bits() == y.to_bits()))
             }
             (Value::ColorArray(a), Value::ColorArray(b)) => {
-                Arc::ptr_eq(a, b) || (a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| color_exact_eq(x, y)))
+                Arc::ptr_eq(a, b) || (a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.structural_eq(y)))
             }
             (Value::VariableAnchorOffsetCollection(a), Value::VariableAnchorOffsetCollection(b))
             | (Value::Array(a), Value::Array(b)) => {
@@ -475,6 +485,29 @@ mod size_tests {
 
         assert!(size_of::<Value>() <= MAX_VALUE_SIZE, "Value is {} bytes", size_of::<Value>());
         assert!(size_of::<Option<Value>>() <= MAX_VALUE_SIZE, "Option<Value> is {} bytes", size_of::<Option<Value>>());
+    }
+
+    #[test]
+    fn structural_colors_compare_channel_bits_including_interpolation_inputs() {
+        use super::Formatted;
+        use crate::color::Color;
+        use alloc::sync::Arc;
+
+        let values = |color| {
+            let mut label = Formatted::from(alloc::string::String::from("abc"));
+            label.sections[0].text_color = Some(color);
+            [Value::from(color), Value::ColorArray(Arc::from([color])), Value::Formatted(Arc::new(label))]
+        };
+        let color = |bits| Color::premultiplied(f64::from_bits(bits), 0., 0., 1.);
+        let bits = f64::NAN.to_bits();
+        for ((a, b), c) in values(color(bits)).into_iter().zip(values(color(bits))).zip(values(color(bits ^ 1))) {
+            assert!(a.structural_eq(&a.clone()));
+            assert!(a.structural_eq(&b));
+            assert!(!a.structural_eq(&c));
+        }
+        let wide = |r| Value::from(Color::new(r, 0., 0., 1.));
+        assert!(wide(1.1).structural_eq(&wide(1.1)));
+        assert!(!wide(1.1).structural_eq(&wide(1.2)));
     }
 
     #[test]
