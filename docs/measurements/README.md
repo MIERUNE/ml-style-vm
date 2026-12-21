@@ -1,0 +1,51 @@
+# Measurements
+
+For routine checks, see [running benchmarks](../benchmarks.md) and
+[running tests](../development.md). Each record below describes a particular
+revision, workload and environment. Check those details before comparing
+numbers across runs. The [open issues](../issues/README.md) track follow-up work.
+
+## Compatibility and test coverage
+
+| Record | What it checks |
+| --- | --- |
+| [GL JS style corpus](strict-corpus-oracle.md) | Style Spec JS and Rust validation, raw evaluation results, defaults and numeric tolerances on render and query styles |
+| [Expression replay](expression-replay/README.md) | How to generate requests, compare two evaluators and replay a reduced failure |
+| [Extended expression replay](expression-differential.md) | Typed and basic generators, parse differences, runtime errors and numeric precision |
+| [Fuzz seeds and typed mutations](fuzz-seeds.md) | How seed selection and mutation strategy affect coverage and successful compilation |
+| [Archive and value limits](archive-dag-dos.md) | Expansion of shared subtrees and the cost of comparing deeply nested values |
+
+## Tiles and renderer integration
+
+| Record | What it measures |
+| --- | --- |
+| [Tile replay](tile-replay.md) | Native and Wasm work counts and timings for dictionary and zoom changes, compared with the PR base or a fixed weekly baseline |
+| [Decoded tiles](renderer.md) | Ordered matches and selected properties after tile decoding |
+| [MVT bytes to JS arrays](boundary.md) | Decoding, evaluation and delivery of typed output to JavaScript |
+| [Composite endpoints](composite-endpoints.md) | Extra work to evaluate composite paint at the next zoom |
+| [Feature state](state-update.md) | Cost of updating paint after a state change |
+| [Layer edits](layer-edits/README.md) | Recompilation and layout sharing after a batch of edits |
+
+## Filters and dictionaries
+
+| Record | What it measures |
+| --- | --- |
+| [Real-tile filter profile](filter-profile.md) | Initial binding, repeated scans, dispatch and VM work by source layer |
+| [Zoom intervals and dictionary reuse](zoom-bind/README.md) | Scan setup and the distribution of dictionary widths |
+| [Filter batch budget](filter-batch-factor-budget.md) | How shared predicates and compiler limits affect batch splitting |
+| [Americana POI experiment](poi.md) | Attribute grouping on two tiles |
+| [POI traversal](poi-traversal.md) | Follow-up across 129 tiles with persistent groups and changing dictionaries |
+
+## VM, memory and individual operations
+
+| Record | What it measures |
+| --- | --- |
+| [Performance checks](performance-guards.md) | Allocation counts and a same-revision timing comparison |
+| [VM fallback census](vm-fallback-census.md) | Static execution paths in five real styles |
+| [Value layout](value-size.md) | Native and Wasm value sizes and renderer heap use |
+| [Label expressions](let-split-text-field.md) | Evaluation of `let`, `split`, `join` and `at` in labels |
+| [Scalar color evaluation](direct-color.md) | Cost of returning colors directly |
+| [CSS color names](css-names.md) | Lookup strategies for named colors |
+| [Property and operator names](keyword-lookup.md) | Property lookup and recognition of expression special forms |
+| [ICU4X collation](intl-collator.md) | Wasm size with optional locale data |
+| [Style Spec edge cases](style-edge-cases.md) | Wasm size changes after compatibility fixes |

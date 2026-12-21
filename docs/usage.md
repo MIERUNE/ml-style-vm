@@ -1,5 +1,11 @@
 # Evaluating styles
 
+For a complete document, start with [validation](#validate-a-style-document).
+For a renderer, [choose a plan](#choose-a-plan) and
+[identify the inputs](#inspect-evaluation-inputs) that can change its results.
+When the style changes, [apply a batch of layer edits](#apply-a-batch-of-layer-edits)
+or [compile the next revision](#compile-successive-revisions).
+
 ## Compile a filter
 
 Use `compile_filter` for a layer's `filter` field. It detects legacy syntax using
@@ -141,6 +147,12 @@ Use `Feature::with_geometry` for coordinates already in those units.
 Use `GeometryType::from_mvt(code)` for a tile geometry code. Code zero maps to
 `GeometryType::Unknown`. An absent geometry type yields null. GeoJSON input
 maps multi-part geometries to the type of their parts.
+
+If your host already tiles GeoJSON, pass the resulting coordinates to
+`with_tile_geometry` to evaluate the same shapes the renderer draws.
+`with_geojson_geometry` projects the original coordinates directly.
+See [GeoJSON preprocessing](compatibility.md#geojson-geometry) for cases
+where clipping or simplification changes the result.
 
 ```rust
 use ml_style_vm::{CanonicalTileId, EvalContext, Feature, GeometryType, compile_expression};
@@ -300,7 +312,7 @@ The analysis handles direct zoom comparisons, zoom steps, property equality, num
 
 `Style::property_keys` considers display zoom only. To exclude entire layers whose filters cannot pass, use `doc.filtered_property_keys("map", Some("roads"), 8.0..12.0, None)` when the filter uses the display zoom. If the renderer evaluates filters at a separate tile zoom, pass that range as the last argument, for example `Some(14.0..15.0)` for tiles evaluated at zoom 14. Both ranges are half-open. All potential reads of surviving layers are retained.
 
-### Evaluate multiple filters at a known zoom
+## Evaluate multiple filters at a known zoom
 
 Use `FilterPlan` when many features share the same set of filters. Select layers for one source layer first. The plan shares ownership of the expressions via `Arc` and can outlive the document. Reuse the plan and the output buffer across features and tiles.
 
