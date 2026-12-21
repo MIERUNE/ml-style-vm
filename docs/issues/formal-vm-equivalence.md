@@ -71,10 +71,17 @@ the parser with the VM, so independent Style Spec comparisons still matter.
   edit expressions in the tree vs. VM, filter batch, filter and property plan,
   and style optimizer checks. Whole-style generation, `LayerPlan`, grouped
   matchers and comparisons with `Archive` round-trips remain open.
-- **Automated GL JS differential oracle + counterexample shrinker**: Extend
-  `scripts/fuzz.ts` to minimize any discrepancy found against
-  `@maplibre/maplibre-gl-style-spec` into a minimal JSON fixture ready to check
-  into `tests/compatibility/`.
+- **Automated Style Spec JS differential testing** (partially addressed).
+  The [expression replay example](../measurements/expression-replay/README.md)
+  compares generated or saved JSONL requests, checks boolean properties and
+  reduces failing inputs for replay. The first 20,000 generated expressions
+  produced five small HCL differences in debug mode. The
+  [extended generators](../measurements/expression-differential.md) add
+  six contexts, typed operator combinations and rejection cases. The
+  210,000-request run found differences for inherited JS property names,
+  RGBA array conversion and numeric precision. Deciding how to handle
+  inherited names, testing full styles and promoting confirmed cases into
+  `tests/compatibility/` remain open.
 
 ## Checks before adoption
 

@@ -1,0 +1,6 @@
+{"expression":["get","__proto__"],"cases":[{"feature":{"type":1,"properties":{"s":"1.5"}}}]}
+{"expression":["has","__proto__"],"cases":[{"feature":{"type":1,"properties":{"s":"1.5"}}}]}
+{"expression":["match",["get","s"],"__proto__",1,2],"cases":[{"feature":{"type":1,"properties":{"s":"1.5"}}}]}
+{"expression":["to-rgba",["to-color",["to-rgba",["to-color","#ff000080"]]]],"cases":[{"feature":{"type":1,"properties":{"s":"1.5"}}}]}
+{"expression":["tan",["tan",1.5]],"cases":[{}]}
+{"expression":["concat","tan=",["tan",1]],"cases":[{}]}
