@@ -37,18 +37,48 @@ fn tags_preserve_numbers_strings_and_nulls_in_nested_values() {
 #[test]
 #[cfg(not(target_arch = "wasm32"))]
 fn generator_is_reproducible_and_covers_all_families() {
-    let inputs: Vec<_> = super::generate::requests(32, 42).collect();
-    assert!(super::generate::requests(32, 42).eq(inputs.clone()));
+    let inputs: Vec<_> = super::generate::requests(32, 42, None).collect();
+    assert!(super::generate::requests(32, 42, None).eq(inputs.clone()));
     for (i, req) in inputs.iter().enumerate() {
         assert_eq!(req["spec"]["type"], ["number", "string", "boolean", "color"][i % 4]);
         assert_eq!(wire::evaluate(req).unwrap()["results"].as_array().unwrap().len(), 4);
     }
 }
 
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn extended_generators_replay_the_same_six_contexts() {
+    use super::{Generator, generate::requests};
+    for mode in [Generator::Typed, Generator::Basic] {
+        let inputs: Vec<_> = requests(32, 3, Some(mode)).collect();
+        assert_eq!(inputs.len(), 32);
+        assert!(requests(32, 3, Some(mode)).eq(inputs.iter().cloned()));
+        assert!(!requests(32, 4, Some(mode)).eq(inputs.iter().cloned()));
+        for input in &inputs {
+            let req: J = serde_json::from_str(&input.to_string()).unwrap();
+            assert_eq!(req["globalState"]["g"], 3);
+            let cases = req["cases"].as_array().unwrap();
+            assert_eq!(cases.len(), 6);
+            for (i, case) in cases.iter().enumerate() {
+                assert_eq!(case["zoom"], [0., 5.5][i / 3]);
+                assert_eq!(case["feature"]["type"], 1 + i % 3);
+                assert_eq!(case["featureState"]["fs"], 2.5);
+            }
+            assert!(cases[0]["feature"]["properties"]["z"].as_f64().unwrap().is_sign_negative());
+            let output = wire::evaluate(&req).unwrap();
+            if output["status"] == "ok" {
+                assert_eq!(output["results"].as_array().unwrap().len(), 6);
+            } else {
+                assert_eq!(output["status"], "parse_error");
+            }
+        }
+    }
+}
+
 // Each evaluator must satisfy the identity on its own, even if the other one has the same bug.
 #[cfg(not(target_arch = "wasm32"))]
 fn check_case_identity(mut eval: impl FnMut(&J) -> J) {
-    for req in super::generate::requests(128, 42) {
+    for req in super::generate::requests(128, 42, None) {
         let mut wrapped = req.clone();
         wrapped["expression"] = json!(["case", ["has", "b"], req["expression"], req["expression"]]);
         let count = req["cases"].as_array().unwrap().len();
@@ -86,6 +116,17 @@ fn shrinking_keeps_the_same_failure_including_when_cases_move() {
     assert_eq!(report["case"], 0);
 }
 
+fn check_reduction(js: &mut Oracle, req: &J, failure: diff::Difference) -> J {
+    let kind = failure.kind;
+    let mut report = diff::shrink(req, failure, |candidate| js.check(candidate)).unwrap();
+    let input = report["input"].take();
+    let Comparison::Difference(replayed) = js.check(&input).unwrap() else { panic!("lost difference") };
+    assert_eq!(replayed.kind, kind);
+    assert_eq!(replayed.rust, report["rust"]);
+    assert_eq!(replayed.js, report["js"]);
+    input
+}
+
 #[test]
 #[ignore = "requires ML_STYLE_SPEC pointing at the pinned JS package"]
 fn live_oracle_replays_controls_and_compares_typed_values() {
@@ -108,12 +149,8 @@ fn live_oracle_replays_controls_and_compares_typed_values() {
         let req: J = serde_json::from_str(line).unwrap();
         let Comparison::Difference(diff) = js.check(&req).unwrap() else { panic!("missing difference for {req}") };
         assert_eq!(diff.kind, expected);
-        let report = diff::shrink(&req, diff, |candidate| js.check(candidate)).unwrap();
-        assert!(report["input"].to_string().len() < req.to_string().len());
-        let Comparison::Difference(replayed) = js.check(&report["input"]).unwrap() else { panic!("lost difference") };
-        assert_eq!(replayed.kind, expected);
-        assert_eq!(replayed.rust, report["rust"]);
-        assert_eq!(replayed.js, report["js"]);
+        let reduced = check_reduction(&mut js, &req, diff);
+        assert!(reduced.to_string().len() < req.to_string().len());
     }
 }
 
@@ -138,5 +175,26 @@ fn a_shared_counterexample_survives_reduction_without_changing_the_predicate() {
         let invalid = json!({"expression":expression, "assertTrue":true, "cases":[{}]});
         let Comparison::Difference(d) = js.check(&invalid).unwrap() else { panic!("invalid assertion passed") };
         assert_eq!(d.kind, "property_error");
+    }
+}
+
+#[test]
+#[ignore = "requires ML_STYLE_SPEC pointing at the pinned JS package"]
+fn extended_controls_replay_without_suppressing_numeric_text() {
+    let path = std::path::PathBuf::from(std::env::var_os("ML_STYLE_SPEC").expect("set ML_STYLE_SPEC"));
+    let mut js = Oracle::start(&path).unwrap();
+    let controls = include_str!("../../docs/measurements/expression-replay/edge-cases.jsonl");
+    let expected = ["value", "value", "parse", "value", "value", "value"];
+    assert_eq!(controls.lines().count(), expected.len());
+    for (i, (line, kind)) in controls.lines().zip(expected).enumerate() {
+        let req: J = serde_json::from_str(line).unwrap();
+        let failure = match js.check(&req).unwrap() {
+            Comparison::Difference(d) => d,
+            // The last two inputs depend on the host math libraries.
+            Comparison::Match if i >= 4 => continue,
+            _ => panic!("missing difference for {req}"),
+        };
+        assert_eq!(failure.kind, kind);
+        check_reduction(&mut js, &req, failure);
     }
 }

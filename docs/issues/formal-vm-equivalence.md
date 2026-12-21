@@ -75,8 +75,13 @@ the parser with the VM, so independent Style Spec comparisons still matter.
   The [expression replay example](../measurements/expression-replay/README.md)
   compares generated or saved JSONL requests, checks boolean properties and
   reduces failing inputs for replay. The first 20,000 generated expressions
-  produced five small HCL differences. Full styles, broader operator coverage
-  and promotion of confirmed cases into `tests/compatibility/` remain open.
+  produced five small HCL differences in debug mode. The
+  [extended generators](../measurements/expression-differential.md) add
+  six contexts, typed operator combinations and rejection cases. The
+  210,000-request run found differences for inherited JS property names,
+  RGBA array conversion and numeric precision. Deciding how to handle
+  inherited names, testing full styles and promoting confirmed cases into
+  `tests/compatibility/` remain open.
 
 ## Checks before adoption
 
