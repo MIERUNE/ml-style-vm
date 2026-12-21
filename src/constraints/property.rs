@@ -91,7 +91,7 @@ impl FilterConstraints {
     /// complete feature properties. A positive result still requires evaluation.
     pub fn may_match(&self, zoom: f64, properties: &Properties) -> bool {
         !zoom.is_finite()
-            || (self.zooms.iter().any(|r| r.contains(&zoom))
+            || (self.zoom_ranges().iter().any(|r| r.contains(&zoom))
                 && self.values.iter().all(|(k, allowed)| {
                     contains(allowed, properties.get(k).map(crate::PropertyRef::to_value).as_ref())
                 })

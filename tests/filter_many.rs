@@ -344,7 +344,8 @@ fn interleaved_masks_keep_row_positions_and_image_order() {
             Arc::new(compile_filter(&json!(["!=", ["get", key], i]), None).unwrap())
         })
         .collect();
-    for (i, name) in [(2, "z"), (45, "a")] {
+    // Exercise callbacks before, between and after the batch candidates.
+    for (i, name) in [(0, "z"), (45, "a"), (72, "last")] {
         expressions
             .insert(i, Arc::new(compile_filter(&json!(["==", ["to-string", ["image", name]], name]), None).unwrap()));
     }
@@ -359,9 +360,9 @@ fn interleaved_masks_keep_row_positions_and_image_order() {
     let ctx = EvalContext::new(&batch[0]).with_image_lookup(&lookup);
     let mut row = vec![false; expressions.len()];
     plan.evaluate(&ctx, &mut row);
-    assert_eq!(*calls.borrow(), ["z", "a"]);
-    assert!(row[2] && row[45]);
-    assert!(!row[1]);
+    assert_eq!(*calls.borrow(), ["z", "a", "last"]);
+    assert!(row[0] && row[45] && row[72]);
+    assert!(!row[2]);
 }
 
 #[test]

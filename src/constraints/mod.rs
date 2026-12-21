@@ -20,12 +20,129 @@ const MAX_VALUES: usize = 256;
 const MAX_RANGES: usize = 64;
 const MAX_VISITS: usize = 4096;
 
+#[derive(Clone, Debug)]
+enum Zooms {
+    Empty,
+    Single(Range<f64>),
+    Many(Vec<Range<f64>>),
+}
+
+impl Zooms {
+    fn from_range(r: &Range<f64>) -> Self {
+        if r.start < r.end { Self::Single(r.clone()) } else { Self::Empty }
+    }
+
+    fn from_pair(a: Range<f64>, b: Range<f64>) -> Self {
+        match (!a.is_empty(), !b.is_empty()) {
+            (false, false) => Self::Empty,
+            (true, false) => Self::Single(a),
+            (false, true) => Self::Single(b),
+            (true, true) => Self::Many(vec![a, b]),
+        }
+    }
+
+    fn as_slice(&self) -> &[Range<f64>] {
+        match self {
+            Self::Empty => &[],
+            Self::Single(r) => core::slice::from_ref(r),
+            Self::Many(v) => v.as_slice(),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        matches!(self, Self::Empty)
+    }
+
+    fn clear(&mut self) {
+        *self = Self::Empty;
+    }
+
+    fn intersect_with(&mut self, other: &Self) {
+        match (&*self, other) {
+            (Self::Empty, _) | (_, Self::Empty) => {
+                *self = Self::Empty;
+                return;
+            }
+            (Self::Single(a), Self::Single(b)) => {
+                let start = a.start.max(b.start);
+                let end = a.end.min(b.end);
+                *self = if start < end { Self::Single(start..end) } else { Self::Empty };
+                return;
+            }
+            _ => {}
+        }
+        let mut overlap = Vec::new();
+        let mut right = other.as_slice().iter().peekable();
+        for a in self.as_slice() {
+            while let Some(b) = right.peek() {
+                if b.start >= a.end {
+                    break;
+                }
+                if b.end > a.start {
+                    overlap.push(a.start.max(b.start)..a.end.min(b.end));
+                }
+                if b.end > a.end {
+                    break;
+                }
+                right.next();
+            }
+        }
+        if overlap.len() <= MAX_RANGES {
+            *self = match overlap.len() {
+                0 => Self::Empty,
+                1 => Self::Single(overlap.pop().unwrap()),
+                _ => Self::Many(overlap),
+            };
+        }
+    }
+
+    fn union_with(&mut self, other: Self, domain: &Range<f64>) {
+        match (&*self, &other) {
+            (_, Self::Empty) => return,
+            (Self::Empty, _) => {
+                *self = other;
+                return;
+            }
+            (Self::Single(a), Self::Single(b)) if a.start <= b.end && b.start <= a.end => {
+                *self = Self::Single(a.start.min(b.start)..a.end.max(b.end));
+                return;
+            }
+            _ => {}
+        }
+        let mut merged = match core::mem::replace(self, Self::Empty) {
+            Self::Empty => Vec::new(),
+            Self::Single(r) => vec![r],
+            Self::Many(v) => v,
+        };
+        match other {
+            Self::Empty => {}
+            Self::Single(r) => merged.push(r),
+            Self::Many(v) => merged.extend(v),
+        }
+        merged.sort_unstable_by(|a, b| a.start.total_cmp(&b.start));
+        merged.dedup_by(|b, a| {
+            if b.start > a.end {
+                return false;
+            }
+            a.end = a.end.max(b.end);
+            true
+        });
+        *self = if merged.len() > MAX_RANGES {
+            Self::from_range(domain)
+        } else if merged.len() == 1 {
+            Self::Single(merged.pop().unwrap())
+        } else {
+            Self::Many(merged)
+        };
+    }
+}
+
 /// Conservative, independent projections of successful filter evaluations.
 /// An empty zoom list proves that the filter cannot match. A nonempty list
 /// does not guarantee a match. Correlations between keys and zooms can be lost.
 #[derive(Clone, Debug)]
 pub struct FilterConstraints {
-    zooms: Vec<Range<f64>>,
+    zooms: Zooms,
     values: BTreeMap<String, Vec<Value>>,
     bounds: BTreeMap<String, Bounds>,
 }
@@ -34,7 +151,7 @@ impl FilterConstraints {
     /// Sorted, disjoint, half-open ranges of finite filter zooms.
     /// Inclusive upper bounds use the next representable float.
     pub fn zoom_ranges(&self) -> &[Range<f64>] {
-        &self.zooms
+        self.zooms.as_slice()
     }
 
     /// True only if no feature can match anywhere in the requested interval.
@@ -54,11 +171,7 @@ impl FilterConstraints {
     }
 
     pub(crate) fn unrestricted(zooms: &Range<f64>) -> Self {
-        Self {
-            zooms: (zooms.start < zooms.end).then(|| zooms.clone()).into_iter().collect(),
-            values: BTreeMap::new(),
-            bounds: BTreeMap::new(),
-        }
+        Self { zooms: Zooms::from_range(zooms), values: BTreeMap::new(), bounds: BTreeMap::new() }
     }
 
     fn restrict(mut self, key: &str, values: &[Value]) -> Self {
@@ -83,25 +196,7 @@ impl FilterConstraints {
     }
 
     fn intersect(&mut self, other: Self) {
-        let mut overlap = Vec::new();
-        let mut right = other.zooms.iter().peekable();
-        for a in &self.zooms {
-            while let Some(b) = right.peek() {
-                if b.start >= a.end {
-                    break;
-                }
-                if b.end > a.start {
-                    overlap.push(a.start.max(b.start)..a.end.min(b.end));
-                }
-                if b.end > a.end {
-                    break;
-                }
-                right.next();
-            }
-        }
-        if overlap.len() <= MAX_RANGES {
-            self.zooms = overlap;
-        }
+        self.zooms.intersect_with(&other.zooms);
         if self.is_impossible() {
             return;
         }
@@ -146,19 +241,7 @@ impl FilterConstraints {
             *self = other;
             return;
         }
-        self.zooms.extend(other.zooms);
-        self.zooms.sort_unstable_by(|a, b| a.start.total_cmp(&b.start));
-        self.zooms.dedup_by(|b, a| {
-            if b.start > a.end {
-                return false;
-            }
-            a.end = a.end.max(b.end);
-            true
-        });
-        if self.zooms.len() > MAX_RANGES {
-            self.zooms.clear();
-            self.zooms.push(domain.clone());
-        }
+        self.zooms.union_with(other.zooms, domain);
         self.bounds.retain(|key, bounds| {
             let Some(more) = other.bounds.get(key) else { return false };
             bounds.union(more);
@@ -371,14 +454,13 @@ fn analyze(e: &Expr, domain: &Range<f64>, negated: bool, ctx: &mut Analyzer<'_>)
             {
                 let (lo, hi) = (n.max(domain.start), n.next_up().min(domain.end));
                 result.zooms = match op {
-                    Eq => vec![lo..hi],
-                    Ne => vec![domain.start..n.min(domain.end), n.next_up().max(domain.start)..domain.end],
-                    Lt => vec![domain.start..n.min(domain.end)],
-                    Le => vec![domain.start..hi],
-                    Gt => vec![n.next_up().max(domain.start)..domain.end],
-                    Ge => vec![lo..domain.end],
+                    Eq => Zooms::from_range(&(lo..hi)),
+                    Ne => Zooms::from_pair(domain.start..n.min(domain.end), n.next_up().max(domain.start)..domain.end),
+                    Lt => Zooms::from_range(&(domain.start..n.min(domain.end))),
+                    Le => Zooms::from_range(&(domain.start..hi)),
+                    Gt => Zooms::from_range(&(n.next_up().max(domain.start)..domain.end)),
+                    Ge => Zooms::from_range(&(lo..domain.end)),
                 };
-                result.zooms.retain(|z| !z.is_empty());
             }
         }
         Node::Step { input, labels, outputs, .. } if operand(input).compound_name() == Some("zoom") => {
