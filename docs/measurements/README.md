@@ -13,7 +13,7 @@ numbers across runs. The [open issues](../issues/README.md) track follow-up work
 | [Typed expression tests](expression-diff-oracle.md) | Eight expression families, specification invariants and live comparisons with Style Spec JS |
 | [Expression replay](expression-replay/README.md) | How to generate requests, compare two evaluators and replay a reduced failure |
 | [Extended expression replay](expression-differential.md) | Typed and basic generators, parse differences, runtime errors and numeric precision |
-| [Fuzz seeds and typed mutations](fuzz-seeds.md) | How seed selection and mutation strategy affect coverage and successful compilation |
+| [Fuzz seeds and typed mutations](fuzz-seeds.md) | Coverage, successful compilation and [generated style revisions](fuzz-seeds.md#generated-style-revisions) |
 | [Archive and value limits](archive-dag-dos.md) | Expansion of shared subtrees and the cost of comparing deeply nested values |
 
 ## Tiles and renderer integration
