@@ -381,6 +381,8 @@ impl PropertyScan<'_> {
         state: Option<&crate::Object>,
     ) -> &[Value] {
         let rows = &mut self.rows;
+        #[cfg(feature = "internal-filter-profile")]
+        crate::filter_profile::update(|p| p.property_rows += 1);
         let previous = rows.table.as_ptr();
         let bound = rows.bind(feature.map(|f| &f.properties).or_else(|| parts.map(|p| p.properties)));
         let cache = &mut self.cache;
@@ -390,6 +392,8 @@ impl PropertyScan<'_> {
             && let Some(key) = cache.key(previous != rows.table.as_ptr(), &rows.tags)
         {
             if let Some(&start) = cache.offsets.get(&key) {
+                #[cfg(feature = "internal-filter-profile")]
+                crate::filter_profile::update(|p| p.property_hits += 1);
                 cache.reused = true;
                 return &cache.values[start..start + rows.plan.outputs.len()];
             }
@@ -447,6 +451,8 @@ impl PropertyRows<'_> {
             if table.keys.len() > 1024 || table.values.len() > u32::MAX as usize {
                 return false;
             }
+            #[cfg(feature = "internal-filter-profile")]
+            crate::filter_profile::update(|p| p.property_binds += 1);
             self.table = Arc::downgrade(table);
             self.slots.clear();
             if !table.bind_indexed(

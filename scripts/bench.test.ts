@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {changes, measureWasm, parse, report, samplesReport, signTest} from './bench.ts';
+import {changes, measurePairs, parse, report, samplesReport, signTest} from './bench.ts';
 
 function samples(head: number, count = 20) {
     return Array.from({ length: 20 }, (_, i) => ({ base: 100, head: i < count ? head : 200 - head }));
@@ -113,7 +113,7 @@ test('WASM pairs alternate order, exclude warmups, and keep the highest measured
             return {times: new Map([['tags/step/eval', i ? time : 9999]]), pages: i === 0 ? 100 : i === 5 ? 25 : 20};
         };
     };
-    const sample = measureWasm('-simd128', run('base', 100), run('head', 120));
+    const sample = measurePairs('-simd128', run('base', 100), run('head', 120));
     assert.deepEqual(order, ['base', 'head', ...Array(10).fill(['base', 'head', 'head', 'base']).flat()]);
     assert.deepEqual(sample.memory, {mode: '-simd128', base: 25, head: 25});
     assert.deepEqual(sample.results.get('-simd128/tags/step/eval'), samples(120));
@@ -133,7 +133,7 @@ test('WASM pairs alternate order, exclude warmups, and keep the highest measured
 
 test('missing or unequal WASM cases cannot silently pass', () => {
     const run = (...keys: string[]) => () => ({times: new Map(keys.map(k => [k, 1])), pages: 20});
-    assert.throws(() => measureWasm('+simd128', run(), run()), /empty/);
-    assert.throws(() => measureWasm('+simd128', run('a'), run('b')), /Missing WASM case/);
-    assert.throws(() => measureWasm('+simd128', run('a'), run('a', 'b')), /Different/);
+    assert.throws(() => measurePairs('+simd128', run(), run()), /empty/);
+    assert.throws(() => measurePairs('+simd128', run('a'), run('b')), /Missing benchmark case/);
+    assert.throws(() => measurePairs('+simd128', run('a'), run('a', 'b')), /Different/);
 });

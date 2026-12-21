@@ -145,6 +145,8 @@ impl LayerScan<'_> {
                 }
             }
             if let Some(range) = cache.get(&key) {
+                #[cfg(feature = "internal-filter-profile")]
+                crate::filter_profile::update(|p| p.grouped_hits += 1);
                 for row in range.clone() {
                     visit(i, layers[row], &values[row * width..(row + 1) * width]);
                 }
@@ -153,6 +155,8 @@ impl LayerScan<'_> {
             let start = layers.len();
             let reusable = self.tiles.key(&mut tile_key, key[MAX_KEYS], &key[..names.0.len()], table);
             if reusable && let Some(hit) = self.tiles.get(&tile_key) {
+                #[cfg(feature = "internal-filter-profile")]
+                crate::filter_profile::update(|p| p.tile_hits += 1);
                 for (j, &layer) in hit.layers.iter().enumerate() {
                     visit(i, layer, &hit.values[j * width..(j + 1) * width]);
                 }
@@ -162,6 +166,8 @@ impl LayerScan<'_> {
                 layers.extend_from_slice(&hit.layers);
                 values.extend_from_slice(&hit.values);
             } else {
+                #[cfg(feature = "internal-filter-profile")]
+                crate::filter_profile::update(|p| p.grouped_misses += 1);
                 let (feature, local);
                 let current = match input {
                     Input::Full(f) => {
@@ -169,6 +175,8 @@ impl LayerScan<'_> {
                         &*ctx
                     }
                     Input::Parts(p, ty) => {
+                        #[cfg(feature = "internal-filter-profile")]
+                        crate::filter_profile::update(|p| p.owned_features += 1);
                         feature = Feature::new(p.clone()).with_geometry_type(ty);
                         local = EvalContext { feature: Some(&feature), ..ctx.clone() };
                         &local
