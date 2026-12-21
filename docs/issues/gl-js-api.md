@@ -1,6 +1,6 @@
 # MapLibre GL JS evaluation calls and VM API coverage
 
-Status — open. Source audit, 2026-12-20.
+Status — open. Source audit, 2026-12-20 (updated 2026-12-22 against `origin/main` `6fb1de1`).
 
 Reviewed local GL JS 6.23.0 at `09dcd1c147916f91a2c83849f4e41623a99df579`
 (Style Spec dependency range `^27.6.0`) against ml-style-vm `2eeec0f`.
@@ -15,13 +15,23 @@ attribute decoding, composite endpoints and typed output on three fixtures.
 Americana exceeds 3× and Liberty stays below 2×. Worker integration, layout
 sharing, rich text fidelity and feature-state updates remain open.
 
-## Layer edits, 2026-12-21
+## Updates since initial audit
 
-`LayerEditor::apply_edits` accepts layout, filter and zoom changes for multiple
-layers in a single revision. It reports the layers it recompiled and peers in
-their old and new layout groups. The renderer still owns resource requests,
-bucket invalidation and frame boundaries. Paint edits, transitions and changes
-to layer order remain outside this API. See the [native measurements](../measurements/layer-edits/README.md).
+- **Layer edits (PR #85, 2026-12-21)**: `LayerEditor::apply_edits` accepts layout,
+  filter and zoom changes for multiple layers in a single revision. It reports
+  the layers it recompiled and peers in their old and new layout groups. The
+  renderer still owns resource requests, bucket invalidation and frame
+  boundaries. Paint edits, transitions and changes to layer order remain outside
+  this API. See the [native measurements](../measurements/layer-edits/README.md).
+- **FilterBatch packing (PR #87, 2026-12-21)**: Greedy `FilterBatch` packing,
+  inline `Zooms`, and cached static `FilterConstraints` landed on `main`.
+- **Strict corpus oracle (PR #89, 2026-12-22)**: Differential corpus checks
+  now compare raw results, signed zero, and graded precision against Style Spec
+  JS (see [strict-corpus-oracle.md](../measurements/strict-corpus-oracle.md)).
+- **State invalidation (PRs #57, #71, #73, #76, #77)**: Literal `feature-state`
+  VM compilation, `global-state`/`feature-state` key extraction,
+  `PropertyPlan::dependencies()`, and `GlobalState::changed_keys()` are merged
+  on `main` and adopted in `ml2drender`.
 
 ## Calls and coverage
 

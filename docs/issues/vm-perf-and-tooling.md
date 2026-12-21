@@ -1,6 +1,6 @@
 # VM performance diagnostics, dictionary pre-evaluation, and deterministic bench infra
 
-Status — open.
+Status — open (updated 2026-12-22 against `origin/main` `6fb1de1`; PR #87 landed greedy `FilterBatch` packing, inline `Zooms`, and cached static `FilterConstraints`).
 
 Optimization work in `ml-style-vm` benefits from better visibility into why
 real-world expressions miss the fast paths, higher-leverage batching over MVT

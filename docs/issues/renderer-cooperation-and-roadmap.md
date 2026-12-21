@@ -1,6 +1,6 @@
 # Renderer cooperation findings and extended roadmap (`ml-style-vm`)
 
-Status — proposed (updated against `origin/main` `7c62c6a`; originally drafted from `MIERUNE/ml2drender` PRs #107–#117).
+Status — proposed (updated against `origin/main` `6fb1de1`; originally drafted from `MIERUNE/ml2drender` PRs #107–#117).
 Complements [perf-hardening-formalization.md](perf-hardening-formalization.md), [vm-perf-and-tooling.md](vm-perf-and-tooling.md), and [formal-vm-equivalence.md](formal-vm-equivalence.md).
 
 ## Renderer API priorities
@@ -46,7 +46,7 @@ checks selected values on decoded tiles and does not yet produce typed columns.
 
 ## 1. Remaining insights from `ml2drender` integration
 
-*(Resolved on `main`: `RootProperties::from_style` / `Environment` evaluation, `Layer::global_state_keys` / `feature_state_keys` / `GlobalState::changed_keys`, literal `feature-state` VM compilation, `Layer::property_plan`, `PropertyPlan::dependencies`, `FeatureParts` scans, `Value` typed accessors / `cache_eq` / `structural_eq`, `ClusterProperty`, `Style::parse_owned`, and `TileJson::sparse`/`attribution`. `TiledSource::volatile` remains deferred until a renderer requires local cache control.)*
+*(Resolved on `main`: `RootProperties::from_style` / `Environment` evaluation, `Layer::global_state_keys` / `feature_state_keys` / `GlobalState::changed_keys`, literal `feature-state` VM compilation, `Layer::property_plan`, `PropertyPlan::dependencies`, `FeatureParts` scans, `Value` typed accessors / `cache_eq` / `structural_eq`, `ClusterProperty`, `Style::parse_owned`, `LayerEditor::apply_edits` (PR #85), `FilterBatch` greedy packing / inline `Zooms` / cached static `FilterConstraints` (PR #87), and `TileJson::sparse`/`attribution`. `TiledSource::volatile` remains deferred until a renderer requires local cache control.)*
 
 ### 1.1 Keep `is-supported-script` and dynamic `GlobalState` on the VM fast path
 - **Proposal**:
