@@ -1,16 +1,28 @@
-# Typed expression differential proptest, spec invariants, and persistent Style Spec oracle (2026-12-22)
+# Typed expression differential proptest and spec invariants (2026-12-22)
 
 `tests/expression_properties.rs` pairs typed recursive expression generators (`number`, `string`,
 `boolean`, `color`, `string[]`, `number[]`, `formatted`, `resolvedImage`) and specification
-invariant proptests with a persistent JSON-Lines Node oracle (`scripts/expression-oracle.mjs`)
-backed by `@maplibre/maplibre-gl-style-spec`.
+invariant proptests with the persistent JSON-Lines Node oracle of the
+[expression replay example](expression-replay/README.md)
+(`examples/expression_replay/oracle.mjs`), backed by `@maplibre/maplibre-gl-style-spec`.
+
+The suite originally shipped its own oracle, `scripts/expression-oracle.mjs`. That script was
+superseded by `examples/expression_replay/oracle.mjs`, whose request format is the same and whose
+responses are a superset (straight `rgba` color channels, `numberArray`/`colorArray` tags, UTF-16
+strings, runtime error paths), and was removed. The findings and throughput below were recorded
+with the former script.
+
+The replay example covers the same `number`/`string`/`boolean`/`color` families through its own
+generators (`--generator typed|basic`). This suite adds the array, `formatted` and
+`resolvedImage` families, `collator` comparisons, VM vs tree and bound vs runtime `global-state`
+checks, and invariants that need no Node.
 
 ## Design
 
-- **Lossless wire schema**: distinguishes `NaN`, `-0`, `+Inf`, `-Inf`, `undefined` vs `null`,
+- **Wire schema** (shared with `examples/expression_replay/wire.rs`): distinguishes `NaN`, `-0`, `+Inf`, `-Inf`, `undefined` vs `null`,
   `Color`, `Formatted`, `ResolvedImage`, `Padding`, `ProjectionDefinition`, `ParseError`,
   `ParseException`, `RuntimeError`, and uncaught JS `Exception` (`TypeError`, `RangeError`, etc.).
-- **No per-case process spawn**: spawns `node scripts/expression-oracle.mjs` once per test binary
+- **No per-case process spawn**: spawns `node examples/expression_replay/oracle.mjs` once per test binary
   and streams one JSON-Lines request/response per generated expression (4 evaluation cases each).
 - **Dual-mode**:
   - Without `ML_STYLE_SPEC`: verifies internal equivalence (`try_evaluate` vs `evaluate_tree`,
@@ -49,7 +61,7 @@ and guarded in `tests/expression_properties.rs`):
 9. **Zero `ml-style-vm` bugs found**:
    - All 16 tests (8 differential expression families, 6 spec-invariant suites, targeted edge cases, and prototype-key regression guards) pass with zero mismatches against `ml-style-vm` VM vs tree, bound vs unbound `global-state`, and Style Spec 27.6.0.
 
-## Throughput (Apple Silicon, Style Spec 27.6.0)
+## Throughput (Apple Silicon, Style Spec 27.6.0, former `scripts/expression-oracle.mjs`)
 
 | Mode | Cases / family | Tests | Wall time |
 |---|---:|---:|---:|
