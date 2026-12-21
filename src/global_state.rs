@@ -63,6 +63,32 @@ impl GlobalState {
     pub fn values(&self) -> &Object {
         &self.0
     }
+
+    /// Compare two global-state snapshots structurally by effective override values.
+    ///
+    /// Keys mapped to `Value::Null` behave identically to absent keys when overriding
+    /// style defaults, so they are ignored during comparison.
+    /// Use [cache_eq](Self::cache_eq) for expression cache invalidation.
+    pub fn structural_eq(&self, other: &Self) -> bool {
+        self.overrides_eq(other, Value::structural_eq)
+    }
+
+    /// Compare overrides for reuse with the same defaults and other evaluation inputs.
+    /// Like [Value::cache_eq], this preserves array and object identity across keys.
+    /// Null overrides still behave like absent keys.
+    pub fn cache_eq(&self, other: &Self) -> bool {
+        self.overrides_eq(other, Value::cache_eq)
+    }
+
+    fn overrides_eq(&self, other: &Self, equal: impl Fn(&Value, &Value) -> bool) -> bool {
+        if Arc::ptr_eq(&self.0, &other.0) {
+            return true;
+        }
+        let count_a = self.0.iter().filter(|(_, v)| !v.is_null()).count();
+        let count_b = other.0.iter().filter(|(_, v)| !v.is_null()).count();
+        count_a == count_b
+            && self.0.iter().filter(|(_, v)| !v.is_null()).all(|(k, va)| other.0.get(k).is_some_and(|vb| equal(va, vb)))
+    }
 }
 
 impl From<Arc<Object>> for GlobalState {
@@ -76,6 +102,33 @@ mod tests {
     use super::*;
     use crate::style::StyleCompiler;
     use serde_json::json;
+
+    #[test]
+    fn cache_comparison_preserves_identity_observed_by_expressions() {
+        let expr = crate::compile_expression(
+            &json!(["==", ["global-state", "x"], ["global-state", "y"]]),
+            &json!({"type":"boolean"}),
+            None,
+        )
+        .unwrap();
+        let eval =
+            |state| expr.try_evaluate(&crate::EvalContext::at_zoom(0.).with_global_state(state)).unwrap().as_bool();
+        for input in [json!([1]), json!({"a":1})] {
+            let x = Value::from_json(&input);
+            let state = |y| GlobalState::from(Arc::new(Object::from_iter([("x".into(), x.clone()), ("y".into(), y)])));
+            let shared = state(x.clone());
+            let separate = state(Value::from_json(&input));
+            assert!(shared.structural_eq(&separate));
+            assert!(shared.cache_eq(&state(x.clone())));
+            assert!(!shared.cache_eq(&separate));
+            assert_eq!(eval(shared), Some(true));
+            assert_eq!(eval(separate), Some(false));
+        }
+        let a = GlobalState::from_values(&json!({"x":0.0,"y":null})).unwrap();
+        assert!(a.cache_eq(&a.clone()));
+        assert!(a.cache_eq(&GlobalState::from_values(&json!({"x":0.0})).unwrap()));
+        assert!(!a.cache_eq(&GlobalState::from_values(&json!({"x":-0.0})).unwrap()));
+    }
 
     #[test]
     fn reusing_a_filter_without_state_releases_the_old_snapshot() {
