@@ -1,7 +1,7 @@
 // Expression oracle for tests/expression_differential.rs: one JSON request per input line,
 // one JSON response per output line, so a single process serves many generated cases.
 //
-// Request:  {"expr": <expression>, "spec": <property spec or null>, "contexts": [
+// Request:  {"expr": <expression>, "spec": <property spec or null>, "globalState": {...}, "contexts": [
 //              {"zoom": 5, "feature": {"type": 1, "id": 1, "properties": {...}}, "featureState": {...}}]}
 // Response: {"compiled": true, "results": [<sample>...]} or {"compiled": false}
 // A sample is a value, null (also for undefined), or {"__error": true} for a runtime error.
@@ -49,7 +49,7 @@ for await (const line of createInterface({input: process.stdin})) {
     let res;
     let parsed;
     try {
-        parsed = expression.createExpression(req.expr, 'expression', req.spec ?? null);
+        parsed = expression.createExpression(req.expr, 'expression', req.spec ?? null, req.globalState);
     } catch {
         parsed = {result: 'error'};
     }

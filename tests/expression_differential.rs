@@ -4,7 +4,9 @@
 //! Exploratory: run with
 //! `ML_STYLE_SPEC=path/to/@maplibre/maplibre-gl-style-spec cargo test --release --test expression_differential -- --ignored --nocapture`.
 //! `EXPR_CASES` sets the number of generated cases (default 3000) and `EXPR_SEED` the seed.
-use ml_style_vm::{EvalContext, Feature, GeometryType, Properties, Value, compile_expression};
+//! `EXPR_GEN=basic` selects the untyped generator; the default `typed` one builds expressions
+//! by result type so that most compile on both sides.
+use ml_style_vm::{EvalContext, Feature, GeometryType, GlobalState, Object, Properties, Value, compile_expression};
 use proptest::prelude::*;
 use proptest::strategy::ValueTree;
 use proptest::test_runner::{Config, RngAlgorithm, TestRng, TestRunner};
@@ -14,6 +16,14 @@ use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 const ZOOMS: [f64; 2] = [0.0, 5.5];
+
+fn global_state_json() -> Json {
+    json!({"g": 3, "gs": "x", "gn": null, "gc": "rgba(0,0,255,0.25)"})
+}
+
+fn feature_state_json() -> Json {
+    json!({"fs": 2.5, "hover": true, "label": "Ä"})
+}
 
 fn feature_json() -> Vec<Json> {
     vec![
@@ -140,6 +150,245 @@ fn expr() -> impl Strategy<Value = Json> {
     })
 }
 
+// ---- Typed generator ----
+//
+// Each result type has leaves and operators whose argument types match, so that most generated
+// expressions pass type checking on both sides and reach evaluation. `zoom` appears only as the
+// input of a root `interpolate` or `step`, where both implementations allow it.
+
+#[derive(Clone)]
+struct Typed {
+    num: BoxedStrategy<Json>,
+    str: BoxedStrategy<Json>,
+    boolean: BoxedStrategy<Json>,
+    color: BoxedStrategy<Json>,
+    value: BoxedStrategy<Json>,
+}
+
+const COLOR_STRINGS: &[&str] = &[
+    "red",
+    "#ff000080",
+    "#f008",
+    "rgba(255,0,0,0.5)",
+    "hsla(120,100%,50%,0.25)",
+    "transparent",
+    "rgb(300,0,0)",
+    "hsl(0, 0%, 50%)",
+];
+
+fn pick(names: &[&'static str], i: u8) -> &'static str {
+    names[i as usize]
+}
+
+fn interpolation() -> impl Strategy<Value = Json> {
+    prop_oneof![
+        Just(json!(["linear"])),
+        prop::sample::select(&[0.5, 1.5, 2.0][..]).prop_map(|b| json!(["exponential", b])),
+        Just(json!(["cubic-bezier", 0.42, 0, 0.58, 1])),
+    ]
+}
+
+/// Strictly ascending stop inputs.
+fn stops() -> impl Strategy<Value = Vec<f64>> {
+    const STOPS: &[&[f64]] = &[&[0.0, 1.0], &[-1.0, 0.5, 10.0], &[0.0, 5.0], &[2.0, 3.0, 4.0, 1e6]];
+    prop::sample::select(STOPS).prop_map(<[f64]>::to_vec)
+}
+
+fn with_stops(head: Vec<Json>, inputs: Vec<f64>, outputs: Vec<Json>) -> Json {
+    let mut e = head;
+    for (i, o) in inputs.into_iter().zip(outputs) {
+        e.push(json!(i));
+        e.push(o);
+    }
+    Json::Array(e)
+}
+
+fn typed_leaves() -> Typed {
+    let num = prop_oneof![
+        number(),
+        Just(json!(["number", ["get", "n"], 0])),
+        prop::sample::select(KEYS).prop_map(|k| json!(["to-number", ["get", k], 0])),
+        Just(json!(["number", ["feature-state", "fs"], 0])),
+        Just(json!(["number", ["global-state", "g"], 0])),
+        Just(json!(["to-number", ["id"], 0])),
+        Just(json!(["pi"])),
+        Just(json!(["e"])),
+        Just(json!(["ln2"])),
+    ]
+    .boxed();
+    let str = prop_oneof![
+        string(),
+        Just(json!(["geometry-type"])),
+        prop::sample::select(KEYS).prop_map(|k| json!(["to-string", ["get", k]])),
+        Just(json!(["string", ["global-state", "gs"], ""])),
+        Just(json!(["string", ["feature-state", "label"], ""])),
+    ]
+    .boxed();
+    let boolean = prop_oneof![
+        any::<bool>().prop_map(Json::Bool),
+        prop::sample::select(KEYS).prop_map(|k| json!(["has", k])),
+        Just(json!(["boolean", ["feature-state", "hover"], false])),
+        Just(json!(["to-boolean", ["global-state", "gn"]])),
+    ]
+    .boxed();
+    let color = prop_oneof![
+        prop::sample::select(COLOR_STRINGS).prop_map(|c| json!(["to-color", c])),
+        Just(json!(["to-color", ["get", "c"], "black"])),
+        Just(json!(["to-color", ["global-state", "gc"]])),
+    ]
+    .boxed();
+    let value = prop_oneof![
+        num.clone(),
+        str.clone(),
+        boolean.clone(),
+        color.clone(),
+        Just(Json::Null),
+        prop::sample::select(KEYS).prop_map(|k| json!(["get", k])),
+        Just(json!(["literal", [1, 2, 3]])),
+        Just(json!(["literal", {"a": 1}])),
+    ]
+    .boxed();
+    Typed { num, str, boolean, color, value }
+}
+
+fn typed_level(t: &Typed) -> Typed {
+    let (n, s, b, c, v) = (t.num.clone(), t.str.clone(), t.boolean.clone(), t.color.clone(), t.value.clone());
+    // Branching constructs shared by every result type.
+    fn branches(
+        out: BoxedStrategy<Json>,
+        n: BoxedStrategy<Json>,
+        s: BoxedStrategy<Json>,
+        b: BoxedStrategy<Json>,
+    ) -> BoxedStrategy<Json> {
+        prop_oneof![
+            (b.clone(), out.clone(), out.clone()).prop_map(|(c, x, y)| json!(["case", c, x, y])),
+            (out.clone(), out.clone()).prop_map(|(x, y)| json!(["coalesce", x, y])),
+            (
+                s.clone(),
+                prop::collection::vec(prop::sample::select(STRINGS), 1..3),
+                out.clone(),
+                out.clone(),
+                out.clone()
+            )
+                .prop_map(|(input, mut labels, x, y, z)| {
+                    labels.dedup();
+                    let mut m = vec![json!("match"), input];
+                    for (l, o) in labels.into_iter().zip([x, y]) {
+                        m.push(json!(l));
+                        m.push(o);
+                    }
+                    m.push(z);
+                    Json::Array(m)
+                }),
+            (
+                n.clone(),
+                prop::collection::vec(prop::sample::select(NUMBERS), 1..3),
+                out.clone(),
+                out.clone(),
+                out.clone()
+            )
+                .prop_map(|(input, mut labels, x, y, z)| {
+                    labels.retain(|l| l.fract() == 0.0 && l.abs() < 1e15);
+                    labels.dedup_by(|a, b| a == b);
+                    let mut m = vec![json!("match"), input];
+                    for (l, o) in labels.into_iter().zip([x.clone(), y]) {
+                        m.push(json!(l));
+                        m.push(o);
+                    }
+                    if m.len() == 2 {
+                        m.push(json!(0));
+                        m.push(x);
+                    }
+                    m.push(z);
+                    Json::Array(m)
+                }),
+            (out.clone(), out.clone()).prop_map(|(x, body)| json!(["let", "x", x, ["coalesce", ["var", "x"], body]])),
+            (n, out.clone(), out).prop_map(|(i, x, y)| json!(["step", i, x, 1, y])),
+        ]
+        .boxed()
+    }
+    let num = prop_oneof![
+        2 => (0..6u8, n.clone(), n.clone()).prop_map(|(op, a, b)| json!([pick(&["+", "-", "*", "/", "%", "^"], op), a, b])),
+        1 => (n.clone(), n.clone(), n.clone()).prop_map(|(a, b, c)| json!(["+", a, b, c])),
+        2 => (0..16u8, n.clone()).prop_map(|(op, a)| {
+            let name = ["-", "sqrt", "log10", "ln", "log2", "abs", "floor", "ceil", "round", "sin", "cos", "tan", "asin", "acos", "atan", "-"][op as usize];
+            json!([name, a])
+        }),
+        1 => (0..2u8, n.clone(), n.clone()).prop_map(|(op, a, b)| json!([pick(&["min", "max"], op), a, b])),
+        1 => s.clone().prop_map(|a| json!(["length", a])),
+        1 => (s.clone(), s.clone()).prop_map(|(a, b)| json!(["index-of", a, b])),
+        1 => (v.clone(), n.clone()).prop_map(|(a, f)| json!(["to-number", a, f])),
+        1 => (n.clone(), v.clone()).prop_map(|(i, _)| json!(["at", ["%", ["abs", ["floor", i]], 3], ["literal", [1.5, -0.0, 1e21]]])),
+        2 => (interpolation(), n.clone(), stops(), prop::collection::vec(n.clone(), 4)).prop_map(|(t, i, st, outs)| with_stops(vec![json!("interpolate"), t, i], st, outs)),
+        2 => branches(n.clone(), n.clone(), s.clone(), b.clone()),
+    ]
+    .boxed();
+    let str = prop_oneof![
+        2 => (v.clone(), v.clone()).prop_map(|(a, b)| json!(["concat", a, b])),
+        1 => (0..2u8, s.clone()).prop_map(|(op, a)| json!([pick(&["upcase", "downcase"], op), a])),
+        1 => v.clone().prop_map(|a| json!(["to-string", a])),
+        1 => v.clone().prop_map(|a| json!(["typeof", a])),
+        1 => (s.clone(), n.clone()).prop_map(|(a, i)| json!(["slice", a, i])),
+        1 => (s.clone(), n.clone(), n.clone()).prop_map(|(a, i, j)| json!(["slice", a, i, j])),
+        2 => branches(s.clone(), n.clone(), s.clone(), b.clone()),
+    ]
+    .boxed();
+    let boolean = prop_oneof![
+        2 => (0..2u8, v.clone(), v.clone()).prop_map(|(op, a, x)| json!([pick(&["==", "!="], op), a, x])),
+        2 => (0..4u8, n.clone(), n.clone()).prop_map(|(op, a, x)| json!([pick(&["<", "<=", ">", ">="], op), a, x])),
+        1 => (0..4u8, s.clone(), s.clone()).prop_map(|(op, a, x)| json!([pick(&["<", "<=", ">", ">="], op), a, x])),
+        1 => (0..2u8, b.clone(), b.clone()).prop_map(|(op, a, x)| json!([pick(&["all", "any"], op), a, x])),
+        1 => b.clone().prop_map(|a| json!(["!", a])),
+        1 => (s.clone(), s.clone()).prop_map(|(a, x)| json!(["in", a, x])),
+        1 => v.clone().prop_map(|a| json!(["to-boolean", a])),
+        2 => branches(b.clone(), n.clone(), s.clone(), b.clone()),
+    ]
+    .boxed();
+    let color = prop_oneof![
+        1 => (n.clone(), n.clone(), n.clone()).prop_map(|(r, g, x)| json!(["rgb", r, g, x])),
+        1 => (n.clone(), n.clone(), n.clone(), n.clone()).prop_map(|(r, g, x, a)| json!(["rgba", r, g, x, a])),
+        1 => (s.clone(), c.clone()).prop_map(|(a, f)| json!(["to-color", a, f])),
+        2 => (0..3u8, interpolation(), n.clone(), stops(), prop::collection::vec(c.clone(), 4)).prop_map(|(k, t, i, st, outs)| {
+            let name = ["interpolate", "interpolate-hcl", "interpolate-lab"][k as usize];
+            with_stops(vec![json!(name), t, i], st, outs)
+        }),
+        2 => branches(c.clone(), n.clone(), s.clone(), b.clone()),
+    ]
+    .boxed();
+    let value = prop_oneof![
+        num.clone(),
+        str.clone(),
+        boolean.clone(),
+        color.clone(),
+        c.clone().prop_map(|x| json!(["to-rgba", x])),
+        (v.clone(), v).prop_map(|(a, x)| json!(["array", ["literal", [a, x]]])),
+    ]
+    .boxed();
+    Typed { num, str, boolean, color, value }
+}
+
+fn typed_expr() -> impl Strategy<Value = (Json, Json)> {
+    let mut t = typed_leaves();
+    for _ in 0..3 {
+        t = typed_level(&t);
+    }
+    let zoomed = |out: BoxedStrategy<Json>| {
+        prop_oneof![
+            3 => out.clone(),
+            1 => (interpolation(), stops(), prop::collection::vec(out.clone(), 4))
+                .prop_map(|(i, st, outs)| with_stops(vec![json!("interpolate"), i, json!(["zoom"])], st, outs)),
+            1 => (out.clone(), out).prop_map(|(a, b)| json!(["step", ["zoom"], a, 3, b])),
+        ]
+    };
+    prop_oneof![
+        (zoomed(t.num), prop_oneof![Just(Json::Null), Just(json!({"type": "number"}))]),
+        (t.str, prop_oneof![Just(Json::Null), Just(json!({"type": "string"}))]),
+        (t.boolean, prop_oneof![Just(Json::Null), Just(json!({"type": "boolean"}))]),
+        (zoomed(t.color), prop_oneof![Just(Json::Null), Just(json!({"type": "color"}))]),
+        (t.value, Just(Json::Null)),
+    ]
+}
+
 fn spec() -> impl Strategy<Value = Json> {
     prop_oneof![
         3 => Just(Json::Null),
@@ -215,9 +464,13 @@ impl Oracle {
     fn run(&mut self, expr: &Json, spec: &Json) -> Outcome {
         let contexts: Vec<Json> = ZOOMS
             .iter()
-            .flat_map(|&z| feature_json().into_iter().map(move |f| json!({"zoom": z, "feature": f})))
+            .flat_map(|&z| {
+                feature_json()
+                    .into_iter()
+                    .map(move |f| json!({"zoom": z, "feature": f, "featureState": feature_state_json()}))
+            })
             .collect();
-        let req = json!({"expr": expr, "spec": spec, "contexts": contexts});
+        let req = json!({"expr": expr, "spec": spec, "globalState": global_state_json(), "contexts": contexts});
         writeln!(self.stdin, "{req}").unwrap();
         let mut line = String::new();
         self.stdout.read_line(&mut line).unwrap();
@@ -232,11 +485,16 @@ impl Oracle {
 
 fn rust(expr: &Json, spec: &Json, features: &[Feature]) -> Outcome {
     let spec = if spec.is_null() { json!({}) } else { spec.clone() };
-    let Ok(compiled) = compile_expression(expr, &spec, None) else { return Outcome::NotCompiled };
+    let declarations: serde_json::Map<String, Json> =
+        global_state_json().as_object().unwrap().iter().map(|(k, v)| (k.clone(), json!({"default": v}))).collect();
+    let global = GlobalState::from_declarations(&Json::Object(declarations)).unwrap();
+    let Ok(compiled) = compile_expression(expr, &spec, Some(&global)) else { return Outcome::NotCompiled };
+    let Value::Object(state) = Value::from_json(&feature_state_json()) else { unreachable!() };
+    let state: &Object = &state;
     let mut out = Vec::new();
     for &z in &ZOOMS {
         for f in features {
-            let ctx = EvalContext::at_zoom(z).with_feature(f);
+            let ctx = EvalContext::at_zoom(z).with_feature(f).with_feature_state(state);
             out.push(match compiled.try_evaluate(&ctx) {
                 Ok(Value::Null) => Json::Null,
                 Ok(v) => serialize(&v),
@@ -255,13 +513,41 @@ fn ulps_apart(x: f64, y: f64) -> u64 {
     key(x).abs_diff(key(y))
 }
 
-/// Equal up to 4 ULPs for numbers, 64 for color channels (see tests/upstream_corpus.rs).
+/// Absolute tolerance for results that cancel to near zero, where ULPs are meaningless
+/// (e.g. the green channel of red after an HCL round trip: 7.4685442668e-7 on both sides).
+const ABSOLUTE: f64 = 1e-12;
+
+fn close(x: f64, y: f64, ulps: u64) -> bool {
+    x == y || ulps_apart(x, y) <= ulps || (x - y).abs() <= ABSOLUTE
+}
+
+/// Equal strings, or strings whose only differences are numbers that are [`close`]
+/// (`concat` and `to-string` print numbers, so a 1-ULP `tan` difference shows up here).
+fn same_text(a: &str, b: &str, ulps: u64) -> bool {
+    let numeric = |c: char| c.is_ascii_digit() || matches!(c, '.' | 'e' | 'E' | '+' | '-');
+    let split = |s: &str| {
+        let mut parts: Vec<(bool, String)> = Vec::new();
+        for c in s.chars() {
+            match parts.last_mut() {
+                Some((n, part)) if *n == numeric(c) => part.push(c),
+                _ => parts.push((numeric(c), c.to_string())),
+            }
+        }
+        parts
+    };
+    let (xs, ys) = (split(a), split(b));
+    xs.len() == ys.len()
+        && xs.iter().zip(&ys).all(|((n, x), (_, y))| {
+            x == y || (*n && matches!((x.parse::<f64>(), y.parse::<f64>()), (Ok(x), Ok(y)) if close(x, y, ulps)))
+        })
+}
+
+/// Equal up to 4 ULPs for numbers, 64 for color channels (see tests/upstream_corpus.rs),
+/// or within [`ABSOLUTE`].
 fn same(a: &Json, b: &Json, ulps: u64) -> bool {
     match (a, b) {
-        (Json::Number(x), Json::Number(y)) => {
-            let (x, y) = (x.as_f64().unwrap(), y.as_f64().unwrap());
-            x == y || ulps_apart(x, y) <= ulps
-        }
+        (Json::Number(x), Json::Number(y)) => close(x.as_f64().unwrap(), y.as_f64().unwrap(), ulps),
+        (Json::String(x), Json::String(y)) => same_text(x, y, ulps),
         (Json::Array(xs), Json::Array(ys)) => xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| same(x, y, ulps)),
         (Json::Object(xs), Json::Object(ys)) => {
             let ulps = if xs.get("__type") == Some(&json!("color")) { 64 } else { ulps };
@@ -324,6 +610,11 @@ const KNOWN: &[Cause] = &[
             &|x| matches!(x.as_array().map(Vec::as_slice), Some([op, arg, ..]) if op == "to-color" && arg.as_array().is_some_and(|a| a.first().is_some_and(|o| o == "to-rgba" || o == "literal"))),
         )
     }),
+    // The `libm` crate's `tan` (musl) can be 1 ULP from V8's fdlibm port, which rounds
+    // correctly at 1 and 1.5. Nesting (`tan(tan(1.5))`) or printing with `concat` exposes it.
+    ("precision: libm tan vs V8 fdlibm (1 ULP)", |e| {
+        contains(e, &|x| x.as_array().and_then(|a| a.first()).is_some_and(|op| op == "tan"))
+    }),
 ];
 
 fn is_prototype_name(v: &Json) -> bool {
@@ -347,6 +638,9 @@ fn operators(expr: &Json, out: &mut Vec<String>) {
     }
 }
 
+/// Oracle calls allowed while shrinking one disagreement.
+const SHRINK_BUDGET: usize = 400;
+
 #[test]
 #[ignore]
 fn generated_expressions_match_style_spec() {
@@ -358,11 +652,18 @@ fn generated_expressions_match_style_spec() {
     let mut seed_bytes = [0u8; 32];
     seed_bytes[..8].copy_from_slice(&seed.to_le_bytes());
     let mut runner = TestRunner::new_with_rng(Config::default(), TestRng::from_seed(RngAlgorithm::ChaCha, &seed_bytes));
-    let strategy = (expr(), spec());
+    let strategy = if std::env::var("EXPR_GEN").as_deref() == Ok("basic") {
+        (expr(), spec()).boxed()
+    } else {
+        typed_expr().boxed()
+    };
 
     let mut groups: BTreeMap<String, (usize, Json, Json, Outcome, Outcome)> = BTreeMap::new();
     let (mut both_compiled, mut both_rejected, mut oracle_calls) = (0usize, 0usize, 0usize);
-    for _ in 0..cases {
+    for case in 0..cases {
+        if case % 1000 == 0 {
+            eprintln!("expression_differential: case {case} groups={} oracle_calls={oracle_calls}", groups.len());
+        }
         let mut tree = strategy.new_tree(&mut runner).unwrap();
         let (e, s) = tree.current();
         let (js, rs) = (oracle.run(&e, &s), rust(&e, &s, &feats));
@@ -375,14 +676,16 @@ fn generated_expressions_match_style_spec() {
         let Some(diff) = difference(&js, &rs) else { continue };
         // Shrink while the same kind of difference persists.
         let mut best = (e, s, js, rs);
+        let mut budget = SHRINK_BUDGET;
         loop {
-            if !tree.simplify() {
+            if budget == 0 || !tree.simplify() {
                 break;
             }
             loop {
                 let (e, s) = tree.current();
                 let (js, rs) = (oracle.run(&e, &s), rust(&e, &s, &feats));
                 oracle_calls += 1;
+                budget = budget.saturating_sub(1);
                 if difference(&js, &rs).as_deref() == Some(diff.as_str()) {
                     best = (e, s, js, rs);
                     break;
