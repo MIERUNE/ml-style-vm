@@ -28,8 +28,9 @@ zoom independently of the display zoom.
 ## Reading the results
 
 - `counts.ndjson` is a separate native build, one replay per workload. The
-  matcher counts plan construction, input and classified rows, owned feature
-  conversions, grouped row hits, cross-scan hits and misses. Constraint analyses
+  matcher counts plan construction, input and classified rows, grouped row
+  hits, cross-scan hits and misses. `owned_features` counts `Feature::new`
+  calls inside a phase. Fixtures are built before counting. Constraint analyses
   count expressions examined, so one new interval can trigger many analyses.
   Property binds and bytecode binds include the first dictionary. Property hits
   count whole rows. Per-expression memoization is separate.
@@ -55,3 +56,56 @@ features, with 504 local hits. The repeat built zero and served those eight
 representatives from the cross-scan cache. Paint reused all 512 rows on the
 repeat. The distinct input built 512 features on the first filter pass and
 448 on the repeat. These observations describe this workload only.
+
+## Borrowed matcher inputs
+
+Compared the borrowed scan implementation with `a37ccb9` on macOS arm64
+using Rust 1.100.1. Run the following in both checkouts. For the baseline,
+copy the updated `tests/allocations.rs` into a clean test checkout first.
+The new allocation limit intentionally fails there after printing the counts.
+
+```sh
+cargo test --offline --locked -p ml-style-vm --test allocations matcher_fallback_borrows_input_rows -- --nocapture
+cargo bench --offline --locked -p ml-style-vm --bench tiles --features internal-filter-profile
+```
+
+The warmed matcher checks 10,000 tagged lines against one point filter
+with a property test. Geometry prevents classification by a single tag.
+No indices match. The allocator recorded 10,002 requests for 1,680,024
+bytes on the baseline and one request for 24 bytes with borrowed inputs.
+The remaining request holds the outer result list. Classification, cache
+setup and returning nonempty lists can require more storage in other cases.
+
+The 512-row replay counted conversions at each matcher call site on the
+baseline and at the feature constructor after the change. Both versions
+ran the same number of VM calls and instructions in each phase.
+
+| Filter phase | Owned features before | Owned features after | VM calls | Instructions |
+| --- | ---: | ---: | ---: | ---: |
+| Roads, cold | 8 | 0 | 8 | 180 |
+| Roads, warm | 0 | 0 | 0 | 0 |
+| Names, cold | 512 | 0 | 512 | 12,526 |
+| Names, warm | 448 | 0 | 416 | 10,192 |
+
+These checks measure allocation requests and work counts. They do not
+establish a change in elapsed time.
+
+### Wasm benchmark sizes
+
+Build each checkout with the same toolchain. For each benchmark, take
+the `executable` path from its Cargo artifact record and measure that
+file with `gzip -n -4 -c "$artifact" | wc -c`.
+
+```sh
+ML_STYLE_BENCH_SAMPLE=1 RUSTFLAGS="-C target-feature=-simd128" \
+  cargo build --offline --locked --release --target wasm32-unknown-unknown \
+  --bench styles --bench tiles --message-format=json
+```
+
+| Benchmark | Gzip bytes at `a37ccb9` | Gzip bytes after refactoring | Change |
+| --- | ---: | ---: | ---: |
+| `tiles` | 591,683 | 585,942 | −0.97% |
+| `styles` | 607,262 | 609,299 | +0.34% |
+
+The executables include the workload and benchmark harness. An application
+linking a different set of library functions may see a different change.
