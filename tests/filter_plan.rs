@@ -493,8 +493,7 @@ fn greedy_batch_packing_handles_cap_overflow_order_strings_and_zoom_rebinds() {
     //    batches cleanly without dropping neighbors at the overflow boundary.
     let mut filters: Vec<Arc<Expression>> =
         (0..20).map(|i| Arc::new(filter(json!(["==", ["get", format!("k{i}")], i as i64])))).collect();
-    // Include an ineligible filter (dynamic `in` / error default) and a string-ordering filter
-    // to exercise both the O(1) rollback path and the `order_strings` fallback path.
+    // Include string-ordering filters alongside the field-heavy predicates.
     filters.push(Arc::new(filter(json!(["<", ["string", ["get", "name"], ""], "m"]))));
     filters.push(Arc::new(filter(json!(["<", ["string", ["get", "name"], ""], "z"]))));
     // Include zoom-step filters alongside static filters to exercise `static_bounds` reuse
