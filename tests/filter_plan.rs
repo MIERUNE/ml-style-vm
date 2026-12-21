@@ -486,3 +486,46 @@ fn shared_key_index_keeps_duplicate_names_and_program_local_slots() {
         }
     }
 }
+
+#[test]
+fn greedy_batch_packing_handles_cap_overflow_order_strings_and_zoom_rebinds() {
+    // 1. 20 filters reading distinct properties exceed CAP = 16 fields and must pack into
+    //    batches cleanly without dropping neighbors at the overflow boundary.
+    let mut filters: Vec<Arc<Expression>> =
+        (0..20).map(|i| Arc::new(filter(json!(["==", ["get", format!("k{i}")], i as i64])))).collect();
+    // Include string-ordering filters alongside the field-heavy predicates.
+    filters.push(Arc::new(filter(json!(["<", ["string", ["get", "name"], ""], "m"]))));
+    filters.push(Arc::new(filter(json!(["<", ["string", ["get", "name"], ""], "z"]))));
+    // Include zoom-step filters alongside static filters to exercise `static_bounds` reuse
+    // across multiple zoom intervals (z = 4, 8, 12, 16).
+    filters.push(Arc::new(filter(json!([
+        "all",
+        [">=", ["zoom"], 10],
+        ["!=", ["zoom"], 12],
+        ["==", ["get", "k0"], 0]
+    ]))));
+    filters.push(Arc::new(filter(json!(["step", ["zoom"], false, 6, ["==", ["get", "k1"], 1], 14, false]))));
+
+    let plan = FilterPlan::new(&filters);
+    let mut props = ml_style_vm::Object::new();
+    for i in 0..20 {
+        if i % 2 == 0 {
+            props.insert(format!("k{i}").into(), Value::Number(i as f64));
+        }
+    }
+    props.insert("name".into(), Value::from("alpha"));
+    let f = Feature::new(Properties::Object(Arc::new(props)));
+
+    for z in [4.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0] {
+        let mut ctx = EvalContext::new(&f);
+        ctx.set_zoom(z);
+        verify(&plan, &filters, &mut ctx);
+    }
+
+    // Verify `Zooms::Many` (`!=` zoom) reports both disjoint ranges accurately.
+    let ne_bounds = filters[22].filter_constraints(0.0..20.0);
+    assert_eq!(ne_bounds.zoom_ranges().len(), 2);
+    assert!(ne_bounds.may_match(11.0, &f.properties));
+    assert!(!ne_bounds.may_match(12.0, &f.properties));
+    assert!(ne_bounds.may_match(13.0, &f.properties));
+}
