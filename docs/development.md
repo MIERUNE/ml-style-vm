@@ -154,12 +154,33 @@ The scheduled **Upstream Oracle** workflow (`.github/workflows/upstream-oracle.y
 
 CI runs 50,000 expression, 10,000 style and 10,000 archive libFuzzer iterations on Ubuntu for pull requests and pushes to main. If libFuzzer saves a failing input, download the `fuzz-input` artifact and replay the extracted file with `node scripts/fuzz.ts /path/to/expression`, `FUZZ_TARGET=style node scripts/fuzz.ts /path/to/style` or `FUZZ_TARGET=archive node scripts/fuzz.ts /path/to/archive` after setting `LIBFUZZER`.
 
-For coverage-guided fuzzing, use Node.js with TypeScript support and set `LIBFUZZER` to the LLVM compiler-rt fuzzer archive. For expressions and styles the runner instruments the evaluator with Rust's LLVM coverage passes, enables `internal-verify-vm`, and seeds libFuzzer from the expression fixtures, integration styles and a precision regression case. Example on macOS with Homebrew LLVM:
+For coverage-guided fuzzing, use Node.js with TypeScript support and set `LIBFUZZER` to the LLVM compiler-rt fuzzer archive. The expression and style targets share one instrumented evaluator build with `internal-verify-vm` and `internal-testing`. The runner seeds libFuzzer from the expression fixtures, integration styles and a precision regression case. Example on macOS with Homebrew LLVM:
 
 ```sh
 export LIBFUZZER="$(brew --prefix llvm)/lib/clang/23/lib/darwin/libclang_rt.fuzzer_osx.a"
 node scripts/fuzz.ts -runs=1000000
 ```
+
+Both JSON targets default to `FUZZ_MUTATOR=typed`. Half of mutation steps go to libFuzzer.
+Of the remaining steps on non-object JSON, three quarters use [type rules](../fuzz/typed.rs)
+and one quarter use unrestricted subtree edits. The typed edits select number, boolean,
+string or color operands. They can shrink a subtree, wrap it or replace it. They leave
+match labels, stop positions and interpolation methods intact when editing a child.
+For a dynamic or unrecognized root, the mutator can generate a small fresh expression.
+Top-level objects, including legacy stop tables, keep the unrestricted edits.
+Invalid syntax and type errors remain part of the search.
+
+Set `FUZZ_MUTATOR=mixed` to combine unrestricted JSON edits and libFuzzer, or
+`FUZZ_MUTATOR=raw` for libFuzzer alone. All modes share JSON corpus and replay formats.
+The archive target ignores `FUZZ_MUTATOR` and keeps its byte mutations.
+Run `node scripts/fuzz.ts --test-mutator` to test the edit rules. With `LIBFUZZER`
+set, this also verifies output types using the actual compiler on generated examples
+and integration seeds. See the [CPU and coverage comparison](measurements/fuzz-seeds.md#typed-mutations).
+
+For a short local check, start with
+`node scripts/fuzz.ts -runs=20000` and `FUZZ_TARGET=style node scripts/fuzz.ts -runs=5000`.
+Seed replay counts toward the limit. With a large existing corpus, use `-max_total_time`
+to budget by elapsed time.
 
 Both targets use [integration seeds](../fuzz/style-seeds.json) from the MapLibre Style Spec render tests and GL JS 6.15.0 render and query tests. The generator reads pinned commits from local Git repositories. It extracts filters, string-led arrays (including literal arrays) and legacy stop objects from layout and paint. It drops duplicates and inputs over 4096 bytes. See the [coverage measurements](measurements/fuzz-seeds.md).
 
