@@ -286,6 +286,7 @@ fn property_scan_and_environment_forward_distance_from_camera() {
     let filter = ml_style_vm::compile_filter(&json!(["<", ["distance-from-camera"], 2.0]), None).unwrap();
     let prop = PropValue::from(filter);
     let plan = ml_style_vm::plan::PropertyPlan::new([&prop]);
+    assert!(plan.dependencies().contains(ml_style_vm::analysis::Dependencies::DISTANCE_FROM_CAMERA));
     let env = Environment::at_zoom(10.).with_distance_from_camera(1.5);
     let mut scan = plan.scan(&env);
     assert!(scan.evaluate(None)[0].is_truthy());
@@ -293,4 +294,30 @@ fn property_scan_and_environment_forward_distance_from_camera() {
     assert!(!scan.evaluate(None)[0].is_truthy());
     scan.distance_from_camera = None;
     assert!(scan.evaluate(None)[0].is_truthy());
+}
+
+#[test]
+fn plan_dependencies_aggregate_selected_properties_and_filters() {
+    use ml_style_vm::analysis::Dependencies as D;
+    use ml_style_vm::plan::LayerPlan;
+
+    let doc = Style::parse_lenient(json!({"version": 8, "layers": [{
+        "id": "a",
+        "type": "line",
+        "filter": ["==", ["geometry-type"], "LineString"],
+        "paint": {
+            "line-width": 2,
+            "line-opacity": ["case", ["boolean", ["feature-state", "hover"], false], 1, 0.5],
+            "line-color": {"property": "kind", "type": "categorical", "stops": [["a", "#ff0000"]]}
+        }
+    }]}));
+    let layer = &doc.layers()[0];
+    let static_plan = layer.property_plan([Paint::LineWidth]);
+    assert_eq!(static_plan.dependencies(), D::default());
+
+    let state_plan = layer.property_plan([Paint::LineWidth, Paint::LineOpacity, Paint::LineColor]);
+    assert_eq!(state_plan.dependencies(), D::FEATURE_STATE | D::FEATURE_PROPERTIES);
+
+    let layer_plan = LayerPlan::new(doc.layers(), [Paint::LineWidth, Paint::LineOpacity]).unwrap();
+    assert_eq!(layer_plan.dependencies(), D::GEOMETRY_TYPE | D::FEATURE_STATE);
 }
