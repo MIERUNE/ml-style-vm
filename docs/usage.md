@@ -563,7 +563,7 @@ After selecting the new revision's visible layers for the same source, call
 output keys. The check compares layer IDs in order, filters and selected values.
 Editing an unrelated paint property can leave the plan usable. Create a new
 scan when the environment changes. For a single load,
-`Style::parse(&json)` avoids retaining the revision cache.
+`Style::parse(json)` (or `Style::parse(&json)`) avoids retaining the revision cache.
 
 ### Error handling
 
@@ -749,7 +749,7 @@ Lenient loading represents an empty camera function by its constant fallback.
 
 Validation checks legacy function stops, output types and property limits. GeoJSON source filters use expression syntax such as `["==", ["get", "class"], "road"]`. Diagnostics include the source ID and expression path. The compiler checks `clusterProperties` only when clustering is enabled. Neither the reducer at index `[0]` nor the mapper at index `[1]` may read `zoom` or `feature-state`. Lenient loading skips invalid filters and retains successfully compiled cluster properties.
 
-Use `Style::parse(style)` to reject styles with validation errors. A successful result accepts warnings. Use `StyleCompiler::new().compile(&style).into_parts()` to inspect warnings or recover a document with fallback values. Both reuse the compiled layers and root properties.
+Use `Style::parse(style)` to reject styles with validation errors. Pass `&style` to keep the JSON for later edits, or pass an owned `style` to move `sources` and `metadata` into the compiled style without copying large inline GeoJSON documents (moved collections keep their spare capacity). A successful result accepts warnings. Use `StyleCompiler::new().compile(&style).into_parts()` to inspect warnings or recover a document with fallback values. Both reuse the compiled layers and root properties.
 
 Call `style::validate(&style)` for diagnostics alone. Use `severity` to decide whether to reject the style and `code` to categorize findings. A path such as `layers[3].paint["line-width"][2]` identifies an argument in the original document, even when an earlier layer failed to compile.
 

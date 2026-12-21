@@ -25,24 +25,56 @@ fn checked_loading_preserves_diagnostics_and_distinguishes_errors_from_warnings(
     style["layers"].as_array_mut().unwrap().push(json!({"id":"edge","ref":"road"}));
     let warnings = validate(&style);
     assert!(!warnings.is_empty() && warnings.iter().all(|d| d.severity == Warning));
-    let doc = Style::parse(style.clone()).unwrap();
-    assert_eq!(doc.layers().len(), 2);
-    assert_eq!(doc.sources()[0].0, "roads");
-    assert_eq!(
-        doc.light().unwrap().evaluate("intensity", &ml_style_vm::Environment::at_zoom(0.)).unwrap().as_f64(),
-        Some(0.25)
-    );
+    for doc in [Style::parse(&style).unwrap(), Style::parse(style.clone()).unwrap()] {
+        assert_eq!(doc.layers().len(), 2);
+        assert_eq!(doc.sources()[0].0, "roads");
+        assert_eq!(
+            doc.light().unwrap().evaluate("intensity", &ml_style_vm::Environment::at_zoom(0.)).unwrap().as_f64(),
+            Some(0.25)
+        );
+    }
     assert_eq!(ml_style_vm::style::StyleCompiler::new().compile(&style).into_parts().1, warnings);
 
     style["layers"][0]["filter"] = json!(["=="]);
     let errors = validate(&style);
     expect(&errors, Error, Compilation, "layers[0].filter");
+    assert_eq!(Style::parse(&style).unwrap_err().as_ref(), errors);
     assert_eq!(Style::parse(style.clone()).unwrap_err().as_ref(), errors);
     assert!(Style::parse_lenient(style.clone()).layers()[0].filter().is_none());
     let (doc, diagnostics) = ml_style_vm::style::StyleCompiler::new().compile(&style).into_parts();
     assert_eq!(diagnostics, errors);
     assert_eq!(doc.layers().len(), 2);
     assert!(doc.layers().iter().all(|l| l.filter().is_none()));
+}
+
+#[test]
+fn checked_owned_loading_moves_inline_data_and_metadata() {
+    use ml_style_vm::{EvalContext, source::Source};
+    let input = json!({
+        "version":8, "metadata":{"description":"Places"}, "state":{"show":{"default":true}},
+        "sources":{
+            "g":{"type":"geojson","filter":["global-state","show"],
+                "data":{"type":"FeatureCollection","features":[
+                    {"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{}}
+                ]}},
+            "v":{"type":"vector","url":"local://tiles"}
+        },
+        "layers":[{"id":"places","source":"g","type":"circle"}]
+    });
+    let features = input["sources"]["g"]["data"]["features"].as_array().unwrap().as_ptr();
+    let label = input["metadata"]["description"].as_str().unwrap().as_ptr();
+    let borrowed = Style::parse(&input).unwrap();
+    assert_ne!(borrowed.metadata().unwrap()["description"].as_str().unwrap().as_ptr(), label);
+    let doc = Style::parse(input).unwrap();
+    assert_eq!(doc.metadata().unwrap()["description"].as_str().unwrap().as_ptr(), label);
+    let [(id, Source::GeoJson(g)), (_, Source::Vector(_))] = doc.sources() else { panic!() };
+    assert_eq!(id, "g");
+    assert_eq!(g.data["features"].as_array().unwrap().as_ptr(), features);
+    assert!(g.options.filter.as_ref().unwrap().evaluate(&EvalContext::default()).is_truthy());
+    assert_eq!(doc.layers()[0].id(), "places");
+    // Cow<'_, Value> works for both borrowed and owned variants.
+    let cow_input = std::borrow::Cow::Owned(json!({"version": 8, "sources": {}, "layers": []}));
+    assert!(Style::parse(cow_input).is_ok());
 }
 
 #[test]
