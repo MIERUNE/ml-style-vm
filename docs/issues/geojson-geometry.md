@@ -1,6 +1,8 @@
 # GeoJSON geometry preprocessing for spatial expressions
 
-Status — deferred.
+Status — API changes deferred. The [compatibility notes](../compatibility.md#geojson-geometry)
+and [tile input guide](../usage.md#supply-tile-coordinates) now cover how to
+use a host's tiled geometry.
 
 `Feature::with_geojson_geometry` projects GeoJSON positions directly into Web
 Mercator tile coordinates (extent 8192) by rounding world coordinates and
@@ -16,9 +18,6 @@ not follow MVT winding conventions.
 
 ## Proposed scope
 
-- Document in [compatibility](../compatibility.md) and [usage](../usage.md)
-  that hosts with their own GeoJSON tiling pipeline should pass tiled
-  coordinates via `Feature::with_tile_geometry` to match MapLibre GL JS.
 - Decide whether `Feature::with_geojson_geometry` should remain a lightweight
   direct-projection helper or accept optional tiling parameters (`buffer`,
   `tolerance`, longitude wrapping, ring winding classification) for callers

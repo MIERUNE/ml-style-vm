@@ -1,10 +1,22 @@
 # Development
 
-Run the commands below from the repository root.
+Run `cargo test --locked` from the repository root for the default suite.
+The checked-in fixtures work offline. Choose additional checks by the
+behavior you want to verify.
+
+| Task | Where to start |
+| --- | --- |
+| Compare Rust execution paths | [Property tests](#property-tests) and [evaluation invariants](#checking-evaluation-invariants) |
+| Compare with Style Spec JS | [Generated expressions, filters and GL JS integration styles](#upstream-comparisons) |
+| Reproduce a fuzzer failure | [Fuzzing](#fuzzing) |
+| Update an upstream fixture | [Compatibility cases](#compatibility-cases) and [Style Spec updates](#updating-the-style-spec) |
+| Inspect CI results | [Code coverage](#code-coverage) and [benchmark comparisons](benchmarks.md#pull-request-comparisons) |
+| Prepare a release | [Public API compatibility](#public-api-compatibility) and [releasing](releasing.md) |
 
 ## Architecture decisions
 
 - [ADR 0001. Keep the bytecode VM and remove the Cranelift JIT](adr/0001-bytecode-vm.md)
+- [Open design questions](issues/README.md) and [measurement records](measurements/README.md)
 
 ## Evaluating changes to batch APIs
 
@@ -22,6 +34,12 @@ To reproduce the comparison locally, run `cargo semver-checks --default-features
 with the relevant release tag.
 
 ## Compatibility cases
+
+See [reference versions](compatibility.md#reference-versions) for the sources
+of each rule. In the commands below, `PKG` is the installed package directory
+for the [pinned Style Spec](../reference/style-spec.json), including
+`dist/index.mjs`. The [filter syntax fixture](#filter-syntax) uses a separate
+package version.
 
 Keep the upstream `v8.json` unchanged. Use [compatibility.json](../reference/compatibility.json)
 for behavior missing from its machine-readable fields. Record the upstream version and source for
@@ -50,46 +68,49 @@ The generator reads the names from the installed package and calls its
 `parseCssColor` for each expected value. Normal test runs use the checked-in fixture.
 
 ```sh
-node scripts/named-colors.mjs "$style_spec_package" > tests/compatibility/named-colors.json
+node scripts/named-colors.mjs "$PKG" > tests/compatibility/named-colors.json
 cargo test --locked --test css_color
 ```
 
 ### Upstream color spaces, migration, and layout-grouping fixtures
 
-Three additional checked-in fixtures record reference outputs from the pinned Style Spec 27.6.0 package without requiring Node during normal Rust test runs:
+Three additional fixtures record outputs from the pinned Style Spec package.
 
 - [color-spaces.json](../tests/compatibility/color-spaces.json) — `Color.parse` (`rgba`, `premultiplied`, `displayP3`, and rejected CSS Color 4 forms) and `Color.interpolate` across `rgb`, `lab`, `hcl`, `oklab`, and `oklch`.
 - [migrate.json](../tests/compatibility/migrate.json) — `featureFilter` and `normalizePropertyExpression` outputs across legacy filters and stop functions, verifying both evaluation parity and that migrated filters remain VM-compiled.
 - [layout-groups.json](../tests/compatibility/layout-groups.json) — `groupByLayout(derefLayers(...))` sharing groups for `ref`, zoom bounds, filters, and layout key order.
 
 ```sh
-node scripts/color-spaces.mjs "$style_spec_package" > tests/compatibility/color-spaces.json
-node scripts/migrate-oracle.mjs "$style_spec_package" > tests/compatibility/migrate.json
-node scripts/layout-groups.mjs "$style_spec_package" > tests/compatibility/layout-groups.json
+node scripts/color-spaces.mjs "$PKG" > tests/compatibility/color-spaces.json
+node scripts/migrate-oracle.mjs "$PKG" > tests/compatibility/migrate.json
+node scripts/layout-groups.mjs "$PKG" > tests/compatibility/layout-groups.json
 cargo test --locked --test css_color --test migrate --test compatibility
-```
-
-### Comparing line coverage
-
-Run `cargo llvm-cov --locked --all-features --lib --tests --lcov --output-path target/lcov.info`
-in each checkout. Count `DA` records with a nonzero hit count, grouped by source path
-and line number. Randomized tests may change a few lines between runs.
-
-```sh
-awk -F, '/^DA:/ { lines++; hit += ($2 > 0) } END { print hit, lines, 100 * hit / lines }' target/lcov.info
 ```
 
 ### Filter syntax
 
-The filter syntax fixture records `isExpressionFilter` decisions from
+The [filter syntax fixture](../tests/compatibility/filter-syntax.json) records `isExpressionFilter` decisions from
 `@maplibre/maplibre-gl-style-spec` 26.4.4. It combines ambiguous and invalid
 filters with layer filters from MapLibre GL JS render tests at
-`99db4c8b80c0c2edd160fb753468cc6c2d7987a8`. To regenerate it, point the first
-argument at the installed package and the second at the render test directory.
+`99db4c8b80c0c2edd160fb753468cc6c2d7987a8`. Set `SYNTAX_PKG` to the
+26.4.4 package and `RENDER_TESTS` to the render test directory at that revision.
 
 ```sh
-node scripts/filter-syntax.ts "$style_spec_package" "$render_tests" > tests/compatibility/filter-syntax.json
+node scripts/filter-syntax.ts "$SYNTAX_PKG" "$RENDER_TESTS" > tests/compatibility/filter-syntax.json
 cargo test --lib syntax_matches_upstream_is_expression_filter
+```
+
+### Filter results
+
+The [filter results](../tests/compatibility/filter-results.json) record JavaScript
+`featureFilter` outputs from the pinned package. Each string represents one zoom,
+with one bit per property object in input order. The Rust test compares both scalar
+and planned evaluation with these results and checks 2,000-element membership
+lists separately.
+
+```sh
+node scripts/filter-results.ts "$PKG" > tests/compatibility/filter-results.json
+cargo test --locked --test filter_results
 ```
 
 ## Code coverage
@@ -105,6 +126,16 @@ cargo llvm-cov --locked --all-features --lib --tests --html
 
 Open `target/llvm-cov/html/index.html` in a browser.
 
+### Comparing line coverage
+
+Run `cargo llvm-cov --locked --all-features --lib --tests --lcov --output-path target/lcov.info`
+in each checkout. Count `DA` records with a nonzero hit count, grouped by source path
+and line number. Randomized tests may change a few lines between runs.
+
+```sh
+awk -F, '/^DA:/ { lines++; hit += ($2 > 0) } END { print hit, lines, 100 * hit / lines }' target/lcov.info
+```
+
 ## Tests and generated data
 
 Run `cargo test --locked` for unit tests, documentation examples and 645 expression fixtures. Use `cargo test --locked --features internal-verify-vm` to cross-check successful compiled expression results against the tree evaluator.
@@ -112,6 +143,8 @@ Run `cargo test --locked` for unit tests, documentation examples and 645 express
 Run `cargo package --locked` followed by `node scripts/test-package.ts` to test the unpacked crate from a separate Cargo project. The consumer enables `serde_json/arbitrary_precision` so the tests can exercise JSON numbers outside the range of `f64`.
 
 Run `node scripts/test-wasm.ts` with Node 26 and the Rust `wasm32-unknown-unknown` target installed. CI runs this command on Ubuntu. It uses the same fixture loop, expected results, six-significant-digit comparison and known failure list as the native test.
+
+### Bytecode verification and testing features
 
 Debug builds, unit tests and `internal-verify-vm` check each compiled bytecode function before use, including the single-input probes that build numeric filter ranges. Archive restoration runs the same checks in all builds. Every jump must point to an earlier instruction, every operand must fit its frame or table, and every path to a temporary read must first write that temporary. The verifier also checks cached input slots and the ordering of binary search tables. It walks the tape once using two bytes of scratch space per instruction. It adds no checks to the evaluation loop. Archives still require a trusted source.
 
@@ -123,6 +156,8 @@ With `internal-testing`, `internal_testing::backend(&expression)` reports the co
 
 Both testing features and the APIs they expose are outside the crate’s SemVer guarantees. Style diagnostics (`Diagnostic`, `Compilation::diagnostics` and `CompiledLayers::compile`) are available without either feature.
 
+### Property tests
+
 Native tests use `proptest` to compare the tree evaluator, intermediate representation and VM on generated numeric and boolean expressions with both object and tag-backed properties. A separate check requires the compiled evaluators to return the expected arithmetic result for each feature in a shared tag table and verifies that the VM produced bytecode. Parser tests check for panics on generated JSON and verify the exact error path after duplicating a stop in a valid nested curve.
 
 Generated color curves check both prepared and lazy palettes against the tree evaluator while revisiting selector arms and zooms. Nested legacy and expression filters check that property and zoom constraints never prune a successful tree evaluation, for both object and tag-backed inputs. The revision tests also exercise the public `Style::to_archive` and `Style::from_archive` round trip with the `archive` feature.
@@ -131,35 +166,80 @@ Run a larger sample with `PROPTEST_CASES=4096 cargo test --locked --lib compiler
 
 The matcher properties compare ordered layer hits and their union against individual evaluations while switching tag dictionaries, property representations and filter zooms. The revision properties replay edits through a single compiler and compare the results with fresh compilation, JSON optimization and, with `archive`, serialization and restoration. Run both with `cargo test --locked --all-features --test matcher_properties --test revision_properties`.
 
-The [filter results](../tests/compatibility/filter-results.json) record JavaScript `featureFilter` outputs. Each string represents one zoom, with one bit per property object in input order. Regenerate with the built Style Spec 27.6.0 package. The Rust test compares both scalar and planned evaluation with these results and checks 2,000-element membership lists separately.
+## Upstream comparisons
+
+Use Node 26 and the [pinned Style Spec package](../reference/style-spec.json).
+Set `PKG` to its installed directory. The [Upstream Oracle workflow](../.github/workflows/upstream-oracle.yml)
+records the GL JS revision used for the render and query styles.
+
+### Generated expressions
+
+The [expression property tests](measurements/expression-diff-oracle.md)
+check eight expression families and specification invariants offline.
+Set `ML_STYLE_SPEC` to run the same suite against a persistent Node process.
 
 ```sh
-node scripts/filter-results.ts "$SPEC" > tests/compatibility/filter-results.json
-cargo test --locked --test filter_results
+ML_STYLE_SPEC="$PKG" PROPTEST_CASES=256 cargo test --locked --release --all-features --test expression_properties
 ```
 
-For an additional comparison with MapLibre’s `featureFilter`, point `ML_STYLE_SPEC` at a built Style Spec package containing `dist/index.mjs` (tested with 27.6.0). This starts Node once per generated case. The default Rust tests do not require Node.
+The [expression replay example](measurements/expression-replay/README.md)
+compares parsing, values and runtime errors with Style Spec JS. It reduces
+disagreements to JSONL inputs that can be replayed with the same runner.
+The [extended comparison](measurements/expression-differential.md) covers
+typed and basic generators and shows how to interpret the reports.
+
+### Generated filters
+
+Set `ML_STYLE_SPEC` to compare the matcher with MapLibre’s `featureFilter`.
+This starts Node once per generated case.
 
 ```sh
-ML_STYLE_SPEC="$SPEC" PROPTEST_CASES=256 cargo test --locked --all-features --test matcher_properties
+ML_STYLE_SPEC="$PKG" PROPTEST_CASES=256 cargo test --locked --all-features --test matcher_properties
 ```
 
-To exercise parsing, validation, linting, migration, optimization and archive round-trips across a directory tree of external `style.json` documents (such as MapLibre GL JS's `test/integration/{render,query}/tests`), set `ML_GL_JS_STYLES`. This verifies robustness and internal invariants (panic-freedom, archive round-trip, migration/optimization idempotence and layout-sharing preservation), distinct from JS/Rust output-parity checks. Optionally set `ML_GL_JS_STYLES_MIN` to fail if fewer than the expected number of valid JSON styles are verified. Normal test runs skip this check when `ML_GL_JS_STYLES` is unset.
+### GL JS integration styles
+
+Set `GL_JS_STYLES` to the directory containing the render and query
+`style.json` trees. With only `ML_GL_JS_STYLES`, the Rust tests check
+parsing, validation, linting, archive round trips, migration and optimization
+idempotence, and layout sharing. The optional `ML_GL_JS_STYLES_MIN` guards
+against an incomplete checkout.
+
+For the full comparison, the example below also sets `ML_STYLE_SPEC`.
+The [corpus measurements](measurements/strict-corpus-oracle.md) describe
+validation, filters, raw and defaulted property values and precision limits.
 
 ```sh
-ML_GL_JS_STYLES="$GL_JS_STYLES" ML_GL_JS_STYLES_MIN=1900 cargo test --locked --release --all-features --test upstream_corpus -- --nocapture
+ML_STYLE_SPEC="$PKG" ML_GL_JS_STYLES="$GL_JS_STYLES" ML_GL_JS_STYLES_MIN=1900 \
+  cargo test --locked --release --all-features --test upstream_corpus -- --nocapture
 ```
 
 The scheduled **Upstream Oracle** workflow (`.github/workflows/upstream-oracle.yml`) runs both checks daily and on manual dispatch, caching the pinned `@maplibre/maplibre-gl-style-spec` package and the extracted MapLibre GL JS `style.json` corpus so pull-request CI stays offline and fast. It also verifies that the checked-in JS oracle fixtures (`named-colors.json`, `color-spaces.json`, `migrate.json`, `layout-groups.json` and `filter-results.json`) have not drifted from the pinned package.
 
-CI runs 50,000 expression, 10,000 style and 10,000 archive libFuzzer iterations on Ubuntu for pull requests and pushes to main. If libFuzzer saves a failing input, download the `fuzz-input` artifact and replay the extracted file with `node scripts/fuzz.ts /path/to/expression`, `FUZZ_TARGET=style node scripts/fuzz.ts /path/to/style` or `FUZZ_TARGET=archive node scripts/fuzz.ts /path/to/archive` after setting `LIBFUZZER`.
+## Fuzzing
 
-For coverage-guided fuzzing, use Node.js with TypeScript support and set `LIBFUZZER` to the LLVM compiler-rt fuzzer archive. The expression and style targets share one instrumented evaluator build with `internal-verify-vm` and `internal-testing`. The runner seeds libFuzzer from the expression fixtures, integration styles and a precision regression case. Example on macOS with Homebrew LLVM:
+On pull requests and pushes to main, CI runs all three libFuzzer targets on
+Ubuntu. To replay a failure, download the `fuzz-input` artifact, extract the
+input and set `LIBFUZZER` to the LLVM compiler-rt fuzzer archive.
+
+| Target | CI iterations | Replay command |
+| --- | ---: | --- |
+| Expression | 50,000 | `node scripts/fuzz.ts /path/to/expression` |
+| Style | 10,000 | `FUZZ_TARGET=style node scripts/fuzz.ts /path/to/style` |
+| Archive | 10,000 | `FUZZ_TARGET=archive node scripts/fuzz.ts /path/to/archive` |
+
+Use Node.js with TypeScript support. The expression and style targets share
+one instrumented evaluator build with `internal-verify-vm` and `internal-testing`.
+The runner seeds libFuzzer from the expression fixtures, integration styles and
+a precision regression case. On macOS with Homebrew LLVM, a local run looks
+like this.
 
 ```sh
 export LIBFUZZER="$(brew --prefix llvm)/lib/clang/23/lib/darwin/libclang_rt.fuzzer_osx.a"
 node scripts/fuzz.ts -runs=1000000
 ```
+
+### Mutation strategies
 
 Both JSON targets default to `FUZZ_MUTATOR=typed`. Half of mutation steps go to libFuzzer.
 Of the remaining steps on non-object JSON, three quarters use [type rules](../fuzz/typed.rs)
@@ -182,13 +262,15 @@ For a short local check, start with
 Seed replay counts toward the limit. With a large existing corpus, use `-max_total_time`
 to budget by elapsed time.
 
-Both targets use [integration seeds](../fuzz/style-seeds.json) from the MapLibre Style Spec render tests and GL JS 6.15.0 render and query tests. The generator reads pinned commits from local Git repositories. It extracts filters, string-led arrays (including literal arrays) and legacy stop objects from layout and paint. It drops duplicates and inputs over 4096 bytes. See the [coverage measurements](measurements/fuzz-seeds.md).
+### Seeds and targets
+
+Both JSON targets use [integration seeds](../fuzz/style-seeds.json) from the MapLibre Style Spec render tests and GL JS 6.15.0 render and query tests. The generator reads pinned commits from local Git repositories. It extracts filters, string-led arrays (including literal arrays) and legacy stop objects from layout and paint. It drops duplicates and inputs over 4096 bytes. See the [coverage measurements](measurements/fuzz-seeds.md).
 
 ```sh
 node scripts/collect-fuzz-seeds.ts "$SPEC_REPO" "$GL_JS_REPO" > fuzz/style-seeds.json
 ```
 
-The target accepts one JSON expression per input. The runner builds a dictionary of quoted operator names from the fixtures. Successful parses are evaluated at three zoom levels on point, line, polygon and degenerate polygon features. The harness flags a compilation or individual evaluation taking at least one second. Invalid JSON is discarded. The run count includes discarded mutations. The corpus and crash artifacts are stored under `target/fuzz/`. Pass an artifact path to `node scripts/fuzz.ts` to replay it.
+The default expression target accepts one JSON expression per input. The runner builds a dictionary of quoted operator names from the fixtures. Successful parses are evaluated at three zoom levels on point, line, polygon and degenerate polygon features. The harness flags a compilation or individual evaluation taking at least one second. Invalid JSON is discarded. The run count includes discarded mutations. The corpus and crash artifacts are stored under `target/fuzz/`.
 
 Set `FUZZ_TARGET=style` to fuzz the paths that evaluate many features or rewrite styles against the tree evaluator. The input is used as a filter, as every line paint value and as a property expression. Filters and paint values are evaluated on object and tag-table properties, including a second table that stores the same values in a different order. The harness checks:
 
@@ -210,7 +292,7 @@ The smoke run does not establish that an archive is safe to load from an untrust
 FUZZ_TARGET=archive node scripts/fuzz.ts -runs=10000
 ```
 
-### Checking evaluation invariants
+## Checking evaluation invariants
 
 The following checks run in CI. The dedicated Clippy configuration applies only
 to the library (both `--all-features` and `--no-default-features`). Use the
@@ -239,7 +321,7 @@ the separate NaN bucket, closed property bounds and half-open zoom ranges.
 The Rust tests sample the implementation independently. Changes to the
 comparison rewrites must be reflected in both places.
 
-### Updating the Style Spec
+## Updating the Style Spec
 
 The fixtures and [`reference/v8.json`](../reference/v8.json) (unmodified) come from [MapLibre Style Spec](https://github.com/maplibre/maplibre-style-spec/tree/825d7121b0540ab97ce2161d3b459b8a6c1bf7fb) at the same commit. See [the upstream license](../LICENSE). A normal build needs only Rust.
 
