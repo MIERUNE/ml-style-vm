@@ -194,6 +194,8 @@ impl Expression {
     /// assert_eq!(c.property_values("class").unwrap()[0].as_str(), Some("road"));
     /// ```
     pub fn filter_constraints(&self, zooms: Range<f64>) -> FilterConstraints {
+        #[cfg(feature = "internal-filter-profile")]
+        crate::filter_profile::update(|p| p.constraint_analyses += 1);
         if self.expr.ty != Type::Boolean || self.default.is_truthy() {
             return FilterConstraints::unrestricted(&zooms);
         }

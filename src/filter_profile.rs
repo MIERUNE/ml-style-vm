@@ -1,8 +1,20 @@
-//! Diagnostic counters for the isolated Matcher benchmark.
+//! Per-thread diagnostics for the filter and tile benchmarks.
 use std::cell::RefCell;
 
 #[derive(Debug, Default)]
 pub struct Profile {
+    pub matcher_inputs: usize,
+    pub matcher_plans: usize,
+    pub constraint_analyses: usize,
+    pub classified_rows: usize,
+    pub owned_features: usize,
+    pub grouped_hits: usize,
+    pub tile_hits: usize,
+    pub grouped_misses: usize,
+    pub bytecode_binds: usize,
+    pub property_binds: usize,
+    pub property_rows: usize,
+    pub property_hits: usize,
     pub before_dispatch: usize,
     pub candidates: usize,
     pub fused: usize,

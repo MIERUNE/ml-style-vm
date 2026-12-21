@@ -1,5 +1,9 @@
 # Benchmarks
 
+[Tile replay](measurements/tile-replay.md) checks dictionary and zoom round trips,
+records work counters and compares Native and Wasm against a fixed weekly baseline.
+The regular PR comparison also uploads its raw evaluation samples for 30 days.
+
 On pull requests, the Actions summary compares native and WASM timings and the gzip-compressed and uncompressed sizes of the release `styles.wasm` benchmark. It reports both sizes with and without SIMD. Compression uses `gzip -n -4` to exclude filenames and timestamps. Both revisions normally use the PR's benchmark code and toolchain with their own crate sources and lockfiles. The binary includes the benchmark harness, so its size can differ from an application that links the crate.
 
 When the base still uses `EvalCtx`, the workflow builds the base's own benchmarks against its old API. The native workloads match across the migration, with `parse_with_diagnostics` reported as `validated_parse`. The WASM size comparison includes changes to the harness because the new version uses scans in place of dedicated renderer APIs.
