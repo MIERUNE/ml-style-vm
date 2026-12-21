@@ -127,6 +127,13 @@ impl From<String> for Value {
 }
 
 impl Value {
+    pub(crate) fn copied_color(&self) -> Option<Color> {
+        match self {
+            Self::Color(c) => Some(**c),
+            _ => None,
+        }
+    }
+
     pub(crate) fn color(color: Color) -> Self {
         Self::Color(Arc::new(color))
     }

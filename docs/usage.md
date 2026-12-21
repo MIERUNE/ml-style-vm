@@ -520,6 +520,14 @@ adjusts to zoom changes, so you can sample multiple zooms for one feature.
 
 When all stops of a color interpolation are constant, the compiler converts them to Lab, HCL, OKLab or OKLCH once. Each converted stop uses 32 additional bytes. RGB uses the original colors. Ordinary evaluation benefits automatically, including nested expressions.
 
+For a single color, call `expr.evaluate_color(&ctx)` or
+`property.evaluate_color(&ctx)`. Both evaluate the input expression and
+apply the same defaults as `evaluate`. The result is `Some(Color)` for a
+color and `None` for any other effective value. A top-level ramp with
+literal color stops returns the interpolated color by value without
+allocating an `Arc` for the result. Input expressions can still allocate.
+Use `try_evaluate` when you need the original error.
+
 For a top-level interpolation with fixed colors, `Expression::color_ramp()` also exposes an iterator over samples. Supply the numeric input of the interpolation directly. For example, a ramp driven by `["*", 2, ["zoom"]]` takes a position of 6 at zoom 3. Positions may be unordered. The iterator reuses the current interval and reports errors per sample.
 
 ```rust

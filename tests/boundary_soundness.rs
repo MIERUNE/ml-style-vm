@@ -1,4 +1,4 @@
-//! Exhaustive IEEE-754 boundary & soundness verification for `Ranges::build`,
+//! Sampled IEEE-754 boundary & soundness verification for `Ranges::build`,
 //! `FilterConstraints`, and `Dependencies` non-interference.
 
 use ml_style_vm::{
@@ -164,7 +164,9 @@ fn verify_filter_plan_equivalence(filters: &[Arc<Expression>], zooms: &[f64], va
 
 #[test]
 fn ranges_table_matches_scalar_evaluation_at_all_ieee754_boundaries() {
-    let stops = [-1.0, -f64::MIN_POSITIVE, 0.0, f64::MIN_POSITIVE, 1.0, 8.0];
+    // Exercise the extremal cuts in scripts/numeric-cuts.smt2 against the real VM.
+    let stops =
+        [f64::MIN, -1.0, -f64::MIN_POSITIVE, -SUBNORMAL, -0.0, 0.0, SUBNORMAL, f64::MIN_POSITIVE, 1.0, 8.0, f64::MAX];
     let ops = ["<", "<=", ">", ">=", "==", "!="];
 
     // Plan A: modern expression comparisons on ["get", "x"] around zero, subnormals, and normal stops.
@@ -201,7 +203,7 @@ fn ranges_table_matches_scalar_evaluation_at_all_ieee754_boundaries() {
     verify_filter_plan_equivalence(&legacy_filters, &[4.0], &values);
 
     // Plan C: zoom-based range comparisons across edge zooms including NaN, ±Inf, -0.0, subnormals.
-    let zoom_stops = [0.0, f64::MIN_POSITIVE, 4.0, 8.0, 12.0];
+    let zoom_stops = [-0.0, 0.0, SUBNORMAL, f64::MIN_POSITIVE, 4.0, 8.0, 12.0, f64::MAX];
     let mut zoom_filters = Vec::new();
     for &stop in &zoom_stops {
         for &op in &ops {
@@ -214,7 +216,21 @@ fn ranges_table_matches_scalar_evaluation_at_all_ieee754_boundaries() {
 
 #[test]
 fn filter_constraints_soundness_at_all_ieee754_boundaries_and_tags() {
-    let stops = [-1e100, -1.0, -f64::MIN_POSITIVE, 0.0, f64::MIN_POSITIVE, 1.0, 8.0, 1e100];
+    let stops = [
+        f64::MIN,
+        -1e100,
+        -1.0,
+        -f64::MIN_POSITIVE,
+        -SUBNORMAL,
+        -0.0,
+        0.0,
+        SUBNORMAL,
+        f64::MIN_POSITIVE,
+        1.0,
+        8.0,
+        1e100,
+        f64::MAX,
+    ];
     let ops = ["<", "<=", ">", ">=", "==", "!="];
 
     let mut filter_jsons = Vec::new();
@@ -228,7 +244,7 @@ fn filter_constraints_soundness_at_all_ieee754_boundaries_and_tags() {
         }
     }
     // Zoom comparisons, steps, match, in, has, case, let, and De Morgan combinations.
-    for &zstop in &[0.0, f64::MIN_POSITIVE, 4.0, 8.0, 12.0, 24.0] {
+    for &zstop in &[-0.0, 0.0, SUBNORMAL, f64::MIN_POSITIVE, 4.0, 8.0, 12.0, 24.0, f64::MAX] {
         for &op in &ops {
             filter_jsons.push(json!([op, ["zoom"], zstop]));
             filter_jsons.push(json!(["!", [op, ["zoom"], zstop]]));

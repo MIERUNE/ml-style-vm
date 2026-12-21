@@ -12,6 +12,13 @@ Status — resolved (Option A adopted: `Value::Color(Arc<Color>)` and `Value::Pa
 
 ---
 
+## Scalar color follow-up
+
+The later #64 CI comparison against b40c420 showed a 28.7% increase in
+native scalar RGB interpolation time. The [direct color measurements](../measurements/direct-color.md)
+track the allocation cost and the opt-in `evaluate_color` API. The original
+`Value` API retains its ownership semantics.
+
 ## Original context and prototype history
 
 The [2026-12-19 comparison](../measurements/value-size.md#arc-prototype) measured

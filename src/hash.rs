@@ -13,8 +13,11 @@ pub(crate) use tables::hash_map::Entry;
 pub type KeyState = foldhash::fast::FixedState;
 pub type KeyHasher = foldhash::fast::FoldHasher<'static>;
 // Only expose collections with an explicit hash builder to the rest of the crate.
+#[allow(clippy::disallowed_types, reason = "Supply the VM hash builder here")]
 pub type HashMap<K, V> = tables::HashMap<K, V, KeyState>;
+#[allow(clippy::disallowed_types, reason = "Supply the VM hash builder here")]
 pub type HashSet<K> = tables::HashSet<K, KeyState>;
+#[allow(clippy::disallowed_types, reason = "Supply the VM hash builder here")]
 pub type IndexMap<K, V> = indexmap::IndexMap<K, V, KeyState>;
 
 pub(crate) fn key_hasher() -> KeyHasher {
