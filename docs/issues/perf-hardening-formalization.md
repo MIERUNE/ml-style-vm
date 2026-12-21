@@ -1,7 +1,7 @@
 # Performance, hardening, formalization, and infrastructure proposals (`ml-style-vm`)
 
-Status — proposed roadmap (audited against `origin/main` `2eeec0f`; originally drafted at `f2bb844`).
-Complements [text-field-vm.md](text-field-vm.md), [conformance-and-soundness.md](conformance-and-soundness.md), [api-improvements.md](api-improvements.md), [intl.md](intl.md), and [geojson-geometry.md](geojson-geometry.md).
+Status — proposed roadmap (audited against `origin/main` `7c62c6a`; originally drafted at `f2bb844`).
+Complements [intl.md](intl.md), [geojson-geometry.md](geojson-geometry.md), [archive-and-dos-hardening.md](archive-and-dos-hardening.md), and [formal-vm-equivalence.md](formal-vm-equivalence.md).
 
 ---
 
@@ -15,7 +15,7 @@ Complements [text-field-vm.md](text-field-vm.md), [conformance-and-soundness.md]
 ### 1.2 Expand VM coverage guided by real-style fallback telemetry
 - **Location**: `src/compiler/lower.rs:68-73`, `src/compiler/input.rs:8`.
 - **Observation**: Expressions exceeding 256 IR nodes, `CAP = 16` input slots, or producing dynamic non-literal colors (`rgb`/`rgba`/dynamic color `interpolate`) fall back to the tree evaluator.
-- **Idea**: Measure fallback rates on real styles (Americana, Liberty, Bright, GSI, swisstopo) first (see §4.3), then target the top real-world fallbacks — e.g. dynamic color interpolation in VM, higher/adaptive slot caps for large fused groups, and common `text-field` patterns ([text-field-vm.md](text-field-vm.md)).
+- **Idea**: Measure fallback rates on real styles (Americana, Liberty, Bright, GSI, swisstopo) first (see §4.3), then target the top remaining fallbacks — e.g. dynamic color interpolation in VM and higher/adaptive slot caps for large fused groups (`text-field` label fast paths landed in PRs #66 and #80).
 
 ### 1.3 Multi-attribute decision-tree / DAG dispatch for large `FilterPlan` groups
 - **Location**: `src/compiler/fused/`, `src/style/batch/grouped.rs`.
@@ -109,6 +109,3 @@ preserving program-local slot assignments. Value encodings remain local.
 
 ### 4.4 Nightly Miri and mutation testing (`cargo-mutants`)
 - **Idea**: Schedule nightly CI jobs running Miri on `no_std`/`std` unit tests (covering `unsafe`, `Arc`, `spin`, `archive`) and `cargo-mutants` scoped to high-risk modules (`src/constraints/`, `src/compiler/`, `src/filter.rs`, `src/archive/`) to expose subtle test gaps.
-
-### 4.5 Commit and enforce `docs/issues/` & `docs/measurements/` workflow
-- **Idea**: `docs/measurements/{css-names,fuzz-seeds,intl-collator,keyword-lookup,performance-guards,style-edge-cases}.md` are on `origin/main` (`2eeec0f`), while `AGENTS.md`, `docs/issues/`, and `docs/measurements/{let-split-text-field,value-size}.md` remain untracked in the local working tree. Land the remaining files on `main` so links are visible to all contributors, and keep PR checklists aligned with `AGENTS.md` (close resolved issues, record measurement reproduction steps).

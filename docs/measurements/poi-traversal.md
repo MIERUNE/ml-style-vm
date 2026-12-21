@@ -4,7 +4,6 @@ Baseline 6a1eeeb. Follow-up to the [two-tile control](poi.md).
 See the [integrated results](#integrated-results) for the decision.
 Scope covers a benchmark-only scan for short, property-only plans,
 Native and Wasm, with fresh dictionary bindings and persistent groups.
-Track renderer implications [separately](../render/poi-filter-scan.md).
 
 ## Workload
 

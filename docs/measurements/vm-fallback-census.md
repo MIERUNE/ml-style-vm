@@ -105,8 +105,8 @@ Across the 41 feature-dependent `Interpreted` expressions in `weather-app`
 (182 layers including 42 symbol layers):
 
 - **14× `layout["text-field"]` (`formatted`)**: `coalesce`/`get` and
-  `step(zoom, match(..., coalesce(get(...))))` (see
-  [text-field-vm.md](../issues/text-field-vm.md)).
+  `step(zoom, match(..., coalesce(get(...))))` (addressed in PRs #66/#80; see
+  [let-split-text-field.md](let-split-text-field.md)).
 - **12× `paint["line-color"]` (`color`)** and **4× `paint["fill-color"]`**:
   `let` + `to-rgba` + `rgba` or `global-state` nested inside `interpolate`
   color arms.
