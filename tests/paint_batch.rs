@@ -1,6 +1,7 @@
 use ml_style_vm::GeometryType;
 use ml_style_vm::{
-    Environment, EvalContext, Feature, PropValue, Properties, TagTable, Value, compile_expression,
+    Environment, EvalContext, Feature, FeatureParts, PropValue, Properties, PropertyRef, TagTable, Value,
+    compile_expression,
     style::{Paint, Style},
 };
 use serde_json::{Value as Json, json};
@@ -39,6 +40,11 @@ fn scans_handle_interleaved_dictionaries_missing_null_type_errors_and_duplicate_
             let f = tagged(t, start, end);
             for (scan, z) in [(&mut first, 1.5), (&mut second, 2.5)] {
                 let ctx = EvalContext::at_zoom(z).with_feature(&f);
+                let parts = FeatureParts { properties: &f.properties, geometry_type: f.geometry_type, id: None };
+                let borrowed = scan.evaluate_parts(parts).to_vec();
+                for (value, key) in borrowed.iter().zip(keys) {
+                    assert_eq!(value.to_json(), doc.layers()[0].paint(key).evaluate(&ctx).to_json());
+                }
                 for (value, key) in scan.evaluate(&f).iter().zip(keys) {
                     assert_eq!(value.to_json(), doc.layers()[0].paint(key).evaluate(&ctx).to_json());
                 }
@@ -232,4 +238,59 @@ fn additional_zoom_reads_prevent_endpoint_reuse() {
             );
         }
     }
+}
+
+#[test]
+fn borrowed_rows_preserve_id_type_and_state_across_identical_tags() {
+    let doc = line(json!({
+        "line-width":["case", ["==",["id"],"42"], 1, ["==",["id"],42], 2, 3],
+        "line-offset":["case",["==",["geometry-type"],"LineString"],["number",["get","offset"]],0],
+        "line-opacity":["case",["boolean",["feature-state","selected"],false],0.8,0.1]
+    }));
+    let keys = [Paint::LineWidth, Paint::LineOffset, Paint::LineOpacity];
+    let plan = doc.layers()[0].property_plan(keys);
+    let table = TagTable::new(vec!["offset".into()], vec![Value::Number(7.)], vec![0, 0]);
+    let props = Properties::tags(table.into(), 0..2);
+    let state = object(json!({"selected":true}));
+    let mut scan = plan.scan(&Environment::at_zoom(8.));
+    let parts = FeatureParts {
+        properties: &props,
+        geometry_type: Some(GeometryType::LineString),
+        id: Some(PropertyRef::Number(42.)),
+    };
+    let numbers = |row: &[Value]| row.iter().map(|v| v.as_f64().unwrap()).collect::<Vec<_>>();
+    assert_eq!(numbers(scan.evaluate_parts_with_state(parts, state.as_ref())), [2., 7., 0.8]);
+    let name = String::from("42");
+    let text = FeatureParts { id: Some(name.as_str().into()), geometry_type: None, ..parts };
+    assert_eq!(numbers(scan.evaluate_parts(text)), [1., 0., 0.1]);
+    assert_eq!(numbers(scan.evaluate(None)), [3., 0., 0.1]);
+    assert_eq!(numbers(scan.evaluate_parts(FeatureParts { id: None, ..parts })), [3., 7., 0.1]);
+    assert_eq!(numbers(scan.evaluate_parts(parts)), [2., 7., 0.1]);
+}
+
+#[test]
+fn property_plan_substitutes_null_for_unavailable_keys() {
+    let doc = line(json!({"line-width": 4}));
+    let layer = &doc.layers()[0];
+    assert!(layer.prepare_properties([Paint::LineWidth, Paint::CircleRadius]).is_none());
+    let plan = layer.property_plan([Paint::LineWidth, Paint::CircleRadius]);
+    assert_eq!(plan.output_count(), 2);
+    let mut scan = plan.scan(&Environment::at_zoom(5.));
+    let row = scan.evaluate(None);
+    assert_eq!(row[0].as_f64(), Some(4.));
+    assert!(row[1].is_null());
+}
+
+#[test]
+fn property_scan_and_environment_forward_distance_from_camera() {
+    let filter = ml_style_vm::compile_filter(&json!(["<", ["distance-from-camera"], 2.0]), None).unwrap();
+    let prop = PropValue::from(filter);
+    let plan = ml_style_vm::plan::PropertyPlan::new([&prop]);
+    let env = Environment::at_zoom(10.).with_distance_from_camera(1.5);
+    let mut scan = plan.scan(&env);
+    assert!(scan.evaluate(None)[0].is_truthy());
+    scan.distance_from_camera = Some(2.5);
+    assert!(!scan.evaluate(None)[0].is_truthy());
+    scan.distance_from_camera = None;
+    assert!(scan.evaluate(None)[0].is_truthy());
 }

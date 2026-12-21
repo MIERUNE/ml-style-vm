@@ -1,5 +1,5 @@
 //! Camera inputs and per-feature evaluation state.
-use super::{CanonicalTileId, Feature, GeometryType};
+use super::{CanonicalTileId, Feature, FeatureParts, GeometryType, Properties, PropertyRef};
 use crate::{Object, Value};
 use alloc::string::String;
 use alloc::sync::Arc;
@@ -112,6 +112,13 @@ impl<'a> Environment<'a> {
         self
     }
 
+    /// Symbol depth along the camera view, divided by the depth at the map center.
+    /// An unpitched map has a ratio of one everywhere.
+    pub fn with_distance_from_camera(mut self, distance: f64) -> Self {
+        self.globals.distance_from_camera = distance;
+        self
+    }
+
     /// Inputs for evaluating one expression or property in this environment. Set the feature,
     /// its state and the tile on the result; the shared inputs stay as configured here.
     ///
@@ -188,6 +195,8 @@ pub struct EvalContext<'a> {
     pub accumulated: Option<Value>,
 
     pub(crate) feature: Option<&'a Feature>,
+    // Only property scans can supply parts. Never set alongside a full feature.
+    pub(crate) parts: Option<&'a FeatureParts<'a>>,
     pub(crate) feature_state: Option<&'a Object>,
     /// Tile used to locate feature geometry for spatial expressions.
     pub canonical: Option<CanonicalTileId>,
@@ -265,6 +274,7 @@ impl<'a> EvalContext<'a> {
 
     /// Select a feature and clear the previous feature state. Pass `None` to clear both.
     pub fn set_feature(&mut self, feature: impl Into<Option<&'a Feature>>) {
+        self.parts = None;
         self.feature = feature.into();
         self.feature_state = None;
     }
@@ -276,7 +286,7 @@ impl<'a> EvalContext<'a> {
 
     /// Replace both inputs together when iterating over features with individual state.
     pub fn set_feature_with_state(&mut self, feature: &'a Feature, state: &'a Object) {
-        self.feature = Some(feature);
+        self.set_feature(feature);
         self.feature_state = Some(state);
     }
 
@@ -342,7 +352,15 @@ impl<'a> EvalContext<'a> {
         Value::image(name, available)
     }
 
-    pub(super) fn geometry_type(&self) -> Option<GeometryType> {
-        self.feature.and_then(|f| f.geometry_type)
+    pub(crate) fn properties(&self) -> Option<&'a Properties> {
+        self.feature.map(|f| &f.properties).or_else(|| self.parts.map(|p| p.properties))
+    }
+
+    pub(crate) fn feature_id(&self) -> Option<PropertyRef<'a>> {
+        self.feature.and_then(|f| f.id.as_ref().map(PropertyRef::from)).or_else(|| self.parts?.id)
+    }
+
+    pub(crate) fn geometry_type(&self) -> Option<GeometryType> {
+        self.feature.and_then(|f| f.geometry_type).or_else(|| self.parts?.geometry_type)
     }
 }
