@@ -1,4 +1,4 @@
-//! Static analysis of feature property and global state reads on the compiled tree.
+//! Static analysis of feature property, feature state and global state reads on the compiled tree.
 
 use crate::property::PropertyRepr;
 use crate::style::{Layer, Layout, Style, token_ranges};
@@ -9,8 +9,9 @@ use alloc::string::ToString;
 use alloc::{collections::BTreeSet, sync::Arc};
 use core::ops::Range;
 
-/// Feature properties that evaluation may read. The analysis visits all branches and
-/// `let` bindings. It does not include feature IDs, geometry or feature state.
+/// Keys that evaluation may read, such as feature properties or feature state.
+/// The analysis visits all branches and `let` bindings. For feature properties,
+/// it does not include feature IDs, geometry or feature state.
 ///
 /// ```
 /// use ml_style_vm::{analysis::PropertyKeys, compile_filter};
@@ -21,9 +22,9 @@ use core::ops::Range;
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PropertyKeys {
-    /// A sorted set of possible keys. An empty set means no feature properties are needed.
+    /// A sorted set of possible keys. An empty set means no keys are needed.
     Known(BTreeSet<String>),
-    /// The keys cannot be bounded statically. Retain every feature property.
+    /// The keys cannot be bounded statically. Assume any key may be needed.
     All,
 }
 
@@ -44,7 +45,7 @@ impl PropertyKeys {
         }
     }
 
-    /// Union of the keys needed by the supplied style layers. Stops at the first [`Self::All`].
+    /// Union of the feature property keys needed by the supplied style layers. Stops at the first [`Self::All`].
     pub fn for_layers<'a>(layers: impl IntoIterator<Item = &'a Layer>) -> Self {
         Self::collect(|keys| layers.into_iter().try_for_each(|layer| layer.collect_keys(keys)))
     }
@@ -93,6 +94,28 @@ impl Expression {
         visit(&self.expr, &mut predicate).is_some()
     }
 
+    /// Feature state keys read by `["feature-state", key]` in any branch or
+    /// `let` binding of this expression. A computed key requires
+    /// [`PropertyKeys::All`].
+    pub fn feature_state_keys(&self) -> PropertyKeys {
+        PropertyKeys::collect(|keys| self.collect_feature_state_keys(keys))
+    }
+
+    fn collect_feature_state_keys(&self, keys: &mut BTreeSet<String>) -> Option<()> {
+        fn visit(e: &Expr, keys: &mut BTreeSet<String>) -> Option<()> {
+            if Dependencies::direct(e).contains(Dependencies::FEATURE_STATE) {
+                let Node::Compound { args, .. } = &e.node else { return None };
+                let Node::Literal(Value::String(key)) = &args.first()?.node else { return None };
+                keys.insert(key.to_string());
+            }
+            e.try_each_child(|child| visit(child, keys))
+        }
+        if self.dependencies().contains(Dependencies::FEATURE_STATE) {
+            visit(&self.expr, keys)?;
+        }
+        Some(())
+    }
+
     /// Feature properties read by this expression or filter, including legacy filters.
     /// A computed key or `["properties"]` requires [`PropertyKeys::All`]. An explicit
     /// object argument to `get` or `has` is traversed for its own feature reads.
@@ -130,6 +153,20 @@ impl PropValue {
     /// stop functions have no global state reads.
     pub fn global_state_keys(&self) -> BTreeSet<String> {
         self.as_expression().map(Expression::global_state_keys).unwrap_or_default()
+    }
+
+    /// Feature state keys read when evaluating this property. Constants and
+    /// legacy stop functions read no feature state. A computed key requires
+    /// [`PropertyKeys::All`].
+    pub fn feature_state_keys(&self) -> PropertyKeys {
+        PropertyKeys::collect(|keys| self.collect_feature_state_keys(keys))
+    }
+
+    fn collect_feature_state_keys(&self, keys: &mut BTreeSet<String>) -> Option<()> {
+        match &self.0 {
+            PropertyRepr::Expr(expr) => expr.collect_feature_state_keys(keys),
+            PropertyRepr::Constant(_) | PropertyRepr::Function(_) => Some(()),
+        }
     }
 
     /// Feature properties read when evaluating the value, including legacy functions.
@@ -195,6 +232,23 @@ impl Layer {
             }
         }
         Some(keys)
+    }
+
+    /// Feature state keys read by this layer's paint properties. Per the
+    /// MapLibre Style Spec, `feature-state` is only valid in paint properties.
+    /// A computed key or uncompiled declaration requires [`PropertyKeys::All`].
+    pub fn feature_state_keys(&self) -> PropertyKeys {
+        PropertyKeys::collect(|keys| self.collect_feature_state_keys(keys))
+    }
+
+    fn collect_feature_state_keys(&self, keys: &mut BTreeSet<String>) -> Option<()> {
+        if self.has_uncompiled_inputs() {
+            return None;
+        }
+        for value in self.paint_properties().values() {
+            value.collect_feature_state_keys(keys)?;
+        }
+        Some(())
     }
 
     /// Union of filter, layout and paint reads, including `{name}` substitutions in

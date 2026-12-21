@@ -72,6 +72,45 @@ fn property_analyses_keep_registration_order_and_distinguish_empty_from_all() {
 }
 
 #[test]
+fn feature_state_keys_survive_archive_round_trip() {
+    let doc = Style::parse_lenient(json!({"version":8,"layers":[
+        {"id":"hover","type":"line","paint":{
+            "line-width":["case",["boolean",["feature-state","hover"],false],4,1],
+            "line-color":["coalesce",["feature-state","color"],"#000"]
+        }},
+        {"id":"dynamic","type":"line","paint":{
+            "line-opacity":["number",["feature-state",["string",["get","k"]]],1]
+        }},
+        {"id":"plain","type":"line","paint":{"line-width":2}}
+    ]}));
+    let expr = Arc::new(
+        ml_style_vm::compile_expression(
+            &json!(["coalesce", ["feature-state", "selected"], ["feature-state", "hover"]]),
+            &json!({"type":"boolean"}),
+            None,
+        )
+        .unwrap(),
+    );
+    let mut b = ArchiveBuilder::default();
+    b.document(&doc).unwrap();
+    let expr_id = b.expression(&expr).unwrap() as usize;
+    b.property_keys(&doc.layers()[0].feature_state_keys()).unwrap();
+    let out = round_trip(b.finish()).restore().unwrap();
+    let restored = out.document.unwrap();
+    for (orig, copy) in doc.layers().iter().zip(restored.layers()) {
+        assert_eq!(copy.feature_state_keys(), orig.feature_state_keys());
+    }
+    assert_eq!(restored.layers()[0].feature_state_keys(), out.property_keys[0]);
+    assert_eq!(
+        restored.layers()[0].paint("line-width").feature_state_keys(),
+        PropertyKeys::Known(["hover".into()].into())
+    );
+    assert_eq!(restored.layers()[1].feature_state_keys(), PropertyKeys::All);
+    assert_eq!(restored.layers()[2].feature_state_keys(), PropertyKeys::Known(Default::default()));
+    assert_eq!(out.expressions[expr_id].feature_state_keys(), expr.feature_state_keys());
+}
+
+#[test]
 fn binary_envelope_checks_lengths_version_and_checksum() {
     let bytes = snapshot().to_bytes().unwrap();
     assert_eq!(bytes, snapshot().to_bytes().unwrap());

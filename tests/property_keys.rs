@@ -174,3 +174,106 @@ fn global_state_groups_preserve_overlaps_and_separate_visibility() {
     assert!(doc.layers()[1].paint("line-width").global_state_keys().is_empty());
     assert!(doc.layers()[2].global_state_keys().is_none());
 }
+
+fn state_keys(input: J) -> PropertyKeys {
+    compile_expression(&input, &J::Null, None).unwrap().feature_state_keys()
+}
+
+#[test]
+fn feature_state_reads_cover_branches_bindings_and_computed_keys() {
+    let input = json!([
+        "let",
+        "hovered",
+        ["boolean", ["feature-state", "hover"], false],
+        "unused",
+        ["feature-state", "unused"],
+        "key",
+        "folded",
+        [
+            "case",
+            ["var", "hovered"],
+            ["coalesce", ["feature-state", ["var", "key"]], ["feature-state", ""]],
+            [
+                "match",
+                ["string", ["feature-state", "mode"], "none"],
+                "a",
+                ["interpolate", ["linear"], ["zoom"], 0, ["number", ["feature-state", "low"], 1], 10, 4],
+                ["step", ["zoom"], ["number", ["feature-state", "base"], 0], 8, ["number", ["feature-state", "hi"], 2]]
+            ]
+        ]
+    ]);
+    assert_eq!(state_keys(input), known(&["", "base", "folded", "hi", "hover", "low", "mode", "unused"]));
+
+    let formatted = json!([
+        "format",
+        ["to-string", ["feature-state", "label"]],
+        {"text-color": ["to-color", ["feature-state", "tint"], "black"]}
+    ]);
+    assert_eq!(state_keys(formatted), known(&["label", "tint"]));
+
+    // Non-state expressions and inert literals short-circuit to empty Known.
+    assert_eq!(state_keys(json!(["literal", ["feature-state", "ignored"]])), known(&[]));
+    assert_eq!(state_keys(json!(["get", "hover"])), known(&[]));
+    assert_eq!(state_keys(json!(["global-state", "hover"])), known(&[]));
+    assert_eq!(state_keys(json!(42)), known(&[]));
+
+    // Pure string folding still resolves a literal key, while dynamic keys require All.
+    assert_eq!(state_keys(json!(["feature-state", ["concat", "is_", "active"]])), known(&["is_active"]));
+    assert_eq!(state_keys(json!(["feature-state", ["string", ["get", "k"]]])), PropertyKeys::All);
+    assert_eq!(state_keys(json!(["feature-state", ["string", ["global-state", "k"], "a"]])), PropertyKeys::All);
+    assert_eq!(state_keys(json!(["feature-state", ["case", ["==", ["zoom"], 10], "a", "b"]])), PropertyKeys::All);
+    assert_eq!(
+        state_keys(json!(["let", "k", ["string", ["get", "field"]], ["feature-state", ["var", "k"]]])),
+        PropertyKeys::All
+    );
+    assert_eq!(
+        state_keys(json!(["coalesce", ["feature-state", "known"], ["feature-state", ["string", ["get", "k"]]]])),
+        PropertyKeys::All
+    );
+}
+
+#[test]
+fn layer_feature_state_keys_aggregate_paint_and_handle_fallbacks() {
+    let doc = Style::parse_lenient(json!({"layers":[
+        {"id":"roads","type":"line",
+         "filter":["==",["get","kind"],"road"],
+         "paint":{
+             "line-width":["case",["boolean",["feature-state","hover"],false],4,1],
+             "line-color":["coalesce",["feature-state","color"],["global-state","color"],"#000"],
+             "line-opacity":["interpolate",["linear"],["zoom"],5,["number",["feature-state","alpha"],0.5],12,1]
+         }},
+        {"id":"dynamic","type":"line",
+         "paint":{
+             "line-width":["number",["feature-state","hover"],1],
+             "line-opacity":["number",["feature-state",["string",["get","field"]]],1]
+         }},
+        {"id":"legacy","type":"line",
+         "paint":{"line-width":{"stops":[[1,1],[5,2]]},"line-color":"#ff0000"}},
+        {"id":"bad","type":"line",
+         "paint":{"line-width":["feature-state",1]}}
+    ]}));
+
+    let roads = &doc.layers()[0];
+    let roads_keys = roads.feature_state_keys();
+    assert_eq!(roads_keys, known(&["alpha", "color", "hover"]));
+    assert!(roads_keys.contains("hover"));
+    assert!(!roads_keys.contains("other"));
+    assert_eq!(roads.paint("line-width").feature_state_keys(), known(&["hover"]));
+    assert_eq!(roads.paint("line-color").feature_state_keys(), known(&["color"]));
+    assert_eq!(roads.paint("line-opacity").feature_state_keys(), known(&["alpha"]));
+    assert_eq!(roads.filter().unwrap().feature_state_keys(), known(&[]));
+
+    let dynamic = &doc.layers()[1];
+    assert_eq!(dynamic.paint("line-width").feature_state_keys(), known(&["hover"]));
+    assert_eq!(dynamic.paint("line-opacity").feature_state_keys(), PropertyKeys::All);
+    assert_eq!(dynamic.feature_state_keys(), PropertyKeys::All);
+    assert!(dynamic.feature_state_keys().contains("anything"));
+
+    let legacy = &doc.layers()[2];
+    assert_eq!(legacy.paint("line-width").feature_state_keys(), known(&[]));
+    assert_eq!(legacy.paint("line-color").feature_state_keys(), known(&[]));
+    assert_eq!(legacy.feature_state_keys(), known(&[]));
+
+    let bad = &doc.layers()[3];
+    assert_eq!(bad.feature_state_keys(), PropertyKeys::All);
+}
