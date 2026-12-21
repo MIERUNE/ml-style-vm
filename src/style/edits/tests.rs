@@ -332,3 +332,22 @@ fn paint_fallbacks_clear_only_after_the_last_repair() {
     editor.apply_edits([set("line-width", J::Null)]).unwrap();
     assert!(!editor.layers()[0].has_uncompiled_inputs());
 }
+
+#[test]
+fn raster_resampling_aliases_are_exclusive_in_the_final_batch() {
+    let doc = json!({"layers":[
+        {"id":"r","type":"raster","paint":{"raster-resampling":"linear"}},
+        {"id":"b","type":"background"}
+    ]});
+    let mut editor = LayerEditor::new(&doc).unwrap();
+    let alias = LayerEdit::Paint { id: "r", property: "resampling", value: json!("nearest") };
+    let other = LayerEdit::Paint { id: "b", property: "background-opacity", value: json!(0.5) };
+    let errors = editor.apply_edits([other, alias.clone()]).unwrap_err();
+    assert!(errors.iter().any(|e| e.code == DiagnosticCode::Structure && e.path == "layers[0].paint"));
+    assert!(!editor.layers()[1].paint_properties().is_set("background-opacity"));
+    assert!(!editor.layers()[0].paint_properties().is_set("resampling"));
+    let clear = LayerEdit::Paint { id: "r", property: "raster-resampling", value: J::Null };
+    editor.apply_edits([alias, clear]).unwrap();
+    assert!(editor.layers()[0].paint_properties().is_set("resampling"));
+    assert!(!editor.layers()[0].paint_properties().is_set("raster-resampling"));
+}

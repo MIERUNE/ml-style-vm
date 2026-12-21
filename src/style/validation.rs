@@ -425,6 +425,19 @@ impl Report {
     }
 }
 
+fn check_resampling(out: &mut Report, context: &DeclarationContext<'_>) {
+    if context.ty == "raster"
+        && crate::value::json_truthy(&context.paint["resampling"])
+        && crate::value::json_truthy(&context.paint["raster-resampling"])
+    {
+        out.error(
+            Structure,
+            format!("{}.paint", context.path),
+            "Specify only one of resampling and raster-resampling.",
+        );
+    }
+}
+
 // Source declarations and layer identity are fixed for an edit batch.
 // Only validate the fields touched by this batch so pre-existing lenient fallbacks
 // on unrelated properties do not reject an otherwise valid edit.
@@ -462,6 +475,9 @@ pub(super) fn check_edit(
         } else {
             out.error(Structure, format!("{path}.{section}"), "Expected a property object.");
         }
+    }
+    if touched.paint.contains("resampling") || touched.paint.contains("raster-resampling") {
+        check_resampling(&mut out, &context);
     }
     errors.extend(out.diagnostics.into_iter().filter(|d| d.severity == Severity::Error));
 }
@@ -608,13 +624,8 @@ pub(super) fn check_with_cache<'a>(
             out.error(Structure, format!("{path}.source"), "Expected a source name.");
             &J::Null
         };
-        if ty == "raster"
-            && crate::value::json_truthy(&layer["paint"]["resampling"])
-            && crate::value::json_truthy(&layer["paint"]["raster-resampling"])
-        {
-            out.error(Structure, format!("{path}.paint"), "Specify only one of resampling and raster-resampling.");
-        }
         let context = DeclarationContext { path, ty, source, layout: get("layout"), paint: &layer["paint"] };
+        check_resampling(&mut out, &context);
         for section in ["layout", "paint"] {
             if let Some(props) = layer.get(section) {
                 out.properties(section, props, &context, program);
