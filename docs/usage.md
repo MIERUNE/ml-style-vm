@@ -196,12 +196,14 @@ For vector sources, `vector_encoding()` returns `VectorEncoding::Mvt` (the defau
 ### Select updates by global state key
 
 Call `Layer::global_state_keys()` once per compiled layer revision. Cache the
-returned `analysis::LayerGlobalStateKeys` and check every group that intersects
-the changed keys. A single key can affect multiple groups. With incomplete
-inputs the method returns `None`, so keep the layer eligible for a full update.
+returned `analysis::LayerGlobalStateKeys` (skipping layers where `is_empty()` is
+true) and compare snapshots with `GlobalState::changed_keys(previous, next)` to
+check every group that intersects the changed keys. A single key can affect
+multiple groups. With incomplete inputs `global_state_keys()` returns `None`, so
+keep the layer eligible for a full update.
 
 ```rust
-use ml_style_vm::style::Style;
+use ml_style_vm::{GlobalState, style::Style};
 use serde_json::json;
 
 let style = Style::parse_lenient(json!({"layers":[{
@@ -211,10 +213,15 @@ let style = Style::parse_lenient(json!({"layers":[{
 }]}));
 let layer = &style.layers()[0];
 let keys = layer.global_state_keys().unwrap();
+assert!(!keys.is_empty());
 assert!(keys.visibility.contains("show"));
 assert!(!keys.layout.contains("show"));
 assert!(keys.paint.contains("width"));
 assert!(layer.paint("line-width").global_state_keys().contains("width"));
+
+let next = GlobalState::from_values(&json!({"width": 3})).unwrap();
+let changed: Vec<&str> = GlobalState::changed_keys(None, Some(&next)).collect();
+assert_eq!(changed, ["width"]);
 ```
 
 Use `Expression::global_state_keys()` for a filter or expression and

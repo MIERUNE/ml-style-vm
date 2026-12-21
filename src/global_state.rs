@@ -80,6 +80,36 @@ impl GlobalState {
         self.overrides_eq(other, Value::cache_eq)
     }
 
+    /// Keys whose effective override differs between two snapshots under [`Value::cache_eq`].
+    ///
+    /// Yields each changed key at most once. `None` is treated as an empty override snapshot and
+    /// `Value::Null` entries behave like absent keys, matching [`Self::cache_eq`]. Returns an
+    /// empty iterator immediately when both sides share the same snapshot (`Arc::ptr_eq`).
+    pub fn changed_keys<'a>(previous: Option<&'a Self>, next: Option<&'a Self>) -> impl Iterator<Item = &'a str> {
+        let same = matches!((previous, next), (Some(a), Some(b)) if Arc::ptr_eq(&a.0, &b.0));
+        let prev = (!same).then_some(previous).flatten().map(|s| s.0.as_ref());
+        let curr = (!same).then_some(next).flatten().map(|s| s.0.as_ref());
+        let removed_or_changed = prev.into_iter().flat_map(move |p| {
+            p.iter().filter_map(move |(k, va)| {
+                if va.is_null() {
+                    return None;
+                }
+                let unchanged = curr.and_then(|n| n.get(k)).is_some_and(|vb| !vb.is_null() && va.cache_eq(vb));
+                (!unchanged).then_some(k.as_ref())
+            })
+        });
+        let added = curr.into_iter().flat_map(move |n| {
+            n.iter().filter_map(move |(k, vb)| {
+                if vb.is_null() {
+                    return None;
+                }
+                let existed = prev.and_then(|p| p.get(k)).is_some_and(|va| !va.is_null());
+                (!existed).then_some(k.as_ref())
+            })
+        });
+        removed_or_changed.chain(added)
+    }
+
     fn overrides_eq(&self, other: &Self, equal: impl Fn(&Value, &Value) -> bool) -> bool {
         if Arc::ptr_eq(&self.0, &other.0) {
             return true;
@@ -128,6 +158,48 @@ mod tests {
         assert!(a.cache_eq(&a.clone()));
         assert!(a.cache_eq(&GlobalState::from_values(&json!({"x":0.0})).unwrap()));
         assert!(!a.cache_eq(&GlobalState::from_values(&json!({"x":-0.0})).unwrap()));
+    }
+
+    #[test]
+    fn changed_keys_matches_cache_eq_and_deduplicates() {
+        fn collect<'a>(a: Option<&'a GlobalState>, b: Option<&'a GlobalState>) -> Vec<&'a str> {
+            let mut keys: Vec<&'a str> = GlobalState::changed_keys(a, b).collect();
+            let raw_len = keys.len();
+            keys.sort_unstable();
+            keys.dedup();
+            assert_eq!(keys.len(), raw_len, "duplicate key yielded");
+            keys
+        }
+
+        assert!(collect(None, None).is_empty());
+        let a = GlobalState::from_values(&json!({"x": 0.0, "y": null, "keep": "a", "drop": 1})).unwrap();
+        assert!(collect(Some(&a), Some(&a)).is_empty());
+        assert!(collect(Some(&a), Some(&a.clone())).is_empty());
+        assert_eq!(collect(None, Some(&a)), ["drop", "keep", "x"]);
+        assert_eq!(collect(Some(&a), None), ["drop", "keep", "x"]);
+
+        // Null and absent keys are equivalent in both directions.
+        let same_eff = GlobalState::from_values(&json!({"x": 0.0, "keep": "a", "drop": 1, "z": null})).unwrap();
+        assert!(collect(Some(&a), Some(&same_eff)).is_empty());
+        assert!(a.cache_eq(&same_eff));
+
+        // Signed zero, value changes, removals (including to null), and additions.
+        let b = GlobalState::from_values(&json!({"x": -0.0, "y": 2, "keep": "a", "drop": null, "add": true})).unwrap();
+        assert_eq!(collect(Some(&a), Some(&b)), ["add", "drop", "x", "y"]);
+        assert_eq!(collect(Some(&b), Some(&a)), ["add", "drop", "x", "y"]);
+        assert!(!a.cache_eq(&b));
+
+        // Array and object reference identity follow Value::cache_eq.
+        for input in [json!([1]), json!({"k": 1})] {
+            let shared = Value::from_json(&input);
+            let s1 = GlobalState::from(Arc::new(Object::from_iter([("a".into(), shared.clone())])));
+            let s2 = GlobalState::from(Arc::new(Object::from_iter([("a".into(), shared)])));
+            let s3 = GlobalState::from(Arc::new(Object::from_iter([("a".into(), Value::from_json(&input))])));
+            assert!(collect(Some(&s1), Some(&s2)).is_empty());
+            assert!(s1.cache_eq(&s2));
+            assert_eq!(collect(Some(&s1), Some(&s3)), ["a"]);
+            assert!(!s1.cache_eq(&s3));
+        }
     }
 
     #[test]

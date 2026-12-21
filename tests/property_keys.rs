@@ -276,4 +276,22 @@ fn layer_feature_state_keys_aggregate_paint_and_handle_fallbacks() {
 
     let bad = &doc.layers()[3];
     assert_eq!(bad.feature_state_keys(), PropertyKeys::All);
+    assert!(!bad.feature_state_keys().is_empty());
+    assert!(legacy.feature_state_keys().is_empty());
+    assert!(!roads_keys.is_empty());
+}
+
+#[test]
+fn layer_global_state_keys_is_empty_checks_every_group() {
+    let doc = Style::parse_lenient(json!({"layers":[
+        {"id":"plain","type":"line","paint":{"line-color":"red"}},
+        {"id":"filter","type":"line","filter":["==",["global-state","k"],1]},
+        {"id":"layout","type":"symbol","layout":{"text-field":["global-state","k"]}},
+        {"id":"paint","type":"line","paint":{"line-width":["number",["global-state","k"],1]}},
+        {"id":"vis","type":"line","layout":{"visibility":["global-state","k"]}}
+    ]}));
+    assert!(doc.layers()[0].global_state_keys().unwrap().is_empty());
+    for layer in &doc.layers()[1..] {
+        assert!(!layer.global_state_keys().unwrap().is_empty(), "{}", layer.id());
+    }
 }
