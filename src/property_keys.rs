@@ -37,6 +37,11 @@ impl PropertyKeys {
         }
     }
 
+    /// Whether no keys are needed. Always false for [`Self::All`].
+    pub fn is_empty(&self) -> bool {
+        matches!(self, Self::Known(keys) if keys.is_empty())
+    }
+
     fn collect(visit: impl FnOnce(&mut BTreeSet<String>) -> Option<()>) -> Self {
         let mut keys = BTreeSet::new();
         match visit(&mut keys) {
@@ -64,6 +69,13 @@ pub struct LayerGlobalStateKeys {
     pub paint: BTreeSet<String>,
     /// Keys used by the visibility expression.
     pub visibility: BTreeSet<String>,
+}
+
+impl LayerGlobalStateKeys {
+    /// Whether none of the layer's filter, layout, paint or visibility expressions read global state.
+    pub fn is_empty(&self) -> bool {
+        self.filter.is_empty() && self.layout.is_empty() && self.paint.is_empty() && self.visibility.is_empty()
+    }
 }
 
 impl Expression {
