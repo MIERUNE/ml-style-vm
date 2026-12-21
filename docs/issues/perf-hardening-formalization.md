@@ -112,7 +112,8 @@ uses one Node process per comparison and reduces failing requests. The
 [upstream tests](../development.md#upstream-comparisons) also compare generated
 filters and existing GL JS styles. Generating complete styles and reducing
 document-level differences remain open. Track confirmed discrepancies in
-[VM equivalence](formal-vm-equivalence.md).
+[VM equivalence](formal-vm-equivalence.md). The first confirmed upstream bug
+is the [property name and `match` label lookup](../compatibility.md#property-names-and-match-labels).
 
 ### 4.2 Structure-aware fuzzing
 
