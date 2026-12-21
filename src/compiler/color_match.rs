@@ -284,7 +284,7 @@ mod tests {
                 assert!(prepared.palette.is_some());
                 for x in [json!(null), json!(false), json!(1), json!("a"), json!("b"), json!("c"), json!("other")] {
                     let f = feature(json!({"class":x}));
-                    let mut ctx = EvalContext { feature: Some(&f), ..Default::default() };
+                    let mut ctx = EvalContext::new(&f);
                     ctx.environment.globals.zoom = z;
                     let expected = bits(&e.expr.evaluate(&ctx).unwrap());
                     assert_eq!(bits(&vm.eval(&ctx).unwrap()), expected);
@@ -332,7 +332,7 @@ mod tests {
                 json!({}),
             ] {
                 let f = feature(props);
-                let mut ctx = EvalContext { feature: Some(&f), ..Default::default() };
+                let mut ctx = EvalContext::new(&f);
                 ctx.environment.globals.zoom = z;
                 let expected = bits(&e.expr.evaluate(&ctx).unwrap());
                 assert_eq!(bits(&ordinary.evaluate(&ctx)), expected);
@@ -373,7 +373,7 @@ mod tests {
             for props in [json!({}), json!({"kind":"road"}), json!({"kind":"road","x":1}), json!({"kind":"road","x":2})]
             {
                 let f = feature(props);
-                let mut ctx = EvalContext { feature: Some(&f), ..Default::default() };
+                let mut ctx = EvalContext::new(&f);
                 ctx.environment.globals.zoom = z;
                 let expected = bits(&e.expr.evaluate(&ctx).unwrap());
                 assert_eq!(bits(&scan.evaluate(&ctx)), expected);

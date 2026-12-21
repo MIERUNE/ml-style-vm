@@ -72,7 +72,60 @@ pub(super) struct InputLayout {
     // duplicates. Each needs a lowered comparison, so the 256-node limit bounds the list.
     pub(super) order_strings: Vec<Arc<str>>,
 }
+
+// A filter may fail after appending inputs and IR to a shared prefix.
+// Only lowering uses this checkpoint, before any runtime caches are populated.
+pub(super) struct InputCheckpoint {
+    arena: (usize, usize),
+    fields: usize,
+    strings: usize,
+    literals: usize,
+    context_inputs: usize,
+    order_strings: usize,
+    nodes: usize,
+    properties: bool,
+    zoom_slot: Option<u8>,
+    geometry_slot: Option<u8>,
+    uses_globals: bool,
+}
+
 impl InputLayout {
+    pub(super) fn checkpoint(&self, arena: &Arena) -> InputCheckpoint {
+        InputCheckpoint {
+            arena: arena.checkpoint(),
+            fields: self.fields.len(),
+            strings: self.strings.len(),
+            literals: self.literals.len(),
+            context_inputs: self.context_inputs.len(),
+            order_strings: self.order_strings.len(),
+            nodes: self.nodes,
+            properties: self.properties,
+            zoom_slot: self.zoom_slot,
+            geometry_slot: self.geometry_slot,
+            uses_globals: self.uses_globals,
+        }
+    }
+
+    // A new ordering literal can shift thresholds in pre-existing IR. In
+    // that case discard the entire attempt and lower the prefix again.
+    #[must_use]
+    pub(super) fn try_rollback(&mut self, arena: &Arena, saved: InputCheckpoint) -> bool {
+        if self.order_strings.len() != saved.order_strings {
+            return false;
+        }
+        arena.rollback(saved.arena);
+        self.fields.truncate(saved.fields);
+        self.strings.truncate(saved.strings);
+        self.literals.truncate(saved.literals);
+        self.context_inputs.truncate(saved.context_inputs);
+        self.nodes = saved.nodes;
+        self.properties = saved.properties;
+        self.zoom_slot = saved.zoom_slot;
+        self.geometry_slot = saved.geometry_slot;
+        self.uses_globals = saved.uses_globals;
+        true
+    }
+
     // Fused programs receive only raw properties, geometry type and zoom.
     // Bound globals are constants, but a tail slot needs the full EvalContext.
     pub(super) fn supports_batch(&self) -> bool {
@@ -317,6 +370,35 @@ pub(super) fn encode(value: crate::PropertyRef<'_>, id: impl FnOnce(&str) -> f64
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rollback_restores_inputs_and_only_rebuilds_for_new_order_literals() {
+        let arena = Arena::default();
+        let mut inputs = InputLayout::default();
+        inputs.field(InputField::PropertyOrder("class".into())).unwrap();
+        let threshold = inputs.order_threshold(&arena, "m").unwrap();
+        inputs.count_node().unwrap();
+        let saved = inputs.checkpoint(&arena);
+        inputs.field(InputField::Zoom).unwrap();
+        inputs.field(InputField::Geometry).unwrap();
+        inputs.global("theme", None).unwrap();
+        inputs.string("road");
+        inputs.literals.push(Value::Null);
+        inputs.count_node().unwrap();
+        inputs.order_threshold(&arena, "m").unwrap();
+        assert!(inputs.try_rollback(&arena, saved));
+        assert_eq!(arena.nodes().len(), 1);
+        assert_eq!(inputs.fields.len(), 1);
+        assert_eq!(inputs.nodes, 1);
+        assert!(inputs.properties && inputs.supports_batch() && !inputs.uses_globals);
+        assert!(inputs.geometry_slot.is_none() && inputs.zoom_slot.is_none());
+        assert!(inputs.strings.is_empty() && inputs.literals.is_empty());
+
+        let saved = inputs.checkpoint(&arena);
+        inputs.order_threshold(&arena, "a").unwrap();
+        assert_eq!(arena.constant(threshold), Some(3.));
+        assert!(!inputs.try_rollback(&arena, saved));
+    }
 
     #[test]
     fn transforms_use_distinct_slots_and_disable_raw_tag_reuse() {

@@ -431,6 +431,30 @@ fn tag_dispatch_matches_scalar_across_dictionary_and_storage_changes() {
 }
 
 #[test]
+fn borrowed_matches_keep_indices_across_filter_matrix_chunks() {
+    use ml_style_vm::{TagTable, style::CompiledLayers};
+    use std::sync::Arc;
+
+    let (layers, errors) = CompiledLayers::compile(&json!({"layers":[
+        {"id":"points","type":"circle","source":"s",
+         "filter":["all",["==",["geometry-type"],"Point"],["has","key"]]}
+    ]}));
+    assert!(errors.is_empty(), "{errors:?}");
+    let table = Arc::new(TagTable::new(vec!["key".into()], vec![Value::Null], vec![0, 0]));
+    let props = Properties::tags(table, 0..2);
+    // With one filter the 32 KiB matrix holds exactly 32,768 rows.
+    let boundary = 32 * 1024;
+    let mut input = vec![(&props, GeometryType::LineString); boundary + 5];
+    let expected = [0, boundary - 1, boundary, boundary + 4];
+    for i in expected {
+        input[i].1 = GeometryType::Point;
+    }
+    let matcher = Matcher::new(&layers).unwrap();
+    let hits = matcher.scan(&Environment::default()).evaluate_many(&input, |&(props, kind)| (props, kind));
+    assert_eq!(hits.features(0), expected);
+}
+
+#[test]
 fn borrowed_inputs_preserve_presence_geometry_and_suffix_indices() {
     use ml_style_vm::TagTable;
     use std::sync::Arc;

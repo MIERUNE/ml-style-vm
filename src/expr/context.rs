@@ -178,6 +178,35 @@ impl<'a> From<&Environment<'a>> for EvalContext<'a> {
     }
 }
 
+// Borrow the data required by each kind of scan. Only full features can
+// supply coordinates, and filter matches never need a feature ID.
+#[derive(Clone, Copy)]
+pub(crate) enum ScanInput<'a> {
+    Full(&'a Feature),
+    Parts(FeatureParts<'a>),
+    Filter(&'a Properties, GeometryType),
+}
+
+impl<'a> ScanInput<'a> {
+    #[inline]
+    pub(crate) fn properties(self) -> &'a Properties {
+        match self {
+            Self::Full(f) => &f.properties,
+            Self::Parts(p) => p.properties,
+            Self::Filter(properties, _) => properties,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn geometry_type(self) -> Option<GeometryType> {
+        match self {
+            Self::Full(f) => f.geometry_type,
+            Self::Parts(p) => p.geometry_type,
+            Self::Filter(_, kind) => Some(kind),
+        }
+    }
+}
+
 /// Inputs for one evaluation. Build it once with [`EvalContext::at_zoom`] and the `with_`
 /// methods, then reuse it across features with [`EvalContext::set_feature`].
 #[derive(Clone, Default)]
@@ -194,9 +223,7 @@ pub struct EvalContext<'a> {
     /// Running result read by `accumulated`.
     pub accumulated: Option<Value>,
 
-    pub(crate) feature: Option<&'a Feature>,
-    // Only property scans can supply parts. Never set alongside a full feature.
-    pub(crate) parts: Option<&'a FeatureParts<'a>>,
+    pub(crate) input: Option<ScanInput<'a>>,
     pub(crate) feature_state: Option<&'a Object>,
     /// Tile used to locate feature geometry for spatial expressions.
     pub canonical: Option<CanonicalTileId>,
@@ -264,7 +291,10 @@ impl<'a> EvalContext<'a> {
 
     /// The current feature, if any.
     pub fn feature(&self) -> Option<&'a Feature> {
-        self.feature
+        match self.input {
+            Some(ScanInput::Full(f)) => Some(f),
+            _ => None,
+        }
     }
 
     /// State supplied for the current evaluation.
@@ -274,8 +304,12 @@ impl<'a> EvalContext<'a> {
 
     /// Select a feature and clear the previous feature state. Pass `None` to clear both.
     pub fn set_feature(&mut self, feature: impl Into<Option<&'a Feature>>) {
-        self.parts = None;
-        self.feature = feature.into();
+        self.set_input(feature.into().map(ScanInput::Full));
+    }
+
+    #[inline]
+    pub(crate) fn set_input(&mut self, input: impl Into<Option<ScanInput<'a>>>) {
+        self.input = input.into();
         self.feature_state = None;
     }
 
@@ -296,6 +330,18 @@ impl<'a> EvalContext<'a> {
         self
     }
 
+    /// Select borrowed feature parts without constructing a [`Feature`] or cloning its properties.
+    /// Clears any full feature and previous feature state. Spatial expressions see no coordinates.
+    pub fn set_feature_parts(&mut self, parts: impl Into<Option<FeatureParts<'a>>>) {
+        self.set_input(parts.into().map(ScanInput::Parts));
+    }
+
+    /// Select borrowed feature parts, clearing any previous feature and state.
+    pub fn with_feature_parts(mut self, parts: FeatureParts<'a>) -> Self {
+        self.set_feature_parts(parts);
+        self
+    }
+
     /// Attach state to the selected feature.
     pub fn with_feature_state(mut self, state: &'a Object) -> Self {
         self.set_feature_state(state);
@@ -303,7 +349,7 @@ impl<'a> EvalContext<'a> {
     }
 
     pub(super) fn spatial_input(&self) -> Option<(&[Vec<[f64; 2]>], CanonicalTileId)> {
-        let feature = self.feature?;
+        let feature = self.feature()?;
         Some((feature.geometry()?, feature.geometry_tile().or(self.canonical)?))
     }
 
@@ -352,15 +398,103 @@ impl<'a> EvalContext<'a> {
         Value::image(name, available)
     }
 
+    #[inline]
     pub(crate) fn properties(&self) -> Option<&'a Properties> {
-        self.feature.map(|f| &f.properties).or_else(|| self.parts.map(|p| p.properties))
+        self.input.map(ScanInput::properties)
     }
 
     pub(crate) fn feature_id(&self) -> Option<PropertyRef<'a>> {
-        self.feature.and_then(|f| f.id.as_ref().map(PropertyRef::from)).or_else(|| self.parts?.id)
+        match self.input? {
+            ScanInput::Full(f) => f.id.as_ref().map(PropertyRef::from),
+            ScanInput::Parts(p) => p.id,
+            ScanInput::Filter(..) => None,
+        }
     }
 
+    #[inline]
     pub(crate) fn geometry_type(&self) -> Option<GeometryType> {
-        self.feature.and_then(|f| f.geometry_type).or_else(|| self.parts?.geometry_type)
+        self.input?.geometry_type()
+    }
+}
+
+#[test]
+fn switching_to_filter_input_clears_the_previous_feature_and_state() {
+    let feature = Feature::default().with_id(Value::Number(7.)).with_geometry_type(GeometryType::Point);
+    let state = Object::default();
+    let props = Properties::default();
+    let mut ctx = EvalContext::new(&feature).with_feature_state(&state);
+    assert_eq!(ctx.feature_id().and_then(PropertyRef::as_f64), Some(7.));
+    ctx.set_input(ScanInput::Filter(&props, GeometryType::LineString));
+    assert!(ctx.feature().is_none() && ctx.feature_state().is_none() && ctx.feature_id().is_none());
+    assert!(core::ptr::eq(ctx.properties().unwrap(), &props));
+    assert_eq!(ctx.geometry_type(), Some(GeometryType::LineString));
+    ctx.set_feature(&feature);
+    assert_eq!(ctx.feature_id().and_then(PropertyRef::as_f64), Some(7.));
+    assert_eq!(ctx.geometry_type(), Some(GeometryType::Point));
+    assert!(ctx.feature_state().is_none());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{PropertyRef, Value, compile_expression};
+    use alloc::sync::Arc;
+    use serde_json::json;
+
+    #[test]
+    fn borrowed_parts_replace_features_and_never_inherit_their_state() {
+        let feature = Feature::default().with_id(Value::Number(5.)).with_geometry_type(GeometryType::Polygon);
+        let props = Properties::default();
+        let state = Object::default();
+        let mut ctx = EvalContext::new(&feature).with_feature_state(&state);
+        ctx.set_feature_parts(FeatureParts {
+            properties: &props,
+            id: Some(PropertyRef::Number(9.)),
+            geometry_type: Some(GeometryType::Point),
+        });
+        assert!(ctx.feature().is_none() && ctx.feature_state().is_none());
+        assert!(core::ptr::eq(ctx.properties().unwrap(), &props));
+        assert_eq!(ctx.feature_id().and_then(PropertyRef::as_f64), Some(9.));
+        assert_eq!(ctx.geometry_type(), Some(GeometryType::Point));
+        ctx.set_feature_state(&state);
+        ctx.set_feature(&feature);
+        assert!(ctx.feature_state().is_none());
+        assert_eq!(ctx.feature_id().and_then(PropertyRef::as_f64), Some(5.));
+        ctx.set_feature_parts(None);
+        assert!(ctx.feature().is_none() && ctx.feature_id().is_none() && ctx.properties().is_none());
+        assert_eq!(ctx.geometry_type(), None);
+    }
+
+    #[test]
+    fn eval_context_with_feature_parts_evaluates_without_feature_wrapper() {
+        let mut props = Object::new();
+        props.insert("kind".into(), Value::from("road"));
+        let properties = Properties::Object(Arc::new(props));
+        let mut state = Object::new();
+        state.insert("hover".into(), Value::Bool(true));
+
+        let expr = compile_expression(
+            &json!([
+                "concat",
+                ["get", "kind"],
+                ":",
+                ["geometry-type"],
+                ":",
+                ["to-string", ["id"]],
+                ":",
+                ["to-string", ["feature-state", "hover"]]
+            ]),
+            &json!({"type": "string"}),
+            None,
+        )
+        .unwrap();
+        let mut scan = expr.scan();
+        let parts = FeatureParts {
+            properties: &properties,
+            geometry_type: Some(GeometryType::LineString),
+            id: Some(PropertyRef::Number(42.0)),
+        };
+        let ctx = EvalContext::at_zoom(10.0).with_feature_parts(parts).with_feature_state(&state);
+        assert_eq!(scan.evaluate(&ctx).as_str(), Some("road:LineString:42:true"));
     }
 }

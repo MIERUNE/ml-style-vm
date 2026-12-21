@@ -7,6 +7,7 @@ pub struct Profile {
     pub matcher_plans: usize,
     pub constraint_analyses: usize,
     pub classified_rows: usize,
+    /// Calls to Feature::new during the measured phase, including any made by the caller.
     pub owned_features: usize,
     pub grouped_hits: usize,
     pub tile_hits: usize,

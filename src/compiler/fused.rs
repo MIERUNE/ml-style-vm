@@ -158,7 +158,7 @@ fn factor(arena: &Arena, mut terms: Vec<(NodeId, u32)>) -> NodeId {
 pub struct FilterBatch {
     len: usize,
     inputs: InputLayout,
-    pub(super) function: Function<0, true>,
+    pub(super) function: Function<true>,
     // Whether the mask is one test whose false branch is the constant 0.
     #[cfg(feature = "internal-testing")]
     single_outer_test: bool,
@@ -263,17 +263,7 @@ impl FilterBatch {
             if !eligible(e) {
                 break;
             }
-            let arena_cp = arena.checkpoint();
-            let fields_len = inputs.fields.len();
-            let strings_len = inputs.strings.len();
-            let literals_len = inputs.literals.len();
-            let context_len = inputs.context_inputs.len();
-            let order_len = inputs.order_strings.len();
-            let properties = inputs.properties;
-            let zoom_slot = inputs.zoom_slot;
-            let geometry_slot = inputs.geometry_slot;
-            let uses_globals = inputs.uses_globals;
-
+            let checkpoint = inputs.checkpoint(&arena);
             // Keep the per-filter AST node limit independent of batch size so
             // larger batches are bounded by `budget`, `CAP`, and `order_strings`.
             inputs.nodes = 0;
@@ -292,20 +282,7 @@ impl FilterBatch {
             if let Some(test) = lowered {
                 terms.push((test, 1u32 << i));
             } else {
-                if order_len == 0 && inputs.order_strings.is_empty() {
-                    arena.rollback(arena_cp);
-                    inputs.fields.truncate(fields_len);
-                    inputs.strings.truncate(strings_len);
-                    inputs.literals.truncate(literals_len);
-                    inputs.context_inputs.truncate(context_len);
-                    inputs.properties = properties;
-                    inputs.zoom_slot = zoom_slot;
-                    inputs.geometry_slot = geometry_slot;
-                    inputs.uses_globals = uses_globals;
-                } else {
-                    // `order_threshold` may have shifted earlier thresholds in `arena`.
-                    rebuild_prefix = true;
-                }
+                rebuild_prefix = !inputs.try_rollback(&arena, checkpoint);
                 break;
             }
         }
@@ -318,7 +295,7 @@ impl FilterBatch {
         #[cfg(feature = "internal-testing")]
         let single_outer_test =
             matches!(arena.nodes()[mask], Op::If(_, _, no) if matches!(arena.nodes()[no], Op::Const(0.)));
-        let function = Function::build(arena, mask, [], &inputs, len)?;
+        let function = Function::build(arena, mask, &inputs, len)?;
         Some(Self {
             inputs,
             function,
@@ -362,7 +339,7 @@ impl FilterBatch {
         count(2);
         let mut frame = [[0.; 2]; CAP];
         if self.inputs.fill(local, zoom, geometry, Some(props), &mut frame).is_some()
-            && let Some(mask) = self.function.eval(&frame, &mut [])
+            && let Some(mask) = self.function.eval(&frame)
         {
             count(3);
             return FilterResult(mask as u32);

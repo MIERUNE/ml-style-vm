@@ -432,14 +432,12 @@ pub(super) fn check_edit(
     index: usize,
     layer: &J,
     program: &Layer,
-    check_filter: bool,
-    layout_keys: &BTreeSet<String>,
-    paint_keys: &BTreeSet<String>,
+    touched: &super::edits::Touched,
     errors: &mut Vec<Diagnostic>,
 ) {
     let path = LayerPath(index);
     let mut out = Report { diagnostics: Vec::new(), lint: false };
-    if check_filter {
+    if touched.filter {
         out.legacy_filter(path, layer);
         out.filter_state(path, layer, program);
     }
@@ -451,7 +449,7 @@ pub(super) fn check_edit(
         layout: layer.get("layout").unwrap_or(&J::Null),
         paint: layer.get("paint").unwrap_or(&J::Null),
     };
-    for (section, keys) in [("layout", layout_keys), ("paint", paint_keys)] {
+    for (section, keys) in [("layout", &touched.layout), ("paint", &touched.paint)] {
         if !keys.is_empty()
             && let Some(props) = layer.get(section)
         {
@@ -468,7 +466,7 @@ pub(super) fn check_edit(
         }
     }
     if ty == "raster"
-        && (paint_keys.contains("resampling") || paint_keys.contains("raster-resampling"))
+        && (touched.paint.contains("resampling") || touched.paint.contains("raster-resampling"))
         && crate::value::json_truthy(&layer["paint"]["resampling"])
         && crate::value::json_truthy(&layer["paint"]["raster-resampling"])
     {
