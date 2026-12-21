@@ -5,11 +5,15 @@ Status — open.
 The [prototype](../measurements/renderer.md) checks ordered matches and selected
 properties on real tiles. Keep scalar timings for diagnosis only.
 
-- Compare filter grouping, layout sharing and property selection against a
-  specific GL JS worker revision. Check handling of missing attributes in
-  Americana and include a complete Liberty snapshot.
-- Add sparse tiles and a multi-tile traversal with persistent plans. Check
-  warmup convergence across processes and report dispersion.
+The [worker tile comparison](../measurements/worker-tiles.md) checks visible
+layout families and ordered filter hits against GL JS across 129 tiles,
+including sparse tiles. The test retains the compiled groups across tiles.
+
+- Compare property selection and bucket contents with the GL JS worker.
+  Check fractional minimum zooms and promoted IDs, and include a complete
+  Liberty snapshot.
+- Time a multi-tile traversal with persistent plans. Check warmup convergence
+  across processes and report dispersion.
 - Confirm redistribution rights and pin fixtures before enabling scheduled CI.
   Keep renderer-wide claims separate from style evaluation measurements.
 
