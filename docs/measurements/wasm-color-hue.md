@@ -33,8 +33,8 @@ evaluation mismatches. The Wasm checks above exercise the SIMD code.
 ## Timing
 
 Measured on macOS arm64 with Node 26.13.0 and Rust 1.100.1 against `e15bb1c`.
-The intervening documentation merge `5d51f7b` left the sources, benchmarks
-and dependencies unchanged. Both builds used `+simd128`. Each sample covers
+The merges through `6f67d48` left the library sources, benchmarks and
+dependencies unchanged. Both builds used `+simd128`. Each sample covers
 64 passes over 1,024 zoom positions in `benches/color.rs`. The table gives
 median nanoseconds per color and the median of 100 paired before/after
 ratios. Execution order alternated within each block of 20. A ratio above
@@ -42,14 +42,21 @@ one indicates a speedup.
 
 | Space and operation | Before (ns) | After (ns) | Ratio | Faster pairs |
 | --- | ---: | ---: | ---: | ---: |
-| HCL evaluate | 150.97 | 131.99 | 1.142× | 98/100 |
-| HCL batch | 114.51 | 84.89 | 1.356× | 96/100 |
-| OKLCH evaluate | 147.52 | 135.12 | 1.082× | 96/100 |
-| OKLCH batch | 115.13 | 91.24 | 1.277× | 97/100 |
-| Lab evaluate | 127.82 | 110.05 | 1.169× | 99/100 |
-| Lab batch | 92.68 | 67.60 | 1.385× | 98/100 |
-| OKLab evaluate | 220.76 | 202.76 | 1.082× | 97/100 |
-| OKLab batch | 174.98 | 157.79 | 1.108× | 96/100 |
+| HCL evaluate | 150.28 | 132.48 | 1.134× | 92/100 |
+| HCL batch | 112.17 | 85.26 | 1.316× | 96/100 |
+| OKLCH evaluate | 147.68 | 133.74 | 1.101× | 92/100 |
+| OKLCH batch | 113.04 | 88.41 | 1.277× | 96/100 |
+| Lab evaluate | 126.30 | 110.14 | 1.145× | 94/100 |
+| Lab batch | 91.10 | 67.88 | 1.345× | 99/100 |
+| OKLab evaluate | 216.77 | 199.57 | 1.085× | 92/100 |
+| OKLab batch | 172.91 | 154.13 | 1.124× | 93/100 |
+
+An earlier revision shared a new scalar transfer helper with native builds.
+The Linux comparison reported slower OKLCH and OKLab evaluation. The final
+version keeps the existing scalar transfer calls and selects the paired
+implementation only on Wasm SIMD. In a separate 20-pair native check on
+the same Mac, OKLCH and OKLab evaluation and batch ratios were within 1%
+of one. The Linux comparison runs separately in the PR workflow.
 
 These numbers measure fixed-stop interpolation. The fraction of channel
 pairs on the nonlinear branch depends on the colors in the style.
