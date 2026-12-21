@@ -401,22 +401,19 @@ impl Group {
                 && !filters[*i].dependencies().intersects(Dependencies::HOST_CALLBACKS)
                 && FilterBatch::can_specialize(&filters[*i])
         };
-        // Keep both groups stable without a general-purpose sort. After the
-        // last candidate the callback order is already correct. Only mixed
-        // prefixes need scratch space.
-        let Some(last) = self.indices.iter().rposition(eligible) else { return };
+        // Stable partition with one eligibility check per filter. Only the
+        // candidates may be reordered, as the tail can invoke host callbacks.
         let mut tail = Vec::new();
-        let mut n = 0;
-        for pos in 0..=last {
-            let i = self.indices[pos];
-            if pos == last || eligible(&i) {
-                self.indices[n] = i;
-                n += 1;
+        self.indices.retain(|i| {
+            if eligible(i) {
+                true
             } else {
-                tail.push(i);
+                tail.push(*i);
+                false
             }
-        }
-        self.indices[n..last + 1].copy_from_slice(&tail);
+        });
+        let n = self.indices.len();
+        self.indices.append(&mut tail);
         let candidates = &mut self.indices[..n];
         // Put filters with similar input reads in the same mask so lowering can
         // share slots and factor common tests. Only reorder batch candidates:
