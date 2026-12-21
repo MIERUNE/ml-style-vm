@@ -327,8 +327,8 @@ pub(super) fn dispatch_local(
     dispatch_with(expression, ctx, ctx.environment.globals.zoom, expression.compiled.as_deref(), palette, local)
 }
 
-#[cold]
-#[inline(never)]
+// Keep label handling out of the Wasm dispatcher to reduce code size.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn dispatch_label(
     #[cfg_attr(not(feature = "internal-verify-vm"), allow(unused_variables))] expression: &super::Expression,
     label: &label::Label,
