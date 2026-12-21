@@ -34,6 +34,7 @@ use core::ops::Range;
 pub struct FilterPlan {
     pub(crate) filters: Vec<Arc<Expression>>,
     intervals: crate::sync::Mutex<Vec<Arc<Interval>>>,
+    static_bounds: crate::sync::OnceLock<Vec<Option<FilterConstraints>>>,
 }
 
 #[derive(Debug)]
@@ -63,12 +64,24 @@ fn restrict_zooms(e: &Expr, z: f64, range: &mut Range<f64>) {
     }
 }
 
+enum BoundRef<'a> {
+    Borrowed(&'a FilterConstraints),
+    Owned(FilterConstraints),
+}
+
+impl core::ops::Deref for BoundRef<'_> {
+    type Target = FilterConstraints;
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Borrowed(c) => c,
+            Self::Owned(c) => c,
+        }
+    }
+}
+
 // Pick the property that rules out the most filters in the worst case.
 // Each filter counts once, even when many values can select it.
-fn dispatch(
-    bounds: &[FilterConstraints],
-    filters: &[Arc<Expression>],
-) -> Option<(String, HashMap<EqualityKey, Group>)> {
+fn dispatch(bounds: &[BoundRef<'_>], filters: &[Arc<Expression>]) -> Option<(String, HashMap<EqualityKey, Group>)> {
     // Cap extra index entries across all candidate properties. Keep short
     // compilable lists in their original batches.
     let mut remaining = 4096;
@@ -205,7 +218,7 @@ impl FilterPlan {
     }
 
     pub(crate) fn from_vec(filters: Vec<Arc<Expression>>) -> Self {
-        Self { filters, intervals: Default::default() }
+        Self { filters, intervals: Default::default(), static_bounds: crate::sync::OnceLock::new() }
     }
 
     #[cfg(test)]
@@ -237,7 +250,16 @@ impl FilterPlan {
             return plan;
         }
 
-        let plan = Arc::new(Interval::compile(&self.filters, zoom));
+        let static_bounds = self.static_bounds.get_or_init(|| {
+            self.filters
+                .iter()
+                .map(|f| {
+                    (!f.dependencies().intersects(Dependencies::ZOOM | Dependencies::HOST_CALLBACKS))
+                        .then(|| f.filter_constraints(f64::NEG_INFINITY..f64::INFINITY))
+                })
+                .collect()
+        });
+        let plan = Arc::new(Interval::compile(&self.filters, zoom, static_bounds));
         if !plan.zoom_range().is_empty()
             && let Some(mut plans) = crate::sync::try_lock(&self.intervals)
         {
@@ -286,7 +308,7 @@ impl Interval {
     /// Specialize zoom steps, rule out impossible filters, and group filters
     /// that require different values of one property. Other filters run for
     /// every feature. No sorting or eligibility checks are needed by callers.
-    fn compile(filters: &[Arc<Expression>], zoom: f64) -> Self {
+    fn compile(filters: &[Arc<Expression>], zoom: f64, static_bounds: &[Option<FilterConstraints>]) -> Self {
         let mut plan = Self {
             filters: filters.to_vec(),
             zooms: f64::NEG_INFINITY..f64::INFINITY,
@@ -305,15 +327,19 @@ impl Interval {
         }
         // Pruning and dispatch must be valid for every zoom that can hit this entry.
         let domain = plan.zooms.clone();
-        let bounds: Vec<_> = filters
+        let bounds: Vec<BoundRef<'_>> = filters
             .iter()
-            .map(|f| {
+            .enumerate()
+            .map(|(i, f)| {
+                if let Some(cached) = static_bounds.get(i).and_then(Option::as_ref) {
+                    return BoundRef::Borrowed(cached);
+                }
                 // Host callbacks can change between calls. Keep these filters in
                 // input order, even if a later condition proves they cannot match.
                 if f.dependencies().intersects(Dependencies::HOST_CALLBACKS) {
-                    FilterConstraints::unrestricted(&domain)
+                    BoundRef::Owned(FilterConstraints::unrestricted(&domain))
                 } else {
-                    f.filter_constraints(domain.clone())
+                    BoundRef::Owned(f.filter_constraints(domain.clone()))
                 }
             })
             .collect();
@@ -375,8 +401,19 @@ impl Group {
                 && !filters[*i].dependencies().intersects(Dependencies::HOST_CALLBACKS)
                 && FilterBatch::can_specialize(&filters[*i])
         };
-        self.indices.sort_by_key(|i| !eligible(i));
-        let n = self.indices.partition_point(eligible);
+        // Stable partition with one eligibility check per filter. Only the
+        // candidates may be reordered, as the tail can invoke host callbacks.
+        let mut tail = Vec::new();
+        self.indices.retain(|i| {
+            if eligible(i) {
+                true
+            } else {
+                tail.push(*i);
+                false
+            }
+        });
+        let n = self.indices.len();
+        self.indices.append(&mut tail);
         let candidates = &mut self.indices[..n];
         // Put filters with similar input reads in the same mask so lowering can
         // share slots and factor common tests. Only reorder batch candidates:

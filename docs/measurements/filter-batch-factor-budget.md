@@ -133,3 +133,63 @@ c7b0380fdd0abd9ca2691a516dccf844d12ad7b97ac749674a07b340dfdb9546  bright.json
 cargo bench --bench filters -- --mvt 14 openmaptiles "$TILE" "$STYLE"
 cargo bench --bench filters --features internal-filter-profile -- --mvt 14 openmaptiles "$TILE" "$STYLE"
 ```
+
+## Filter packing and Wasm size, 2026-12-22
+
+After merging `51da3e4` into #87, the initial packing and constraint changes
+in `e4a9ce1` exceeded the automatic merge threshold. The table shows bytes
+for the release `styles` benchmark on macOS arm64, Rust 1.100.1, Apple gzip
+475 at level 4. Compare builds within the same environment.
+
+| Revision | `-simd128` | `+simd128` |
+|---|---:|---:|
+| Base `51da3e4` | 610,932 | 607,052 |
+| Initial #87 `e4a9ce1` | 618,004 | 613,526 |
+| Partition up to the last candidate `97c8224` | 608,918 | 604,385 |
+| Stable partition with `Vec::retain` | 606,000 | 601,363 |
+| Final change from base | −4,932 | −5,689 |
+
+Applying one part of the initial diff at a time to the base gave −4 B for
+`src/constraints/`, +5,569 B for `src/compiler/fused/plan.rs` and +4,020 B
+for `src/compiler/{fused,ir}.rs` together without SIMD. Link-time
+optimization changes inlining and code sharing across the binary, so the
+deltas do not add up.
+
+`Group::compile` only needs a stable partition by batch eligibility.
+The old boolean-key sort was already present on the base. Replacing it
+removes specialized sorting routines, including an 8,310-byte quicksort
+body before compression. The temporary vector allocates on the first
+ineligible filter and holds just those indices until the append.
+Callbacks stay in order and large candidate groups still sort by input keys.
+
+The first partition implementation stopped at the last eligible index to
+avoid allocating scratch space for an already ordered tail. On `97c8224`,
+CI measured slower `within` calls for points (+17.7%) and lines (+15.2%).
+The same cases on arm64 took +18.5% and +18.2%. Both benchmarks time
+`Expression::try_evaluate` directly. They never construct filter groups.
+The arm64 binary also changed the generated code for `Within::contains`
+and its polygon loop. The exact cause of the timing change is uncertain.
+
+With the simpler `retain` partition, the same local comparison gave −1.0%
+and +1.0%. None of the 33 local metrics cleared both timing thresholds.
+To repeat this check, use the [paired PR procedure](../benchmarks.md#pull-request-comparisons)
+with just `spatial` and `feature_ops`. Build each with
+`ML_STYLE_BENCH_SAMPLE=1 cargo +1.100 build --release --locked --bench spatial --bench feature_ops`
+and alternate the two revisions over 20 fresh process pairs per suite,
+passing `--bench` to each executable. Apply `timingTable` from
+`scripts/bench.ts` to the combined pairs.
+
+Run the following in separate worktrees for each revision and mode. For
+each isolated build apply only the corresponding paths from
+`git diff 51da3e4 e4a9ce1 -- <paths>` to a fresh base worktree.
+
+```sh
+for mode in -simd128 +simd128; do
+  ML_STYLE_BENCH_SAMPLE=1 RUSTFLAGS="-C target-feature=$mode" \
+    cargo +1.100 build --release --locked --target wasm32-unknown-unknown \
+      --target-dir "target/$mode" --bench styles --message-format=json |
+    jq -r 'select(.target.name == "styles" and .executable) | .executable' |
+    while read -r artifact; do gzip -n -4 -c "$artifact" | wc -c; done
+done
+node docs/measurements/wasm-fn-sizes.mjs "$INITIAL_WASM" "$FINAL_WASM"
+```

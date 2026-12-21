@@ -199,9 +199,35 @@ impl FilterBatch {
                 split(right, start + left.len(), zoom, out);
             }
         }
+
+        let eligible = if zoom.is_some() { Self::can_specialize } else { Self::supports };
         let mut out = Vec::new();
-        for (i, chunk) in filters.chunks(MAX_FILTERS).enumerate() {
-            split(chunk, i * MAX_FILTERS, zoom, &mut out);
+        let mut pos = 0;
+        while pos < filters.len() {
+            if !eligible(filters[pos]) {
+                pos += 1;
+                continue;
+            }
+            let end = (pos + MAX_FILTERS).min(filters.len());
+            let (arena, inputs, terms, rebuild_prefix) = Self::lower_prefix(&filters[pos..end], zoom, eligible);
+            let count = terms.len();
+            if count == 0
+                || (count == 1 && (zoom.is_none() || !filters[pos].dependencies().contains(crate::Dependencies::ZOOM)))
+            {
+                pos += 1;
+                continue;
+            }
+            if rebuild_prefix {
+                split(&filters[pos..pos + count], pos, zoom, &mut out);
+            } else if let Some(batch) = Self::finish(arena, inputs, terms) {
+                out.push((pos..pos + count, batch));
+            } else if count > 2 {
+                let slice = &filters[pos..pos + count];
+                let (left, right) = slice.split_at(slice.len() / 2);
+                split(left, pos, zoom, &mut out);
+                split(right, pos + left.len(), zoom, &mut out);
+            }
+            pos += count;
         }
         out
     }
@@ -218,9 +244,91 @@ impl FilterBatch {
             && (Self::supports(f) || f.dependencies().contains(crate::Dependencies::ZOOM))
     }
 
+    fn lower_prefix(
+        filters: &[&Expression],
+        zoom: Option<f64>,
+        eligible: fn(&Expression) -> bool,
+    ) -> (Arena, InputLayout, Vec<(NodeId, u32)>, bool) {
+        let arena = Arena::default();
+        let mut inputs = InputLayout::default();
+        // The operands use distinct bits, so addition combines them exactly.
+        // Bound unfactored IR growth while allowing shared outer conditions to
+        // collapse in `factor()`. `Function::build` enforces `MAX_OPS` afterward.
+        let mut budget = super::MAX_OPS * 8;
+        let mut terms = Vec::with_capacity(filters.len());
+        let mut rebuild_prefix = false;
+        for (i, &e) in filters.iter().enumerate() {
+            if !eligible(e) {
+                break;
+            }
+            let arena_cp = arena.checkpoint();
+            let fields_len = inputs.fields.len();
+            let strings_len = inputs.strings.len();
+            let literals_len = inputs.literals.len();
+            let context_len = inputs.context_inputs.len();
+            let order_len = inputs.order_strings.len();
+            let properties = inputs.properties;
+            let zoom_slot = inputs.zoom_slot;
+            let geometry_slot = inputs.geometry_slot;
+            let uses_globals = inputs.uses_globals;
+
+            // Keep the per-filter AST node limit independent of batch size so
+            // larger batches are bounded by `budget`, `CAP`, and `order_strings`.
+            inputs.nodes = 0;
+            // An evaluation error rejects the feature in this layer only.
+            let lowered = super::Lowering {
+                arena: &arena,
+                inputs: &mut inputs,
+                state: e.global_state.as_ref(),
+                on_error: Some(false),
+                filter_zoom: zoom,
+                zoom: None,
+            }
+            .lower(&e.expr, Boolean)
+            .filter(|&test| inputs.supports_batch() && arena.budget(test, &mut budget).is_some());
+
+            if let Some(test) = lowered {
+                terms.push((test, 1u32 << i));
+            } else {
+                if order_len == 0 && inputs.order_strings.is_empty() {
+                    arena.rollback(arena_cp);
+                    inputs.fields.truncate(fields_len);
+                    inputs.strings.truncate(strings_len);
+                    inputs.literals.truncate(literals_len);
+                    inputs.context_inputs.truncate(context_len);
+                    inputs.properties = properties;
+                    inputs.zoom_slot = zoom_slot;
+                    inputs.geometry_slot = geometry_slot;
+                    inputs.uses_globals = uses_globals;
+                } else {
+                    // `order_threshold` may have shifted earlier thresholds in `arena`.
+                    rebuild_prefix = true;
+                }
+                break;
+            }
+        }
+        (arena, inputs, terms, rebuild_prefix)
+    }
+
+    fn finish(arena: Arena, inputs: InputLayout, terms: Vec<(NodeId, u32)>) -> Option<Self> {
+        let len = terms.len();
+        let mask = factor(&arena, terms);
+        #[cfg(feature = "internal-testing")]
+        let single_outer_test =
+            matches!(arena.nodes()[mask], Op::If(_, _, no) if matches!(arena.nodes()[no], Op::Const(0.)));
+        let function = Function::build(arena, mask, [], &inputs, len)?;
+        Some(Self {
+            inputs,
+            function,
+            len,
+            #[cfg(feature = "internal-testing")]
+            single_outer_test,
+        })
+    }
+
     fn build(filters: &[&Expression], zoom: Option<f64>) -> Option<Self> {
         let eligible = if zoom.is_some() { Self::can_specialize } else { Self::supports };
-        if filters.is_empty() || filters.len() > MAX_FILTERS || !filters.iter().all(|e| eligible(e)) {
+        if filters.is_empty() || filters.len() > MAX_FILTERS {
             return None;
         }
         // Even one predicate can benefit from eliminating zoom branches.
@@ -229,45 +337,11 @@ impl FilterBatch {
         {
             return None;
         }
-        let arena = Arena::default();
-        let mut inputs = InputLayout::default();
-        // The operands use distinct bits, so addition combines them exactly.
-        // Bound unfactored IR growth while allowing shared outer conditions to
-        // collapse in `factor()`. `Function::build` enforces `MAX_OPS` afterward.
-        let mut budget = super::MAX_OPS * 8;
-        let mut terms = Vec::with_capacity(filters.len());
-        for (i, e) in filters.iter().enumerate() {
-            // Keep the per-filter AST node limit independent of batch size so
-            // larger batches are bounded by `budget`, `CAP`, and `order_strings`.
-            inputs.nodes = 0;
-            // An evaluation error rejects the feature in this layer only.
-            let test = super::Lowering {
-                arena: &arena,
-                inputs: &mut inputs,
-                state: e.global_state.as_ref(),
-                on_error: Some(false),
-                filter_zoom: zoom,
-                zoom: None,
-            }
-            .lower(&e.expr, Boolean)?;
-            if !inputs.supports_batch() {
-                return None;
-            }
-            arena.budget(test, &mut budget)?;
-            terms.push((test, 1u32 << i));
+        let (arena, inputs, terms, _) = Self::lower_prefix(filters, zoom, eligible);
+        if terms.len() != filters.len() {
+            return None;
         }
-        let mask = factor(&arena, terms);
-        #[cfg(feature = "internal-testing")]
-        let single_outer_test =
-            matches!(arena.nodes()[mask], Op::If(_, _, no) if matches!(arena.nodes()[no], Op::Const(0.)));
-        let function = Function::build(arena, mask, [], &inputs, filters.len())?;
-        Some(Self {
-            inputs,
-            function,
-            len: filters.len(),
-            #[cfg(feature = "internal-testing")]
-            single_outer_test,
-        })
+        Self::finish(arena, inputs, terms)
     }
 
     /// Evaluate all predicates on one feature, using the zoom for filter evaluation.

@@ -175,13 +175,7 @@ fn serialize_value(v: &Value, prop_name: &str, available: &[String]) -> Json {
     match v {
         Value::Null => Json::Null,
         Value::Bool(b) => Json::Bool(*b),
-        Value::Number(n) => {
-            if n.is_finite() {
-                serde_json::Number::from_f64(*n).map(Json::Number).unwrap_or(Json::Null)
-            } else {
-                Json::String(n.to_string())
-            }
-        }
+        Value::Number(n) => number_json(*n),
         Value::String(s) => Json::String(s.to_string()),
         Value::Color(c) => {
             let [r, g, b, a] = c.premultiplied_rgba();
@@ -231,16 +225,7 @@ fn serialize_value(v: &Value, prop_name: &str, available: &[String]) -> Json {
             json!({"__type": "colorArray", "values": vals})
         }
         Value::NumberArray(ns) => {
-            let vals: Vec<_> = ns
-                .iter()
-                .map(|n| {
-                    if n.is_finite() {
-                        serde_json::Number::from_f64(*n).map(Json::Number).unwrap_or(Json::Null)
-                    } else {
-                        Json::String(n.to_string())
-                    }
-                })
-                .collect();
+            let vals: Vec<_> = ns.iter().map(|n| number_json(*n)).collect();
             json!({"__type": "numberArray", "values": vals})
         }
         Value::VariableAnchorOffsetCollection(v) => {
@@ -252,22 +237,67 @@ fn serialize_value(v: &Value, prop_name: &str, available: &[String]) -> Json {
     }
 }
 
-fn json_approx_eq(a: &Json, b: &Json) -> bool {
+/// JSON drops the sign of zero; keep it, along with non-finite numbers, as strings
+/// (like `scripts/corpus-oracle.mjs`).
+fn number_json(n: f64) -> Json {
+    if n == 0.0 && n.is_sign_negative() {
+        Json::String("-0".into())
+    } else if n.is_finite() {
+        serde_json::Number::from_f64(n).map(Json::Number).unwrap_or(Json::Null)
+    } else {
+        Json::String(n.to_string())
+    }
+}
+
+/// How closely two serialized results agree. `Approx` and `Mismatch` fail; the counts are
+/// printed so that any loosening is visible.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Agreement {
+    Exact,
+    /// Numbers within 4 units in the last place.
+    Ulps,
+    /// Numbers within a relative error of 1e-6 (or 1e-6 absolute).
+    Approx,
+    Mismatch,
+}
+
+fn ulps_apart(x: f64, y: f64) -> u64 {
+    let key = |v: f64| {
+        let b = v.to_bits() as i64;
+        if b < 0 { i64::MIN - b } else { b }
+    };
+    key(x).abs_diff(key(y))
+}
+
+fn agreement(a: &Json, b: &Json) -> Agreement {
+    agreement_within(a, b, 4)
+}
+
+/// Color channels may differ by up to 64 ULPs: Style Spec JS converts color spaces with
+/// rounded decimal matrices, ml-style-vm with the CSS Color 4 rational ones. In oklch the
+/// difference reaches 16 ULPs (relative 3.5e-15), far below one 8-bit step.
+const COLOR_ULPS: u64 = 64;
+
+fn agreement_within(a: &Json, b: &Json, max_ulps: u64) -> Agreement {
     match (a, b) {
-        (Json::Null, Json::Null) => true,
-        (Json::Bool(x), Json::Bool(y)) => x == y,
-        (Json::String(x), Json::String(y)) => x == y,
         (Json::Number(x), Json::Number(y)) => match (x.as_f64(), y.as_f64()) {
-            (Some(xf), Some(yf)) => (xf - yf).abs() <= 1e-6_f64.max(1e-6 * xf.abs().max(yf.abs())),
-            _ => x == y,
+            (Some(xf), Some(yf)) if xf == yf => Agreement::Exact,
+            (Some(xf), Some(yf)) if ulps_apart(xf, yf) <= max_ulps => Agreement::Ulps,
+            (Some(xf), Some(yf)) if (xf - yf).abs() <= 1e-6_f64.max(1e-6 * xf.abs().max(yf.abs())) => Agreement::Approx,
+            _ => Agreement::Mismatch,
         },
-        (Json::Array(xs), Json::Array(ys)) => {
-            xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| json_approx_eq(x, y))
+        (Json::Array(xs), Json::Array(ys)) if xs.len() == ys.len() => {
+            xs.iter().zip(ys).map(|(x, y)| agreement_within(x, y, max_ulps)).max().unwrap_or(Agreement::Exact)
         }
-        (Json::Object(xs), Json::Object(ys)) => {
-            xs.len() == ys.len() && xs.iter().all(|(k, xv)| ys.get(k).is_some_and(|yv| json_approx_eq(xv, yv)))
+        (Json::Object(xs), Json::Object(ys)) if xs.len() == ys.len() => {
+            let max_ulps = if xs.get("__type") == Some(&json!("color")) { COLOR_ULPS } else { max_ulps };
+            xs.iter()
+                .map(|(k, xv)| ys.get(k).map_or(Agreement::Mismatch, |yv| agreement_within(xv, yv, max_ulps)))
+                .max()
+                .unwrap_or(Agreement::Exact)
         }
-        _ => false,
+        _ if a == b => Agreement::Exact,
+        _ => Agreement::Mismatch,
     }
 }
 
@@ -292,7 +322,15 @@ fn differential_features() -> Vec<Feature> {
     let mut f3 = Feature::new(props_from_json(&json!({})));
     f3.geometry_type = Some(GeometryType::Polygon);
 
-    vec![f1, f2, f3]
+    // Edge values: null and negative-zero properties, numeric and boolean strings,
+    // a translucent color string, a huge number, and an id beyond 2^53.
+    let mut f4 = Feature::new(props_from_json(&json!({
+        "class": null, "name": "Ä ö", "rank": -0.0, "num": "1.5", "color": "rgba(255,0,0,0.5)", "flag": "false", "big": 1e21
+    })));
+    f4.geometry_type = Some(GeometryType::Point);
+    f4.id = Some(Value::Number(9007199254740993.0));
+
+    vec![f1, f2, f3, f4]
 }
 
 #[test]
@@ -330,7 +368,7 @@ fn upstream_gl_js_style_corpus_differential() {
     }
     assert!(js_rows.len() >= min_styles, "JS oracle produced {} styles, expected at least {min_styles}", js_rows.len(),);
 
-    let zooms = [0.0f64, 5.0, 10.0, 14.0];
+    let zooms = [0.0f64, 2.5, 5.0, 10.0, 13.75, 14.0, 22.0];
     let features = differential_features();
     let state_obj = match Value::from_json(&json!({"hover": true, "color": "#00ff00", "opacity": 0.5})) {
         Value::Object(o) => o,
@@ -346,6 +384,10 @@ fn upstream_gl_js_style_corpus_differential() {
     let mut entries_checked = 0usize;
     let mut missing_layers = Vec::new();
     let mut eval_mismatches = Vec::new();
+    let mut raw_mismatches = Vec::new();
+    let mut unsupported: BTreeMap<String, usize> = BTreeMap::new();
+    let mut result_agreement: BTreeMap<Agreement, usize> = BTreeMap::new();
+    let mut raw_agreement: BTreeMap<Agreement, usize> = BTreeMap::new();
     #[cfg_attr(not(feature = "archive"), allow(unused_mut))]
     let mut archive_mismatches: Vec<String> = Vec::new();
 
@@ -403,11 +445,13 @@ fn upstream_gl_js_style_corpus_differential() {
             };
             let kind = entry["kind"].as_str().unwrap();
             let expected = entry["results"].as_array().unwrap();
-            entries_checked += 1;
 
-            let eval_layer = |l: &ml_style_vm::style::Layer| -> Vec<Json> {
+            // Results with defaults applied, and raw results (`try_evaluate`) for properties.
+            // `None` for a property name ml-style-vm does not know: counted, not compared.
+            let eval_layer = |l: &ml_style_vm::style::Layer| -> Option<(Vec<Json>, Vec<Json>)> {
                 let mut out = Vec::with_capacity(zooms.len() * features.len());
-                match kind {
+                let mut raw = Vec::with_capacity(zooms.len() * features.len());
+                let prop = match kind {
                     "filter" => {
                         let filter = l.filter().expect("compiled filter missing");
                         for &z in &zooms {
@@ -418,45 +462,54 @@ fn upstream_gl_js_style_corpus_differential() {
                                 out.push(Json::Bool(filter.evaluate(&ctx).is_truthy()));
                             }
                         }
+                        return Some((out, raw));
                     }
                     "layout" => {
                         let name = entry["name"].as_str().unwrap();
-                        if Layout::from_name(name).is_none() {
-                            return expected.clone();
-                        }
-                        let prop = l.layout(name);
-                        for &z in &zooms {
-                            let env = Environment::at_zoom(z).with_available_images(&available);
-                            for feat in &features {
-                                let mut ctx = env.context().with_feature(feat).with_feature_state(&state_obj);
-                                ctx.canonical = Some(canonical);
-                                out.push(serialize_value(&prop.evaluate(&ctx), name, &available));
-                            }
-                        }
+                        Layout::from_name(name)?;
+                        l.layout(name)
                     }
                     "paint" => {
                         let name = entry["name"].as_str().unwrap();
-                        if Paint::from_name(name).is_none() {
-                            return expected.clone();
-                        }
-                        let prop = l.paint(name);
-                        for &z in &zooms {
-                            let env = Environment::at_zoom(z).with_available_images(&available);
-                            for feat in &features {
-                                let mut ctx = env.context().with_feature(feat).with_feature_state(&state_obj);
-                                ctx.canonical = Some(canonical);
-                                out.push(serialize_value(&prop.evaluate(&ctx), name, &available));
-                            }
-                        }
+                        Paint::from_name(name)?;
+                        l.paint(name)
                     }
                     other => panic!("unknown entry kind: {other}"),
+                };
+                let name = entry["name"].as_str().unwrap();
+                for &z in &zooms {
+                    let env = Environment::at_zoom(z).with_available_images(&available);
+                    for feat in &features {
+                        let mut ctx = env.context().with_feature(feat).with_feature_state(&state_obj);
+                        ctx.canonical = Some(canonical);
+                        out.push(serialize_value(&prop.evaluate(&ctx), name, &available));
+                        raw.push(match prop.try_evaluate(&ctx) {
+                            Ok(Value::Null) => Json::Null,
+                            Ok(v) => serialize_value(&v, name, &available),
+                            Err(_) => json!({"__error": true}),
+                        });
+                    }
                 }
-                out
+                Some((out, raw))
             };
 
-            let actual = eval_layer(layer);
-            if !json_approx_eq(&Json::Array(expected.clone()), &Json::Array(actual.clone())) {
-                eval_mismatches.push(format!("{rel} L{li} {kind} {:?}: js={expected:?} rs={actual:?}", entry["name"]));
+            let Some((actual, actual_raw)) = eval_layer(layer) else {
+                *unsupported.entry(format!("{kind} {}", entry["name"].as_str().unwrap_or("?"))).or_default() += 1;
+                continue;
+            };
+            entries_checked += 1;
+            let label = format!("{rel} L{li} {kind} {:?}", entry["name"]);
+            let a = agreement(&Json::Array(expected.clone()), &Json::Array(actual.clone()));
+            *result_agreement.entry(a).or_default() += 1;
+            if a >= Agreement::Approx {
+                eval_mismatches.push(format!("{label} ({a:?}): js={expected:?} rs={actual:?}"));
+            }
+            if let Some(expected_raw) = entry.get("raw").and_then(Json::as_array) {
+                let a = agreement(&Json::Array(expected_raw.clone()), &Json::Array(actual_raw.clone()));
+                *raw_agreement.entry(a).or_default() += 1;
+                if a >= Agreement::Approx {
+                    raw_mismatches.push(format!("{label} ({a:?}): js={expected_raw:?} rs={actual_raw:?}"));
+                }
             }
 
             #[cfg(feature = "archive")]
@@ -465,7 +518,7 @@ fn upstream_gl_js_style_corpus_differential() {
                     .get(id)
                     .unwrap_or_else(|| panic!("{rel} L{li} ({id}): layer missing after archive restore"));
                 let restored_actual = eval_layer(restored_layer);
-                if actual != restored_actual {
+                if restored_actual.as_ref() != Some(&(actual.clone(), actual_raw.clone())) {
                     archive_mismatches.push(format!(
                         "{rel} L{li} {kind} {:?}: live={actual:?} restored={restored_actual:?}",
                         entry["name"]
@@ -476,7 +529,7 @@ fn upstream_gl_js_style_corpus_differential() {
     }
 
     println!(
-        "upstream_corpus_diff: styles={} both_valid={} both_invalid={} js_invalid_rs_valid={} rs_invalid_js_valid={} entries={} evaluations={} eval_mismatches={} archive_mismatches={}",
+        "upstream_corpus_diff: styles={} both_valid={} both_invalid={} js_invalid_rs_valid={} rs_invalid_js_valid={} entries={} evaluations={} eval_mismatches={} raw_mismatches={} archive_mismatches={}",
         js_rows.len(),
         both_valid,
         both_invalid,
@@ -485,9 +538,14 @@ fn upstream_gl_js_style_corpus_differential() {
         entries_checked,
         entries_checked * zooms.len() * features.len(),
         eval_mismatches.len(),
+        raw_mismatches.len(),
         archive_mismatches.len(),
     );
-
+    println!("upstream_corpus_diff: results agreement {result_agreement:?}; raw agreement {raw_agreement:?}");
+    println!(
+        "upstream_corpus_diff: not compared (unknown to ml-style-vm) {}: {unsupported:?}",
+        unsupported.values().sum::<usize>()
+    );
     let unexpected_js_invalid: Vec<_> =
         js_invalid_rs_valid.iter().filter(|f| !KNOWN_JS_INVALID_RS_VALID.contains(&f.as_str())).collect();
     let unexpected_rs_invalid: Vec<_> =
@@ -511,6 +569,13 @@ fn upstream_gl_js_style_corpus_differential() {
         eval_mismatches.len(),
         eval_mismatches.iter().take(10).cloned().collect::<Vec<_>>().join("\n"),
     );
+    assert!(
+        raw_mismatches.is_empty(),
+        "JS vs Rust raw result mismatches before default substitution ({}):\n{}",
+        raw_mismatches.len(),
+        raw_mismatches.iter().take(10).cloned().collect::<Vec<_>>().join("\n"),
+    );
+    assert!(unsupported.is_empty(), "properties the oracle evaluated but ml-style-vm does not know: {unsupported:?}");
     assert!(
         archive_mismatches.is_empty(),
         "live vs archive-restored evaluation mismatches ({}):\n{}",

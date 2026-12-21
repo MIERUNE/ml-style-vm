@@ -49,6 +49,13 @@ impl Arena {
     pub(super) fn into_nodes(self) -> Vec<Op> {
         self.0.into_inner()
     }
+    pub(super) fn checkpoint(&self) -> (usize, usize) {
+        (self.0.borrow().len(), self.1.borrow().len())
+    }
+    pub(super) fn rollback(&self, (nodes_len, thresholds_len): (usize, usize)) {
+        self.0.borrow_mut().truncate(nodes_len);
+        self.1.borrow_mut().truncate(thresholds_len);
+    }
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn nodes(&self) -> core::cell::Ref<'_, [Op]> {
         core::cell::Ref::map(self.0.borrow(), Vec::as_slice)
