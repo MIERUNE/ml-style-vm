@@ -90,6 +90,34 @@ ran the same number of VM calls and instructions in each phase.
 These checks measure allocation requests and work counts. They do not
 establish a change in elapsed time.
 
+### Paired filter timings
+
+The [PR 110 tile replay](https://github.com/MIERUNE/ml-style-vm/actions/runs/50917953298)
+compared `5d51f7b` with `6b474f7`. To reproduce it, run the tile benchmark
+command under [Local runs](#local-runs) from `6b474f7` with `BASE` pointing to
+a checkout of `5d51f7b`. The `tile-replay` artifact contains the paired
+samples and same-binary controls in `tiles.json`.
+
+The names fixture has a distinct string on every row. Each range below
+covers the median paired time changes for filter phases meeting both
+thresholds (at least 5% and Holm-adjusted p ≤ 0.05 over 26 metrics per mode).
+
+| Mode | Names filter phases meeting both thresholds | Reduction in time |
+| --- | ---: | ---: |
+| Native | 7 of 7 | 7.73%–11.03% |
+| Wasm without SIMD | 4 of 7 | 5.37%–7.02% |
+| Wasm with SIMD | 7 of 7 | 5.80%–8.99% |
+
+No roads filter phase, slowdown or same-binary comparison met both thresholds.
+These results apply to this replay on one CI runner.
+
+The [separate expression benchmark](https://github.com/MIERUNE/ml-style-vm/actions/runs/50917953294)
+on the same commits found slower eight-element numeric `in` and `index-of`
+calls on native and slower `choice` evaluations on Wasm. Reproduce that
+comparison with `node scripts/bench.ts "$BASE"` in the same checkouts.
+Both comparisons predate the follow-up that checks for a scan input
+before resolving its properties.
+
 ### Wasm benchmark sizes
 
 Build each checkout with the same toolchain. For each benchmark, take
