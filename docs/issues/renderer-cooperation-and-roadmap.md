@@ -24,7 +24,7 @@ Fold P1 into the P0 column design rather than adding a separate API.
 The [P0/P1 prototype](../measurements/composite-endpoints.md#typed-paint-columns-and-paired-endpoints)
 now writes caller-owned f32 number and premultiplied color columns. Compared
 with packing `PropertyScan` rows on native arm64, paired composite paint
-took 8.5% and 9.7% less time on two Americana tiles. Every output bit matched.
+took 9.4% and 9.0% less time on two Americana tiles. Every output bit matched.
 Scalar programs still produce `Value` internally. Keep the prototype behind
 `internal-testing` until we measure renderer packing, Wasm and transfer costs.
 Direct typed VM results and internal copy traffic remain open.

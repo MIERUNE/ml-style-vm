@@ -51,7 +51,8 @@ cargo run --release --example p1zoom -- "$STYLES/americana.json" "$TILES/14-1455
 ## Typed paint columns and paired endpoints
 
 2026-12-22, macOS arm64, Rust 1.100.1, release build with
-`internal-testing` on the renderer integration at `6bb8c7e`. See
+`internal-testing` at `3108f8b` on the renderer integration `13ff0a9`.
+All three paths include the tag traversal update from #110 (`8ae8791`). See
 [paint_columns.rs](../../examples/paint_columns.rs) for the native driver.
 The fixtures and hashes are listed in [renderer.md](renderer.md#reproduction).
 
@@ -86,11 +87,11 @@ and 101 timed rounds in rotating order. Change is the median of paired
 
 | Style, tile | Paint | Outputs per endpoint | Values | Packed | Typed | Change | Range of five changes |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Americana A | Source | 139 | 9.25 | 9.29 | 8.04 | −13.4% | −14.3% to −12.2% |
-| Americana A | Composite | 1,439 | 151.46 | 153.33 | 140.38 | −8.5% | −8.7% to −7.7% |
-| Americana B | Source | 204 | 8.50 | 8.50 | 7.29 | −15.0% | −15.4% to −14.0% |
-| Americana B | Composite | 1,838 | 200.25 | 203.54 | 182.96 | −9.7% | −10.2% to −9.6% |
-| Liberty subset A | Source | 170 | 2.83 | 2.92 | 2.42 | −16.9% | −18.6% to −15.3% |
+| Americana A | Source | 139 | 9.42 | 9.54 | 8.17 | −14.4% | −14.7% to −14.1% |
+| Americana A | Composite | 1,439 | 156.08 | 157.67 | 143.42 | −9.4% | −9.6% to −8.6% |
+| Americana B | Source | 204 | 8.92 | 8.96 | 7.46 | −16.7% | −17.4% to −16.3% |
+| Americana B | Composite | 1,838 | 209.46 | 210.96 | 190.92 | −9.0% | −10.5% to −8.5% |
+| Liberty subset A | Source | 170 | 2.88 | 2.92 | 2.42 | −18.3% | −18.6% to −15.5% |
 
 The Liberty subset has no composite paint. The allocator counts a separate
 warmed pass, including allocation and reallocation requests. Values and
@@ -106,7 +107,7 @@ allocator traffic. They do not measure peak memory or internal copy traffic.
 | Americana B | Composite | 950 | 771 | 127,888 | 106,544 | 24,424 |
 | Liberty subset A | Source | 12 | 11 | 2,192 | 2,144 | 680 |
 
-The composite results save about 13–21 µs per tile on these two samples.
+The composite results save about 14–20 µs per tile on these two samples.
 The cost of conversion alone is small compared with running the scans.
 Keep this interface experimental until measurements cover a renderer's
 packing format, Wasm, transfer costs and end-to-end frame time.
