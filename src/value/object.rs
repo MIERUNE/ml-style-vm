@@ -16,7 +16,7 @@ use core::fmt;
 /// assert_eq!(props.get("width").and_then(Value::as_f64), Some(4.0));
 /// ```
 #[derive(Clone, Default)]
-pub struct Object(IndexMap<Arc<str>, Value>);
+pub struct Object(pub(super) IndexMap<Arc<str>, Value>);
 
 impl Object {
     /// Create an empty object.
@@ -79,8 +79,7 @@ impl Object {
     /// Two objects are structurally equal when they have the same keys in the same
     /// insertion order and every corresponding value satisfies [`Value::structural_eq`].
     pub fn structural_eq(&self, other: &Self) -> bool {
-        self.0.len() == other.0.len()
-            && self.0.iter().zip(other.0.iter()).all(|((ka, va), (kb, vb))| ka == kb && va.structural_eq(vb))
+        super::StructuralEq::default().objects(self, other)
     }
 }
 

@@ -3,31 +3,34 @@
 //! The tree evaluator is the reference. Each JSON input is used as a filter, as
 //! line paint values and as a property expression.
 
+#[cfg(not(fuzz_raw))]
+mod mutator;
+
 use ml_style_vm::{
     EvalContext, Expression, Feature, GeometryType, Properties, TagTable, Value,
     analysis::Dependencies,
     analysis::PropertyKeys,
+    color::Color,
     compile_filter, compile_property_expression,
     plan::{FilterBatch, FilterPlan, FilterSet},
     style::{Style, optimize},
 };
 use serde_json::{Value as Json, json};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 const SLOW: Duration = Duration::from_secs(1);
 const ZOOMS: [f64; 5] = [0., 2., 7.999999999999999, 8., 14.5];
 
-fn props() -> Json {
-    json!({"x": 2, "y": -0.0, "class": "road", "name": "ab", "v": "1", "b": true, "n": null})
-}
+static PROPS: LazyLock<Json> =
+    LazyLock::new(|| json!({"x": 2, "y": -0.0, "class": "road", "name": "ab", "v": "1", "b": true, "n": null}));
+static FEATURES: LazyLock<Vec<Feature>> = LazyLock::new(features);
 
 // Every property set appears as an object and as tags. A second table holds the
 // same values in a different order, so equal indices mean different values.
 fn features() -> Vec<Feature> {
-    let props = props();
-    let Value::Object(object) = Value::from_json(&props) else { unreachable!() };
-    let entries: Vec<(&String, &Json)> = props.as_object().unwrap().iter().collect();
+    let Value::Object(object) = Value::from_json(&PROPS) else { unreachable!() };
+    let entries: Vec<(&String, &Json)> = PROPS.as_object().unwrap().iter().collect();
     let table = |rotate: usize| {
         let mut values: Vec<Value> = entries.iter().map(|(_, v)| Value::from_json(v)).collect();
         values.rotate_left(rotate);
@@ -57,25 +60,38 @@ fn timed<T>(what: &str, f: impl FnOnce() -> T) -> T {
     r
 }
 
-fn bits(v: &Value) -> String {
-    match v {
-        Value::Number(n) => format!("n{:x}", n.to_bits()),
-        other => format!("{other:?}"),
-    }
-}
-
 #[derive(Debug, PartialEq)]
 enum Outcome {
+    Null,
     Boolean(bool),
+    Number(u64),
+    Color([u64; 4]),
     Other(String),
     Error,
+}
+
+// Keep signed zero and NaN payloads distinct without formatting every numeric paint value.
+fn bits(v: &Value) -> Outcome {
+    match v {
+        Value::Null => Outcome::Null,
+        Value::Bool(b) => Outcome::Boolean(*b),
+        Value::Number(n) => Outcome::Number(n.to_bits()),
+        Value::Color(c) => {
+            // Transparent and out-of-gamut colors may retain additional channels.
+            let [r, g, b, a] = c.premultiplied_rgba();
+            if a != 0. && **c == Color::premultiplied(r, g, b, a) {
+                return Outcome::Color([r, g, b, a].map(f64::to_bits));
+            }
+            Outcome::Other(format!("{v:?}"))
+        }
+        _ => Outcome::Other(format!("{v:?}")),
+    }
 }
 
 fn outcome(e: &Expression, feature: &Feature, z: f64) -> Outcome {
     let ctx = EvalContext::at_zoom(z).with_feature(feature);
     match e.evaluate_tree(&ctx) {
-        Ok(Value::Bool(b)) => Outcome::Boolean(b),
-        Ok(v) => Outcome::Other(bits(&v)),
+        Ok(v) => bits(&v),
         Err(_) => Outcome::Error,
     }
 }
@@ -86,8 +102,7 @@ const PER_GEOMETRY: usize = 7;
 
 // The static analyses must agree with what evaluation actually observes.
 fn check_analysis(e: &Expression, features: &[Feature], filter: bool) {
-    let results: Vec<Vec<Outcome>> =
-        features.iter().map(|f| ZOOMS.iter().map(|&z| outcome(e, f, z)).collect()).collect();
+    let results: Vec<_> = features.iter().map(|f| ZOOMS.map(|z| outcome(e, f, z))).collect();
     let deps = e.dependencies();
     for (zi, z) in ZOOMS.iter().enumerate() {
         let column: Vec<&Outcome> = results.iter().map(|r| &r[zi]).collect();
@@ -101,8 +116,8 @@ fn check_analysis(e: &Expression, features: &[Feature], filter: bool) {
         }
         if !deps.intersects(Dependencies::GEOMETRY_TYPE) && !deps.intersects(Dependencies::GEOMETRY) {
             for i in 0..PER_GEOMETRY {
-                let same: Vec<_> = column.iter().skip(i).step_by(PER_GEOMETRY).collect();
-                assert!(same.iter().all(|r| *r == same[0]), "reads no geometry type but varies at z={z}: {same:?}");
+                let mut same = column.iter().skip(i).step_by(PER_GEOMETRY);
+                assert!(same.all(|r| *r == column[i]), "reads no geometry type but varies at z={z}: {column:?}");
             }
         }
     }
@@ -112,8 +127,7 @@ fn check_analysis(e: &Expression, features: &[Feature], filter: bool) {
         }
     }
     if let PropertyKeys::Known(keys) = e.property_keys() {
-        let all = props();
-        let kept: serde_json::Map<String, Json> = all
+        let kept: serde_json::Map<String, Json> = PROPS
             .as_object()
             .unwrap()
             .iter()
@@ -127,7 +141,7 @@ fn check_analysis(e: &Expression, features: &[Feature], filter: bool) {
                 input.geometry_type = f.geometry_type;
                 input
             };
-            let got: Vec<Outcome> = ZOOMS.iter().map(|&z| outcome(e, &reduced, z)).collect();
+            let got = ZOOMS.map(|z| outcome(e, &reduced, z));
             assert_eq!(&got, r, "unlisted properties change the result; keys={keys:?}");
         }
     }
@@ -149,7 +163,7 @@ fn check_analysis(e: &Expression, features: &[Feature], filter: bool) {
                 constraints.zoom_ranges()
             );
             for f in matched {
-                for key in props().as_object().unwrap().keys().map(String::as_str).chain(["absent"]) {
+                for key in PROPS.as_object().unwrap().keys().map(String::as_str).chain(["absent"]) {
                     let Some(allowed) = constraints.property_values(key) else { continue };
                     let actual = f.properties.get(key).map(|v| v.to_value()).unwrap_or(Value::Null);
                     assert!(
@@ -238,56 +252,48 @@ fn line_style(input: &Json) -> Json {
     ]})
 }
 
-fn paint_values(doc: &Style, layer: usize, feature: &Feature, z: f64) -> Vec<String> {
-    let layer = &doc.layers()[layer];
-    PAINT.iter().map(|&k| bits(&layer.paint(k).evaluate(&EvalContext::at_zoom(z).with_feature(feature)))).collect()
-}
-
-fn check_line(doc: &Style, features: &[Feature]) {
-    for layer in doc.layers() {
-        for key in PAINT {
-            if let Some(e) = layer.paint(key).as_expression() {
-                check_analysis(e, features, false);
-            }
-        }
-    }
+fn check_line(doc: &Style, optimized: &Style, features: &[Feature]) {
+    assert_eq!(optimized.layers().len(), doc.layers().len());
+    let mut checked = Vec::new();
     for (i, layer) in doc.layers().iter().enumerate() {
         use ml_style_vm::style::Paint::*;
-        let Some(plan) =
-            layer.prepare_properties([LineOpacity, LineWidth, LineGapWidth, LineOffset, LineBlur, LineColor])
-        else {
-            continue;
-        };
+        let original = PAINT.map(|key| layer.paint(key));
+        let rewritten = PAINT.map(|key| optimized.layers()[i].paint(key));
+        // The style compiler can share one expression across several properties.
+        for e in original.iter().filter_map(|p| p.as_expression()) {
+            if !checked.iter().any(|&other| std::ptr::eq(e, other)) {
+                check_analysis(e, features, false);
+                checked.push(e);
+            }
+        }
+        let plan = layer.prepare_properties([LineOpacity, LineWidth, LineGapWidth, LineOffset, LineBlur, LineColor]);
         for z in ZOOMS {
-            let mut scan = plan.scan(&ml_style_vm::Environment::at_zoom(z));
+            let mut scan = plan.as_ref().map(|p| p.scan(&ml_style_vm::Environment::at_zoom(z)));
             for feature in features {
-                let want = paint_values(doc, i, feature, z);
-                let got: Vec<_> = scan.evaluate(feature).iter().map(bits).collect();
-                assert_eq!(got, want, "line properties layer {i} z={z} {feature:?}");
+                let ctx = EvalContext::at_zoom(z).with_feature(feature);
+                let row = scan.as_mut().map(|s| s.evaluate(feature));
+                if let Some(values) = row {
+                    assert_eq!(values.len(), PAINT.len());
+                }
+                for (j, key) in PAINT.iter().enumerate() {
+                    let want = bits(&original[j].evaluate(&ctx));
+                    if let Some(values) = row {
+                        assert_eq!(bits(&values[j]), want, "scan layer {i} {key} z={z} {feature:?}");
+                    }
+                    assert_eq!(bits(&rewritten[j].evaluate(&ctx)), want, "optimized layer {i} {key} z={z} {feature:?}");
+                }
             }
         }
     }
 }
 
-fn check_optimizer(style: &Json, original: &Style, features: &[Feature]) {
-    let mut optimized = style.clone();
+fn check_optimizer(mut optimized: Json, original: &Style, features: &[Feature]) {
     timed("optimizing", || optimize(&mut optimized));
     let mut again = optimized.clone();
     optimize(&mut again);
     assert_eq!(again, optimized, "optimize is not idempotent");
     let doc = timed("compiling an optimized style", || Style::parse_lenient(optimized));
-    assert_eq!(doc.layers().len(), original.layers().len());
-    for i in 0..doc.layers().len() {
-        for feature in features {
-            for z in ZOOMS {
-                assert_eq!(
-                    paint_values(&doc, i, feature, z),
-                    paint_values(original, i, feature, z),
-                    "optimized layer {i} z={z} {feature:?}"
-                );
-            }
-        }
-    }
+    check_line(original, &doc, features);
 }
 
 fn check_properties(input: &Json) {
@@ -310,12 +316,10 @@ pub unsafe extern "C" fn LLVMFuzzerTestOneInput(data: *const u8, size: usize) ->
     }
     let bytes = unsafe { std::slice::from_raw_parts(data, size) };
     let Ok(input) = serde_json::from_slice::<Json>(bytes) else { return -1 };
-    let features = features();
     check_properties(&input);
-    check_filter(&input, &features);
+    check_filter(&input, &FEATURES);
     let style = line_style(&input);
     let doc = timed("compiling a style", || Style::parse_lenient(style.clone()));
-    check_line(&doc, &features);
-    check_optimizer(&style, &doc, &features);
+    check_optimizer(style, &doc, &FEATURES);
     0
 }

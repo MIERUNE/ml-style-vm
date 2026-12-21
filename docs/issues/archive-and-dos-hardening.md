@@ -19,6 +19,15 @@ canonical LEB128 scalars, sorted `PropertyKeys`, and duplicate map-key
 rejection. Several robustness gaps remain when handling untrusted styles,
 cached archives, or multi-threaded hosts.
 
+## Structural comparisons
+
+Resolved for `Value`, `Object` and `GlobalState`. Rust callers can construct
+deep or shared values directly, bypassing JSON and archive limits. Structural
+comparison now uses an explicit stack and remembers pairs of container
+allocations across the comparison. Scratch space grows with nesting depth
+and the number of distinct pairs. Cache comparisons still use reference
+identity for containers of values. See the [regression checks](../measurements/archive-dag-dos.md#structural-comparison-of-runtime-values).
+
 ## Proposed scope
 
 - ~~**Archive fuzz smoke test**~~: CI now exercises raw and checksum-repaired
