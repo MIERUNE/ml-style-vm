@@ -193,6 +193,36 @@ For vector sources, `TileJson::sparse` defaults to `false`. A style can explicit
 
 For vector sources, `vector_encoding()` returns `VectorEncoding::Mvt` (the default) or `VectorEncoding::Mlt`. The caller supplies the tile decoder. For raster DEM sources, `dem_encoding()` defaults to `DemEncoding::Mapbox`. For `DemEncoding::Custom`, read the coefficients from `TiledSource::dem_factors`.
 
+### Select updates by global state key
+
+Call `Layer::global_state_keys()` once per compiled layer revision. Cache the
+returned `analysis::LayerGlobalStateKeys` and check every group that intersects
+the changed keys. A single key can affect multiple groups. With incomplete
+inputs the method returns `None`, so keep the layer eligible for a full update.
+
+```rust
+use ml_style_vm::style::Style;
+use serde_json::json;
+
+let style = Style::parse_lenient(json!({"layers":[{
+    "id":"roads", "type":"line",
+    "layout":{"visibility":["global-state","show"]},
+    "paint":{"line-width":["number",["global-state","width"],1]}
+}]}));
+let layer = &style.layers()[0];
+let keys = layer.global_state_keys().unwrap();
+assert!(keys.visibility.contains("show"));
+assert!(!keys.layout.contains("show"));
+assert!(keys.paint.contains("width"));
+assert!(layer.paint("line-width").global_state_keys().contains("width"));
+```
+
+Use `Expression::global_state_keys()` for a filter or expression and
+`PropValue::global_state_keys()` to select individual properties. These
+sets include every branch and binding, even when compilation fixed the
+value of a global. The host decides which resources to rebuild. Runtime
+dependency flags still describe the inputs needed for evaluation.
+
 ### Find the feature properties a style reads
 
 `Expression::property_keys()` and `PropValue::property_keys()` inspect compiled expressions, filters and legacy functions on demand. `Layer::property_keys()` also includes paint, layout and token substitution in `text-field` and `icon-image`. Use `PropertyKeys::for_layers` to combine selected layers, or query a document by source, source layer and a half-open range of style zooms.

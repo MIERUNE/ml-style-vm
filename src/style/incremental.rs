@@ -4,7 +4,7 @@ use super::{
     Diagnostic, Style,
     programs::{Declaration, Syntax},
 };
-use crate::{Expr, Expression, Node, ParseError, hash::HashMap};
+use crate::{Expression, ParseError, hash::HashMap};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use serde_json::Value as J;
@@ -106,11 +106,8 @@ pub(super) struct Reuse<'a> {
     pub(super) keys: Vec<Arc<[u8]>>,
 }
 
-fn unchanged(expr: &Expr, old: &J, new: &J) -> bool {
-    if let Node::GlobalState(key) = &expr.node {
-        return Syntax(&old[key]["default"]) == Syntax(&new[key]["default"]);
-    }
-    expr.try_each_child(|child| unchanged(child, old, new).then_some(())).is_some()
+fn unchanged(expr: &Expression, old: &J, new: &J) -> bool {
+    expr.all_global_state_keys(|key| Syntax(&old[key]["default"]) == Syntax(&new[key]["default"]))
 }
 
 impl Reuse<'_> {
@@ -137,7 +134,7 @@ impl Reuse<'_> {
                 self.previous
                     .programs
                     .get(key)
-                    .is_some_and(|expr| unchanged(&expr.expr, &self.previous.state, &self.next.state))
+                    .is_some_and(|expr| unchanged(expr, &self.previous.state, &self.next.state))
             })
         {
             return None;
@@ -192,7 +189,7 @@ impl Reuse<'_> {
             return Ok((expr.clone(), Some(key.clone())));
         }
         let program = match self.previous.programs.get(key.as_slice()) {
-            Some(expr) if self.same_state || unchanged(&expr.expr, &self.previous.state, &self.next.state) => {
+            Some(expr) if self.same_state || unchanged(expr, &self.previous.state, &self.next.state) => {
                 self.next.reused += 1;
                 expr.clone()
             }

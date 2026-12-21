@@ -60,23 +60,20 @@ Checked in source and with a scratch example on `de3cd8d`.
   `match` over `["get", "class"]` report `Compiled`. The typical hover
   highlight therefore takes the tree evaluator on every update.
 
-## Proposed API shape
+## Global state key API
 
-Not implemented. Follows the existing `PropertyKeys` convention instead of
-the public-field `StateKeySet` struct in the roadmap draft.
+Implemented (`analysis::LayerGlobalStateKeys`, `Expression::global_state_keys`,
+`PropValue::global_state_keys`, `Layer::global_state_keys`). See
+[usage](../usage.md#select-updates-by-global-state-key). The host can cache
+the result without changing the compiled expression or archive layout.
+`Expression` and `PropValue` return a sorted set. `Layer` returns a separate
+set for each of filter, layout, paint and visibility, or `None` when
+uncompiled inputs make a complete answer impossible. The incremental
+compiler shares the traversal and stops on the first changed default.
 
-```rust
-pub enum StateKeys { Known(BTreeSet<String>), All }
-impl Expression { pub fn feature_state_keys(&self) -> StateKeys; pub fn global_state_keys(&self) -> BTreeSet<String>; }
-impl PropValue  { /* same two methods, including legacy functions (no state) */ }
-impl Layer      { /* global-state keys split by filter, layout, paint and visibility */ }
-```
-
-- Keep feature-state and global-state separate. They invalidate different
-  things (paint ranges vs source reloads, paint values or visibility).
-- `global_state_keys` can return a plain set because keys are literal.
-- Per-layer splitting mirrors GL JS's three categories, so a GL JS adapter and
-  `ml2drender` can share it.
+Feature-state key sets remain open. A computed key must conservatively
+match every changed feature-state key. Host update scheduling and changed
+feature ID tracking are separate from this analysis.
 
 ## Where state appears
 

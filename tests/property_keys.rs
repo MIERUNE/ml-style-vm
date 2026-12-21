@@ -128,3 +128,49 @@ fn aggregate_exact_sources_and_intersect_half_open_zoom_ranges() {
     assert_eq!(doc.property_keys("geo", None, 0.0..20.0), known(&["route"]));
     assert_eq!(PropertyKeys::for_layers(doc.layers()), PropertyKeys::All);
 }
+
+#[test]
+fn global_state_reads_include_bound_values_bindings_and_all_branches() {
+    let input = json!([
+        "let",
+        "unused",
+        ["global-state", "unused"],
+        [
+            "case",
+            ["==", ["global-state", "mode"], "a"],
+            ["global-state", "mode"],
+            ["coalesce", ["feature-state", "hover"], ["get", "name"], ["global-state", ""]]
+        ]
+    ]);
+    let state = ml_style_vm::GlobalState::from_values(&json!({"mode":"a"})).unwrap();
+    for binding in [None, Some(&state)] {
+        let e = compile_expression(&input, &J::Null, binding).unwrap();
+        assert_eq!(e.global_state_keys(), ["".into(), "mode".into(), "unused".into()].into());
+    }
+    let inert = compile_expression(&json!(["literal", ["global-state", "ignored"]]), &J::Null, None).unwrap();
+    assert!(inert.global_state_keys().is_empty());
+}
+
+#[test]
+fn global_state_groups_preserve_overlaps_and_separate_visibility() {
+    let doc = Style::parse_lenient(json!({"layers":[
+        {"id":"roads","type":"line",
+         "filter":["==",["get","kind"],["global-state","kind"]],
+         "layout":{"visibility":["global-state","show"], "line-cap":["global-state","cap"]},
+         "paint":{"line-width":["number",["global-state","width"],1],
+                  "line-opacity":["case",["==",["global-state","kind"],"road"],1,0]}},
+        {"id":"constant","type":"line","paint":{"line-width":{"stops":[[1,1],[5,2]]}}},
+        {"id":"bad","type":"line","paint":{"line-width":["global-state",1]}}
+    ]}));
+    let l = &doc.layers()[0];
+    let k = l.global_state_keys().unwrap();
+    assert_eq!(k.filter, ["kind".into()].into());
+    assert_eq!(k.layout, ["cap".into()].into());
+    assert_eq!(k.visibility, ["show".into()].into());
+    assert_eq!(k.paint, ["kind".into(), "width".into()].into());
+    assert_eq!(l.paint("line-width").global_state_keys(), ["width".into()].into());
+    assert_eq!(l.filter().unwrap().global_state_keys(), k.filter);
+    assert_eq!(doc.layers()[1].global_state_keys(), Some(Default::default()));
+    assert!(doc.layers()[1].paint("line-width").global_state_keys().is_empty());
+    assert!(doc.layers()[2].global_state_keys().is_none());
+}
