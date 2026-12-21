@@ -96,8 +96,8 @@ preserving program-local slot assignments. Value encodings remain local.
 ## 4. Supporting infrastructure
 
 ### 4.1 Live differential fuzzer against `@maplibre/maplibre-gl-style-spec`
-- **Observation**: `fuzz/style.rs` currently compares `ml-style-vm`'s internal paths against its own tree evaluator, while upstream compatibility checks (`tests/compatibility/*.json`) are static snapshots.
-- **Idea**: Build a persistent Node.js oracle running `@maplibre/maplibre-gl-style-spec` alongside `ml-style-vm` (native CLI or WASM), driven by a grammar-based generator covering expressions, filters, legacy functions, `validateStyleMin`, and `resolveTokens`. This directly catches spec edge cases (such as `["format", null]`, `vertical-align: ""`, `number-format` validation) automatically.
+- **Status**: Partially addressed. The [expression replay example](../measurements/expression-replay/README.md) runs a persistent Node.js oracle, generates typed and untyped expressions and reduces differences ([measurements](../measurements/expression-differential.md)). It found the [property name and `match` label bug](../compatibility.md#property-names-and-match-labels) in Style Spec JS.
+- **Remaining**: Extend generation to legacy filters, legacy functions, `validateStyleMin`, `resolveTokens` and whole style documents, which would catch cases such as `["format", null]`, `vertical-align: ""` and `number-format` validation.
 
 ### 4.2 Structure-aware fuzzing
 

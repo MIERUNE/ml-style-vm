@@ -93,7 +93,7 @@ fn layout_groups_match_upstream_group_by_layout() {
 }
 
 mod expressions {
-    use ml_style_vm::{EvalContext, Feature, Object, Properties, Value, compile_expression};
+    use ml_style_vm::{EvalContext, Feature, Object, Properties, Value, compile_expression, compile_filter};
     use serde_json::{Value as Json, json};
     use std::sync::Arc;
 
@@ -125,6 +125,28 @@ mod expressions {
                 } else {
                     assert!(actual.is_null(), "{key}");
                 }
+            }
+        }
+    }
+
+    // Legacy filters read the same keys; Style Spec JS 27.6.0 returns true for
+    // `["has", "__proto__"]` and false for `["!has", "constructor"]` on any feature.
+    #[test]
+    fn legacy_filters_treat_prototype_names_as_data() {
+        for key in ["__proto__", "constructor", "toString", "hasOwnProperty"] {
+            for input in [None, Some(Value::from("road"))] {
+                let mut properties = Object::new();
+                if let Some(value) = &input {
+                    properties.insert(key.into(), value.clone());
+                }
+                let feature = Feature::new(Properties::Object(Arc::new(properties)));
+                let ctx = EvalContext::new(&feature);
+                let test = |filter: Json| compile_filter(&filter, None).unwrap().try_evaluate(&ctx).unwrap().as_bool();
+                let present = input.is_some();
+                assert_eq!(test(json!(["has", key])), Some(present), "has {key}");
+                assert_eq!(test(json!(["!has", key])), Some(!present), "!has {key}");
+                assert_eq!(test(json!(["==", key, "road"])), Some(present), "== {key}");
+                assert_eq!(test(json!(["in", key, "road"])), Some(present), "in {key}");
             }
         }
     }

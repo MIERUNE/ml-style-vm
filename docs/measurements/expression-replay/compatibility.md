@@ -55,6 +55,28 @@ the same feature state.
 {"expression":["sin",["*",1e21,["tan",["feature-state","fs"]]]],"cases":[{"featureState":{"fs":2.5}}]}
 ```
 
+### Precision recheck
+
+[`precision.py`](precision.py) rechecks the 897 typed value and runtime
+reports with a looser comparator. Numbers agree within 4 ULPs (64 for color
+channels) or 1e-12 absolute, and strings agree when they differ only in such
+numbers. Reports with a prototype-name lookup count separately unless they
+already agree. Regenerated at `d1d169a` for seeds 3–5:
+
+| Group | Reports |
+|---|---:|
+| Prototype-name lookup, still different | 637 |
+| Agree under the looser comparator | 243 |
+| Agree, and contain `tan` | 16 |
+| Differ and contain `tan` (seed 5 request 7598 above) | 1 |
+
+This covers all 261 remaining reports. The near-zero cases are mostly color
+channels that cancel after an HCL round trip, such as a green channel of
+7.468544266833e-7 in JS and 7.468544266875e-7 in Rust. The `libm` crate's
+`tan` differs from V8 by one ULP at some inputs. V8 is correctly rounded at 1
+and 1.5. For example, `tan(1)` is 1.5574077246549023 in V8 and
+1.557407724654902 in Rust; the exact value is 1.55740772465490223….
+
 ## Reproduce
 
 Generate the six JSONL reports with the release build and package pin in
@@ -73,6 +95,7 @@ do
     "$classifier" --compare < "$file" > "$file.classified"
 done
 cargo test --locked --test compatibility expressions
+python3 docs/measurements/expression-replay/precision.py typed-3.jsonl typed-4.jsonl typed-5.jsonl
 ```
 
 The Rust tests run without Node. The [saved controls](edge-cases.jsonl)

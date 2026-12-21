@@ -81,9 +81,10 @@ the parser with the VM, so independent Style Spec comparisons still matter.
   210,000-request run found differences for inherited JS property names,
   RGBA array conversion and numeric precision. The [compatibility guide](../compatibility.md#property-names-and-match-labels)
   and [regression tests](../../tests/compatibility.rs) record the decisions
-  for lookups, labels and color arrays. The [remaining 261 reports](../measurements/expression-replay/compatibility.md#remaining-reports)
-  include mixed causes and amplified rounding differences. Investigating
-  these and testing full styles remain open.
+  for lookups, labels and color arrays. The [remaining 261 reports](../measurements/expression-replay/compatibility.md#precision-recheck)
+  are near-zero rounding and a one-ULP `libm` `tan` difference. Deciding
+  whether to match V8's `tan`, extending generation to legacy filters and
+  functions, and testing full styles remain open.
 
 ## Checks before adoption
 

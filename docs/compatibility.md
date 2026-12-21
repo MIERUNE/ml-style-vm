@@ -27,10 +27,13 @@ to null, `has` returns true. A `match` label with any of these names selects
 its branch like any other string. Repeating the same label, even in a
 different group, is a parse error.
 
-Style Spec JS 27.6.0 can find inherited names when reading a property or
-checking for duplicate labels. The VM follows the supplied data and the
-labels in the expression. A style shared across engines can avoid these
-differences by choosing names outside JavaScript's object prototype.
+Style Spec JS 27.6.0 finds these names on `Object.prototype` when reading a
+property (`["get", "__proto__"]` is `{}`, `["has", "toString"]` and the
+legacy `["has", "__proto__"]` are true on every feature) and when checking
+for duplicate `match` labels, so a single `"__proto__"` label fails with
+`Branch labels must be unique.` We treat this as an upstream bug and do not
+reproduce it. Until it is fixed, a style shared across engines can avoid the
+difference by choosing names outside JavaScript's object prototype.
 
 ## Color arrays and alpha
 
