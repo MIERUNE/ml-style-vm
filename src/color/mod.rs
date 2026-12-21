@@ -2,6 +2,10 @@
 
 use alloc::string::String;
 mod css;
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+mod gamma;
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+mod hue;
 mod interpolation;
 mod named;
 mod spaces;

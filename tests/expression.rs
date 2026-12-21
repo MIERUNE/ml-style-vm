@@ -42,6 +42,39 @@ pub extern "C" fn run_expressions() -> usize {
     })
 }
 
+/// Compare both Wasm builds through the public API, including hue wrap,
+/// missing hue, transparent stops and the OKLab conversion through OKLCH.
+#[cfg(target_arch = "wasm32")]
+#[unsafe(no_mangle)]
+pub extern "C" fn run_color_samples() {
+    use ml_style_vm::color::{Color, ColorSpace};
+    #[link(wasm_import_module = "env")]
+    unsafe extern "C" {
+        safe fn color_sample(r: f64, g: f64, b: f64, a: f64);
+    }
+    for space in [ColorSpace::Hcl, ColorSpace::Oklch, ColorSpace::Oklab, ColorSpace::Lab] {
+        for (from, to) in [
+            ("#f00", "#0f0"),
+            ("#0f0", "#00f"),
+            ("#00f", "#f00"),
+            ("#eee", "#fe427880"),
+            ("#f000", "#52bb8a"),
+            ("#000", "#fff"),
+            ("#010203", "#101112"),
+            ("oklch(65% 0.4 270)", "oklch(70% 0.4 30)"),
+        ] {
+            let (from, to) = (Color::parse(from).unwrap(), Color::parse(to).unwrap());
+            for i in 0..=4096 {
+                let color = Color::interpolate(&from, &to, i as f64 / 4096.0, space);
+                // Display P3 also observes channels clipped by rgba().
+                for [r, g, b, a] in [color.rgba(), color.display_p3()] {
+                    color_sample(r, g, b, a);
+                }
+            }
+        }
+    }
+}
+
 /// Compile, evaluate, and explicitly drop worst-case MAX_JSON_DEPTH (128)
 /// nested expressions (`all`, `any`, `case`, `let`, `format`) to verify
 /// headroom under wasm32's ~1 MiB call stack.
