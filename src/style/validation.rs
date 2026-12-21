@@ -252,83 +252,91 @@ impl Report {
         };
         let rules = &RULES[format!("{section}_{}", context.ty)];
         for (key, v) in map {
-            if section == "paint" && paint_transition(context.ty, key) {
-                super::root::check_transition(
-                    v,
-                    format_args!("{}.paint[{key:?}]", context.path),
-                    &mut |code, path, message| self.error(code, path, message),
-                );
-                continue;
+            self.property(section, key, v, rules, context, layer);
+        }
+    }
+
+    fn property(
+        &mut self,
+        section: &str,
+        key: &str,
+        v: &J,
+        rules: &J,
+        context: &DeclarationContext<'_>,
+        layer: &Layer,
+    ) {
+        if section == "paint" && paint_transition(context.ty, key) {
+            super::root::check_transition(
+                v,
+                format_args!("{}.paint[{key:?}]", context.path),
+                &mut |code, path, message| self.error(code, path, message),
+            );
+            return;
+        }
+        let path = || format!("{}.{section}[{key:?}]", context.path);
+        if v.is_null() {
+            if section == "paint" && literals::spec(context.ty, section, key).is_some() {
+                self.error(PropertyType, path(), "Omit the paint property instead of setting it to null.");
             }
-            let path = || format!("{}.{section}[{key:?}]", context.path);
-            if v.is_null() {
-                if section == "paint" && literals::spec(context.ty, section, key).is_some() {
-                    self.error(PropertyType, path(), "Omit the paint property instead of setting it to null.");
-                }
-                continue;
-            }
-            let expression = crate::is_expression(v);
-            if section == "layout" && key == "text-font" {
-                if v.is_object() && v["type"] == "identity" {
-                    self.error(Compilation, path(), "text-font does not support identity functions.");
-                } else if expression
-                    && layer
-                        .data
-                        .layout
-                        .get(key.as_str())
-                        .and_then(crate::PropValue::as_expression)
-                        .is_some_and(|e| !font_outputs_defined(&e.expr))
-                {
-                    self.error(Compilation, path(), "All text-font outputs must be literal font lists.");
-                }
-            }
-            if rules[key]["constant"] == true && (expression || v.is_object()) {
-                self.error(Compilation, path(), "This property only accepts a literal value.");
-                continue;
-            }
-            if section == "layout"
-                && expression
+            return;
+        }
+        let expression = crate::is_expression(v);
+        if section == "layout" && key == "text-font" {
+            if v.is_object() && v["type"] == "identity" {
+                self.error(Compilation, path(), "text-font does not support identity functions.");
+            } else if expression
                 && layer
                     .data
                     .layout
-                    .get(key.as_str())
-                    .is_some_and(|p| p.dependencies().contains(crate::Dependencies::FEATURE_STATE))
+                    .get(key)
+                    .and_then(crate::PropValue::as_expression)
+                    .is_some_and(|e| !font_outputs_defined(&e.expr))
             {
-                self.error(Compilation, path(), "Layout properties cannot use feature-state.");
+                self.error(Compilation, path(), "All text-font outputs must be literal font lists.");
             }
-            if let Some(spec) = literals::spec(context.ty, section, key) {
-                if v.is_object() {
-                    legacy::check(self, spec, &rules[key], v, &path());
-                } else if !expression {
-                    literals::check_value(self, spec, v, path);
-                }
+        }
+        if rules[key]["constant"] == true && (expression || v.is_object()) {
+            self.error(Compilation, path(), "This property only accepts a literal value.");
+            return;
+        }
+        if section == "layout"
+            && expression
+            && layer.data.layout.get(key).is_some_and(|p| p.dependencies().contains(crate::Dependencies::FEATURE_STATE))
+        {
+            self.error(Compilation, path(), "Layout properties cannot use feature-state.");
+        }
+        if let Some(spec) = literals::spec(context.ty, section, key) {
+            if v.is_object() {
+                legacy::check(self, spec, &rules[key], v, &path());
+            } else if !expression {
+                literals::check_value(self, spec, v, path);
             }
-            if v.is_object() && (v.get("stops").is_some() || v["type"] == "identity") {
-                self.warn(LegacyFunction, path(), "Consider replacing this legacy function with an expression.");
+        }
+        if v.is_object() && (v.get("stops").is_some() || v["type"] == "identity") {
+            self.warn(LegacyFunction, path(), "Consider replacing this legacy function with an expression.");
+        }
+        // Enum membership and finiteness also apply to properties without range rules.
+        let rule = &rules[key];
+        if !expression {
+            if !rule.is_null() {
+                literals::check_range(self, rule, v, path);
             }
-            // Enum membership and finiteness also apply to properties without range rules.
-            let rule = &rules[key];
-            if !expression {
-                if !rule.is_null() {
-                    literals::check_range(self, rule, v, path);
-                }
-            } else if self.lint {
-                let prop = match section {
-                    "layout" => layer.data.layout.get(key.as_str()),
-                    _ => layer.data.paint.get(key.as_str()),
-                };
-                // Inspect the folded node before evaluation substitutes a default.
-                if let Some(expr) = prop.and_then(crate::PropValue::as_expression)
-                    && let Node::Literal(value) = &expr.expr.node
-                {
-                    let at = || if v[0] == "literal" { format!("{}[1]", path()) } else { path() };
-                    literals::lint_constant(self, rule, expr, value, at);
-                }
+        } else if self.lint {
+            let prop = match section {
+                "layout" => layer.data.layout.get(key),
+                _ => layer.data.paint.get(key),
+            };
+            // Inspect the folded node before evaluation substitutes a default.
+            if let Some(expr) = prop.and_then(crate::PropValue::as_expression)
+                && let Node::Literal(value) = &expr.expr.node
+            {
+                let at = || if v[0] == "literal" { format!("{}[1]", path()) } else { path() };
+                literals::lint_constant(self, rule, expr, value, at);
             }
-            for req in rule["requires"].as_array().into_iter().flatten() {
-                if let Some(reason) = context.unmet(req) {
-                    self.warn(Requires, path(), reason);
-                }
+        }
+        for req in rule["requires"].as_array().into_iter().flatten() {
+            if let Some(reason) = context.unmet(req) {
+                self.warn(Requires, path(), reason);
             }
         }
     }
@@ -418,20 +426,37 @@ impl Report {
 }
 
 // Source declarations, paint and layer identity are fixed for an edit batch.
-pub(super) fn check_edit(index: usize, layer: &J, program: &Layer, errors: &mut Vec<Diagnostic>) {
+// Only validate the fields touched by this batch so pre-existing lenient fallbacks
+// on unrelated properties do not reject an otherwise valid edit.
+pub(super) fn check_edit(
+    index: usize,
+    layer: &J,
+    program: &Layer,
+    check_filter: bool,
+    layout_keys: &BTreeSet<String>,
+    errors: &mut Vec<Diagnostic>,
+) {
     let path = LayerPath(index);
     let mut out = Report { diagnostics: Vec::new(), lint: false };
-    out.legacy_filter(path, layer);
-    out.filter_state(path, layer, program);
-    if let Some(layout) = layer.get("layout") {
-        let context = DeclarationContext {
-            path,
-            ty: program.layer_type().name(),
-            source: &J::Null,
-            layout,
-            paint: &layer["paint"],
-        };
-        out.properties("layout", layout, &context, program);
+    if check_filter {
+        out.legacy_filter(path, layer);
+        out.filter_state(path, layer, program);
+    }
+    if !layout_keys.is_empty()
+        && let Some(layout) = layer.get("layout")
+    {
+        if let Some(map) = layout.as_object() {
+            let context =
+                DeclarationContext { path, ty: program.layer_type().name(), source: &J::Null, layout, paint: &J::Null };
+            let rules = &RULES[format!("layout_{}", context.ty)];
+            for key in layout_keys {
+                if let Some(v) = map.get(key) {
+                    out.property("layout", key, v, rules, &context, program);
+                }
+            }
+        } else {
+            out.error(Structure, format!("{path}.layout"), "Expected a property object.");
+        }
     }
     errors.extend(out.diagnostics.into_iter().filter(|d| d.severity == Severity::Error));
 }

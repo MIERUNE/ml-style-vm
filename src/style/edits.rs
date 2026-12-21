@@ -4,7 +4,7 @@ use super::{
     compatibility::LayerInput, compiler::LayoutGroups, incremental::Reuse, programs::Programs, validation,
 };
 use crate::{Errors, hash::HashMap};
-use alloc::collections::{BTreeMap, btree_map::Entry};
+use alloc::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 use alloc::string::{String, ToString};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -34,6 +34,9 @@ pub enum LayerEdit<'a> {
         filter: J,
     },
     /// Replace both zoom bounds.
+    ///
+    /// Unlike MapLibre GL JS `setLayerZoomRange`, where `null`/`undefined` keeps
+    /// the existing bound, `None` removes that bound.
     ZoomRange {
         /// ID of the layer to edit.
         id: &'a str,
@@ -74,6 +77,14 @@ fn at(i: usize, field: &str, message: impl Into<String>) -> Errors<Diagnostic> {
     vec![error(DiagnosticCode::Structure, format!("layers[{i}].{field}"), message)].into()
 }
 
+#[derive(Default)]
+struct Touched {
+    filter: bool,
+    layout: BTreeSet<String>,
+}
+
+const STORED_FIELDS: [&str; 8] = ["id", "type", "source", "source-layer", "filter", "layout", "minzoom", "maxzoom"];
+
 impl Definition {
     fn new(i: usize, raw: &J) -> Result<Self, Errors<Diagnostic>> {
         // Bound the whole declaration before recursive serialization, including extensions.
@@ -81,7 +92,16 @@ impl Definition {
             return Err(at(i, "id", "Layer exceeds the JSON nesting limit."));
         }
         let fingerprint = LayoutGroups::fingerprint(LayerInput::new(raw, None));
-        Ok(Self { json: raw.to_string().into(), fingerprint })
+        // Paint and metadata are immutable across layer edits; omit them from stored JSON.
+        let mut compact = serde_json::Map::new();
+        if let Some(fields) = raw.as_object() {
+            for key in STORED_FIELDS {
+                if let Some(value) = fields.get(key) {
+                    compact.insert(key.into(), value.clone());
+                }
+            }
+        }
+        Ok(Self { json: J::Object(compact).to_string().into(), fingerprint })
     }
 
     fn decode(&self, i: usize) -> Result<J, Errors<Diagnostic>> {
@@ -114,6 +134,7 @@ impl Definition {
 pub struct LayerEditor {
     context: Arc<Context>,
     definitions: Vec<Definition>,
+    uncompiled: Vec<u8>,
     members: HashMap<u64, Vec<usize>>,
     layers: CompiledLayers,
     cache: Option<Arc<StyleCompiler>>,
@@ -175,9 +196,9 @@ impl LayerEditor {
             members.entry(def.fingerprint).or_default().push(i);
             definitions.push(def);
         }
-        let layers = compiler.compile();
+        let (layers, uncompiled) = compiler.compile_for_editor();
         let context = Arc::new(Context { ids, compiler: compiler.into_edit_context() });
-        Ok(Self { context, definitions, members, layers, cache: None })
+        Ok(Self { context, definitions, uncompiled, members, layers, cache: None })
     }
 
     /// Current programs and group indices. Rebuild derived filter groups after a change.
@@ -194,6 +215,7 @@ impl LayerEditor {
         edits: impl IntoIterator<Item = LayerEdit<'a>>,
     ) -> Result<LayerChanges, Errors<Diagnostic>> {
         let mut pending = BTreeMap::new();
+        let mut touched: HashMap<usize, Touched> = HashMap::default();
         for edit in edits {
             let id = match &edit {
                 LayerEdit::Layout { id, .. } | LayerEdit::Filter { id, .. } | LayerEdit::ZoomRange { id, .. } => *id,
@@ -205,6 +227,14 @@ impl LayerEditor {
                 Entry::Occupied(entry) => entry.into_mut(),
                 Entry::Vacant(entry) => entry.insert(self.definitions[i].decode(i)?),
             };
+            let mark = touched.entry(i).or_default();
+            match &edit {
+                LayerEdit::Filter { .. } => mark.filter = true,
+                LayerEdit::Layout { property, .. } => {
+                    mark.layout.insert((*property).into());
+                }
+                LayerEdit::ZoomRange { .. } => {}
+            }
             edit.apply(i, &self.layers[i], raw)?;
         }
 
@@ -243,20 +273,28 @@ impl LayerEditor {
         programs.reuse = Some(Reuse::fixed_state(self.cache.as_deref().unwrap_or(&empty), &mut next_cache));
         let mut groups = LayoutGroups::default();
         let mut next = Vec::with_capacity(pending.len());
+        let mut next_uncompiled = Vec::with_capacity(updates.len());
         for (&i, raw) in &pending {
             let old = &self.layers[i];
             let mut layer = if updates.contains_key(&i) {
-                let layer = self.context.compiler.compile_edit(
+                let mark = &touched[&i];
+                let (layer, bits) = self.context.compiler.compile_edit(
                     raw,
-                    old.layer_type().clone(),
+                    old,
+                    mark.filter,
+                    !mark.layout.is_empty(),
+                    self.uncompiled[i],
                     &mut programs,
                     &mut |path, msg| {
-                        if !path.starts_with("paint") {
+                        let reported = (mark.filter && path.starts_with("filter"))
+                            || mark.layout.iter().any(|k| path.starts_with(&format!("layout[{k:?}]")));
+                        if reported {
                             errors.push(error(DiagnosticCode::Compilation, format!("layers[{i}].{path}"), msg));
                         }
                     },
                 );
-                validation::check_edit(i, raw, &layer, &mut errors);
+                validation::check_edit(i, raw, &layer, mark.filter, &mark.layout, &mut errors);
+                next_uncompiled.push((i, bits));
                 layer
             } else {
                 old.clone()
@@ -270,7 +308,12 @@ impl LayerEditor {
         drop(programs);
         let changes =
             LayerChanges { edited: updates.keys().copied().collect(), affected: pending.keys().copied().collect() };
-        self.cache = Some(Arc::new(next_cache));
+        if next_cache.cached_expressions() > 0 {
+            self.cache = Some(Arc::new(next_cache));
+        }
+        for (i, bits) in next_uncompiled {
+            self.uncompiled[i] = bits;
+        }
         for (i, def) in updates {
             if self.definitions[i].fingerprint != def.fingerprint {
                 self.members.entry(def.fingerprint).or_default().push(i);
@@ -312,7 +355,11 @@ impl LayerEdit<'_> {
                     return Err(at(i, "layout", "Expected a property object."));
                 }
                 if !value.is_null() || raw.get("layout").is_some() {
+                    let clearing = value.is_null();
                     set(&mut raw["layout"], property, value);
+                    if clearing && raw["layout"].as_object().is_some_and(|m| m.is_empty()) {
+                        raw.as_object_mut().unwrap().shift_remove("layout");
+                    }
                 }
             }
             Self::Filter { filter, .. } => set(raw, "filter", filter),

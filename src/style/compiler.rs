@@ -76,6 +76,20 @@ impl<'a> LayerCompiler<'a> {
         }
     }
 
+    pub(super) fn compile_for_editor(&self) -> (CompiledLayers, Vec<u8>) {
+        let mut uncompiled = vec![0u8; self.layers.len()];
+        let layers = self.compile_reporting(&mut |index, path, _| {
+            uncompiled[index] |= if path.starts_with("paint") {
+                UNCOMPILED_PAINT
+            } else if path.starts_with("filter") {
+                UNCOMPILED_FILTER
+            } else {
+                UNCOMPILED_LAYOUT
+            };
+        });
+        (CompiledLayers(layers), uncompiled)
+    }
+
     // Keep the already parsed state defaults without borrowing the initial document.
     pub(super) fn into_edit_context(self) -> LayerCompiler<'static> {
         LayerCompiler {
@@ -87,14 +101,67 @@ impl<'a> LayerCompiler<'a> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn compile_edit<'b>(
         &self,
         raw: &'b J,
-        ty: LayerType,
+        old: &Layer,
+        recompile_filter: bool,
+        recompile_layout: bool,
+        mut uncompiled: u8,
         programs: &mut Programs<'b>,
         report: Report<'_>,
-    ) -> Layer {
-        compile_layer_as(None, self.expression_state(), LayerInput::new(raw, None), ty, programs, report)
+    ) -> (Layer, u8) {
+        let input = LayerInput::new(raw, None);
+        let ty = old.data.ty.clone();
+        let state = self.expression_state();
+        let filter = if recompile_filter {
+            uncompiled &= !UNCOMPILED_FILTER;
+            compile_filter(input.filter, state, &ty, programs, &mut |path, message| {
+                uncompiled |= UNCOMPILED_FILTER;
+                report(path, message);
+            })
+        } else {
+            old.data.filter.clone()
+        };
+        let layout = if recompile_layout {
+            uncompiled &= !UNCOMPILED_LAYOUT;
+            compile_properties::<Layout>(
+                None,
+                state,
+                input.layout.unwrap_or(&J::Null),
+                &ty,
+                programs,
+                &mut |path, message| {
+                    uncompiled |= UNCOMPILED_LAYOUT;
+                    report(path, message);
+                },
+            )
+        } else {
+            old.data.layout.clone_map()
+        };
+        let paint = old.data.paint.clone_map();
+        let needs_geometry = filter.as_ref().is_some_and(|f| f.needs_geometry())
+            || layout.values().chain(paint.values()).any(PropValue::needs_geometry);
+        let has_uncompiled_inputs = ty.index().is_none() || uncompiled != 0;
+        let layer = Layer {
+            data: Arc::new(super::LayerData {
+                id: old.data.id.clone(),
+                ty,
+                source: old.data.source.clone(),
+                source_layer: old.data.source_layer.clone(),
+                min_zoom: input.minzoom.and_then(J::as_f64).unwrap_or(f64::NEG_INFINITY),
+                max_zoom: input.maxzoom.and_then(J::as_f64).unwrap_or(f64::INFINITY),
+                filter,
+                layout,
+                paint,
+                needs_geometry,
+                has_uncompiled_inputs,
+            }),
+            layout_group_index: 0,
+            layout_zoom_group_index: 0,
+        };
+        (layer, uncompiled)
     }
 
     /// Return compiled layers in their original order, omitting entries without a layer type.
@@ -269,6 +336,35 @@ pub(super) fn accepts_filter(ty: &LayerType, filter: &crate::Expression) -> bool
     *ty == LayerType::Symbol || !filter.dependencies().intersects(crate::Dependencies::CAMERA_FILTER_INPUTS)
 }
 
+pub(super) const UNCOMPILED_PAINT: u8 = 1;
+pub(super) const UNCOMPILED_FILTER: u8 = 2;
+pub(super) const UNCOMPILED_LAYOUT: u8 = 4;
+
+fn compile_filter<'a>(
+    filter: Option<&'a J>,
+    state: ExpressionState<'_>,
+    ty: &LayerType,
+    programs: &mut Programs<'a>,
+    report: Report<'_>,
+) -> Option<Arc<crate::Expression>> {
+    filter.filter(|f| !f.is_null()).and_then(|f| {
+        programs
+            .get(Declaration::Filter, f, || Ok(state.apply(compile_filter_with_state(f, None)?)))
+            .and_then(|e| {
+                if !accepts_filter(ty, &e) {
+                    return Err(vec![ParseError { path: String::new(), message: crate::CAMERA_FILTER_ERROR.into() }]);
+                }
+                Ok(e)
+            })
+            .map_err(|errors| {
+                for error in errors {
+                    report(format!("filter{}", error.path), error.message);
+                }
+            })
+            .ok()
+    })
+}
+
 /// Resolve a layer's defaults and declarations using the chosen property reference.
 fn compile_layer_as<'a>(
     spec: Option<&'a J>,
@@ -289,22 +385,7 @@ fn compile_layer_as<'a>(
         has_uncompiled_inputs = true;
         report(path, message);
     };
-    let filter = layer.filter.filter(|f| !f.is_null()).and_then(|f| {
-        programs
-            .get(Declaration::Filter, f, || Ok(state.apply(compile_filter_with_state(f, None)?)))
-            .and_then(|e| {
-                if !accepts_filter(&ty, &e) {
-                    return Err(vec![ParseError { path: String::new(), message: crate::CAMERA_FILTER_ERROR.into() }]);
-                }
-                Ok(e)
-            })
-            .map_err(|errors| {
-                for error in errors {
-                    report(format!("filter{}", error.path), error.message);
-                }
-            })
-            .ok()
-    });
+    let filter = compile_filter(layer.filter, state, &ty, programs, report);
     let layout = compile_properties::<Layout>(spec, state, layer.layout.unwrap_or(&J::Null), &ty, programs, report);
     let paint = compile_properties::<Paint>(spec, state, layer.paint, &ty, programs, report);
     let needs_geometry = filter.as_ref().is_some_and(|f| f.needs_geometry())

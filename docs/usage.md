@@ -555,10 +555,11 @@ assert_eq!(editor.layers()[0].min_zoom(), 8.);
 ```
 
 Operations run in input order. The last assignment to a field wins. Use JSON
-null to clear a filter or layout declaration and `None` to clear a zoom bound.
-The editor checks targets and bounds while staging edits, then validates the
-final layout and filter of each changed layer. A rejected batch leaves the
-previous revision usable. A batch with no changes returns two empty lists.
+null to clear a filter or layout declaration and `None` to clear a zoom bound
+(unlike MapLibre GL JS `setLayerZoomRange`, where `null` leaves the bound unchanged).
+The editor checks targets and bounds while staging edits, then validates only the
+touched layout properties and filter of each changed layer. A rejected batch leaves
+the previous revision usable. A batch with no changes returns two empty lists.
 
 `edited` lists the layers recompiled once for the batch. `affected` also includes
 peers whose layout or zoom group may have changed. Both lists contain indices

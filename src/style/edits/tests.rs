@@ -66,16 +66,14 @@ fn simultaneous_splits_merges_and_repeated_writes_match_fresh_programs() {
                 LayerEdit::Layout { id: "other", property: "visibility", value: J::Null },
             ])
             .unwrap();
-        let mut expected = sample();
-        expected["layers"][2]["layout"] = json!({});
-        compare(&editor, &expected);
+        compare(&editor, &sample());
     }
 }
 
 #[test]
 fn rejection_keeps_all_layers_groups_and_cache_and_reports_document_indices() {
     let mut editor = LayerEditor::new(&sample()).unwrap();
-    editor.apply_edits([LayerEdit::ZoomRange { id: "b", min: Some(1.), max: None }]).unwrap();
+    editor.apply_edits([LayerEdit::Filter { id: "b", filter: json!(["==", "kind", "road"]) }]).unwrap();
     let before = editor.clone();
     for bad in [
         LayerEdit::Layout { id: "d", property: "visibility", value: json!("invalid") },
@@ -83,6 +81,7 @@ fn rejection_keeps_all_layers_groups_and_cache_and_reports_document_indices() {
         LayerEdit::Filter { id: "d", filter: json!(["=="]) },
         LayerEdit::Filter { id: "d", filter: json!(["==", ["feature-state", "x"], 1]) },
         LayerEdit::ZoomRange { id: "d", min: Some(f64::NAN), max: None },
+        LayerEdit::ZoomRange { id: "d", min: None, max: Some(25.) },
     ] {
         let errors = editor.apply_edits([LayerEdit::Filter { id: "a", filter: json!(false) }, bad]).unwrap_err();
         assert!(errors.iter().all(|e| e.path.starts_with("layers[5].")), "{errors:?}");
@@ -100,7 +99,7 @@ fn rejection_keeps_all_layers_groups_and_cache_and_reports_document_indices() {
             ])
             .is_err()
     );
-    editor.apply_edits([LayerEdit::ZoomRange { id: "b", min: None, max: None }]).unwrap();
+    editor.apply_edits([LayerEdit::Filter { id: "b", filter: json!(true) }]).unwrap();
     compare(&editor, &sample());
 }
 
@@ -108,8 +107,12 @@ fn rejection_keeps_all_layers_groups_and_cache_and_reports_document_indices() {
 fn empty_and_cancelled_batches_do_not_clear_reuse() {
     let mut editor = LayerEditor::new(&sample()).unwrap();
     assert_eq!(editor.apply_edits([]).unwrap(), LayerChanges::default());
-    let cancel =
-        [LayerEdit::Filter { id: "a", filter: json!(false) }, LayerEdit::Filter { id: "a", filter: json!(true) }];
+    let cancel = [
+        LayerEdit::Filter { id: "a", filter: json!(false) },
+        LayerEdit::Filter { id: "a", filter: json!(true) },
+        LayerEdit::Layout { id: "a", property: "visibility", value: json!("none") },
+        LayerEdit::Layout { id: "a", property: "visibility", value: J::Null },
+    ];
     assert_eq!(editor.apply_edits(cancel).unwrap(), LayerChanges::default());
     assert!(editor.cache.is_none());
     editor.apply_edits([LayerEdit::ZoomRange { id: "b", min: Some(1.), max: None }]).unwrap();
@@ -153,4 +156,80 @@ fn grouping_checks_exact_syntax_even_when_fingerprints_match() {
         compare(&editor, &doc);
         assert_eq!(editor.layers()[1].layout_group_index(), usize::from(n.is_sign_negative()));
     }
+}
+
+#[test]
+fn clearing_last_layout_property_remerges_group_and_reuses_paint_programs() {
+    let doc = json!({"layers":[
+        {"id":"a","type":"line","source":"s","paint":{"line-width":["+",1,["number",["get","w"],4]]}},
+        {"id":"b","type":"line","source":"s","paint":{"line-width":["+",2,["number",["get","w"],4]]}}
+    ]});
+    let mut editor = LayerEditor::new(&doc).unwrap();
+    let paint_a = editor.layers()[0].paint("line-width").as_expression().unwrap().clone();
+    let paint_b = editor.layers()[1].paint("line-width").as_expression().unwrap().clone();
+    assert_eq!(editor.layers()[0].layout_group_index(), editor.layers()[1].layout_group_index());
+    editor.apply_edits([LayerEdit::Layout { id: "a", property: "visibility", value: json!("none") }]).unwrap();
+    assert_ne!(editor.layers()[0].layout_group_index(), editor.layers()[1].layout_group_index());
+    editor.apply_edits([LayerEdit::Layout { id: "b", property: "visibility", value: json!("none") }]).unwrap();
+    editor.apply_edits([LayerEdit::Layout { id: "a", property: "visibility", value: J::Null }]).unwrap();
+    editor.apply_edits([LayerEdit::Layout { id: "b", property: "visibility", value: J::Null }]).unwrap();
+    assert_eq!(editor.layers()[0].layout_group_index(), editor.layers()[1].layout_group_index());
+    compare(&editor, &doc);
+    // Paint programs are reused without recompilation even when alternating layers.
+    assert!(Arc::ptr_eq(
+        editor.layers()[0].paint("line-width").as_expression().unwrap().compiled.as_ref().unwrap(),
+        paint_a.compiled.as_ref().unwrap(),
+    ));
+    assert!(Arc::ptr_eq(
+        editor.layers()[1].paint("line-width").as_expression().unwrap().compiled.as_ref().unwrap(),
+        paint_b.compiled.as_ref().unwrap(),
+    ));
+    assert_eq!(editor.layers()[0].paint("line-width").evaluate(&EvalContext::default()).as_f64(), Some(5.));
+    assert_eq!(editor.layers()[1].paint("line-width").evaluate(&EvalContext::default()).as_f64(), Some(6.));
+}
+
+#[test]
+fn unrelated_lenient_fallbacks_do_not_block_valid_edits() {
+    let doc = json!({"layers":[
+        {"id":"a","type":"line","source":"s","filter":["=="],"layout":{"line-cap":123,"unknown-prop":true},
+         "paint":{"line-width":"bad"}}
+    ]});
+    let mut editor = LayerEditor::new(&doc).unwrap();
+    assert!(editor.layers()[0].has_uncompiled_inputs());
+    // Editing zoom or visibility succeeds despite the pre-existing invalid filter and line-cap.
+    editor
+        .apply_edits([
+            LayerEdit::ZoomRange { id: "a", min: Some(2.), max: Some(10.) },
+            LayerEdit::Layout { id: "a", property: "visibility", value: json!("none") },
+        ])
+        .unwrap();
+    assert_eq!((editor.layers()[0].min_zoom(), editor.layers()[0].max_zoom()), (2., 10.));
+    assert!(editor.layers()[0].is_hidden(&EvalContext::at_zoom(5.)));
+    assert!(editor.layers()[0].has_uncompiled_inputs());
+    // Fixing filter works, while writing an invalid value to a touched field is still rejected.
+    editor.apply_edits([LayerEdit::Filter { id: "a", filter: json!(true) }]).unwrap();
+    assert!(editor.apply_edits([LayerEdit::Layout { id: "a", property: "line-cap", value: json!(99) }]).is_err());
+}
+
+#[test]
+fn constructor_and_staging_reject_malformed_and_overdepth_inputs() {
+    assert!(LayerEditor::new(&json!({})).is_err());
+    assert!(LayerEditor::new(&json!({"layers":[{}]})).is_err());
+    assert!(LayerEditor::new(&json!({"layers":[{"id":"a"}]})).is_err());
+    let mut deep = J::Null;
+    for _ in 0..140 {
+        deep = json!([deep]);
+    }
+    assert!(LayerEditor::new(&json!({"layers":[{"id":"a","type":"line","metadata":deep}]})).is_err());
+    assert!(
+        LayerEditor::new(&json!({"layers":[
+            {"id":"p","type":"line","metadata":deep},
+            {"id":"c","ref":"p"}
+        ]}))
+        .is_err()
+    );
+    let mut bad_layout = LayerEditor::new(&json!({"layers":[{"id":"a","type":"line","layout":123}]})).unwrap();
+    assert!(
+        bad_layout.apply_edits([LayerEdit::Layout { id: "a", property: "visibility", value: json!("none") }]).is_err()
+    );
 }
