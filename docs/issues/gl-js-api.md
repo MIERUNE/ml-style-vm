@@ -17,11 +17,12 @@ sharing, rich text fidelity and feature-state updates remain open.
 
 ## Layer edits, 2026-12-21
 
-`LayerEditor::apply_edits` accepts layout, filter and zoom changes for multiple
+`LayerEditor::apply_edits` accepts layout, paint, filter and zoom changes for multiple
 layers in a single revision. It reports the layers it recompiled and peers in
-their old and new layout groups. The renderer still owns resource requests,
-bucket invalidation and frame boundaries. Paint edits, transitions and changes
-to layer order remain outside this API. See the [native measurements](../measurements/layer-edits/README.md).
+their old and new layout groups (paint-only edits leave layout groups unchanged).
+The renderer still owns resource requests, bucket invalidation, transition timing
+and frame boundaries. Changes to layer order remain outside this API.
+See the [native measurements](../measurements/layer-edits/README.md).
 
 ## Calls and coverage
 
