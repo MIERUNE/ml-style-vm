@@ -1,5 +1,8 @@
 # Coverage from MapLibre integration styles
 
+For the current harness, see [typed mutations](#typed-mutations).
+The December 18 measurements below used raw byte mutations.
+
 Measured 2026-12-18 on macOS arm64, Rust 1.100.1, LLVM 23 and Node 26.13.0.
 The working tree was based on a8d4472 with local matcher changes.
 Both targets used the same binaries for the two seed sets. The baseline
@@ -24,8 +27,8 @@ Use a fresh build directory so previous mutations cannot affect the run.
 
 ```sh
 export CARGO_TARGET_DIR="$(mktemp -d)"
-node scripts/fuzz.ts -seed=42 -runs=100000
-FUZZ_TARGET=style node scripts/fuzz.ts -seed=42 -runs=20000
+FUZZ_MUTATOR=raw node scripts/fuzz.ts -seed=42 -runs=100000
+FUZZ_MUTATOR=raw FUZZ_TARGET=style node scripts/fuzz.ts -seed=42 -runs=20000
 root="$CARGO_TARGET_DIR/fuzz"
 # The runner writes the original expressions first and the precision case separately.
 mkdir "$root/baseline"
@@ -79,5 +82,140 @@ for seed in 42 43 44; do
                 "$out" "$d/seeds/unique-1010"
         done
     done
+done
+```
+
+## Mixed mutations
+
+Measured 2026-12-22 on macOS arm64 with Rust 1.100.1, LLVM 23 and Node 26.13.0.
+Both harness versions used the same instrumented library from the working tree
+based on `01e6564` with local VM and style changes. The baseline uses that commit's
+harnesses and libFuzzer's built-in mutator. Mixed uses the revised harnesses with
+JSON subtree edits and byte mutations. The table includes replay of 1,011 seeds.
+Each column reports its median across random seeds 42, 43 and 44.
+
+| Target | Harness | Runs | JSON | Lowered | Fast | cov | CPU seconds | Fast / CPU second |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| expression | Baseline | 50,000 | 4,365 | 500 | 281 | 5,085 | 0.338 | 831 |
+| expression | Mixed | 20,000 | 6,427 | 1,077 | 735 | 5,308 | 0.466 | 1,594 |
+| expression | Mixed | 50,000 | 15,077 | 2,249 | 1,574 | 5,491 | 0.976 | 1,629 |
+| style | Baseline | 10,000 | 1,595 | 630 | 602 | 7,887 | 1.849 | 318 |
+| style | Mixed | 5,000 | 2,105 | 801 | 774 | 8,194 | 1.192 | 643 |
+| style | Mixed | 10,000 | 3,496 | 1,250 | 1,214 | 8,376 | 1.921 | 633 |
+
+JSON counts inputs accepted by the harness. Lowered counts inputs that
+produced a compiled program. Fast counts inputs with at least one successful
+compiled dispatch, including the specialized label path. The probe reads
+and resets `internal_testing::counts()` after every input.
+Style can also get a hit from a fixed companion filter or a wrapped paint
+expression. These numbers measure work reaching those paths. They do not
+count distinct programs or establish correctness. Coverage varies with the
+build and the run.
+
+CPU time sums user and system time for the binary, excluding compilation and
+seed generation. Mixed roughly doubled fast inputs per CPU second on both
+targets. The same number of iterations costs more, especially for expression.
+The shorter runs above gave more fast inputs and higher median coverage on
+both targets than the previous full runs. CI retains the full counts and
+shares one instrumented evaluator build between the tests and both targets.
+
+## Typed mutations
+
+Measured on 2026-12-22 with the same platform and library setup as above. Both
+modes use the revised harnesses. `typed` replaces three of every four eligible
+JSON edits with [type-directed edits](../../fuzz/typed.rs). The mutator uses
+local operator rules so that compiling a candidate for type inference cannot
+contribute to evaluator coverage. The compiler checks these rules in the
+separate mutator tests.
+
+The table gives the median of each column for seeds 42 through 48. Each
+process started with the same 1,011 seed files and an empty writable corpus.
+The macOS probe samples process CPU time every 32 calls, including seed
+replay. It reports the first sample at or above two CPU seconds. Samples
+ranged from 2.000 to 2.089 seconds. Dispatches counts every successful
+compiled result. Fast counts the inputs with at least one such result.
+
+| Target | Mode | Runs | JSON | Lowered | Fast | Dispatches | cov | ft |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| expression | mixed | 108,896 | 31,669 | 4,670 | 3,386 | 74,108 | 5,743 | 17,714 |
+| expression | typed | 68,288 | 20,049 | 8,259 | 7,829 | 176,608 | 5,645 | 17,737 |
+| style | mixed | 8,512 | 3,218 | 1,155 | 1,115 | 806,110 | 8,217 | 21,543 |
+| style | typed | 6,464 | 2,441 | 1,234 | 1,201 | 900,064 | 8,341 | 22,619 |
+
+Typed edits increased Fast by 2.31× for expression while covering 1.7%
+fewer instrumented points (`cov`). The libFuzzer feature count (`ft`) was
+similar. Style showed a smaller increase in Fast, with substantial timing
+variation and contributions from fixed companion filters. In both modes,
+one input can run many property and filter evaluations.
+
+At the fixed CI counts the same campaigns reached these checkpoints.
+Typed edits do more work per iteration. Over the full 200,000 expression
+and 20,000 style runs, median CPU time rose from 3.46 to 4.69 seconds and
+from 3.76 to 6.08 seconds respectively. All 28 runs completed without
+failures. These timings exclude compilation and seed generation.
+
+| Target | Mode | Runs | JSON | Lowered | Fast | cov |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| expression | mixed | 50,000 | 14,869 | 2,304 | 1,626 | 5,518 |
+| expression | typed | 50,000 | 14,835 | 6,142 | 5,745 | 5,606 |
+| style | mixed | 10,000 | 3,512 | 1,261 | 1,213 | 8,363 |
+| style | typed | 10,000 | 3,447 | 1,784 | 1,739 | 8,541 |
+
+### Reproduce the comparisons
+
+Set `LIBFUZZER` as in [development](../development.md), then run this Bash
+snippet at the repository root. It adds [counters](fuzz-counts.rs) to
+temporary harness copies. Each measurement gets an empty writable corpus.
+The first loop after the function reproduces the earlier mixed comparison.
+Use the last `accepted` line, `DONE` coverage and Bash `time` for each run.
+Compute each rate before taking its median. The final loop compares mixed
+and typed. Read the `cpu_us` line and the lines for 50,000 expression or
+10,000 style inputs, using the last `cov` and `ft` before each checkpoint.
+
+```bash
+set -eo pipefail
+repo=$PWD
+mkdir -p target
+export CARGO_TARGET_DIR="$(mktemp -d "$repo/target/counts.XXXXXX")"
+root="$CARGO_TARGET_DIR/fuzz"
+FUZZ_TARGET=expression node scripts/fuzz.ts -runs=0
+for mode in raw mixed typed; do
+    dir="$CARGO_TARGET_DIR/$mode"
+    mkdir -p "$dir/fuzz"
+    cp fuzz/mutator.rs fuzz/typed.rs "$dir/fuzz/"
+    for t in expression style; do
+        if [ "$mode" = raw ]; then
+            git show "01e6564:fuzz/$t.rs"
+        else
+            cat "fuzz/$t.rs"
+        fi | sed '/^#\[unsafe(no_mangle)\]/d;s/pub unsafe extern "C" fn LLVMFuzzerTestOneInput/unsafe fn run/' > "$dir/fuzz/$t.rs"
+        cat docs/measurements/fuzz-counts.rs >> "$dir/fuzz/$t.rs"
+        (cd "$dir" && FUZZ_TARGET="$t" FUZZ_MUTATOR="$mode" node "$repo/scripts/fuzz.ts" "$root/seeds/unique-1010/precision")
+        case "$t" in
+            expression) cp "$root/expression" "$dir/" ;;
+            style) cp "$root/style/style" "$dir/" ;;
+        esac
+    done
+done
+
+measure_fuzz() {
+    out="$(mktemp -d "$CARGO_TARGET_DIR/run.XXXXXX")"
+    time "$CARGO_TARGET_DIR/$1/$2" -seed="$seed" -runs="$3" -dict="$root/expression.dict" \
+        -timeout=5 -max_len=4096 -rss_limit_mb=512 -artifact_prefix="$out/" "$out" "$root/seeds/unique-1010"
+}
+for seed in 42 43 44; do
+    for mode in raw mixed; do
+        measure_fuzz "$mode" expression 50000
+        measure_fuzz "$mode" style 10000
+    done
+    measure_fuzz mixed expression 20000
+    measure_fuzz mixed style 5000
+done
+
+for seed in 42 43 44 45 46 47 48; do
+    modes="mixed typed"
+    if (( seed % 2 )); then modes="typed mixed"; fi
+    for mode in $modes; do measure_fuzz "$mode" expression 200000; done
+    for mode in $modes; do measure_fuzz "$mode" style 20000; done
 done
 ```

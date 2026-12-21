@@ -66,13 +66,11 @@ the parser with the VM, so independent Style Spec comparisons still matter.
 - **Mixed-output differential tests** (implemented in `tests/filtered_rows.rs`):
   Cover filtered color and layout rows, dictionary reuse, string split/join,
   optimizer rewrites and archive restoration. See [development](../development.md#checking-evaluation-invariants).
-- **Grammar-based differential fuzzing**: Build a structure-aware expression and
-  style generator (e.g., `arbitrary` / `proptest`) that compares:
-  1. tree evaluator vs. bytecode VM,
-  2. direct evaluation vs. `FilterPlan` / `PropertyPlan` / `LayerPlan` /
-     `FilterBatch` / grouped matchers,
-  3. unoptimized vs. `style::optimize` output, and
-  4. live compiled objects vs. `Archive` round-tripped objects.
+- **Grammar-based differential fuzzing** (partially addressed).
+  [Typed mutations](../measurements/fuzz-seeds.md#typed-mutations) generate and
+  edit expressions in the tree vs. VM, filter batch, filter and property plan,
+  and style optimizer checks. Whole-style generation, `LayerPlan`, grouped
+  matchers and comparisons with `Archive` round-trips remain open.
 - **Automated Style Spec JS differential testing** (partially addressed).
   The [expression replay example](../measurements/expression-replay/README.md)
   compares generated or saved JSONL requests, checks boolean properties and

@@ -222,6 +222,7 @@ jobs:
           test -f "$LIBFUZZER"
           export LIBFUZZER
           mkdir -p "$RUNNER_TEMP/fuzz-input"
+          node scripts/fuzz.ts --test-mutator
           node scripts/fuzz.ts -runs=50000 -exact_artifact_path="$RUNNER_TEMP/fuzz-input/expression"
           FUZZ_TARGET=style node scripts/fuzz.ts -runs=10000 -exact_artifact_path="$RUNNER_TEMP/fuzz-input/style"
           FUZZ_TARGET=archive node scripts/fuzz.ts -runs=10000 -exact_artifact_path="$RUNNER_TEMP/fuzz-input/archive"
