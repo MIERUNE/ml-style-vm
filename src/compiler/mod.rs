@@ -158,7 +158,7 @@ pub(super) struct Program {
     inputs: InputLayout,
     kind: ResultKind,
     ramp: Option<color_match::Ramp>,
-    function: Function<0>,
+    function: Function,
 }
 impl core::fmt::Debug for Program {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -225,7 +225,7 @@ impl Program {
         if inputs.camera_only() {
             return None;
         }
-        let function = Function::build(arena, ir, [], &inputs, 0)?;
+        let function = Function::build(arena, ir, &inputs, 0)?;
         count(1);
         Some(Arc::new(Self { inputs, kind, ramp, function }))
     }
@@ -257,7 +257,7 @@ impl Program {
             let mut frame = [[0.; 2]; CAP];
             self.inputs.fill(local, zoom_input, ctx.geometry_type().map(GeometryType::as_str), props, &mut frame)?;
             self.inputs.fill_context(ctx, defaults, &mut frame)?;
-            self.function.eval(&frame, &mut [])
+            self.function.eval(&frame)
         }
     }
 
