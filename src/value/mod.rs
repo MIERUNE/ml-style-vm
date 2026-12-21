@@ -4,10 +4,12 @@
 use alloc::string::String;
 use alloc::string::ToString;
 use alloc::vec::Vec;
+mod equality;
 mod json;
 pub(crate) mod number;
 mod object;
 mod text;
+pub(crate) use equality::StructuralEq;
 pub(crate) use json::stringify as js_stringify;
 pub(crate) use json::{append_json, json_truthy};
 pub(crate) use number::{js_number_to_string, js_round, js_string_to_number};
@@ -338,7 +340,7 @@ impl Value {
             (Self::Array(a), Self::Array(b))
             | (Self::VariableAnchorOffsetCollection(a), Self::VariableAnchorOffsetCollection(b)) => Arc::ptr_eq(a, b),
             (Self::Object(a), Self::Object(b)) => Arc::ptr_eq(a, b),
-            _ => self.structural_eq(other),
+            _ => self.leaf_eq(other),
         }
     }
 
@@ -350,8 +352,14 @@ impl Value {
     /// numbers compare by IEEE-754 bit pattern (distinguishing `-0.0` from `+0.0` and treating
     /// identical `NaN` bit patterns as equal), arrays and objects compare element-wise
     /// (preserving object key order), and colors compare both premultiplied and unclipped
-    /// interpolation channels.
+    /// interpolation channels. Nested containers are compared iteratively, visiting
+    /// each pair of shared containers at most once.
     pub fn structural_eq(&self, other: &Value) -> bool {
+        StructuralEq::default().values(self, other)
+    }
+
+    // Callers handle arrays of Values and objects according to their own identity rules.
+    fn leaf_eq(&self, other: &Value) -> bool {
         fn opt_f64_eq(a: Option<f64>, b: Option<f64>) -> bool {
             a.map(f64::to_bits) == b.map(f64::to_bits)
         }
@@ -389,16 +397,11 @@ impl Value {
             (Value::ColorArray(a), Value::ColorArray(b)) => {
                 Arc::ptr_eq(a, b) || (a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.structural_eq(y)))
             }
-            (Value::VariableAnchorOffsetCollection(a), Value::VariableAnchorOffsetCollection(b))
-            | (Value::Array(a), Value::Array(b)) => {
-                Arc::ptr_eq(a, b) || (a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.structural_eq(y)))
-            }
             (Value::ResolvedImage(a), Value::ResolvedImage(b)) => Arc::ptr_eq(a, b) || a == b,
             (Value::ProjectionDefinition(a), Value::ProjectionDefinition(b)) => {
                 Arc::ptr_eq(a, b)
                     || (a.from == b.from && a.to == b.to && a.transition.to_bits() == b.transition.to_bits())
             }
-            (Value::Object(a), Value::Object(b)) => Arc::ptr_eq(a, b) || a.structural_eq(b),
             _ => false,
         }
     }
