@@ -508,9 +508,7 @@ impl PropertyRows<'_> {
             }
         }
         self.tags.fill(None);
-        for (slot, v) in table.bound_pairs(pairs, &self.slots) {
-            self.tags[slot] = Some(v);
-        }
+        table.visit_bound_pairs(pairs, &self.slots, |slot, v| self.tags[slot] = Some(v));
         true
     }
 
