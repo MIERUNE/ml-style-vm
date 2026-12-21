@@ -406,7 +406,7 @@ impl PropertyScan<'_> {
             ctx.environment.globals.distance_from_camera = distance;
         }
         ctx.set_feature(feature);
-        ctx.parts = parts;
+        ctx.parts = parts.copied();
         ctx.set_feature_state(state);
         ctx.canonical = self.tile;
         ctx.heatmap_density = self.heatmap_density;

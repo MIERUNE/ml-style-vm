@@ -111,9 +111,39 @@ impl PropValue {
         self.dependencies().is_empty()
     }
 
+    /// Return the value when no external evaluation inputs are required
+    /// ([`Self::is_input_independent`]).
+    ///
+    /// Literal properties clone their stored value; input-independent expressions
+    /// evaluate once against a default [`EvalContext`].
+    pub fn constant_value(&self) -> Option<Value> {
+        match &self.0 {
+            PropertyRepr::Constant(value) => Some(value.clone()),
+            PropertyRepr::Expr(expr) if expr.is_input_independent() => Some(expr.evaluate(&EvalContext::default())),
+            _ => None,
+        }
+    }
+
     /// Whether the property can be evaluated without the current zoom.
     pub fn is_zoom_constant(&self) -> bool {
         !self.dependencies().contains(Dependencies::ZOOM)
+    }
+
+    /// Whether the compiled property is a top-level `step` expression.
+    pub fn is_step(&self) -> bool {
+        self.as_expression().is_some_and(Expression::is_step)
+    }
+
+    /// Borrow a fast color-ramp sampler when the property is a top-level color `interpolate`
+    /// expression with constant stops. See [`Expression::color_ramp`].
+    pub fn color_ramp(&self) -> Option<crate::expr::ColorRamp<'_>> {
+        self.as_expression().and_then(Expression::color_ramp)
+    }
+
+    /// Borrow the input stop thresholds of a top-level `interpolate` expression.
+    /// See [`Expression::interpolate_labels`].
+    pub fn interpolate_labels(&self) -> Option<&[f64]> {
+        self.as_expression().and_then(Expression::interpolate_labels)
     }
 
     /// Evaluate with all runtime inputs, including feature state and image availability.
@@ -194,3 +224,44 @@ variants!(PropertyRepr {
     1 => Expr(a),
     2 => Function(a),
 });
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn prop_value_helpers_forward_constant_step_and_ramp_metadata() {
+        let lit = PropValue::from(Value::Number(4.0));
+        assert_eq!(lit.constant_value().and_then(|v| v.as_f64()), Some(4.0));
+        assert!(!lit.is_step());
+        assert!(lit.color_ramp().is_none());
+        assert!(lit.interpolate_labels().is_none());
+
+        let const_expr =
+            PropValue::from(crate::compile_expression(&json!(["+", 1, 2]), &json!({"type": "number"}), None).unwrap());
+        assert_eq!(const_expr.constant_value().and_then(|v| v.as_f64()), Some(3.0));
+
+        let zoom_expr = PropValue::from(
+            crate::compile_expression(
+                &json!(["step", ["zoom"], 1, 10, 4]),
+                &json!({"type": "number", "expression": {"interpolated": false, "parameters": ["zoom"]}}),
+                None,
+            )
+            .unwrap(),
+        );
+        assert!(zoom_expr.constant_value().is_none());
+        assert!(zoom_expr.is_step());
+
+        let ramp_expr = PropValue::from(
+            crate::compile_expression(
+                &json!(["interpolate", ["linear"], ["line-progress"], 0, "red", 1, "blue"]),
+                &json!({"type": "color", "expression": {"interpolated": true, "parameters": ["line-progress"]}}),
+                None,
+            )
+            .unwrap(),
+        );
+        assert!(ramp_expr.color_ramp().is_some());
+        assert_eq!(ramp_expr.interpolate_labels(), Some(&[0.0, 1.0][..]));
+    }
+}

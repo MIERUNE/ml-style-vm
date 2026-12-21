@@ -44,23 +44,64 @@ impl CompiledLayers {
         }
         let mut out: Vec<_> = (0..self.len()).map(|_| None).collect();
         for ids in groups.into_values() {
-            let mut slots = HashMap::default();
-            let mut layers = Vec::new();
-            for &i in &ids {
-                slots.entry(self[i].layout_zoom_group_index()).or_insert_with(|| {
-                    layers.push(self[i].clone());
-                    layers.len() - 1
-                });
-            }
-            let static_visibility = layers
-                .iter()
-                .all(|l| l.layout_properties().get(Layout::Visibility).is_none_or(|v| v.is_input_independent()));
-            let group = Arc::new(Group { index: ids[0], layers, static_visibility, current: Mutex::new(None) });
-            for i in ids {
-                out[i] = Some(FilterGroup { group: group.clone(), slot: slots[&self[i].layout_zoom_group_index()] });
+            for (i, group) in self.build_filter_group(&ids) {
+                out[i] = Some(group);
             }
         }
         out
+    }
+
+    /// Rebuild [`FilterGroup`]s only for the `(source, source_layer)` pairs referenced by
+    /// `indices`, returning `(layer_index, group)` for every layer in those pairs in layer order.
+    ///
+    /// Use this after [`crate::style::LayerEditor::apply_edits`] so edited layers and their
+    /// source-layer peers retain shared filter batching without rebuilding unrelated groups.
+    pub fn filter_groups_for_layers(&self, indices: &[usize]) -> Vec<(usize, Option<FilterGroup>)> {
+        let mut targets = crate::hash::HashSet::default();
+        for &i in indices {
+            if let Some(layer) = self.get(i) {
+                targets.insert((layer.source(), layer.source_layer()));
+            }
+        }
+        if targets.is_empty() {
+            return Vec::new();
+        }
+        let mut affected = Vec::new();
+        let mut groups: HashMap<(Option<&str>, Option<&str>), Vec<usize>> = HashMap::default();
+        for (i, layer) in self.iter().enumerate() {
+            let key = (layer.source(), layer.source_layer());
+            if targets.contains(&key) {
+                affected.push(i);
+                if layer.filter().is_some_and(|f| supported(f.dependencies())) {
+                    groups.entry(key).or_default().push(i);
+                }
+            }
+        }
+        let mut built = HashMap::default();
+        for ids in groups.into_values() {
+            for (i, group) in self.build_filter_group(&ids) {
+                built.insert(i, group);
+            }
+        }
+        affected.into_iter().map(|i| (i, built.remove(&i))).collect()
+    }
+
+    fn build_filter_group(&self, ids: &[usize]) -> Vec<(usize, FilterGroup)> {
+        let mut slots = HashMap::default();
+        let mut layers = Vec::new();
+        for &i in ids {
+            slots.entry(self[i].layout_zoom_group_index()).or_insert_with(|| {
+                layers.push(self[i].clone());
+                layers.len() - 1
+            });
+        }
+        let static_visibility = layers
+            .iter()
+            .all(|l| l.layout_properties().get(Layout::Visibility).is_none_or(|v| v.is_input_independent()));
+        let group = Arc::new(Group { index: ids[0], layers, static_visibility, current: Mutex::new(None) });
+        ids.iter()
+            .map(|&i| (i, FilterGroup { group: group.clone(), slot: slots[&self[i].layout_zoom_group_index()] }))
+            .collect()
     }
 }
 

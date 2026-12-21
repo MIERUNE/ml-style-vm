@@ -195,8 +195,8 @@ pub struct EvalContext<'a> {
     pub accumulated: Option<Value>,
 
     pub(crate) feature: Option<&'a Feature>,
-    // Only property scans can supply parts. Never set alongside a full feature.
-    pub(crate) parts: Option<&'a FeatureParts<'a>>,
+    // Never set alongside a full feature.
+    pub(crate) parts: Option<FeatureParts<'a>>,
     pub(crate) feature_state: Option<&'a Object>,
     /// Tile used to locate feature geometry for spatial expressions.
     pub canonical: Option<CanonicalTileId>,
@@ -296,6 +296,20 @@ impl<'a> EvalContext<'a> {
         self
     }
 
+    /// Select borrowed feature parts without constructing a [`Feature`] or cloning its properties.
+    /// Clears any full feature and previous feature state. Spatial expressions see no coordinates.
+    pub fn set_feature_parts(&mut self, parts: impl Into<Option<FeatureParts<'a>>>) {
+        self.feature = None;
+        self.parts = parts.into();
+        self.feature_state = None;
+    }
+
+    /// Select borrowed feature parts, clearing any previous feature and state.
+    pub fn with_feature_parts(mut self, parts: FeatureParts<'a>) -> Self {
+        self.set_feature_parts(parts);
+        self
+    }
+
     /// Attach state to the selected feature.
     pub fn with_feature_state(mut self, state: &'a Object) -> Self {
         self.set_feature_state(state);
@@ -362,5 +376,46 @@ impl<'a> EvalContext<'a> {
 
     pub(crate) fn geometry_type(&self) -> Option<GeometryType> {
         self.feature.and_then(|f| f.geometry_type).or_else(|| self.parts?.geometry_type)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{PropertyRef, Value, compile_expression};
+    use alloc::sync::Arc;
+    use serde_json::json;
+
+    #[test]
+    fn eval_context_with_feature_parts_evaluates_without_feature_wrapper() {
+        let mut props = Object::new();
+        props.insert("kind".into(), Value::from("road"));
+        let properties = Properties::Object(Arc::new(props));
+        let mut state = Object::new();
+        state.insert("hover".into(), Value::Bool(true));
+
+        let expr = compile_expression(
+            &json!([
+                "concat",
+                ["get", "kind"],
+                ":",
+                ["geometry-type"],
+                ":",
+                ["to-string", ["id"]],
+                ":",
+                ["to-string", ["feature-state", "hover"]]
+            ]),
+            &json!({"type": "string"}),
+            None,
+        )
+        .unwrap();
+        let mut scan = expr.scan();
+        let parts = FeatureParts {
+            properties: &properties,
+            geometry_type: Some(GeometryType::LineString),
+            id: Some(PropertyRef::Number(42.0)),
+        };
+        let ctx = EvalContext::at_zoom(10.0).with_feature_parts(parts).with_feature_state(&state);
+        assert_eq!(scan.evaluate(&ctx).as_str(), Some("road:LineString:42:true"));
     }
 }

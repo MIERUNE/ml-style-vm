@@ -38,7 +38,7 @@ impl PropertyKeys {
                 Some(id) => layer.and_then(|name| id.property_for_layer(name)),
                 None => None,
             },
-            Source::GeoJson(geo) => geo.options.promote_id.as_deref(),
+            Source::GeoJson(geo) => geo.options.promote_id.as_deref().or(geo.options.layer_promote_id.as_deref()),
             _ => None,
         };
         if let Some(key) = key {
@@ -111,7 +111,7 @@ impl Style {
         // only read the ID indirectly through feature state.
         for (id, source) in &self.sources {
             if !matches!(source, Source::Vector(t) if t.promote_id.is_some())
-                && !matches!(source, Source::GeoJson(g) if g.options.promote_id.is_some())
+                && !matches!(source, Source::GeoJson(g) if g.options.promote_id.is_some() || g.options.layer_promote_id.is_some())
             {
                 continue;
             }

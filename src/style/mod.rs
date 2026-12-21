@@ -418,6 +418,20 @@ impl Style {
         Self::assemble_owned(style, compiled)
     }
 
+    /// Like [`Self::parse_lenient`], also returning a [`LayerEditor`] sharing the initial
+    /// compiled layers when the layer declarations are editable (unique string IDs, valid
+    /// types and direct references). Moves `sources` and `metadata` into the returned [`Style`]
+    /// without cloning large inline GeoJSON documents.
+    pub fn parse_lenient_with_editor(style: J) -> (Style, Option<LayerEditor>) {
+        let compiler = LayerCompiler::new(&style);
+        let geojson = geojson_options(&style, |_, _, _| {});
+        let sections = root::sections(&style, &compiler.global_state().0, &mut |_, _, _| {});
+        let global_state = compiler.global_state().clone();
+        let (layers, editor) = LayerEditor::compile_lenient(&style, compiler);
+        let compiled = CompiledStyle { geojson, sections, layers, global_state };
+        (Self::assemble_owned(style, compiled), editor)
+    }
+
     /// Validate and compile a complete style using the same checks as [`validate`].
     /// On error, return all diagnostics, including warnings. Warnings alone are accepted.
     ///
@@ -563,7 +577,7 @@ impl FontFace {
 }
 
 /// Base URL and identifier for a sprite atlas. A bare URL declares the default atlas.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Sprite {
     /// Atlas identifier used to qualify image names.
