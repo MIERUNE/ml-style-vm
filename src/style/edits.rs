@@ -17,12 +17,31 @@ mod tests;
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum LayerEdit<'a> {
-    /// Set a layout property. JSON null removes the declaration.
-    Layout { id: &'a str, property: &'a str, value: J },
-    /// Replace a filter. JSON null removes the filter.
-    Filter { id: &'a str, filter: J },
-    /// Replace both zoom bounds. None removes the corresponding bound.
-    ZoomRange { id: &'a str, min: Option<f64>, max: Option<f64> },
+    /// Set a layout property.
+    Layout {
+        /// ID of the layer to edit.
+        id: &'a str,
+        /// Layout property name, such as `visibility`.
+        property: &'a str,
+        /// Literal or expression. JSON null removes the declaration.
+        value: J,
+    },
+    /// Replace a layer filter.
+    Filter {
+        /// ID of the layer to edit.
+        id: &'a str,
+        /// Filter expression or legacy filter. JSON null removes the filter.
+        filter: J,
+    },
+    /// Replace both zoom bounds.
+    ZoomRange {
+        /// ID of the layer to edit.
+        id: &'a str,
+        /// Inclusive minimum zoom in `0..=24`. Use `None` to remove this bound.
+        min: Option<f64>,
+        /// Exclusive maximum zoom in `0..=24`. Use `None` to remove this bound.
+        max: Option<f64>,
+    },
 }
 
 /// Indices into [`LayerEditor::layers`] in original drawing order, without duplicates.
