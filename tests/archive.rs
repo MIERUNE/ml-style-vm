@@ -536,3 +536,40 @@ fn compiled_feature_state_reads_survive_archive_restore() {
         }
     }
 }
+
+#[test]
+fn cluster_properties_survive_archive_restore() {
+    use ml_style_vm::source::Source;
+    let doc = Style::parse(json!({
+        "version": 8,
+        "sources": {
+            "pts": {
+                "type": "geojson",
+                "data": {"type": "FeatureCollection", "features": []},
+                "cluster": true,
+                "clusterProperties": {
+                    "sum": ["+", ["get", "count"]],
+                    "peak": [["max", ["accumulated"], ["get", "peak"]], ["number", ["get", "v"], 0]]
+                }
+            }
+        },
+        "layers": []
+    }))
+    .unwrap();
+    let mut builder = ArchiveBuilder::default();
+    builder.document(&doc).unwrap();
+    let restored = round_trip(builder.finish()).restore().unwrap().document.unwrap();
+    let Source::GeoJson(orig) = &doc.sources()[0].1 else { unreachable!() };
+    let Source::GeoJson(copy) = &restored.sources()[0].1 else { unreachable!() };
+    let orig_props = &orig.options.cluster.as_ref().unwrap().properties;
+    let copy_props = &copy.options.cluster.as_ref().unwrap().properties;
+    assert_eq!(copy_props.len(), orig_props.len());
+    let Value::Object(props) = Value::from_json(&json!({"count": 5, "v": 7, "peak": 9})) else { unreachable!() };
+    let f = Feature::new(Properties::Object(props));
+    let ctx = EvalContext::new(&f).with_accumulated(Value::from(4.0));
+    for (a, b) in orig_props.iter().zip(copy_props.iter()) {
+        assert_eq!(b.name, a.name);
+        assert_eq!(b.map.evaluate(&ctx).to_json(), a.map.evaluate(&ctx).to_json());
+        assert_eq!(b.reduce.evaluate(&ctx).to_json(), a.reduce.evaluate(&ctx).to_json());
+    }
+}
