@@ -16,19 +16,34 @@ use std::{
     process::ExitCode,
 };
 
-const USAGE: &str = "expression_replay [--compare] [--generate COUNT] [--seed N]\n\
+const USAGE: &str = "expression_replay [--compare] [--generate COUNT [--generator typed|basic]] [--seed N]\n\
     Reads one JSON request per line. --compare uses ML_STYLE_SPEC and emits replayable differences.\n\
-    --generate emits requests unless --compare is also set.";
+    --generate emits requests unless --compare is also set.\n\
+    --generator selects the extended typed or untyped (basic) strategies.";
+
+#[derive(Clone, Copy)]
+enum Generator {
+    Typed,
+    Basic,
+}
 
 fn run() -> Result<ExitCode, Box<dyn Error>> {
     let mut args = env::args().skip(1);
     let mut compare = false;
     let mut count = None::<usize>;
+    let mut generator = None;
     let mut seed = 42_u64;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--compare" => compare = true,
             "--generate" => count = Some(args.next().ok_or(USAGE)?.parse()?),
+            "--generator" => {
+                generator = Some(match args.next().as_deref() {
+                    Some("typed") => Generator::Typed,
+                    Some("basic") => Generator::Basic,
+                    _ => return Err(USAGE.into()),
+                });
+            }
             "--seed" => seed = args.next().ok_or(USAGE)?.parse()?,
             "--help" | "-h" => {
                 println!("{USAGE}");
@@ -36,6 +51,9 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
             }
             _ => return Err(USAGE.into()),
         }
+    }
+    if generator.is_some() && count.is_none() {
+        return Err("--generator requires --generate COUNT".into());
     }
     let mut oracle = if compare {
         let path =
@@ -63,6 +81,12 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
                     if count.is_some() {
                         report["seed"] = json!(seed);
                     }
+                    if let Some(mode) = generator {
+                        report["generator"] = json!(match mode {
+                            Generator::Typed => "typed",
+                            Generator::Basic => "basic",
+                        });
+                    }
                     writeln!(out, "{report}")?;
                     out.flush()?;
                 }
@@ -74,11 +98,11 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
     };
     if let Some(count) = count {
         #[cfg(not(target_arch = "wasm32"))]
-        for req in generate::requests(count, seed) {
+        for req in generate::requests(count, seed, generator) {
             process(req)?;
         }
         #[cfg(target_arch = "wasm32")]
-        return Err("Generation requires a native host".into());
+        return Err(format!("Generating {count} requests requires a native host").into());
     } else {
         for (i, line) in io::stdin().lock().lines().enumerate() {
             let line = line?;
