@@ -187,9 +187,7 @@ impl Matcher {
                 if !Arc::ptr_eq(table, tags.table()) {
                     return i;
                 }
-                for (slot, value) in table.bound_pairs(tags.raw_pairs(), &keys) {
-                    values[slot] = Some(value);
-                }
+                table.visit_bound_pairs(tags.raw_pairs(), &keys, |slot, value| values[slot] = Some(value));
                 for (j, (_, map)) in maps.iter().enumerate() {
                     let slot = if let Some(v) = values[j].take() {
                         let entry = &mut memo[v as usize];

@@ -266,9 +266,7 @@ impl FilterWorker {
                 *scratch.single[index].get_or_insert_with(evaluate)
             } else {
                 let mut ids = [0u16; 2];
-                for (slot, v) in table.bound_pairs(tags, &scratch.slots) {
-                    ids[slot] = v as u16 + 1;
-                }
+                table.visit_bound_pairs(tags, &scratch.slots, |slot, v| ids[slot] = v as u16 + 1);
                 let key = u32::from(ids[0]) | (u32::from(ids[1]) << 16);
                 // Direct-mapped cache. Collisions evict a row, never alias it.
                 let index = key.wrapping_mul(0x9e37_79b9) >> (32 - MAX_ROWS.ilog2());
@@ -441,9 +439,7 @@ impl FilterWorker {
                             &mut scratch.wide,
                             |f, tags| {
                                 let mut values = [u32::MAX; MAX_KEYS];
-                                for (slot, v) in table.bound_pairs(tags, slots) {
-                                    values[slot] = v;
-                                }
+                                table.visit_bound_pairs(tags, slots, |slot, v| values[slot] = v);
                                 Some((values, if inputs.geometry { f.geometry_type() } else { None }))
                             },
                         )

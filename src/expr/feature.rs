@@ -468,16 +468,19 @@ impl TagTable {
     // For multiple slots, visit valid pairs in tag order. Assigning each
     // slot on every visit gives the same result as last_value_index.
     #[inline]
-    pub(crate) fn bound_pairs<'a>(
+    pub(crate) fn visit_bound_pairs(
         &self,
-        tags: &'a [[u32; 2]],
-        slots: &'a [Option<usize>],
-    ) -> impl Iterator<Item = (usize, u32)> + 'a {
-        let len = self.values.len();
-        tags.iter().filter_map(move |&[k, v]| {
-            let slot = (*slots.get(k as usize)?)?;
-            ((v as usize) < len).then_some((slot, v))
-        })
+        tags: &[[u32; 2]],
+        slots: &[Option<usize>],
+        mut visit: impl FnMut(usize, u32),
+    ) {
+        for &[k, v] in tags {
+            if let Some(&Some(slot)) = slots.get(k as usize)
+                && (v as usize) < self.values.len()
+            {
+                visit(slot, v);
+            }
+        }
     }
 
     #[inline]

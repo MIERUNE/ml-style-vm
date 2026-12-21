@@ -125,14 +125,20 @@ impl LayerScan<'_> {
             let mut key = [0u16; MAX_KEYS + 1];
             key[MAX_KEYS] = input.geometry_type().map_or(0, |t| t as u16 + 1);
             // Zero means absent.
-            for (slot, v) in table.bound_pairs(tags.raw_pairs(), &slots) {
-                key[slot] = v as u16 + 1;
-            }
+            table.visit_bound_pairs(tags.raw_pairs(), &slots, |slot, v| key[slot] = v as u16 + 1);
             if let Some(range) = cache.get(&key) {
                 #[cfg(feature = "internal-filter-profile")]
                 crate::filter_profile::update(|p| p.grouped_hits += 1);
-                for row in range.clone() {
-                    visit(i, layers[row], &values[row * width..(row + 1) * width]);
+                // Filter-only plans store no values. Check the cached range
+                // once and visit the matching layer indices directly.
+                if width == 0 {
+                    for &layer in &layers[range.clone()] {
+                        visit(i, layer, &[]);
+                    }
+                } else {
+                    for row in range.clone() {
+                        visit(i, layers[row], &values[row * width..(row + 1) * width]);
+                    }
                 }
                 continue;
             }
