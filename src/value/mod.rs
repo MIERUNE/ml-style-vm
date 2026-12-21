@@ -521,7 +521,25 @@ mod size_tests {
         }));
         assert_eq!(proj.as_projection().map(|p| p.transition), Some(0.5));
 
-        // Structural equality checks all variants by value and distinguishes -0.0 / +0.0 and key order.
+        // Negative accessor checks on mismatched variants.
+        assert!(Value::Null.as_bool().is_none());
+        assert!(Value::Null.as_color().is_none());
+        assert!(Value::Null.as_formatted().is_none());
+        assert!(Value::Null.as_resolved_image().is_none());
+        assert!(Value::Null.as_padding().is_none());
+        assert!(Value::Null.as_number_array().is_none());
+        assert!(Value::Null.as_color_array().is_none());
+        assert!(Value::Null.as_array().is_none());
+        assert!(Value::Null.as_object().is_none());
+        assert!(Value::Null.as_projection().is_none());
+
+        // Structural equality across every variant, including mismatch and pointer-equality fast paths.
+        assert!(Value::Null.structural_eq(&Value::Null));
+        assert!(Value::from(true).structural_eq(&Value::from(true)));
+        assert!(!Value::from(true).structural_eq(&Value::from(false)));
+        assert!(Value::from("abc").structural_eq(&Value::from("abc")));
+        assert!(!Value::from("abc").structural_eq(&Value::from("def")));
+        assert!(!Value::from(1.0).structural_eq(&Value::Null));
         assert!(Value::from(0.0).structural_eq(&Value::from(0.0)));
         assert!(!Value::from(0.0).structural_eq(&Value::from(-0.0)));
         assert!(Value::from(f64::NAN).structural_eq(&Value::from(f64::NAN)));
@@ -529,8 +547,88 @@ mod size_tests {
         assert!(
             !Value::from(Color::new(1.0, 0.0, 0.0, 0.0)).structural_eq(&Value::from(Color::new(0.0, 1.0, 0.0, 0.0)))
         );
+
+        let c1 = Value::Collator(Arc::new(crate::Collator {
+            case_sensitive: true,
+            diacritic_sensitive: false,
+            locale: Some("en".into()),
+        }));
+        let c2 = Value::Collator(Arc::new(crate::Collator {
+            case_sensitive: true,
+            diacritic_sensitive: false,
+            locale: Some("en".into()),
+        }));
+        let c3 = Value::Collator(Arc::new(crate::Collator {
+            case_sensitive: false,
+            diacritic_sensitive: false,
+            locale: Some("en".into()),
+        }));
+        assert!(c1.structural_eq(&c2));
+        assert!(!c1.structural_eq(&c3));
+
+        let fmt_colored = Value::Formatted(Arc::new(Formatted {
+            sections: alloc::vec![super::FormattedSection {
+                text: "hi".into(),
+                image: None,
+                scale: Some(1.5),
+                font_stack: Some("Sans".into()),
+                text_color: Some(red),
+                vertical_align: Some("center".into()),
+            }],
+        }));
+        let fmt_colored_2 = Value::Formatted(Arc::new(Formatted {
+            sections: alloc::vec![super::FormattedSection {
+                text: "hi".into(),
+                image: None,
+                scale: Some(1.5),
+                font_stack: Some("Sans".into()),
+                text_color: Some(red),
+                vertical_align: Some("center".into()),
+            }],
+        }));
+        let fmt_no_color = Value::Formatted(Arc::new(Formatted {
+            sections: alloc::vec![super::FormattedSection {
+                text: "hi".into(),
+                image: None,
+                scale: Some(1.5),
+                font_stack: Some("Sans".into()),
+                text_color: None,
+                vertical_align: Some("center".into()),
+            }],
+        }));
+        assert!(fmt_colored.structural_eq(&fmt_colored_2));
+        assert!(!fmt_colored.structural_eq(&fmt_no_color));
+        assert!(!fmt_colored.structural_eq(&fmt));
+
         assert!(Value::padding([1.0, 2.0, 3.0, 4.0]).structural_eq(&Value::padding([1.0, 2.0, 3.0, 4.0])));
         assert!(!Value::padding([0.0, 0.0, 0.0, 0.0]).structural_eq(&Value::padding([-0.0, 0.0, 0.0, 0.0])));
+
+        assert!(nums.structural_eq(&Value::NumberArray(Arc::from([1.0, 2.5]))));
+        assert!(!nums.structural_eq(&Value::NumberArray(Arc::from([1.0, -0.0]))));
+        assert!(cols.structural_eq(&Value::ColorArray(Arc::from([red]))));
+        assert!(!cols.structural_eq(&Value::ColorArray(Arc::from([Color::BLACK]))));
+
+        let va1 = Value::VariableAnchorOffsetCollection(Arc::from([Value::from("top"), Value::from(1.0)]));
+        let va2 = Value::VariableAnchorOffsetCollection(Arc::from([Value::from("top"), Value::from(1.0)]));
+        assert!(va1.structural_eq(&va2));
+
+        assert!(
+            img.structural_eq(&Value::ResolvedImage(Arc::new(ResolvedImage { name: "pin".into(), available: true })))
+        );
+        assert!(
+            !img.structural_eq(&Value::ResolvedImage(Arc::new(ResolvedImage { name: "pin".into(), available: false })))
+        );
+
+        assert!(proj.structural_eq(&Value::ProjectionDefinition(Arc::new(ProjectionDefinition {
+            from: "vertical-perspective".into(),
+            to: "mercator".into(),
+            transition: 0.5,
+        }))));
+        assert!(!proj.structural_eq(&Value::ProjectionDefinition(Arc::new(ProjectionDefinition {
+            from: "vertical-perspective".into(),
+            to: "mercator".into(),
+            transition: 0.25,
+        }))));
 
         let a1 = Value::Array(Arc::from([Value::from(1.0), Value::from(red)]));
         let a2 = Value::Array(Arc::from([Value::from(1.0), Value::from(red)]));
@@ -548,11 +646,13 @@ mod size_tests {
         o3.insert("a".into(), Value::from(1.0));
         assert!(o1.structural_eq(&o2));
         assert!(!o1.structural_eq(&o3));
+        assert!(Value::Object(Arc::new(o1)).structural_eq(&Value::Object(Arc::new(o2))));
 
         // GlobalState::structural_eq ignores null entries (same as absent keys) and key order.
         let g1 = GlobalState::from_values(&serde_json::json!({"a": 1, "b": "x"})).unwrap();
         let g2 = GlobalState::from_values(&serde_json::json!({"b": "x", "a": 1, "c": null})).unwrap();
         let g3 = GlobalState::from_values(&serde_json::json!({"a": 2, "b": "x"})).unwrap();
+        assert!(g1.structural_eq(&g1.clone()));
         assert!(g1.structural_eq(&g2));
         assert!(!g1.structural_eq(&g3));
     }
