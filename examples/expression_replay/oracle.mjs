@@ -41,6 +41,7 @@ function encodeNumber(v) {
 function encodeValue(v) {
     if (v === null) return {t: 'null'};
     if (v === undefined) return {t: 'undefined'};
+    if (typeof v === 'function') return {t: 'function', name: v.name};
     if (typeof v === 'boolean') return {t: 'bool', v};
     if (typeof v === 'number') return encodeNumber(v);
     if (typeof v === 'string') {

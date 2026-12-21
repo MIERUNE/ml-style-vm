@@ -29,7 +29,7 @@ data=docs/measurements/expression-replay
 ```
 
 Comparisons print only reduced failures to stdout and counts to stderr.
-Exit 0 means no difference, 1 means failures were found, and 2 indicates an
+With `--compare`, exit 0 means no difference, 1 means failures were found, and 2 indicates an
 input or setup error. The five comparison commands above returned 1 here.
 Use `--generate COUNT --seed N` alone to save the original requests. Both
 standalone evaluators accept requests and reports containing an `input`.
@@ -41,6 +41,30 @@ For six contexts and additional operators, add `--generator typed` or
 "$run" < "$data/controls.jsonl"
 node examples/expression_replay/oracle.mjs "$ML_STYLE_SPEC" < "$data/controls.jsonl"
 ```
+
+## Separating known differences
+
+The [typed property tests](../expression-diff-oracle.md) and the replay
+driver share one Node adapter, Rust value tags, comparison logic and
+[classifier](../../../examples/expression_replay/known.rs). The driver still
+reports the first difference per request by default. Add `--new-only` to
+report and fail on unclassified differences. When an earlier case has a
+known difference, the runner checks subsequent cases in the same request.
+
+```sh
+"$run" --compare --new-only < "$data/edge-cases.jsonl"
+```
+
+The classifier checks the JS error path for a rejected `match` label.
+For inherited property names and translucent RGBA arrays, a control
+expression must preserve the Rust outcome and make both engines agree.
+It also recognizes the specific JS exception for null projection input.
+Boolean assertions always remain visible.
+
+On macOS arm64 with Node 26.13.0 and Style Spec JS 27.6.0, the six controls
+produced two inherited lookups, one rejected label, one color difference and
+two unclassified results involving `tan`. The last two depend on host math
+libraries. With just the first four inputs, `--compare --new-only` exited 0.
 
 ## What the comparison measures
 

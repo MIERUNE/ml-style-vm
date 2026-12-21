@@ -5,7 +5,27 @@
 invariant proptests with a persistent JSON-Lines Node oracle (`scripts/expression-oracle.mjs`)
 backed by `@maplibre/maplibre-gl-style-spec`.
 
-## Design
+## Shared replay support
+
+The property tests now use the [replay adapter and classifier](expression-replay/README.md#separating-known-differences).
+The original script remains a JSONL entry point. The tests retain the
+numeric bound `1e-9 * max(1, |a|, |b|)`. The replay CLI retains its ULP
+limits. With seed 20261222, the expression `cos(tan(round(ln2)))` gave
+0.01338820214867596 in Rust and 0.013388202148675738 in JS on macOS arm64.
+The difference passes the property bound and exceeds the replay bound.
+Live locale comparisons use the ICU feature. Offline tests still exercise
+the fallback collator when ICU is disabled.
+
+Set `PKG` to the local directory of the built Style Spec 27.6.0 package
+containing `dist/index.mjs` to reproduce the combined run.
+
+```sh
+PROPTEST_RNG_SEED=20261222 PROPTEST_CASES=256 ML_STYLE_SPEC="$PKG" \
+  cargo test --locked --release --all-features --test expression_properties \
+  --example expression_replay -- --include-ignored
+```
+
+## Original design
 
 - **Lossless wire schema**: distinguishes `NaN`, `-0`, `+Inf`, `-Inf`, `undefined` vs `null`,
   `Color`, `Formatted`, `ResolvedImage`, `Padding`, `ProjectionDefinition`, `ParseError`,

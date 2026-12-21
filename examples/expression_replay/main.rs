@@ -2,6 +2,7 @@
 mod diff;
 #[cfg(not(target_arch = "wasm32"))]
 mod generate;
+mod known;
 #[cfg(test)]
 mod tests;
 mod wire;
@@ -9,6 +10,7 @@ mod wire;
 use diff::{Comparison, Oracle};
 use serde_json::{Value as J, json};
 use std::{
+    collections::BTreeMap,
     env,
     error::Error,
     io::{self, BufRead, Write},
@@ -16,8 +18,9 @@ use std::{
     process::ExitCode,
 };
 
-const USAGE: &str = "expression_replay [--compare] [--generate COUNT [--generator typed|basic]] [--seed N]\n\
+const USAGE: &str = "expression_replay [--compare [--new-only]] [--generate COUNT [--generator typed|basic]] [--seed N]\n\
     Reads one JSON request per line. --compare uses ML_STYLE_SPEC and emits replayable differences.\n\
+    --new-only skips confirmed differences and checks subsequent cases.\n\
     --generate emits requests unless --compare is also set.\n\
     --generator selects the extended typed or untyped (basic) strategies.";
 
@@ -30,11 +33,13 @@ enum Generator {
 fn run() -> Result<ExitCode, Box<dyn Error>> {
     let mut args = env::args().skip(1);
     let mut compare = false;
+    let mut new_only = false;
     let mut count = None::<usize>;
     let mut generator = None;
     let mut seed = 42_u64;
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--new-only" => new_only = true,
             "--compare" => compare = true,
             "--generate" => count = Some(args.next().ok_or(USAGE)?.parse()?),
             "--generator" => {
@@ -52,6 +57,9 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
             _ => return Err(USAGE.into()),
         }
     }
+    if new_only && !compare {
+        return Err("--new-only requires --compare".into());
+    }
     if generator.is_some() && count.is_none() {
         return Err("--generator requires --generate COUNT".into());
     }
@@ -67,6 +75,7 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
         return serve(io::stdin().lock(), &mut out).map(|()| ExitCode::SUCCESS);
     }
     let (mut requests, mut matched, mut rejected, mut differences) = (0, 0, 0, 0);
+    let mut groups = BTreeMap::<String, usize>::new();
     let mut process = |req: J| -> Result<(), Box<dyn Error>> {
         let input = req.get("input").unwrap_or(&req);
         requests += 1;
@@ -76,7 +85,13 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
                 Comparison::BothRejected => rejected += 1,
                 Comparison::Difference(d) => {
                     differences += 1;
-                    let mut report = diff::shrink(input, d, |r| worker.check(r))?;
+                    let mut report = known::classify(worker, input, d, new_only)?;
+                    if let Some(cause) = report["known"].as_str() {
+                        *groups.entry(cause.to_owned()).or_default() += 1;
+                        if new_only {
+                            return Ok(());
+                        }
+                    }
                     report["request"] = json!(requests);
                     if count.is_some() {
                         report["seed"] = json!(seed);
@@ -113,13 +128,17 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
             process(req)?;
         }
     }
+    let new = differences - groups.values().sum::<usize>();
     if compare {
-        eprintln!("requests={requests} matched={matched} both_rejected={rejected} differences={differences}");
+        eprintln!("requests={requests} matched={matched} both_rejected={rejected} differences={differences} new={new}");
+        for (name, count) in groups {
+            eprintln!("known {name}={count}");
+        }
         if requests == 0 {
             return Err("No input requests".into());
         }
     }
-    Ok(ExitCode::from(u8::from(differences != 0)))
+    Ok(ExitCode::from(u8::from(if new_only { new != 0 } else { differences != 0 })))
 }
 
 fn serve(reader: impl BufRead, mut out: impl Write) -> Result<(), Box<dyn Error>> {
