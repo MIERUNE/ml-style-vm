@@ -85,7 +85,7 @@ fn number(rng: &mut Rng) -> Json {
 }
 
 fn numeric_input(rng: &mut Rng) -> Json {
-    json!(["number", ["get", rng.pick(["x", "y", "absent"])], number(rng)])
+    array!("number", array!("get", rng.pick(["x", "y", "absent"])), number(rng))
 }
 
 fn leaf(ty: Ty, rng: &mut Rng) -> Json {
@@ -97,7 +97,7 @@ fn leaf(ty: Ty, rng: &mut Rng) -> Json {
             1 => json!(["==", ["geometry-type"], rng.pick(["Point", "LineString", "Polygon"])]),
             2 => json!(["in", ["get", "class"], ["literal", ["road", "rail"]]]),
             3 => json!([rng.pick(["==", "!="]), ["get", "class"], rng.pick(["road", "rail"])]),
-            _ => json!([rng.pick(["<", "<=", ">", ">="]), numeric_input(rng), number(rng)]),
+            _ => array!(rng.pick(["<", "<=", ">", ">="]), numeric_input(rng), number(rng)),
         },
         Text => json!(rng.pick(["", "road", "rail", "ab", "東京"])),
         Color => json!(["to-color", rng.pick(["red", "blue", "#00ff0080", "transparent"])]),
@@ -109,15 +109,17 @@ fn leaf(ty: Ty, rng: &mut Rng) -> Json {
 fn wrap(value: Json, ty: Ty, rng: &mut Rng) -> Json {
     let other = leaf(ty, rng);
     match rng.index(6) {
-        0 => json!(["case", leaf(Boolean, rng), value, other]),
-        1 => json!(["step", numeric_input(rng), value, number(rng), other]),
-        2 if matches!(ty, Number | Color) => json!(["interpolate", ["linear"], numeric_input(rng), 0, value, 8, other]),
-        3 => json!(["match", ["get", "class"], ["road", "rail"], value, other]),
+        0 => array!("case", leaf(Boolean, rng), value, other),
+        1 => array!("step", numeric_input(rng), value, number(rng), other),
+        2 if matches!(ty, Number | Color) => {
+            array!("interpolate", json!(["linear"]), numeric_input(rng), 0, value, 8, other)
+        }
+        3 => array!("match", json!(["get", "class"]), json!(["road", "rail"]), value, other),
         _ => match ty {
-            Number => json!([rng.pick(["+", "-", "*", "min", "max"]), value, other]),
-            Boolean => json!([rng.pick(["all", "any"]), value, other]),
-            Text => json!(["concat", value, ["string", ["get", "name"], other]]),
-            Color => json!(["match", ["get", "x"], 2, value, 0, other, leaf(Color, rng)]),
+            Number => array!(rng.pick(["+", "-", "*", "min", "max"]), value, other),
+            Boolean => array!(rng.pick(["all", "any"]), value, other),
+            Text => array!("concat", value, array!("string", json!(["get", "name"]), other)),
+            Color => array!("match", json!(["get", "x"]), 2, value, 0, other, leaf(Color, rng)),
         },
     }
 }
