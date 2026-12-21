@@ -63,7 +63,9 @@ Enable [`intl-collator`](docs/usage.md#locale-sensitive-comparisons) for ICU4X s
 
 ## Compatibility and limits
 
-The [compatibility target](docs/compatibility.md) is MapLibre Style Spec v8, with rendering conventions from MapLibre GL JS 6.15.0. [Filter tests](docs/development.md#compatibility-cases) use Style Spec 26.4.4.
+The [compatibility target](docs/compatibility.md) is MapLibre Style Spec v8.
+The [compatibility tests](docs/development.md#compatibility-cases) record which
+Style Spec and GL JS revisions supply the expected behavior.
 
 Validation covers a subset of v8. See [input and evaluation limits](docs/usage.md#compatibility-and-limits) for nesting, generated strings and locale support.
 
@@ -73,6 +75,7 @@ The `internal-testing` and `internal-verify-vm` features and their APIs are outs
 
 ## Documentation
 
+- [Documentation index](docs/README.md), including design decisions, open questions and measurements
 - [Usage and batch evaluation](docs/usage.md)
 - [Validation, linting, migration, optimization and the CLI](docs/style-tools.md)
 - [Benchmarks](docs/benchmarks.md)

@@ -1,14 +1,17 @@
 # Benchmarks
 
-[Tile replay](measurements/tile-replay.md) checks dictionary and zoom round trips,
-records work counters and compares Native and Wasm against a fixed weekly baseline.
-The regular PR comparison also uploads its raw evaluation samples for 30 days.
+Use the [built-in benchmarks](#run-locally) for a quick local check or
+[choose a workload](#workloads) for a particular code path. For a pull request,
+see [how CI compares revisions](#pull-request-comparisons) and
+[what affects automatic merging](#automatic-merging).
 
-On pull requests, the Actions summary compares native and WASM timings and the gzip-compressed and uncompressed sizes of the release `styles.wasm` benchmark. It reports both sizes with and without SIMD. Compression uses `gzip -n -4` to exclude filenames and timestamps. Both revisions normally use the PR's benchmark code and toolchain with their own crate sources and lockfiles. The binary includes the benchmark harness, so its size can differ from an application that links the crate.
+The [measurement index](measurements/README.md) links to individual
+experiments, including [tile replay](measurements/tile-replay.md) and
+[renderer integration](measurements/README.md#tiles-and-renderer-integration).
+The [filter zoom migration check](#filter-zoom-migration-check) records a
+historical comparison on rendered tiles.
 
-When the base still uses `EvalCtx`, the workflow builds the base's own benchmarks against its old API. The native workloads match across the migration, with `parse_with_diagnostics` reported as `validated_parse`. The WASM size comparison includes changes to the harness because the new version uses scans in place of dedicated renderer APIs.
-
-For same-repository PRs eligible for comments, the workflow opens a single comment when either SIMD configuration changes by at least 1 KiB after gzip compression, the WASM linear memory size changes, or a native or WASM timing meets both thresholds (at least 5% median paired change and Holm-adjusted p ≤ 0.05). Uncompressed sizes are shown for reference only. The workflow updates that comment on later runs even if the differences fall below the thresholds.
+## Run locally
 
 Run from the project root. The built-in cases use synthetic data and need no renderer, downloaded fixtures or network requests.
 
@@ -34,9 +37,16 @@ node benches/wasm.ts --compare
 
 The runner explicitly disables SIMD by default (`-simd128`). Put `--simd` first to enable it (`+simd128`), including before `--compare`, `--color`, or `--styles`. Each run prints the build mode and binary size. CI runs both evaluation modes on the PR head and records timings in the WASM job log. These flags apply only to benchmark builds.
 
-### Pull request comparisons
+## Pull request comparisons
 
 GitHub Actions compares the PR's base and head commits on the same Linux runner. By default it builds the head's `compile`, `evaluate`, `feature_ops`, `color` and `spatial` suites against each revision with its own lockfile and default features. Both builds use the head's Rust toolchain and run without `internal-testing`. The `styles` suite requires external JSON files and runs locally. A build failure or missing measurement fails the job.
+
+The Actions summary reports the uncompressed and gzip-compressed sizes of
+the release `styles.wasm` benchmark with and without SIMD. Compression uses
+`gzip -n -4` to exclude filenames and timestamps. The binary includes the
+benchmark harness, so its size can differ from an application that links the crate.
+
+When the base still uses `EvalCtx`, the workflow builds the base's own benchmarks against its old API. The native workloads match across the migration, with `parse_with_diagnostics` reported as `validated_parse`. The WASM size comparison includes changes to the harness because the new version uses scans in place of dedicated renderer APIs.
 
 Each native suite runs in 20 pairs of fresh processes, alternating which revision runs first. To keep the run short, each process takes one timed round after warm-up for expressions and colors, three rounds for spatial expressions and eleven for style compilation. Times are per operation. The change is the median of the 20 paired percentage changes, so it can differ from the percentage change between the two displayed medians.
 
@@ -54,12 +64,16 @@ WASM timings and memory are informational. The existing native timing and
 compressed size checks still determine performance eligibility for merging.
 Comparisons against the legacy `EvalCtx` harness omit WASM timing.
 
+CI retains the raw evaluation samples for 30 days.
 To save raw measurements locally, set
 `ML_STYLE_BENCH_RESULTS=target/benchmark-samples.json` when running the
 comparison with an existing target directory. The JSON file contains
 native and WASM sample pairs in nanoseconds, peak WASM pages and binary sizes.
 
-The Actions summary and a single updated PR comment show the same results. When nothing qualifies, the workflow updates any previous comment and skips creating a new one. Fork and Dependabot PRs get the summary only.
+The workflow opens a single PR comment if a timing passes both reporting
+thresholds, linear memory changes, or either gzip size changes by at least
+1 KiB. It updates that comment on later runs even if the differences fall
+below the thresholds. Fork and Dependabot PRs get the Actions summary only.
 
 To reproduce locally with Node.js 26, run these commands in the head checkout with a separate checkout of the base commit.
 
@@ -68,7 +82,7 @@ node --test scripts/bench.test.ts
 node scripts/bench.ts ../ml-style-vm-base
 ```
 
-### Automatic merging
+## Automatic merging
 
 After CI and Benchmarks both succeed on the same head and base, the default
 branch workflow checks the PR again and merges only the tested head. Keep
@@ -105,8 +119,8 @@ benchmark jobs. Performance regressions block automatic merging only.
 The performance job must succeed. Any reported native slowdown or a gzip
 increase of at least 1 KiB in either WASM mode holds the PR. A speedup cannot
 cancel a regression elsewhere. WASM evaluation must run successfully in both
-modes. Its runtime is logged without a base comparison. Missing comparisons
-and legacy harness runs do not qualify.
+modes. The timing comparison is informational. Missing comparisons and legacy
+harness runs do not qualify.
 
 GitHub may require a maintainer to approve workflow runs on bot-created PRs.
 The merge job uses the repository's built-in token, so a merge does not
@@ -115,6 +129,8 @@ trigger the usual push workflows. See [GitHub workflow triggers](https://docs.gi
 Run the policy and benchmark tests with
 `node --test scripts/auto-merge.test.mjs scripts/bench.test.ts` and
 `python3 scripts/verify-bot.test.py` (Python 3.11 or later).
+
+## Workloads
 
 ### Style compilation
 
@@ -222,7 +238,7 @@ The table reports medians over nine rounds after one warm-up. `compile_us` measu
 
 Use the default build for performance measurements. The comparison runs (`internal-testing` or `--compare`) enable counters, rotate execution order and check results against the tree evaluator after warm-up. They compare the syntax tree (AST), intermediate representation (IR) and bytecode (VM). For the shared dictionary they compare the AST with progressively enabled VM optimizations for key lookup, string IDs and result reuse. Comparison runs fail if the compiled evaluator falls back to the AST on any timed call.
 
-## Style edits and layer groups
+### Style edits and layer groups
 
 ```sh
 cargo bench --bench plans -- "$style"
