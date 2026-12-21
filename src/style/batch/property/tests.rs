@@ -2,6 +2,64 @@ use super::*;
 use crate::{plan::LayerPlan, style::Style};
 
 #[test]
+fn typed_constant_outputs_require_shared_values_for_reuse() {
+    use crate::value::{Formatted, ProjectionDefinition};
+
+    let constants = || {
+        [
+            Value::Formatted(Arc::new(Formatted::from(String::from("station")))),
+            Value::NumberArray(Arc::from([1., 2.])),
+            Value::image("station".into(), true),
+            Value::ProjectionDefinition(Arc::new(ProjectionDefinition {
+                from: "mercator".into(),
+                to: "globe".into(),
+                transition: 0.5,
+            })),
+            Value::Collator(Arc::new(crate::Collator {
+                case_sensitive: true,
+                diacritic_sensitive: false,
+                locale: None,
+            })),
+        ]
+        .map(PropValue::from)
+    };
+    let original = constants();
+    let plan = PropertyPlan::new(&original);
+    for (i, replacement) in constants().iter().enumerate() {
+        assert!(plan.matches_output(i, &original[i].clone()));
+        assert!(!plan.matches_output(i, replacement));
+    }
+    let summary = format!("{plan:?}");
+    assert!(summary.contains("outputs: 5") && !summary.contains("station"));
+}
+
+#[test]
+fn borrowed_property_rows_remain_correct_at_the_cache_limit() {
+    let doc = Style::parse_lenient(serde_json::json!({"layers":[
+        {"id":"line","type":"line","paint":{
+            "line-width":["+",["number",["get","w"],0],["number",["get","d"],0]],
+            "line-offset":["number",["get","d"],0]}}
+    ]}));
+    let plan = doc.layers()[0].prepare_properties([Paint::LineWidth, Paint::LineOffset]).unwrap();
+    let mut scan = plan.scan(&Environment::default());
+    let table = Arc::new(TagTable::new(
+        vec!["w".into(), "d".into()],
+        (0..=MAX_ROWS).map(|i| Value::Number(i as f64)).collect(),
+        (0..=MAX_ROWS as u32).flat_map(|i| [0, i, 1, 1]).collect(),
+    ));
+    // Warm one entry, fill the cache, then alternate between a hit and an uncached row.
+    for i in [0; 4].into_iter().chain(1..=MAX_ROWS).chain([0, MAX_ROWS]) {
+        let start = 4 * i as u32;
+        let props = Properties::tags(table.clone(), start..start + 4);
+        let row = scan.evaluate_parts(FeatureParts { properties: &props, geometry_type: None, id: None });
+        assert_eq!(row[0].as_f64(), Some(i as f64 + 1.));
+        assert_eq!(row[1].as_f64(), Some(1.));
+    }
+    assert_eq!(scan.cache.offsets.len(), MAX_ROWS);
+    assert_eq!(scan.cache.values.len(), MAX_ROWS * plan.output_count());
+}
+
+#[test]
 fn property_rows_follow_dictionary_changes_and_skip_feature_state() {
     let doc = Style::parse_lenient(serde_json::json!({"layers":[
         {"id":"a","type":"line","paint":{
