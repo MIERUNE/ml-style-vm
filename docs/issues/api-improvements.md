@@ -35,3 +35,12 @@ Surveyed against the ml2drender call sites (pinned at `5b34bf8`).
 - **Implemented** — `RootProperties::from_style(&J)` compiles `projection`, `light`, `sky` and `terrain` from a borrowed style document with its declared `state` defaults, so callers no longer re-parse a reduced copy.
 - **Measured** — ml2drender switched to these APIs plus typed `Paint`/`Layout` keys (no per-call `format!`): render-tests unchanged; Americana pan −3.1% instructions, OpenMapTiles Bright z14.5 −2.4% per render.
 - **Open** — remove the duplicate camera/state builders on `EvalContext` once callers migrate; typed property outputs (overlaps the typed-columns work); a single paint evaluation path so `prepare_properties` need not return `Option`; promoteId/feature-state key helpers.
+
+## 6. Validate owned styles without copying inline GeoJSON (implemented)
+
+[`Style::parse`](../usage.md#validate-a-style-document) accepts owned `serde_json::Value`,
+borrowed `&serde_json::Value`, and `Cow<'_, serde_json::Value>` through `StyleInput`.
+Owned inputs move `sources` and `metadata` as `Style::parse_lenient` does without adding a
+separate entry point. The moved collections can retain unused capacity.
+`checked_owned_loading_moves_inline_data_and_metadata` in `tests/validate_document.rs`
+checks that the feature array and metadata string keep their original allocations.
