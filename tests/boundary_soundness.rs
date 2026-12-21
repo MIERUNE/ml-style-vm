@@ -591,6 +591,29 @@ impl NonInterferenceHarness {
                 "PropertyKeys non-interference failed on {label}: keys={keys:?}"
             );
         }
+
+        // 4. Feature-state key non-interference: if known keys are reported, mutating unlisted
+        //    feature-state keys cannot alter evaluation output.
+        if let PropertyKeys::Known(keys) = expr.feature_state_keys() {
+            let mut stripped = Object::default();
+            for (k, v) in self.state_a.iter() {
+                if keys.contains(k.as_ref()) {
+                    stripped.insert(k.clone(), v.clone());
+                }
+            }
+            stripped.insert(Arc::from("__unlisted_state_sentinel__"), Value::Number(999.0));
+            let feature = Feature::new(Properties::Object(self.props_a.clone()))
+                .with_geometry_type(GeometryType::Point)
+                .with_geometry(vec![vec![[4096.0, 4096.0]]]);
+            let mut ctx_a = EvalContext::at_zoom(4.25).with_feature(&feature);
+            ctx_a.set_feature_state(Some(self.state_a.as_ref()));
+            let mut ctx_b = EvalContext::at_zoom(4.25).with_feature(&feature);
+            ctx_b.set_feature_state(Some(&stripped));
+            assert!(
+                results_bit_equal(&expr.try_evaluate(&ctx_a), &expr.try_evaluate(&ctx_b)),
+                "feature_state_keys non-interference failed on {label}: keys={keys:?}"
+            );
+        }
     }
 }
 

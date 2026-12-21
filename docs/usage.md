@@ -223,6 +223,27 @@ sets include every branch and binding, even when compilation fixed the
 value of a global. The host decides which resources to rebuild. Runtime
 dependency flags still describe the inputs needed for evaluation.
 
+### Select updates by feature state key
+
+Call `Layer::feature_state_keys()` to find which feature-state keys a layer's
+paint properties read, or `PropValue::feature_state_keys()` and
+`Expression::feature_state_keys()` for individual properties and expressions.
+A computed key or an uncompiled layer declaration yields `PropertyKeys::All`,
+for which `contains` is always true.
+
+```rust
+use ml_style_vm::{analysis::PropertyKeys, style::Style};
+use serde_json::json;
+
+let style = Style::parse_lenient(json!({"layers":[{
+    "id":"roads", "type":"line",
+    "paint":{"line-width":["case",["boolean",["feature-state","hover"],false],4,1]}
+}]}));
+let layer = &style.layers()[0];
+assert_eq!(layer.feature_state_keys(), PropertyKeys::Known(["hover".into()].into()));
+assert!(layer.paint("line-width").feature_state_keys().contains("hover"));
+```
+
 ### Find the feature properties a style reads
 
 `Expression::property_keys()` and `PropValue::property_keys()` inspect compiled expressions, filters and legacy functions on demand. `Layer::property_keys()` also includes paint, layout and token substitution in `text-field` and `icon-image`. Use `PropertyKeys::for_layers` to combine selected layers, or query a document by source, source layer and a half-open range of style zooms.

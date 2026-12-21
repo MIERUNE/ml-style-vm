@@ -71,9 +71,12 @@ set for each of filter, layout, paint and visibility, or `None` when
 uncompiled inputs make a complete answer impossible. The incremental
 compiler shares the traversal and stops on the first changed default.
 
-Feature-state key sets remain open. A computed key must conservatively
-match every changed feature-state key. Host update scheduling and changed
-feature ID tracking are separate from this analysis.
+Feature-state key sets are also implemented (`Expression::feature_state_keys`,
+`PropValue::feature_state_keys`, `Layer::feature_state_keys`), reusing
+`analysis::PropertyKeys`. A computed key or uncompiled layer declaration returns
+`PropertyKeys::All`, so it conservatively matches every changed feature-state
+key. Host update scheduling and changed feature ID tracking are separate from
+this analysis.
 
 ## Where state appears
 
