@@ -1,0 +1,41 @@
+{
+  "zoom": 14,
+  "style": {
+    "version": 8,
+    "sources": {"map":{"type":"vector","tiles":["https://example.org/{z}/{x}/{y}.pbf"]}},
+    "layers": [
+      {
+        "id":"road", "type":"line", "source":"map", "source-layer":"roads",
+        "filter":["has","w"],
+        "layout":{"line-sort-key":["number",["get","rank"]]},
+        "paint":{
+          "line-width":["step",["zoom"],
+            ["+",["number",["get","w"]],["number",["feature-state","extra"],0]],
+            15,["+",["*",2,["number",["get","w"]]],["number",["feature-state","extra"],0]]],
+          "line-opacity":["case",["boolean",["feature-state","hover"],false],0.9,0.4],
+          "line-offset":["number",["get","rank"]]
+        }
+      },
+      {
+        "id":"casing", "ref":"road",
+        "paint":{"line-color":["step",["zoom"],
+          ["case",["boolean",["feature-state","hover"],false],"rgba(255,0,0,0.5)","black"],
+          15,["case",["boolean",["feature-state","hover"],false],"blue","green"]]}
+      }
+    ]
+  },
+  "features": [
+    {"id":7, "properties":{"rank":3,"w":4}, "lines":[[[0,0],[100,100]],[[200,200],[400,400]]]},
+    {"id":0, "properties":{"rank":1,"w":1}, "lines":[[[1,1],[100,1]]]},
+    {"id":7, "properties":{"rank":2,"w":2}, "lines":[[[4,4],[40,4],[40,40]]]},
+    {"id":23,"properties":{"rank":2,"w":6}, "lines":[[[3,3],[3,3]]]},
+    {"properties":{"rank":2,"w":3}, "lines":[[[0,1],[50,50]]]},
+    {"id":7, "properties":{"rank":0}, "lines":[[[1,0],[1,2]]]}
+  ],
+  "updates": [
+    [{"id":"7","state":{"hover":true,"extra":2}}],
+    [{"id":"0","state":{"hover":true}},{"id":"7","state":{"extra":3}}],
+    [{"id":"404","state":{"hover":true}},{"id":"23","state":{"extra":2}}],
+    [{"id":"7","state":{}},{"id":"0","state":{}}]
+  ]
+}

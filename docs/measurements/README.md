@@ -25,7 +25,7 @@ numbers across runs. The [open issues](../issues/README.md) track follow-up work
 | --- | --- |
 | [Tile replay](tile-replay.md) | Native and Wasm work counts and timings for dictionary and zoom changes, compared with the PR base or a fixed weekly baseline |
 | [Decoded tiles](renderer.md) | Ordered matches and selected properties after tile decoding |
-| [GL JS worker tiles](worker-tiles.md) | Visible layout families and ordered tile-filter hits on 129 OpenMapTiles tiles |
+| [GL JS worker tiles](worker-tiles.md) | Layout families, filter hits and sorted line attributes on 129 OpenMapTiles tiles, plus a feature state fixture |
 | [MVT bytes to JS arrays](boundary.md) | Decoding, evaluation and delivery of typed output to JavaScript |
 | [Composite endpoints](composite-endpoints.md) | Extra work to evaluate composite paint at the next zoom |
 | [Feature state](state-update.md) | Cost of updating paint after a state change |
