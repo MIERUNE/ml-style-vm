@@ -225,3 +225,66 @@ change was within 0.1% in all three modes. The Wasm composite savings
 over Packed amount to about 25–33 µs on the two Americana tiles.
 Keep the writer behind `internal-testing` until full drawing workloads
 demonstrate a benefit.
+
+## Reusing a paint scan across buckets
+
+2026-12-22, `f0487a4`, macOS arm64, Rust 1.100.1, native release.
+[The multi-tile driver](../../examples/paint_columns/buckets.rs) groups
+nonempty selections by style layer. A bucket here is one layer's matched
+rows on one input tile. The driver visits the layers in ID order and each
+layer's buckets in the supplied tile order. Both paths include scan setup,
+direct evaluation, packing into caller-owned f32 columns, and scan drop.
+One creates a `PaintScan` per bucket and the other creates one per layer
+within each timed batch. No scan survives between timed batches.
+
+The scan prepares zoom-specific expressions once. It retains scratch space
+and dictionary capacity. A change of tag table invalidates dictionary
+results. Every write clears the index into previously written rows because
+those offsets belong to the previous output buffers. The caller supplies
+the selected features, state, fallback tile and destination for each write.
+Both paths matched the packed `PropertyScan` reference bit for bit before
+timing. Decode, matching, plan construction, grouping, buffer allocation
+and drawing are outside the timer.
+
+A is 14/8803/5377 and B is 14/14554/6452. Times in µs per **two-tile batch**
+are medians of five process medians, each with 20 warmup and 101 measured
+pairs in alternating order. Change uses the median of the paired ratios in
+each process followed by the median across processes. Allocations include
+reallocations and come from a separate warmed pass.
+
+| Style and order | Paint | Buckets → layers | Per bucket | Per layer | Change | Range | Allocation requests |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Americana A, B | Source | 30 → 20 | 15.67 | 14.67 | −6.12% | −6.20% to −5.93% | 137 → 98 |
+| Americana A, B | Composite | 70 → 53 | 299.75 | 295.88 | −2.17% | −2.46% to −0.60% | 1,351 → 1,068 |
+| Americana B, A | Source | 30 → 20 | 15.62 | 14.67 | −6.26% | −6.65% to −5.97% | 137 → 96 |
+| Americana B, A | Composite | 70 → 53 | 300.79 | 296.62 | −1.84% | −1.88% to −1.65% | 1,351 → 1,113 |
+| Liberty subset A, B | Source | 2 → 1 | 7.21 | 6.88 | −5.13% | −5.36% to −4.65% | 25 → 14 |
+
+On Americana, the composite buffers held 44,144 bytes in either order.
+Composite allocator traffic fell from 187,758 bytes to 148,688 in A, B
+order and 153,806 in B, A order. The allocator test separately checks
+that another eight-row write over the same warmed tag table requires
+zero allocations. New tables and larger buckets may still grow buffers.
+
+These measurements isolate reuse for a fixed selection. A renderer that
+retains features without drawable geometry should pass only the rows it
+will consume. Evaluating unused rows can cost more than the setup saved.
+
+### Reproduce scan reuse
+
+Use the [same fixture hashes](renderer.md#reproduction). Passing multiple
+tiles selects the reuse comparison. One tile still runs the packing comparison.
+
+```sh
+cargo test --locked --features internal-testing --test paint_columns
+cargo test --locked --release --features internal-testing --test allocations warmed_paint_scan -- --nocapture
+cargo build --locked --release --features internal-testing --example paint_columns
+exe="${CARGO_TARGET_DIR:-target}/release/examples/paint_columns"
+a="$TILES/14-8803-5377.mvt"
+b="$TILES/14-14554-6452.mvt"
+for run in 1 2 3 4 5; do
+    "$exe" "$STYLES/americana.json" "$a" "$b"
+    "$exe" "$STYLES/americana.json" "$b" "$a"
+    "$exe" "$STYLES/liberty.json" "$a" "$b"
+done
+```

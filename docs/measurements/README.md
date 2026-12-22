@@ -25,7 +25,7 @@ numbers across runs. The [open issues](../issues/README.md) track follow-up work
 | [Decoded tiles](renderer.md) | Ordered matches and selected properties after tile decoding |
 | [GL JS worker tiles](worker-tiles.md) | Visible layout families and ordered tile-filter hits on 129 OpenMapTiles tiles |
 | [MVT bytes to JS arrays](boundary.md) | Decoding, evaluation and delivery of typed output to JavaScript |
-| [Composite endpoints](composite-endpoints.md) | Extra work to evaluate composite paint at the next zoom |
+| [Composite endpoints](composite-endpoints.md) | Typed paint columns, paired zooms, JS delivery and scan reuse across tile buckets |
 | [Feature state](state-update.md) | Cost of updating paint after a state change |
 | [Layer edits](layer-edits/README.md) | Recompilation and layout sharing after a batch of edits |
 
