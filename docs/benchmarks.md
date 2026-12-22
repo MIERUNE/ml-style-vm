@@ -416,3 +416,9 @@ caches may retain across all source layers of one tile. The default is
 points from the total number of points decoded during the traversal.
 Add `WORKER_PEAK=1` and `node --expose-gc` to include the current feature
 in the live point count and sample JS heap.
+
+Use [`--atlas`](measurements/worker-atlas.md) to check the same three
+cache policies with a shared GL JS dash atlas on a separate Node worker.
+It accepts `WORKER_CACHE_POINTS` and reports the ranges and output buffers
+kept until each reply. This diagnostic runs once per tile and policy.
+Leave the heap, peak and transfer flags off. Use `--bounded` for timings.

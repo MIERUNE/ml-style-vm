@@ -179,7 +179,7 @@ mod wasm {
     }
 
     #[unsafe(no_mangle)]
-    pub extern "C" fn run(count: usize, warmup: usize, rounds: usize, experiment: u32) {
+    pub extern "C" fn run(count: usize, warmup: usize, rounds: usize, experiment: u32, variant: usize) {
         let style: serde_json::Value = serde_json::from_slice(&input(0)).unwrap();
         let layers = Style::parse(style).unwrap().into_parts().layers;
         let groups = layers.filter_groups();
@@ -283,9 +283,17 @@ mod wasm {
             1 => &[Mode::Reuse, Mode::Shared, Mode::Direct],
             2 => &[Mode::Reuse, Mode::Direct, Mode::LastUse],
             3 => &[Mode::LastUse, Mode::Stream, Mode::Reread],
-            4 => &[Mode::Stream, Mode::FirstFit, Mode::Longest],
+            4 | 5 => &[Mode::Stream, Mode::FirstFit, Mode::Longest],
             _ => unreachable!(),
         };
+        // In the shared atlas diagnostic the host awaits one reply per
+        // tile after all Wasm borrows have ended. Keep it out of timings.
+        if experiment == 5 {
+            assert_eq!(count, 1);
+            unsafe { verify() };
+            pass(modes[variant], false, false);
+            return;
+        }
         for &mode in modes {
             unsafe { verify() };
             pass(mode, false, false);

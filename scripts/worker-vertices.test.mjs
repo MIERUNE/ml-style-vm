@@ -2,10 +2,42 @@ import {strict as assert} from 'node:assert';
 import {execFileSync} from 'node:child_process';
 import {test} from 'node:test';
 import {GeometryPeak} from '../benches/support/worker-peak.mjs';
+import {DashRuns, replayAtlas} from '../benches/support/worker-atlas.mjs';
 import {PointCache, replayCache} from '../benches/support/worker-cache.mjs';
 import {measureTransfer} from '../benches/support/worker-transfer.mjs';
 
 const live = process.env.ML_GL_JS_ROOT && process.env.ML_STYLE_SPEC;
+
+test('deferred dashes coalesce adjacent ranges independently for each binder', () => {
+    const calls = [];
+    const binders = ['a', 'b'].map(layerId => ({
+        layerId, zoomInPaintVertexArray: [], zoomOutPaintVertexArray: [],
+        populatePaintArray(end, feature, {dashPositions}) {
+            const {min, mid, max} = feature.dashes[layerId];
+            calls.push([layerId, end, dashPositions[min], dashPositions[mid], dashPositions[max]]);
+        },
+    }));
+    const runs = new DashRuns(binders);
+    const pattern = (min, mid, max) => ({min, mid, max});
+    const one = pattern('a', 'b', 'c'), two = pattern('a', 'b', 'd');
+    runs.append(3, {a: one, b: two});
+    runs.append(3, {a: two, b: one}); // No vertices. The atlas still receives the dependency.
+    runs.append(9, {a: one, b: one});
+    runs.append(13, {a: two, b: one});
+    runs.append(15, {a: one, b: one});
+    runs.seal();
+    one.mid = 'changed';
+    assert.equal(runs.ranges, 8);
+    assert.equal(runs.bytes, 5 * 16);
+    assert.deepEqual(calls, []);
+    assert.throws(() => runs.paint({a: 1, b: 2, c: 3}), /Missing dash position d/);
+    assert.deepEqual(calls, []);
+    runs.paint({a: 1, b: 2, c: 3, d: 4});
+    assert.deepEqual(calls, [
+        ['a', 9, 1, 2, 3], ['a', 13, 1, 2, 4], ['a', 15, 1, 2, 3],
+        ['b', 3, 1, 2, 4], ['b', 15, 1, 2, 3],
+    ]);
+});
 
 test('one point budget covers all layers and admits longer multipart rows atomically', () => {
     const cache = new PointCache(10, true);
@@ -133,6 +165,32 @@ test('Worker delivers every buffer in order and handles sparse tiles', async () 
 const skip = !live && 'Set ML_GL_JS_ROOT and ML_STYLE_SPEC to run the Wasm worker fixture';
 const line = (id, tags, geometry) => ({id, type: 2, tags, geometry});
 
+test('atlas requests follow GL JS family order and reuse positions across sparse tiles', {skip}, async () => {
+    const {workerModule} = await import('./worker-gl-js.mjs');
+    const {createSharedAtlas} = await workerModule({buckets: true});
+    const atlas = createSharedAtlas();
+    const families = new Map([['left', 1], ['right', 2]]);
+    const replies = [];
+    const stats = await replayAtlas(atlas, families, 3, tile => {
+        if (tile.index === 1) return;
+        const left = tile.index ? [3, 1] : [1, 3];
+        const right = [2, 2];
+        tile.positions.left = atlas.getDash(left, false);
+        tile.positions.right = atlas.getDash(right, false);
+        // The VM can visit the families in the opposite order. The first
+        // tile's right entry must survive when the left pattern changes.
+        for (const [id, dasharray] of [['right', right], ['left', left]]) {
+            const runs = {ranges: 0, bytes: 0, paint: positions => replies.push(positions[id].y)};
+            const dashDependencies = {[id]: {dasharray, round: false}};
+            tile.buckets.set(id, {result: {runs, dashDependencies}, ref: {}});
+        }
+    }, () => {});
+    assert.deepEqual(replies, [1, 0, 1, 2]);
+    assert.equal(stats.requests, 2);
+    assert.equal(stats.requestedKeys, 4);
+    assert.equal(stats.patterns, 3);
+});
+
 function run(input, mode, style = 'worker-lines', limit = 4) {
     const profile = mode === '--cache' ? '1' : '0';
     return JSON.parse(execFileSync(process.execPath, [
@@ -209,12 +267,24 @@ test('shared MVT inputs preserve dynamic lines, both dash buffers and clipped di
     assert.deepEqual(zero.geometryLoads, {stream: 6, firstFit: 10, longest: 10});
     const full = run(tile, '--bounded', 'worker-lines', 13);
     assert.deepEqual(full.pointLoads, {stream: 18, firstFit: 18, longest: 18});
+    const deferred = run(tile, '--atlas');
+    assert.deepEqual(deferred.geometryLoads, bounded.geometryLoads);
+    assert.deepEqual(deferred.pointLoads, bounded.pointLoads);
+    assert.deepEqual(deferred.peakCachedPoints, bounded.peakCachedPoints);
+    assert.equal(deferred.peakLivePoints.longest, 7);
+    assert.equal(deferred.atlas.requests, 1);
+    assert.equal(deferred.atlas.patterns, deferred.atlas.requestedKeys);
+    assert.equal(deferred.atlas.peakReferenceRows, 8);
+    assert.equal(deferred.atlas.peakReferencePoints, 26);
+    assert.equal(deferred.atlas.peakOutputBytes, 1792 + 192);
+    assert(deferred.atlas.peakBackingBytes >= deferred.atlas.peakOutputBytes);
+    assert.equal(deferred.atlas.runBytes, deferred.atlas.runs * 16);
     // Seven spans and IDs, two offset tables (6 + 3 entries), eleven tag pairs.
     const copied = 7 * (12 + 8) + (6 + 3) * 4 + 11 * 8;
     assert.equal(cache.retainedInputBytes.reuse.indexBytes.median, 0);
     assert.equal(cache.retainedInputBytes.direct.indexBytes.median, copied);
     assert.equal(cache.retainedInputBytes.lastUse.indexBytes.median, copied);
-    for (const result of [pipeline, cache, dashes, bounded, zero, full, run(tile)]) {
+    for (const result of [pipeline, cache, dashes, bounded, zero, full, deferred, run(tile)]) {
         assert.equal(result.buckets, 3);
         assert.equal(result.ranges, 10);
         assert.equal(result.clips, 1);
@@ -250,4 +320,24 @@ test('streamed dashes preserve atlas order across empty ranges and share later s
     assert.deepEqual(bounded.geometryLoads, {stream: 3, firstFit: 7, longest: 7});
     assert.equal(bounded.dashBytes, mixed.dashBytes);
     assert.equal(bounded.vertices, mixed.vertices);
+    const deferred = run(tile, '--atlas', 'worker-dash-order', 0);
+    assert.deepEqual(deferred.geometryLoads, {stream: 3, firstFit: 9, longest: 9});
+    assert.equal(deferred.atlas.patterns, 3);
+    assert.equal(deferred.atlas.ranges, 4);
+    assert.equal(deferred.atlas.runs, 2);
+    assert.equal(deferred.dashBytes, mixed.dashBytes);
+});
+
+test('a tile without dashed features never requests atlas positions', {skip}, async () => {
+    const {requireGL} = await import('./worker-gl-js.mjs');
+    const {fromGeojsonVt} = requireGL('@maplibre/vt-pbf');
+    const tile = fromGeojsonVt({
+        waterway: {features: [line(1, {}, [[[0, 0], [5, 5]]])]},
+    }, {extent: 4096, version: 2});
+    const result = run(tile, '--atlas');
+    assert.equal(result.buckets, 1);
+    assert.equal(result.dashBytes, 0);
+    assert.equal(result.atlas.requests, 0);
+    assert.equal(result.atlas.runBytes, 0);
+    assert.equal(result.atlas.atlasRows, 0);
 });

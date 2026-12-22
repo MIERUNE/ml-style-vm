@@ -33,6 +33,11 @@ The [bounded cache experiment](../measurements/worker-bounded.md)
 limits retained points across a tile. At 2,048 points, prioritizing
 longer geometries loaded almost the same number of points as first fit
 and opened 6,984 more rows across the 129 tiles.
+The [shared atlas replay](../measurements/worker-atlas.md) checks the
+same cache policies with asynchronous dash placement. The worker can
+release projected coordinates before the reply by retaining vertex ends
+and pattern IDs. It already holds the layout and ordinary paint buffers
+at that point.
 
 The [cold filter replay](../measurements/cold-bind/README.md) measures
 initial binding and warm matching separately on a 21-view Americana path.
@@ -49,10 +54,8 @@ on a longer traversal.
   Check fractional minimum zooms and promoted IDs, and include a complete
   Liberty snapshot.
 - Measure the renderer's full worker message, including packing, metadata
-  and a shared dash atlas. Track backing stores and GPU uploads alongside
-  JS heap before drawing conclusions about frame time.
-- Repeat the streaming and cache checks with an asynchronous shared
-  atlas, where positions may be unavailable at tessellation time.
+  and shared atlas requests across concurrent tiles. Track backing stores,
+  JS heap and GPU uploads together before drawing conclusions about frame time.
 - Confirm redistribution rights and pin fixtures before enabling scheduled CI.
   Keep renderer-wide claims separate from style evaluation measurements.
 
