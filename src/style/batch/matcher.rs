@@ -57,8 +57,7 @@ pub struct Matches {
     len: usize,
 }
 impl Matches {
-    /// Feature indices for a layer in the order supplied to [`Matcher::new`],
-    /// or at [`FilterGroup::slot`] for grouped evaluation.
+    /// Feature indices at [`FilterGroup::slot`]. Prefer [`Self::features_for`].
     ///
     /// # Panics
     /// Panics if the layer index is out of bounds.

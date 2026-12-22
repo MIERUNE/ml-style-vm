@@ -119,7 +119,7 @@ impl FilterGroup {
 
     /// Match all visible members in input order. Display zoom selects layers
     /// and the environment's filter zoom evaluates their predicates.
-    /// The accessor must return consistent inputs as in [`super::MatcherScan::evaluate_many`].
+    /// The accessor may run more than once per record and must return the same inputs each time.
     pub fn evaluate_many<T>(
         &self,
         env: &Environment<'_>,

@@ -61,7 +61,7 @@ renderer-level comparisons.
    property evaluation and total separately. The current prototype deduplicates
    by filter JSON and evaluates a subset of declarations once per match.
    Its speedups do not predict full worker latency.
-3. Compare Matcher plus per-layer PropertyScan against LayerScan::evaluate_many
+3. Compare filter groups plus per-layer PropertyScan against LayerScan::evaluate_many
    where the requested keys and output order permit equivalent work. Charge
    regrouping and output conversion when needed. Measure a JS consumer with
    batch transfer separately from the Wasm-resident loop.

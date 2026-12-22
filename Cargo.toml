@@ -114,14 +114,17 @@ required-features = ["internal-testing"]
 [[bench]]
 name = "renderer"
 harness = false
+required-features = ["internal-testing"]
 
 [[bench]]
 name = "boundary"
 harness = false
+required-features = ["internal-testing"]
 
 [[bench]]
 name = "filters"
 harness = false
+required-features = ["internal-testing"]
 
 [[bench]]
 name = "traversal"
