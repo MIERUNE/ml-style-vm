@@ -363,6 +363,13 @@ impl TagRange {
     pub(crate) fn raw_pairs(&self) -> &[[u32; 2]] {
         self.table.pairs(self.start, self.end).unwrap_or_default()
     }
+
+    fn get(&self, key: &str) -> Option<&TagValue> {
+        let table = self.table();
+        let index =
+            table.last_value_index(self.raw_pairs(), |k| table.keys.get(k).is_some_and(|name| name.as_ref() == key))?;
+        Some(&table.values[index])
+    }
 }
 
 /// Shared dictionary and flat tag storage for an MVT layer.
@@ -597,13 +604,29 @@ impl Properties {
     pub fn get(&self, key: &str) -> Option<PropertyRef<'_>> {
         match self {
             Properties::Object(o) => o.get(key).map(PropertyRef::from),
-            Properties::Tags(tags) => {
-                let table = tags.table();
-                let index = table.last_value_index(tags.raw_pairs(), |k| {
-                    table.keys.get(k).is_some_and(|name| name.as_ref() == key)
-                })?;
-                Some(table.values[index].as_property_ref())
+            Properties::Tags(tags) => tags.get(key).map(TagValue::as_property_ref),
+        }
+    }
+
+    // Text sections use an empty string for missing and null fields.
+    // Leave all other conversions to the expression evaluator.
+    pub(crate) fn string_or_empty(&self, key: &crate::value::ObjectKey) -> Option<&str> {
+        let value = match self {
+            Self::Object(o) if o.len() <= 4 => {
+                // A short scan avoids probing the index for a few contiguous entries.
+                o.iter().find(|(k, _)| k.as_ref() == key.name()).map(|(_, v)| v)
             }
+            Self::Object(o) => key.lookup(o),
+            Self::Tags(tags) => match tags.get(key.name()) {
+                None | Some(TagValue::Null) => return Some(""),
+                Some(TagValue::String(s)) => return Some(s),
+                Some(TagValue::Other(v)) => Some(v.as_ref()),
+                _ => return None,
+            },
+        };
+        match value {
+            None | Some(Value::Null) => Some(""),
+            Some(v) => v.as_str(),
         }
     }
 

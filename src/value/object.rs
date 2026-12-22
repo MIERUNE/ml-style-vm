@@ -18,6 +18,41 @@ use core::fmt;
 #[derive(Clone, Default)]
 pub struct Object(pub(super) IndexMap<Arc<str>, Value>);
 
+// Object maps all use the same fixed hash builder. Keep the original
+// name for the equality check and rebuild the hash on archive load.
+#[derive(Debug)]
+pub(crate) struct ObjectKey {
+    name: Arc<str>,
+    hash: u64,
+}
+
+impl ObjectKey {
+    pub(crate) fn new(name: Arc<str>) -> Self {
+        use core::hash::BuildHasher;
+        Self { hash: crate::hash::KeyState::default().hash_one(name.as_ref()), name }
+    }
+
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub(crate) fn lookup<'a>(&self, object: &'a Object) -> Option<&'a Value> {
+        use indexmap::map::RawEntryApiV1;
+        object.0.raw_entry_v1().from_key_hashed_nocheck(self.hash, self.name()).map(|(_, value)| value)
+    }
+}
+
+#[cfg(feature = "archive")]
+impl crate::archive::Wire for ObjectKey {
+    fn put(&self, w: &mut crate::archive::Writer) -> crate::archive::Result<()> {
+        w.put(&self.name)
+    }
+
+    fn get(r: &mut crate::archive::Reader<'_>) -> crate::archive::Result<Self> {
+        Ok(Self::new(r.get()?))
+    }
+}
+
 impl Object {
     /// Create an empty object.
     pub fn new() -> Self {
@@ -119,6 +154,19 @@ wrapper!(Object);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prehashed_lookup_still_checks_the_field_name() {
+        let mut object = Object::new();
+        for name in ["name", "name:ja", "name:en", "山", ""] {
+            object.insert(name.into(), Value::from(name));
+        }
+        for name in ["name", "name:ja", "name:en", "山", ""] {
+            assert_eq!(ObjectKey::new(name.into()).lookup(&object).and_then(Value::as_str), Some(name));
+        }
+        let collision = ObjectKey { name: "missing".into(), hash: ObjectKey::new("name".into()).hash };
+        assert!(collision.lookup(&object).is_none());
+    }
 
     #[test]
     fn cache_eq_ignores_key_order_and_respects_value_cache_semantics() {

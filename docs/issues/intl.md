@@ -35,6 +35,6 @@ Keep the expression API consistent across builds.
   incompatible archives when the backend, locale or data version changes.
 
 Host script support (`is-supported-script`) is handled via
-`Environment::with_script_support`, and the UTF-16 difference in `split` with
+[`Environment::with_supported_script`](../usage.md#bind-the-evaluation-environment), and the UTF-16 difference in `split` with
 an empty delimiter is documented in [usage](../usage.md#compatibility-and-limits).
 Neither requires bundling locale data.

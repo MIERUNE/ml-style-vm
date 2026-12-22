@@ -1,14 +1,20 @@
-# Hardening against untrusted archives, adversarial inputs, and UB
+# Resource limits and archive checks
 
-Status — partially addressed (bytecode verification on `Archive::restore` merged in PR #39; archive fuzz smoke testing enabled in CI; further resource and concurrency testing remains open).
+Archives still require a trusted source. Compilation and evaluation budgets,
+longer fuzz runs and concurrency testing remain open.
 
-`ml-style-vm` already enforces `#![forbid(unsafe_code)]` (`src/lib.rs:1`),
-bounds expression nesting depth (`MAX_JSON_DEPTH = 128`), built strings
-(`64 KiB`), `split` parts (`65,536`), and active `let` bindings (`16 MiB`),
-validates restored bytecode invariants (`src/compiler/bytecode/verify.rs`), and
-provides libFuzzer targets for expressions, styles and archives (`fuzz/expression.rs`,
-`fuzz/style.rs`, [`fuzz/archive.rs`](../../fuzz/archive.rs)). The [wire decoder](../../src/archive/codec.rs)
-already enforces a 64 MiB accounting budget (`LIMIT`), `DEPTH = 192` decoder
+## Existing checks
+
+The [JSON text entry points](../usage.md#choose-a-json-entry-point) reject
+more than 127 nested containers before deserialization. The [limits suite](../../tests/limits.rs)
+checks deeply nested text on a small stack. The separate
+[expression limits](../usage.md#expression-evaluation-limits) apply during compilation
+and evaluation.
+
+Restored programs pass through the [bytecode verifier](../development.md#bytecode-verification-and-testing-features).
+CI runs the [archive fuzzer](../../fuzz/archive.rs) on raw and checksum-repaired
+inputs and saves failures for [replay](../development.md#seeds-and-targets).
+The [wire decoder](../../src/archive/codec.rs) enforces a 64 MiB accounting budget (`LIMIT`), `DEPTH = 192` decoder
 frames with transitive DAG height tracking (`Reader::index`),
 cumulative per-record expanded-weight tracking (`MAX_WEIGHT = 262_144`,
 rejecting exponential `Tag::Array`, `Tag::Object`, and `Tag::Binding` DAGs
@@ -16,8 +22,7 @@ measured in [archive-dag-dos.md](../measurements/archive-dag-dos.md)),
 per-vector count checks against remaining input bytes and `budget`
 (`Reader::count`) with `Vec::with_capacity(n.min(4096))`,
 canonical LEB128 scalars, sorted `PropertyKeys`, and duplicate map-key
-rejection. Several robustness gaps remain when handling untrusted styles,
-cached archives, or multi-threaded hosts.
+rejection.
 
 ## Structural comparisons
 
@@ -28,11 +33,14 @@ allocations across the comparison. Scratch space grows with nesting depth
 and the number of distinct pairs. Cache comparisons still use reference
 identity for containers of values. See the [regression checks](../measurements/archive-dag-dos.md#structural-comparison-of-runtime-values).
 
-## Proposed scope
+## Open work
 
-- ~~**Archive fuzz smoke test**~~: CI now exercises raw and checksum-repaired
-  inputs and saves failures for replay. Longer campaigns and corpus quality
-  remain separate work. The trusted-cache API contract is unchanged.
+- **Evaluation budgets.** Consider optional limits on evaluation steps,
+  membership list lengths and the number of vertices in `within` and
+  `distance` inputs. Check their impact on real styles and geometry.
+- **Panic checks.** Review indexing, slicing and unchecked assumptions in
+  parsers, geometry, color conversion, locale handling and archive decoding.
+  Use longer fuzz runs to check paths missed by the smoke tests.
 - **Compile-time resource budgets**: Guard compilation passes (CSE, `match` /
   `step` table construction, `Ranges::build`, `FilterBatch` grouping, and
   `style::optimize`) against quadratic or exponential blowup on adversarial

@@ -1,6 +1,10 @@
 # Validate renderer workloads before publishing comparisons
 
-Status — open.
+The open questions concern independent geometry, delivery to a browser
+renderer and fixture coverage. The [benchmark contract](renderer-cooperation-and-roadmap.md#benchmark-contract)
+defines equivalent inputs and outputs.
+
+## Workloads checked
 
 The [prototype](../measurements/renderer.md) checks ordered matches and selected
 properties on real tiles. Keep scalar timings for diagnosis only.
@@ -46,6 +50,8 @@ The [hybrid transfer experiment](../measurements/worker-hybrid.md)
 copies only stores that shrink by at least half. Across 129 line tiles
 this cut total receiver capacity from 441 MB to 215 MB while copying
 80 MB. The lifetime of those buffers in a browser remains open.
+
+## Open comparisons
 
 The [cold filter replay](../measurements/cold-bind/README.md) measures
 initial binding and warm matching separately on a 21-view Americana path.
