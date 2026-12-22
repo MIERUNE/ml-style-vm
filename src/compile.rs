@@ -126,8 +126,7 @@ pub fn compile_property_expression_str(
     spec: &J,
     global_state: Option<&GlobalState>,
 ) -> Result<Expression, ParseErrors> {
-    let input = parse_json_str(json, MAX_JSON_TEXT_DEPTH)
-        .map_err(|message| ParseErrors::from(vec![ParseError { path: String::new(), message }]))?;
+    let input = parse_expression_json(json)?;
     compile_property_expression(&input, spec, global_state)
 }
 
@@ -160,8 +159,7 @@ pub fn compile_expression_str(
     spec: &J,
     global_state: Option<&GlobalState>,
 ) -> Result<Expression, ParseErrors> {
-    let input = parse_json_str(json, MAX_JSON_TEXT_DEPTH)
-        .map_err(|message| ParseErrors::from(vec![ParseError { path: String::new(), message }]))?;
+    let input = parse_expression_json(json)?;
     compile_expression(&input, spec, global_state)
 }
 
@@ -182,8 +180,7 @@ pub fn compile_filter_expression_str(
     json: &str,
     global_state: Option<&GlobalState>,
 ) -> Result<Expression, ParseErrors> {
-    let input = parse_json_str(json, MAX_JSON_TEXT_DEPTH)
-        .map_err(|message| ParseErrors::from(vec![ParseError { path: String::new(), message }]))?;
+    let input = parse_expression_json(json)?;
     compile_filter_expression(&input, global_state)
 }
 
@@ -322,11 +319,15 @@ pub(crate) fn check_expression_depth(input: &J) -> Result<(), Vec<ParseError>> {
 pub(crate) const MAX_JSON_DEPTH: usize = 128;
 // `serde_json`'s default recursion limit rejects leaf values inside 128 nested containers,
 // so text entry points enforce 127 nested containers before deserializing.
-pub(crate) const MAX_JSON_TEXT_DEPTH: usize = MAX_JSON_DEPTH - 1;
+const MAX_JSON_TEXT_DEPTH: usize = MAX_JSON_DEPTH - 1;
 
-// Iterative O(1)-stack pre-scan enforcing `max_depth` before `serde_json::from_str`
+pub(crate) fn parse_expression_json(text: &str) -> Result<J, ParseErrors> {
+    parse_json_str(text).map_err(|message| vec![ParseError { path: String::new(), message }].into())
+}
+
+// Iterative O(1)-stack pre-scan enforcing the text nesting limit before `serde_json::from_str`
 // recurses or constructs a nested `Value` tree whose `Drop` could overflow small stacks.
-pub(crate) fn parse_json_str(text: &str, max_depth: usize) -> Result<J, String> {
+pub(crate) fn parse_json_str(text: &str) -> Result<J, String> {
     let mut depth = 0usize;
     let mut in_string = false;
     let mut escaped = false;
@@ -345,8 +346,10 @@ pub(crate) fn parse_json_str(text: &str, max_depth: usize) -> Result<J, String> 
             b'"' => in_string = true,
             b'[' | b'{' => {
                 depth += 1;
-                if depth > max_depth {
-                    return Err(format!("JSON exceeds ml-style-vm's limit of {max_depth} levels of nesting."));
+                if depth > MAX_JSON_TEXT_DEPTH {
+                    return Err(format!(
+                        "JSON exceeds ml-style-vm's limit of {MAX_JSON_TEXT_DEPTH} levels of nesting."
+                    ));
                 }
             }
             b']' | b'}' => depth = depth.saturating_sub(1),
