@@ -69,6 +69,37 @@ No change met both criteria across the 78 timings, and none of the
 three same-build controls raised a warning. The replay measures VM
 scans and does not establish a change in rendering time.
 
+### Repeat on the same VM sources
+
+The [second expression comparison](https://github.com/MIERUNE/ml-style-vm/actions/runs/51123677716)
+used `0fc4a35` and `b802d56`. Only documentation had changed on either
+side since the preceding comparison. No slower expression timing met
+both criteria. Scalar Wasm `object/arithmetic` changed by −0.28% (8 of
+20 pairs slower) and `shared/road_width` compilation by +1.61% (10 of 20).
+
+The tile replay gave different results on two runners. For SIMD Wasm,
+all seven roads filter phases took longer on the Intel runner (+13.84%
+to +27.51%, slower in all 20 pairs for each phase). No phase crossed
+both thresholds on the AMD runner.
+
+| SIMD Wasm, warm roads filter | Base median | Head median | Median paired change |
+| --- | ---: | ---: | ---: |
+| [Xeon 6975P-C](https://github.com/MIERUNE/ml-style-vm/actions/runs/51123677248/attempts/1) | 24.16 µs | 30.73 µs | +27.27% |
+| [EPYC 9V45](https://github.com/MIERUNE/ml-style-vm/actions/runs/51123677248/attempts/2) | 18.47 µs | 18.83 µs | +1.87% |
+
+The 26 records in `counts.ndjson` matched exactly. The warm filter had
+504 grouped hits, eight tile hits and zero VM calls. An [independent
+comparison](https://github.com/MIERUNE/ml-style-vm/actions/runs/51121268926)
+on a Xeon 6975P-C measured 30.79 µs for the same base, `0fc4a35`.
+The cause of the Intel difference remains open.
+
+To reproduce the table, select `+simd128/roads/filter/warm` in the
+SIMD lane's `pairedNs` in each `tile-replay` artifact's `tiles.json`.
+Take medians of each time divided by 1,000 and of the paired percentage
+changes separately. The existing control compares the head with itself
+in one Node process. A follow-up should also compare the base with
+itself and reverse module load order across fresh processes on Intel.
+
 ## Earlier implementation at `7eeba6e`
 
 An initial implementation passed a closure to a second function for each
