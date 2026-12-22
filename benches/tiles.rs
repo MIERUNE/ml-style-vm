@@ -39,7 +39,11 @@ fn phase<T>(name: &str, emit: bool, f: impl FnOnce() -> T) -> T {
                 "tile_hits":c.tile_hits, "grouped_misses":c.grouped_misses,
                 "property_rows":c.property_rows, "property_hits":c.property_hits,
                 "property_binds":c.property_binds, "bytecode_binds":c.bytecode_binds,
-                "vm_calls":c.vm_calls, "instructions":c.instructions
+                "vm_calls":c.vm_calls, "vm_bails":c.vm_bails, "nonfinite_results":c.nonfinite_results,
+                "instructions":c.instructions, "opcodes":c.opcodes, "branches":c.branches,
+                "string_lookups":c.string_lookups, "string_hits":c.string_hits,
+                "tag_lookups":c.tag_lookups, "tag_hits":c.tag_hits,
+                "specialized_scalar":c.specialized_scalar, "label_calls":c.label_calls
             })
             .to_string(),
         );

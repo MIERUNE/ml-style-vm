@@ -2,7 +2,7 @@
 #![cfg(feature = "internal-testing")]
 use ml_style_vm::{
     Environment, EvalContext, Feature, GeometryType, Properties, TagTable, Value,
-    plan::{LayerPlan, Matcher},
+    plan::LayerPlan,
     style::{Layout, Paint, Property, Style, optimize},
 };
 use proptest::prelude::*;
@@ -83,12 +83,14 @@ fn check(label: &str, rgba: [u8; 4], stop: u8) -> Result<(), TestCaseError> {
         #[cfg(feature = "archive")]
         ("restored", &restored),
     ] {
-        let matcher = Matcher::new(style.layers()).unwrap();
+        #[cfg(feature = "internal-testing")]
+        let matcher = ml_style_vm::internal_testing::Matcher::new(style.layers()).unwrap();
         let plan =
             LayerPlan::new(style.layers(), [Property::Paint(Paint::LineColor), Layout::LineJoin.into()]).unwrap();
         for zoom in [z.next_down(), z, z.next_up()] {
             let env = Environment::at_zoom(zoom);
             let mut scan = plan.scan(&env);
+            #[cfg(feature = "internal-testing")]
             let mut select = matcher.scan(&env);
             for features in [&first, &other, &first] {
                 let mut expected = Vec::new();
@@ -105,9 +107,12 @@ fn check(label: &str, rgba: [u8; 4], stop: u8) -> Result<(), TestCaseError> {
                         }
                     }
                 }
-                let hits = select.evaluate_many(features, |f| (&f.properties, GeometryType::LineString));
-                for (j, want) in indices.iter().enumerate() {
-                    prop_assert_eq!(hits.features(j), want, "{} zoom {} layer {}", path, zoom, j);
+                #[cfg(feature = "internal-testing")]
+                {
+                    let hits = select.evaluate_many(features, |f| (&f.properties, GeometryType::LineString));
+                    for (j, want) in indices.iter().enumerate() {
+                        prop_assert_eq!(hits.features(j), want, "{} zoom {} layer {}", path, zoom, j);
+                    }
                 }
                 let mut actual = Vec::new();
                 scan.evaluate_many(features, |i, j, v| actual.push((i, j, output(&v[0], &v[1])))).unwrap();

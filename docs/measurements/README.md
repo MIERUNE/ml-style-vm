@@ -16,6 +16,7 @@ numbers across runs. The [open issues](../issues/README.md) track follow-up work
 | [Legacy filter and function replay](legacy-replay/README.md) | Legacy filters and stop functions compared with `featureFilter`, `normalizePropertyExpression` and `convertFunction` |
 | [Expression compatibility](expression-replay/compatibility.md) | Inherited property names, match labels, RGBA conversion and precision checks |
 | [Fuzz seeds and typed mutations](fuzz-seeds.md) | Coverage, successful compilation and [generated style revisions](fuzz-seeds.md#generated-style-revisions) |
+| [Seeded mutations](mutation-check.md) | Which test layer detects 12 single-line bugs, and the fuzz runs needed for the rest |
 | [Archive and value limits](archive-dag-dos.md) | Expansion of shared subtrees and the cost of comparing deeply nested values |
 
 ## Tiles and renderer integration
@@ -37,6 +38,7 @@ numbers across runs. The [open issues](../issues/README.md) track follow-up work
 | --- | --- |
 | [Real-tile filter profile](filter-profile.md) | Initial binding, repeated scans, dispatch and VM work by source layer |
 | [Zoom intervals and dictionary reuse](zoom-bind/README.md) | Scan setup and the distribution of dictionary widths |
+| [Retained per-layer matches](filter-entry-points.md) | `Matcher`, `FilterGroup` and `LayerPlan::filters_only` collecting indices per layer |
 | [Filter batch budget](filter-batch-factor-budget.md) | How shared predicates and compiler limits affect batch splitting |
 | [Americana POI experiment](poi.md) | Attribute grouping on two tiles |
 | [POI traversal](poi-traversal.md) | Follow-up across 129 tiles with persistent groups and changing dictionaries |
@@ -47,6 +49,7 @@ numbers across runs. The [open issues](../issues/README.md) track follow-up work
 | --- | --- |
 | [Performance checks](performance-guards.md) | Allocation counts and a same-revision timing comparison |
 | [VM fallback census](vm-fallback-census.md) | Static execution paths in five real styles |
+| [VM diagnostics and filter experiments](vm-profile/README.md) | Fallback causes, executed instructions, cache hits and the effect of two-key scans on rendering time |
 | [Value layout](value-size.md) | Native and Wasm value sizes and renderer heap use |
 | [Label expressions](let-split-text-field.md) | Evaluation of `let`, `split`, `join` and `at` in labels |
 | [Scalar color evaluation](direct-color.md) | Cost of returning colors directly |

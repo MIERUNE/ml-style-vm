@@ -159,6 +159,10 @@ cargo test --offline --locked --test matcher --test matcher_properties \
 
 ### Recommendation
 
+The [2026-12-22 renderer follow-up](vm-profile/README.md#two-key-scan-and-renderer)
+tested the borrowed-input version. It confirms the decision below for
+the Americana pan and zoom path.
+
 Keep the general default unchanged. Wasm clears both provisional targets
 in the warm traversal, native clears neither. Test mixed renderer batches
 and worker memory before deciding whether to enable a two-key path.

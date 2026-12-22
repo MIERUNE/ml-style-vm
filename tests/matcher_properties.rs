@@ -1,6 +1,8 @@
 //! A scan must observe the same logical features across different encodings and dictionaries.
+#![cfg(feature = "internal-testing")]
 use ml_style_vm::{
-    Environment, EvalContext, Feature, GeometryType, Properties, TagTable, Value, plan::Matcher, style::CompiledLayers,
+    Environment, EvalContext, Feature, GeometryType, Properties, TagTable, Value, internal_testing::Matcher,
+    style::CompiledLayers,
 };
 use proptest::prelude::*;
 use serde_json::{Value as J, json};

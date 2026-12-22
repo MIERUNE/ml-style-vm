@@ -225,6 +225,11 @@ fn sample_default(req: &J) -> Option<J> {
     })
 }
 
+// A wire item that is NaN, or a string that printed one.
+fn not_a_number(item: &J) -> bool {
+    item["t"] == "nan" || item["v"].as_str().is_some_and(|v| v.contains("NaN"))
+}
+
 fn function_cause(report: &J, oracle: &mut Oracle) -> Result<Option<&'static str>, Box<dyn Error>> {
     let req = &report["input"];
     let function = &req["expression"];
@@ -348,6 +353,28 @@ fn function_cause(report: &J, oracle: &mut Oracle) -> Result<Option<&'static str
             json!({"text":text,"image":null,"scale":null,"fontStack":null,"textColor":null,"verticalAlign":null});
         if report["rust"]["ok"]["sections"] == json!([section]) {
             return Ok(Some("formatted-string"));
+        }
+    }
+    // Composite functions blend zoom stops even for arrays that cannot blend, and Style Spec
+    // JS returns NaN items or strings such as "ANaN". Rust keeps the lower stop. Dropping the
+    // zoom stops above the lower one removes the blend: both engines then read that stop.
+    if report["kind"] == "value"
+        && req["mode"] == "function"
+        && let Some(stops) = function["stops"].as_array()
+        && stops.first().is_some_and(|s| s[0].is_object())
+        && report["js"]["ok"]["v"].as_array().is_some_and(|items| items.iter().any(not_a_number))
+        && report["rust"]["ok"]["v"].as_array().is_some_and(|items| !items.iter().any(not_a_number))
+        && let Some(zoom) = case.get("zoom").map_or(Some(0.0), J::as_f64)
+        && let Some(lower) = stops.iter().filter_map(|s| s[0]["zoom"].as_f64()).filter(|z| *z <= zoom).reduce(f64::max)
+    {
+        let mut probe = req.clone();
+        let kept = stops.iter().filter(|s| s[0]["zoom"].as_f64().is_some_and(|z| z <= lower)).cloned();
+        probe["expression"]["stops"] = J::Array(kept.collect());
+        if probe["expression"]["stops"].as_array().unwrap().len() < stops.len()
+            && wire::evaluate(&probe)?["results"][index] == report["rust"]
+            && resolved(&probe, oracle)?
+        {
+            return Ok(Some("composite-array-step"));
         }
     }
     // Without any default, a Style Spec function returns undefined where Rust returns null.

@@ -132,9 +132,9 @@ confirm causes.
 | Group | filter (1/2/3) | function (1/2/3) | function-convert (1/2/3) | Classification |
 |---|---|---|---|---|
 | `id-null-ordering` | 4/3/12 | | | ml-style-vm difference, fixed below |
-| `composite-array-interpolation` | | 109/104/90 | | Shared defect, different results |
+| `composite-array-interpolation` | | 109/104/90 | | Shared defect, Rust changed below |
 | `identity-array-string` | | 8/12/8 | | ml-style-vm difference, fixed below |
-| `identity-empty-image` | | 12/5/6 | | ml-style-vm difference |
+| `identity-empty-image` | | 12/5/6 | | ml-style-vm difference, fixed below |
 | `identity-field-validation` | | 24/21/21 | 23/18/21 | ml-style-vm validation gap, fixed below |
 | `color-rounding` | | 43/31/35 | 47/34/38 | Rounding |
 
@@ -238,18 +238,29 @@ Three groups now agree with Style Spec JS:
   JavaScript `String()`.
 - Identity functions validate `base` and `colorSpace`.
 
-`identity-empty-image` is unchanged. Seed 1 with `--compare --new-only`, release build:
+A follow-up fixed `identity-empty-image` and changed composite array outputs:
 
-| Generator | Differences | New before | New after |
-|---|---:|---:|---:|
-| filter | 728 | 4 | 0 |
-| function | 1,695 | 196 | 164 |
-| function-convert | 617 | 70 | 47 |
+- An identity `icon-image` that reads an empty name gives no image instead of
+  the function `default`.
+- A composite array output keeps the lower zoom stop when Style Spec JS would
+  return NaN: non-number items, or an upper stop with fewer items. The new
+  `composite-array-step` cause in
+  [`known.rs`](../../../examples/expression_replay/known.rs) confirms each
+  report by dropping the zoom stops above the lower one. Both engines then
+  read that stop, and the Rust result must not change.
 
-The remaining new reports are `composite-array-interpolation`,
-`identity-empty-image` and `color-rounding`, matching the seed 1 counts
-above. In the [controls](../expression-replay/legacy-controls.jsonl), the
-three fixed inputs now agree.
+Seed 1 with `--compare --new-only`, release build:
+
+| Generator | Differences | New before | After first fixes | After follow-up |
+|---|---:|---:|---:|---:|
+| filter | 728 | 4 | 0 | 0 |
+| function | 1,683 | 196 | 164 | 43 |
+| function-convert | 617 | 70 | 47 | 47 |
+
+`composite-array-step` classified 102 function reports. All remaining new
+reports are `color-rounding`. In the
+[controls](../expression-replay/legacy-controls.jsonl), the empty image input
+now agrees, and the two composite array inputs report `composite-array-step`.
 
 ### Composite functions with array outputs (shared defect)
 
@@ -257,10 +268,12 @@ Composite functions always interpolate between zoom stops
 (`src/function/index.ts:144-153`), also for properties that are not
 interpolatable. `interpolateArray` maps over the lower array
 (`src/util/interpolate-primitives.ts:5-9`). For `text-font` between `["A"]`
-and `["B"]`, JS returns `["ANaN"]` and Rust returns `[NaN]`. For
+and `["B"]`, JS returns `["ANaN"]` and Rust returned `[NaN]`. For
 `line-dasharray` between `[1,2]` and `[3]`, JS returns `[2, NaN]` and Rust
-truncates to `[2]` (`src/function.rs:335`). Neither result is usable. The
-converted expression uses `step` for these properties.
+truncated to `[2]`. Neither result was usable. The
+converted expression uses `step` for these properties, and ml-style-vm now
+keeps the lower stop for these inputs. Number arrays whose upper stop is at
+least as long still blend over the lower stop's items, matching Style Spec JS.
 
 ## Reproduce
 

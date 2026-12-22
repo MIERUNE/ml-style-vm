@@ -90,10 +90,10 @@ the parser with the VM, so independent Style Spec comparisons still matter.
   and converted to expressions. Its 180,000 requests found three ml-style-vm
   evaluation differences and a validation gap. `$id` ordering against null,
   identity array strings and identity `base`/`colorSpace` validation are
-  fixed. Identity images still fall back to the function default for an
-  empty input, and composite functions with array outputs return unusable
-  values in both engines. Deciding these, whether to match V8's `tan`, and
-  testing full styles remain open.
+  fixed. Identity images with an empty name give no image, and composite
+  array outputs that Style Spec JS turns into NaN keep the lower stop, as the
+  converted expression does. Whether to match V8's `tan` and testing full
+  styles remain open.
 
 ## Checks before adoption
 
