@@ -125,6 +125,12 @@ impl ProjectionDefinition {
 }
 
 impl Formatted {
+    // Share the allocation path across the label compiler, functions and tree coercions.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn plain(text: String) -> Arc<Self> {
+        Arc::new(Self::from(text))
+    }
+
     /// Create a label from sections in display order.
     pub fn new(sections: Vec<FormattedSection>) -> Self {
         Self { sections }

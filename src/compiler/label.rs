@@ -222,7 +222,7 @@ impl Single {
             }
             _ => Text::compile(e, None)?,
         };
-        Some(Self { branches, otherwise, delims, empty: Arc::new(Formatted::from(String::new())) })
+        Some(Self { branches, otherwise, delims, empty: Formatted::plain(String::new()) })
     }
 
     fn evaluate(&self, props: &Properties) -> Option<Arc<Formatted>> {
@@ -290,7 +290,7 @@ impl Single {
         {
             return None;
         }
-        Some(if text.is_empty() { self.empty.clone() } else { Arc::new(Formatted::from(text)) })
+        Some(if text.is_empty() { self.empty.clone() } else { Formatted::plain(text) })
     }
 }
 
@@ -443,7 +443,7 @@ mod wire_schema {
             if delims.iter().any(|d| d.is_empty()) {
                 return Err(Corrupt);
             }
-            Ok(Self { branches, otherwise, delims, empty: Arc::new(Formatted::from(String::new())) })
+            Ok(Self { branches, otherwise, delims, empty: Formatted::plain(String::new()) })
         }
     }
 }

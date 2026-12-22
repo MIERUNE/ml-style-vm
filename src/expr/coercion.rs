@@ -44,7 +44,7 @@ impl Expr {
                 },
                 Type::VariableAnchorOffsetCollection => parse_variable_anchor_offset_collection(&input),
                 Type::ProjectionDefinition => valid_projection(&input).then(|| input.clone()),
-                Type::Formatted => Some(Value::Formatted(Arc::new(Formatted::from(input.to_js_string())))),
+                Type::Formatted => Some(Value::Formatted(Formatted::plain(input.to_js_string()))),
                 Type::ResolvedImage => return Ok(Value::image(input.to_js_string(), false)),
                 _ => {
                     // Returning an existing string does not build a new one.
