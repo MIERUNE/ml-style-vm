@@ -6,11 +6,11 @@ impl Lowering<'_> {
         Some(match &e.node {
             Node::Step { input, labels, outputs, .. } if labels.len() >= 2 && labels.len() <= 32 => {
                 let x = self.lower(input, Number)?;
-                let mut r = self.lower(outputs.last()?, k)?;
+                let mut r = self.lower_conditional(outputs.last()?, k)?;
                 for j in (1..labels.len()).rev() {
                     r = self.arena.branch(
                         self.arena.cmp(CmpOp::Lt, x, self.arena.lit(labels[j])),
-                        self.lower(&outputs[j - 1], k)?,
+                        self.lower_conditional(&outputs[j - 1], k)?,
                         r,
                     );
                 }
@@ -42,7 +42,7 @@ impl Lowering<'_> {
                     _ => return None,
                 };
                 let x = self.lower(input, Number)?;
-                let mut v = outputs.iter().map(|e| self.lower(e, Number)).collect::<Option<Vec<_>>>()?;
+                let mut v = outputs.iter().map(|e| self.lower_conditional(e, Number)).collect::<Option<Vec<_>>>()?;
                 let shared = cse::extract(self.arena, &mut v);
                 let mut r = *v.last()?;
                 for j in (1..labels.len()).rev() {

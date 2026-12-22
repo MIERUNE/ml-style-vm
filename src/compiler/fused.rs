@@ -275,6 +275,7 @@ impl FilterBatch {
                 on_error: Some(false),
                 filter_zoom: zoom,
                 zoom: None,
+                conditional: false,
             }
             .lower(&e.expr, Boolean)
             .filter(|&test| inputs.supports_batch() && arena.budget(test, &mut budget).is_some());

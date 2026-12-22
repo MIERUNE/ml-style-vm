@@ -1099,3 +1099,195 @@ fn multi_arm_select_match_deduplicates_shared_arms_and_fallback() {
         }
     }
 }
+
+#[test]
+#[cfg(feature = "internal-testing")]
+fn supported_script_paint_verification_queries_the_host_once_per_sample() {
+    let expr = compile_expression(
+        &json!(["case", ["is-supported-script", ["get", "name"]], 20, 10]),
+        &json!({"type": "number"}),
+        None,
+    )
+    .unwrap();
+    let prepared = expr.prepare_zoom(3.);
+    let f = feature(json!({"name":"label"}));
+    let calls = core::cell::Cell::new(0);
+    let check = |s: &str| {
+        assert_eq!(s, "label");
+        calls.set(calls.get() + 1);
+        calls.get() == 1
+    };
+    let env = crate::Environment::at_zoom(3.).with_supported_script(&check);
+    let ctx = env.context().with_feature(&f);
+    let mut bindings = crate::scan::PreparedBindings::default();
+    for expected in [20., 10.] {
+        let Some(PaintSample::Number(value)) = prepared.paint_sample(&ctx, &mut bindings) else {
+            panic!("expected a compiled paint sample");
+        };
+        assert_eq!(value, expected);
+    }
+    assert_eq!(calls.get(), 2);
+}
+
+#[test]
+fn supported_script_repeated_inputs_keep_occurrences_in_order() {
+    let f = feature(json!({"name": "same"}));
+    let calls = core::cell::Cell::new(0);
+    let check = |s: &str| {
+        assert_eq!(s, "same");
+        calls.set(calls.get() + 1);
+        calls.get() == 1
+    };
+    let env = crate::Environment::default().with_supported_script(&check);
+    let input = json!(["==", ["is-supported-script", ["get", "name"]], ["is-supported-script", ["get", "name"]]]);
+    let expr = compile_expression(&input, &json!({"type":"boolean"}), None).unwrap();
+    let result = expr.try_evaluate(&env.context().with_feature(&f)).unwrap();
+    assert_eq!(calls.get(), 2);
+    assert_eq!(result.as_bool(), Some(false));
+}
+
+#[test]
+fn supported_script_does_not_run_after_an_earlier_error() {
+    let f = feature(json!({}));
+    let calls = core::cell::Cell::new(0);
+    let check = |_: &str| {
+        calls.set(calls.get() + 1);
+        true
+    };
+    let env = crate::Environment::default().with_supported_script(&check);
+    let input = json!(["==", ["boolean", ["get", "missing"]], ["is-supported-script", "never"]]);
+    let expr = compile_expression(&input, &json!({"type":"boolean"}), None).unwrap();
+    assert!(expr.try_evaluate(&env.context().with_feature(&f)).is_err());
+    assert_eq!(calls.get(), 0);
+}
+
+#[test]
+fn supported_script_does_not_repeat_on_a_failed_guard() {
+    let f = feature(json!({}));
+    let calls = core::cell::Cell::new(0);
+    let check = |_: &str| {
+        calls.set(calls.get() + 1);
+        calls.get() == 1
+    };
+    let env = crate::Environment::default().with_supported_script(&check);
+    let input = json!(["case", ["is-supported-script", "once"], ["number", ["get", "missing"]], 10]);
+    let expr = compile_expression(&input, &json!({"type":"number"}), None).unwrap();
+    let result = expr.try_evaluate(&env.context().with_feature(&f));
+    assert_eq!(calls.get(), 1);
+    assert!(result.is_err());
+}
+
+#[test]
+fn supported_script_compiles_unconditional_checks_and_keeps_conditional_callbacks_lazy() {
+    let compiled_cases = [
+        ("boolean", json!(["is-supported-script", ["get", "name"]]), None),
+        ("boolean", json!(["!", ["is-supported-script", ["get", "name"]]]), None),
+        ("boolean", json!(["is-supported-script", ["to-string", ["get", "name"]]]), None),
+        ("boolean", json!(["is-supported-script", "東京"]), None),
+        ("boolean", json!(["is-supported-script", ["global-state", "label"]]), None),
+        (
+            "boolean",
+            json!(["is-supported-script", ["global-state", "label"]]),
+            Some(crate::GlobalState::from_values(&json!({"label": "東京"})).unwrap()),
+        ),
+        ("number", json!(["case", ["is-supported-script", ["get", "name"]], 20, 10]), None),
+        ("color", json!(["case", ["is-supported-script", ["get", "name"]], "#ff0000", "#0000ff"]), None),
+        ("boolean", json!(["all", ["is-supported-script", ["get", "name"]], ["==", ["get", "kind"], "city"]]), None),
+    ];
+    let allow_cjk = |s: &str| !s.contains('अ');
+    let reject_all = |_: &str| false;
+    let globals_ok = crate::GlobalState::from_values(&json!({"label": "東京"})).unwrap();
+    let globals_bad = crate::GlobalState::from_values(&json!({"label": "अ"})).unwrap();
+    let globals_num = crate::GlobalState::from_values(&json!({"label": 42})).unwrap();
+
+    for (ty, input, bound) in &compiled_cases {
+        let expr = compile_expression(input, &json!({"type": ty}), bound.as_ref()).unwrap();
+        assert_eq!(expr.explain().execution, ExecutionPath::Compiled, "{input}");
+        for data in [
+            json!({}),
+            json!({"name": null, "kind": "city"}),
+            json!({"name": 123, "kind": "city"}),
+            json!({"name": true, "kind": "city"}),
+            json!({"name": ["a"], "kind": "city"}),
+            json!({"name": "東京", "kind": "city"}),
+            json!({"name": "अ", "kind": "city"}),
+            json!({"name": "東京", "kind": "town"}),
+        ] {
+            for f in [feature(data.clone()), object_feature(data.clone())] {
+                for gs in [None, Some(&globals_ok), Some(&globals_bad), Some(&globals_num)] {
+                    for check in
+                        [None, Some(&allow_cjk as &dyn Fn(&str) -> bool), Some(&reject_all as &dyn Fn(&str) -> bool)]
+                    {
+                        let mut env = crate::Environment::default();
+                        if let Some(g) = gs {
+                            env = env.with_global_state(g.clone());
+                        }
+                        if let Some(c) = check {
+                            env = env.with_supported_script(c);
+                        }
+                        let ctx = env.context().with_feature(&f);
+                        let actual = expr.try_evaluate(&ctx);
+                        let expected = expr.eval_tree(&ctx);
+                        match (&actual, &expected) {
+                            (Ok(a), Ok(b)) => assert!(same_value(a, b), "{input} {data}: {a:?} vs {b:?}"),
+                            (Err(a), Err(b)) => assert_eq!(a, b, "{input} {data}"),
+                            _ => panic!("{input} {data}: {actual:?} vs {expected:?}"),
+                        }
+                    }
+                }
+            }
+        }
+        // Literal and global-state checks also work without a feature.
+        if input == &json!(["is-supported-script", "東京"]) {
+            let env_false = crate::Environment::default().with_supported_script(&reject_all);
+            assert_eq!(expr.evaluate(&crate::Environment::default().context()).as_bool(), Some(true));
+            assert_eq!(expr.evaluate(&env_false.context()).as_bool(), Some(false));
+        }
+    }
+
+    // Conditionally reached `is-supported-script` stays on the tree so host callbacks
+    // are never invoked on untaken branches.
+    let calls = core::cell::Cell::new(0usize);
+    let strict = |s: &str| {
+        calls.set(calls.get() + 1);
+        assert_ne!(s, "never");
+        true
+    };
+    for input in [
+        json!(["all", ["==", ["get", "ok"], true], ["is-supported-script", ["get", "name"]]]),
+        json!(["case", ["==", ["get", "ok"], true], ["is-supported-script", "never"], false]),
+    ] {
+        let expr = compile_expression(&input, &json!({"type": "boolean"}), None).unwrap();
+        assert_eq!(expr.explain().execution, ExecutionPath::Interpreted, "{input}");
+        let f = feature(json!({"ok": false, "name": "never"}));
+        let env = crate::Environment::default().with_supported_script(&strict);
+        let ctx = env.context().with_feature(&f);
+        assert_eq!(expr.evaluate(&ctx).as_bool(), Some(false));
+        assert_eq!(calls.get(), 0, "callback must not run on skipped branch for {input}");
+    }
+
+    #[cfg(feature = "archive")]
+    {
+        let style = crate::style::Style::parse(json!({
+            "version": 8,
+            "sources": {"s": {"type": "geojson", "data": "p.json"}},
+            "layers": [{
+                "id": "labels",
+                "type": "symbol",
+                "source": "s",
+                "filter": ["is-supported-script", ["get", "name"]],
+                "layout": {"text-size": ["case", ["is-supported-script", ["to-string", ["get", "name"]]], 20, 10]}
+            }]
+        }))
+        .unwrap();
+        let bytes = style.to_archive().unwrap().to_bytes().unwrap();
+        let restored = crate::style::Style::from_archive(crate::archive::Archive::from_bytes(&bytes).unwrap()).unwrap();
+        let layer = &restored.layers()[0];
+        assert_eq!(layer.filter().unwrap().explain().execution, ExecutionPath::Compiled);
+        let f_ok = feature(json!({"name": "東京"}));
+        let f_bad = feature(json!({"name": "अ"}));
+        let env = crate::Environment::default().with_supported_script(&allow_cjk);
+        assert!(layer.filter().unwrap().evaluate(&env.context().with_feature(&f_ok)).is_truthy());
+        assert!(!layer.filter().unwrap().evaluate(&env.context().with_feature(&f_bad)).is_truthy());
+    }
+}

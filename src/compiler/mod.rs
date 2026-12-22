@@ -204,7 +204,15 @@ impl Program {
         }
         // Literal ramps consume a position. Matched ramps consume an arm
         // index and either the current zoom or a prepared palette.
-        let mut lower = Lowering { arena: &arena, inputs: &mut inputs, state, on_error: None, filter_zoom: None, zoom };
+        let mut lower = Lowering {
+            arena: &arena,
+            inputs: &mut inputs,
+            state,
+            on_error: None,
+            filter_zoom: None,
+            zoom,
+            conditional: false,
+        };
         let (ir, ramp) = match &e.node {
             Node::Interpolate(n) if e.ty == Type::Color && (zoom.is_none() || n.color_ramp().is_some()) => {
                 lower.zoom = None;
@@ -227,6 +235,22 @@ impl Program {
         if inputs.camera_only() {
             #[cfg(feature = "internal-filter-profile")]
             diagnostics::reject(diagnostics::Fallback::CameraOnly);
+            return None;
+        }
+        // Frame construction calls the host before executing the bytecode.
+        // Once that happens we cannot bail out to the tree and call it again.
+        // Allow one context input after the raw fields, then only total
+        // operations. Numeric choices must resolve to finite constants.
+        if inputs.reads_supported_script()
+            && (inputs.context_inputs.len() != 1
+                || ramp.is_some()
+                || (kind == Number && !inputs.fields.is_empty())
+                || !arena.nodes().iter().all(|op| match op {
+                    Op::Const(n) => n.is_finite(),
+                    Op::Load(..) | Op::If(..) | Op::Binary(Bin::Compare(_), ..) => true,
+                    _ => false,
+                }))
+        {
             return None;
         }
         let function = Function::build(arena, ir, &inputs, 0)?;
@@ -404,17 +428,56 @@ pub(super) fn dispatch_with(
     }
     count(2);
     let p = program?;
-    let Some(v) = p.eval_with(ctx, zoom_input, palette, local, expression.dynamic_defaults.as_deref()) else {
-        count(4);
+    let run = |ctx: &EvalContext| p.eval_with(ctx, zoom_input, palette, local, expression.dynamic_defaults.as_deref());
+    #[cfg(feature = "internal-verify-vm")]
+    let result = with_reference(expression, ctx, run).map(|(v, orig)| {
+        assert!(same_value(&v, &orig), "{v:?} vs {orig:?} {:?}", expression.expr);
+        v
+    });
+    #[cfg(not(feature = "internal-verify-vm"))]
+    let result = run(ctx);
+    count(if result.is_some() { 3 } else { 4 });
+    result
+}
+
+// Compare scalar and paint evaluations with the tree without invoking a
+// stateful script callback twice. Each successful program can ask at most once.
+#[cfg(feature = "internal-verify-vm")]
+pub(super) fn with_reference<T>(
+    expression: &super::Expression,
+    ctx: &EvalContext,
+    run: impl FnOnce(&EvalContext) -> Option<T>,
+) -> Option<(T, Value)> {
+    let Some(host) = ctx
+        .environment
+        .supported_script
+        .filter(|_| expression.dependencies().contains(crate::Dependencies::SUPPORTED_SCRIPT))
+    else {
+        return Some((run(ctx)?, expression.eval_tree(ctx).unwrap()));
+    };
+    let observed = core::cell::RefCell::new(None);
+    let record = |s: &str| {
+        assert!(observed.borrow().is_none(), "duplicate VM script query");
+        let ok = host(s);
+        observed.replace(Some((s.to_string(), ok)));
+        ok
+    };
+    let mut vm_ctx = ctx.clone();
+    vm_ctx.environment.supported_script = Some(&record);
+    let Some(v) = run(&vm_ctx) else {
+        assert!(observed.borrow().is_none(), "VM bailed out after a script query");
         return None;
     };
-    count(3);
-    #[cfg(feature = "internal-verify-vm")]
-    {
-        let orig = expression.eval_tree(ctx).unwrap();
-        assert!(same_value(&v, &orig), "{v:?} vs {orig:?} {:?}", expression.expr);
-    }
-    Some(v)
+    let replay = |s: &str| {
+        let (text, ok) = observed.take().expect("missing VM script query");
+        assert_eq!(text, s, "VM and tree queried different script text");
+        ok
+    };
+    let mut tree_ctx = ctx.clone();
+    tree_ctx.environment.supported_script = Some(&replay);
+    let orig = expression.eval_tree(&tree_ctx).unwrap();
+    assert!(observed.borrow().is_none(), "extra VM script query");
+    Some((v, orig))
 }
 
 #[cfg(test)]
