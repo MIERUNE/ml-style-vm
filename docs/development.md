@@ -263,7 +263,10 @@ The [symbol fixture](../tests/compatibility/symbol-scan.json) runs offline with
 `cargo test --locked --test upstream_corpus symbol_scan`. The scheduled
 **Upstream Oracle** workflow runs the full comparisons daily and on manual
 dispatch. It also regenerates the symbol fixture and checks the existing
-color, migration, layout and filter fixtures for drift.
+color, migration, layout and filter fixtures for drift. On pull requests and
+pushes to main, the `internal-testing internal-verify-vm archive` test job
+also sets `ML_STYLE_SPEC`. It runs `expression_properties` and
+`matcher_properties` against Style Spec JS with the default case counts.
 
 ## Fuzzing
 

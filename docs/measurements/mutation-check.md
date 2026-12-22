@@ -50,8 +50,11 @@ seed and 10 times the CI count.
 | V1 | 124,547 | not detected |
 
 `expression_properties` with `ML_STYLE_SPEC` detects S6 (1 failure) and
-T1 (8 failures), but not V1. It runs only in the nightly
-[Upstream Oracle](../../.github/workflows/upstream-oracle.yml) workflow.
+T1 (8 failures), but not V1. At the time it ran only in the nightly
+[Upstream Oracle](../../.github/workflows/upstream-oracle.yml) workflow. The
+`internal-testing internal-verify-vm archive` test job in CI now runs it on
+every pull request. It took 1 s, and `matcher_properties` 15 s, in a local
+debug build.
 
 [js_numbers.rs](../../tests/js_numbers.rs) and [js_strings.rs](../../tests/js_strings.rs)
 now hold JS reference values for `%` and for `downcase` and `upcase` beyond
@@ -61,6 +64,26 @@ with `internal-testing`. CI runs that feature in its test matrix.
 
 At 50,000 runs, S4 was detected with 1 of 5 seeds, at 34,586 runs. Typed
 and mixed mutations detected V3 and P1 with every seed.
+
+### Carrying the corpus between runs
+
+Measured 2026-12-22 at b902471 with the same setup as above.
+CI starts each expression fuzz run from the seeds with an empty corpus. To
+see whether keeping the corpus would help, each mutant ran 10 times at
+50,000 runs with seeds 1 to 10. Fresh runs deleted the corpus each time.
+Carried runs kept it and stopped at the first detection.
+
+| Mutant | Fresh runs that detected it | First carried run that detected it | Carried corpus files |
+| --- | ---: | ---: | ---: |
+| S6 | 0 of 10 | 8 | 4,138 |
+| T1 | 3 of 10 (seeds 2, 3, 9) | 1 | 874 |
+| V1 | 1 of 10 (seed 8) | not within 10 | 5,089 |
+
+Fresh and carried seed 1 started from the same state, but only the carried
+run detected T1. A single run therefore varies more than the seed suggests.
+Carrying the corpus did not detect the mutants consistently sooner, so CI
+keeps fresh runs. The deterministic tests above cover these three mutants.
+Reproduce with the loop in [mutation-check/carry.sh](mutation-check/carry.sh).
 
 ## Reproduce
 
