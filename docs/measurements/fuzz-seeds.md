@@ -1,6 +1,7 @@
 # Coverage from MapLibre integration styles
 
-For the current harness, see [typed mutations](#typed-mutations).
+For the current harness, see [typed mutations](#typed-mutations) and
+[style harness throughput](#style-harness-throughput).
 The December 18 measurements below used raw byte mutations.
 
 Measured 2026-12-18 on macOS arm64, Rust 1.100.1, LLVM 23 and Node 26.13.0.
@@ -218,4 +219,89 @@ for seed in 42 43 44 45 46 47 48; do
     for mode in $modes; do measure_fuzz "$mode" expression 200000; done
     for mode in $modes; do measure_fuzz "$mode" style 20000; done
 done
+```
+
+## Style harness throughput
+
+Measured 2026-12-22 on macOS arm64 with Rust 1.100.1, LLVM 23 and Node 26.13.0.
+Both versions used the same instrumented evaluator from `798f224` (PR #91)
+and the typed mutator. The revised harness compares the serialized documents
+before compiling a second style. This preserves object key order and the sign
+of zero. It still optimizes twice, checks every scan output and compares every
+paint property when the optimizer changes the document. Within a layer, two
+properties can share a scalar result only if they share the same compiled
+expression, including its default.
+
+The table reports column medians across seeds 42 through 48. Each process
+started with the same 1,011 inputs and an empty writable corpus and ran
+10,000 iterations. CPU seconds include user and system time for the fuzzer,
+excluding compilation and seed generation. Fast counts inputs with at least
+one compiled result, including companion filters. Compute Fast per CPU second
+within each run before taking the median.
+
+| Style harness | JSON | Lowered | Fast | Dispatches | cov | ft | CPU seconds | Fast / CPU second |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Before | 3,508 | 1,849 | 1,799 | 1,443,179 | 8,784 | 24,006 | 4.979 | 371 |
+| After | 3,490 | 1,822 | 1,771 | 983,205 | 8,742 | 24,439 | 3.700 | 486 |
+
+The revised harness used less CPU time for every seed. Median time fell
+25.7% and Fast per CPU second rose 31.0%. Reusing results reduced repeated
+dispatches. At the fixed iteration count, median Fast fell 1.6%, coverage
+points (`cov`) fell 0.5% and libFuzzer features (`ft`) rose 1.8%. Different
+hit counts can change which inputs libFuzzer retains and mutates.
+
+As a control, replaying all 1,011 seed files with `-seed=44` and five
+harness calls per file took 3.836 CPU seconds before and 2.725 after.
+Both runs reached 7,893 coverage points, with 474 inputs lowered and
+448 producing a compiled result. This control isolates the cost of checking
+the same inputs from changes in the mutation sequence.
+
+The shared JSON mutator now moves existing subtrees into wrappers. To check
+its output, run `mutate(input, 4096, seed)` in both versions for each seed
+file and every odd seed from 1 through 127 with `fuzz_typed` enabled.
+All 64,704 results agreed byte for byte, including 39 calls that delegated
+to libFuzzer.
+
+### Reproduce the style measurements
+
+Use Bash with `LIBFUZZER` set as in [development](../development.md).
+Run the [setup above](#reproduce-the-comparisons) through the first
+`-runs=0` command and define the same `measure_fuzz` function. Then run
+the following block in that shell. The two builds share the instrumented
+library. The replay binaries call the harness five times for each seed and
+count inputs once.
+
+```bash
+for mode in before after; do
+    dir="$CARGO_TARGET_DIR/$mode"
+    mkdir -p "$dir/fuzz"
+    for file in style mutator typed; do
+        if [ "$mode" = before ]; then
+            git show "798f224:fuzz/$file.rs" > "$dir/fuzz/$file.rs"
+        else
+            cp "fuzz/$file.rs" "$dir/fuzz/"
+        fi
+    done
+    sed '/^#\[unsafe(no_mangle)\]/d;s/pub unsafe extern "C" fn LLVMFuzzerTestOneInput/unsafe fn run/' \
+        "$dir/fuzz/style.rs" > "$dir/harness.rs"
+    for binary in style replay; do
+        cat "$dir/harness.rs" > "$dir/fuzz/style.rs"
+        if [ "$binary" = replay ]; then
+            sed 's/let rc = unsafe/for _ in 0..4 { unsafe { run(data, size) }; } let rc = unsafe/' \
+                docs/measurements/fuzz-counts.rs
+        else
+            cat docs/measurements/fuzz-counts.rs
+        fi >> "$dir/fuzz/style.rs"
+        (cd "$dir" && FUZZ_TARGET=style FUZZ_MUTATOR=typed node "$repo/scripts/fuzz.ts" "$root/seeds/unique-1010/precision")
+        cp "$root/style/style" "$dir/$binary"
+    done
+done
+
+for seed in 42 43 44 45 46 47 48; do
+    modes="before after"
+    if (( seed % 2 )); then modes="after before"; fi
+    for mode in $modes; do measure_fuzz "$mode" style 10000; done
+done
+seed=44
+for mode in after before; do measure_fuzz "$mode" replay 0; done
 ```
