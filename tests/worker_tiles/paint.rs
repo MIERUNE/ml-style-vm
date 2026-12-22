@@ -1,8 +1,8 @@
 //! One attribute sample per ordered hit. GL JS supplies the actual vertex buffers.
 use ml_style_vm::{
-    Environment, Feature,
+    Environment, Feature, Value,
     internal_testing::{PaintColumn, PaintMode, write_paint_rows},
-    style::{Key, Layer, Paint},
+    style::{Key, Layer, Layout, Paint},
 };
 use serde_json::{Value as Json, json};
 use std::collections::BTreeMap;
@@ -21,15 +21,53 @@ fn pack([r, g, b, a]: [f64; 4]) -> [u32; 2] {
 
 type Columns = BTreeMap<&'static str, Json>;
 
-pub(super) fn columns(layer: &Layer, zoom: f64, features: &[Feature], hits: &[usize]) -> Columns {
+pub(super) fn draw_order(layer: &Layer, env: &Environment, features: &[Feature], hits: &[usize]) -> Vec<usize> {
+    let key = layer.layout(Layout::LineSortKey);
+    assert!(!key.needs_geometry(), "{} line-sort-key needs coordinates", layer.id());
+    if key.is_feature_constant() {
+        return hits.to_vec();
+    }
+    let mut rows: Vec<_> = hits
+        .iter()
+        .map(|&i| {
+            let rank = key.evaluate(&env.context().with_feature(&features[i])).as_f64().unwrap();
+            (i, rank)
+        })
+        .collect();
+    // Like Array.sort, retain tile order for ties, including signed zero.
+    rows.sort_by(|a, b| a.1.partial_cmp(&b.1).expect("finite line-sort-key"));
+    rows.into_iter().map(|(i, _)| i).collect()
+}
+
+pub(super) fn check_order(order: &Json, ranges: &Json, label: &str) {
+    let layers = order.as_object().unwrap();
+    assert_eq!(layers.len(), ranges.as_object().unwrap().len(), "{label} layers with line ranges");
+    for (id, rows) in layers {
+        let spans = ranges[id].as_array().unwrap_or_else(|| panic!("{label} missing ranges for {id}"));
+        let rows = rows.as_array().unwrap();
+        assert_eq!(rows.len(), spans.len(), "{label} {id} range count");
+        for (i, (row, span)) in rows.iter().zip(spans).enumerate() {
+            assert_eq!(row, &span[0], "{label} {id} draw position {i}");
+        }
+    }
+}
+
+pub(super) fn columns(layer: &Layer, zoom: f64, features: &[Feature], hits: &[usize], states: &[Value]) -> Columns {
     let mut out = Columns::new();
     // The source binder runs at zero, but both sets use the tile zoom's filter hits.
-    write::<1>(layer, 0., features, hits, &mut out);
-    write::<2>(layer, zoom, features, hits, &mut out);
+    write::<1>(layer, 0., features, hits, states, &mut out);
+    write::<2>(layer, zoom, features, hits, states, &mut out);
     out
 }
 
-fn write<const N: usize>(layer: &Layer, zoom: f64, features: &[Feature], hits: &[usize], out: &mut Columns) {
+fn write<const N: usize>(
+    layer: &Layer,
+    zoom: f64,
+    features: &[Feature],
+    hits: &[usize],
+    states: &[Value],
+    out: &mut Columns,
+) {
     let keys: Vec<_> = PROPERTIES
         .into_iter()
         .filter(|&key| {
@@ -60,7 +98,7 @@ fn write<const N: usize>(layer: &Layer, zoom: f64, features: &[Feature], hits: &
         &plan,
         &Environment::at_zoom(zoom),
         None,
-        hits.iter().map(|&i| (&features[i], None)),
+        hits.iter().map(|&i| (&features[i], states.get(i).and_then(Value::as_object))),
         PaintMode::Direct,
         &mut columns,
     );
@@ -110,13 +148,23 @@ pub(super) fn report(tiles: &[Json]) {
     let mut words = 0;
     let mut source = 0;
     let mut composite = 0;
+    let mut ranges = 0;
+    let mut vertices = 0;
+    let mut vertex_words = 0;
+    let mut sorted = 0;
     for tile in tiles {
-        for layer in tile["paint"].as_object().unwrap().values() {
+        for (id, layer) in tile["paint"].as_object().unwrap() {
             layers += 1;
+            let spans = tile["ranges"][id].as_array().unwrap();
+            ranges += spans.len();
+            let count = spans.last().unwrap()[1].as_u64().unwrap() as usize;
+            vertices += count;
+            sorted += usize::from(!spans.iter().map(|s| s[0].as_u64().unwrap()).is_sorted());
             for (key, column) in layer.as_object().unwrap() {
                 columns += 1;
                 let len = column["bits"].as_array().unwrap().len();
                 words += len;
+                vertex_words += count * (len / spans.len());
                 let samples = if key == "line-color" { len / 2 } else { len };
                 match column["kind"].as_str().unwrap() {
                     "source" => source += samples,
@@ -129,4 +177,5 @@ pub(super) fn report(tiles: &[Json]) {
     println!(
         "line_paint: layers={layers} columns={columns} source_rows={source} composite_rows={composite} words={words}"
     );
+    println!("line_buckets: reordered={sorted} ranges={ranges} vertices={vertices} words={vertex_words}");
 }

@@ -9,10 +9,11 @@ The [worker tile comparison](../measurements/worker-tiles.md) checks visible
 layout families and ordered filter hits against GL JS across 129 tiles,
 including sparse tiles. The test retains the compiled groups across tiles.
 The [line paint check](../measurements/worker-tiles.md#line-paint-attributes)
-also compares six properties against GL JS attribute buffers for one vertex
-per ordered hit.
+also compares six properties per ordered hit and across [sorted GL JS line
+vertex ranges](../measurements/worker-tiles.md#line-bucket-vertex-ranges).
+A shared line fixture covers sparse state edits against full evaluation.
 
-- Compare actual geometry ranges and bucket contents with the GL JS worker.
+- Compare independently generated geometry and bucket contents with GL JS.
   Extend the attribute check to other layer types and cross-faded patterns.
   Check fractional minimum zooms and promoted IDs, and include a complete
   Liberty snapshot.

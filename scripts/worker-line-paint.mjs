@@ -5,7 +5,7 @@ import {ProgramConfiguration} from 'gl-js/data/program_configuration.ts';
 import {EvaluationParameters} from 'gl-js/style/evaluation_parameters.ts';
 export {StyleLayerIndex} from 'gl-js/style/style_layer_index.ts';
 
-const properties = new Set(['line-width', 'line-opacity', 'line-gap-width', 'line-offset', 'line-blur', 'line-color']);
+export const properties = new Set(['line-width', 'line-opacity', 'line-gap-width', 'line-offset', 'line-blur', 'line-color']);
 
 export function linePaint(layer, zoom, rows, hits) {
     layer.recalculate(new EvaluationParameters(zoom), []);
