@@ -33,7 +33,9 @@ fn direct(p: &Properties, keys: [&str; 2]) -> Option<Value> {
     ]))))
 }
 
-fn features() -> [Vec<Feature>; 2] {
+fn features(width: usize) -> [Vec<Feature>; 2] {
+    let mut keys: Vec<Arc<str>> = vec!["a".into(), "b".into()];
+    keys.extend((0..width).map(|i| Arc::<str>::from(format!("extra-{i}"))));
     let mut objects = vec![];
     let mut values = vec![];
     let mut tags = vec![];
@@ -52,6 +54,14 @@ fn features() -> [Vec<Feature>; 2] {
         };
         let start = tags.len() as u32;
         let mut obj = Object::new();
+        // Pad before the selected fields so positive object lookups come last.
+        let padding = width.saturating_sub(pair.iter().flatten().count());
+        for j in 0..padding {
+            let v = Value::Number(j as f64);
+            tags.extend([(j + 2) as u32, values.len() as u32]);
+            obj.insert(keys[j + 2].clone(), v.clone());
+            values.push(v);
+        }
         for (j, v) in pair.into_iter().enumerate() {
             if let Some(v) = v {
                 tags.extend([j as u32, values.len() as u32]);
@@ -62,7 +72,7 @@ fn features() -> [Vec<Feature>; 2] {
         objects.push(Feature::new(Properties::Object(obj.into())));
         ranges.push(start..tags.len() as u32);
     }
-    let table = Arc::new(TagTable::new(vec!["a".into(), "b".into()], values, tags));
+    let table = Arc::new(TagTable::new(keys, values, tags));
     let tagged = ranges.into_iter().map(|r| Feature::new(Properties::tags(table.clone(), r))).collect();
     [objects, tagged]
 }
@@ -73,6 +83,8 @@ fn median(mut v: Vec<f64>) -> f64 {
 }
 
 fn main() {
+    let width = std::env::args().nth(1).map_or(0, |s| s.parse::<usize>().unwrap());
+    assert!(width == 0 || (2..=256).contains(&width));
     let body = |a: serde_json::Value| {
         json!([
             "format", a, {"font-scale":1.0}, "\n", "",
@@ -83,7 +95,7 @@ fn main() {
     let inline = body(json!(["get", "a"]));
     let expressions = [input, inline].map(|e| compile_expression(&e, &json!({"type":"formatted"}), None).unwrap());
     let keys = black_box(["a", "b"]);
-    for (name, rows) in ["object", "tags"].into_iter().zip(features()) {
+    for (name, rows) in ["object", "tags"].into_iter().zip(features(width)) {
         let [mut original, mut inlined] = expressions.each_ref().map(|e| e.scan());
         let mut ctx = EvalContext::at_zoom(14.);
         for row in &rows {
