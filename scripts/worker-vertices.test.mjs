@@ -1,8 +1,47 @@
 import {strict as assert} from 'node:assert';
 import {execFileSync} from 'node:child_process';
 import {test} from 'node:test';
+import {GeometryPeak} from '../benches/support/worker-peak.mjs';
+import {measureTransfer} from '../benches/support/worker-transfer.mjs';
 
 const live = process.env.ML_GL_JS_ROOT && process.env.ML_STYLE_SPEC;
+
+test('single-use geometry counts while active even with an empty cache', () => {
+    const snapshots = [100, 140, 110];
+    const peak = new GeometryPeak(() => snapshots.shift());
+    for (const n of [7, 2]) {
+        peak.load([new Array(n)], true, true, false);
+        peak.endBucket();
+    }
+    assert.deepEqual(peak.finish(true), {rows: 1, points: 7, pendingRows: 0, pendingPoints: 0, heapUsed: 40});
+});
+
+test('pending geometry survives eviction without double-counting cached coordinates', () => {
+    const peak = new GeometryPeak(() => 0);
+    const line = [new Array(3)], multipart = [new Array(2), new Array(4)];
+    peak.load(line, true, false, false);
+    peak.endBucket();
+    // This bucket evicts both a cached row and a single-use row before drawing either.
+    peak.load(line, false, true, true);
+    peak.load(multipart, true, true, true);
+    peak.endBucket();
+    peak.load(line, true, true, false);
+    peak.endBucket();
+    assert.deepEqual(peak.finish(true), {rows: 2, points: 9, pendingRows: 2, pendingPoints: 9, heapUsed: 0});
+});
+
+test('Worker delivers every buffer in order and handles sparse tiles', async () => {
+    const bytes = Uint8Array.of(0, 255, 7);
+    const result = await measureTransfer([[], [bytes.buffer, Uint8Array.of(8, 9).buffer]], 2);
+    assert.equal(result.buffers, 2);
+    assert.equal(result.bytes, 5);
+    assert.equal(result.samplesPerMethod, 4);
+    assert.deepEqual([...bytes], [0, 255, 7]);
+    for (const values of [result.cloneMs, result.transferMs]) {
+        assert.equal(values.length, 4);
+        assert(values.every(ms => Number.isFinite(ms) && ms >= 0));
+    }
+});
 
 test('shared MVT inputs preserve dynamic lines, both dash buffers and clipped distances', {
     skip: !live && 'Set ML_GL_JS_ROOT and ML_STYLE_SPEC to run the Wasm worker fixture',
@@ -25,17 +64,35 @@ test('shared MVT inputs preserve dynamic lines, both dash buffers and clipped di
             line(0, {geojsonvt_clip_start: 0}, [[[0, 0], [50, 90]]]),
         ]},
     }, {extent: 2048, version: 2});
-    const run = (...args) => JSON.parse(execFileSync(process.execPath, [
-        '--expose-gc', 'benches/worker-vertices.mjs', ...args, 'tests/compatibility/worker-lines.json', '-',
-    ], {
-        input: tile, encoding: 'utf8',
-        env: {...process.env, WARMUP: '0', ROUNDS: '1', WORKER_HEAP: args.includes('--cache') ? '1' : '0'},
-    }));
+    function run(...args) {
+        const profile = args.includes('--cache') ? '1' : '0';
+        return JSON.parse(execFileSync(process.execPath, [
+            '--expose-gc', 'benches/worker-vertices.mjs', ...args, 'tests/compatibility/worker-lines.json', '-',
+        ], {
+            input: tile, encoding: 'utf8',
+            env: {...process.env, WARMUP: '0', ROUNDS: '1',
+                WORKER_HEAP: profile, WORKER_PEAK: profile, WORKER_TRANSFER: profile},
+        }));
+    }
     const pipeline = run('--pipeline');
     const cache = run('--cache');
     assert.equal(pipeline.directLoads, 6);
     assert.equal(cache.directLoads, 6);
     assert.deepEqual(cache.peakCachedRows, {direct: 6, lastUse: 4});
+    assert.equal(pipeline.geometryPeak, undefined);
+    assert.equal(pipeline.workerTransfer, undefined);
+    const {direct, lastUse} = cache.geometryPeak;
+    assert.equal(direct.rows.max, 6);
+    assert.equal(direct.points.max, 18);
+    assert.equal(lastUse.rows.max, 4);
+    assert.equal(lastUse.points.max, 13);
+    for (const mode of [direct, lastUse]) {
+        assert.equal(mode.pendingRows.max, 4);
+        assert.equal(mode.pendingPoints.max, 13);
+        assert(Number.isFinite(mode.heapUsed.max));
+    }
+    assert.equal(cache.workerTransfer.bytes, 5056);
+    assert.equal(cache.workerTransfer.samplesPerMethod, 1);
     // Seven spans and IDs, two offset tables (6 + 3 entries), eleven tag pairs.
     const copied = 7 * (12 + 8) + (6 + 3) * 4 + 11 * 8;
     assert.equal(cache.retainedInputBytes.reuse.indexBytes.median, 0);

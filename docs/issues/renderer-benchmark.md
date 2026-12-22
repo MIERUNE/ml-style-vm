@@ -23,6 +23,9 @@ covers the same output with one pass over selected feature tags and one
 coordinate load per distinct source row. The [line and cache experiment](../measurements/worker-cache.md)
 adds feature-dependent line layouts, cross-faded dash arrays, clip metadata
 and a measurement of the JS input retained at tile completion.
+The [geometry and worker transfer experiment](../measurements/worker-transfer.md)
+counts active and pending coordinates, samples live JS heap during
+tessellation and checks tile buffers sent by a Node worker.
 
 The [cold filter replay](../measurements/cold-bind/README.md) measures
 initial binding and warm matching separately on a 21-view Americana path.
@@ -38,9 +41,9 @@ on a longer traversal.
   Extend the attribute check to other layer types and cross-faded patterns.
   Check fractional minimum zooms and promoted IDs, and include a complete
   Liberty snapshot.
-- Measure peak memory during tessellation, including pending dashed features.
-  Include worker transfer, a renderer-owned dash atlas and GPU uploads before
-  drawing conclusions about frame time.
+- Measure the renderer's full worker message, including packing, metadata
+  and a shared dash atlas. Track backing stores and GPU uploads alongside
+  JS heap before drawing conclusions about frame time.
 - Confirm redistribution rights and pin fixtures before enabling scheduled CI.
   Keep renderer-wide claims separate from style evaluation measurements.
 

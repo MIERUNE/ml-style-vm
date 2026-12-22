@@ -64,7 +64,7 @@ function captureEnds(bucket, ends, binders) {
 // Only for preselected and sorted rows.
 // Keep the scaled coordinates on the tile-local feature. GL JS loadGeometry
 // modifies points in place, so applying it twice would scale them twice.
-export function buildDirect(layers, zoom, featureAt, ids, ends) {
+export function buildDirect(layers, zoom, featureAt, ids, ends, peak) {
     const {bucket, builder, fill} = create(layers, zoom);
     const canonical = fill ? {z: zoom} : undefined;
     const subdivision = SubdivisionGranularitySetting.noSubdivision;
@@ -74,11 +74,14 @@ export function buildDirect(layers, zoom, featureAt, ids, ends) {
     let loads = 0;
     function load(id, i) {
         // The guest marks final uses before the builder overwrites each end.
-        const feature = featureAt(id, ends[i] !== 0);
-        if (!feature.geometry) {
+        const final = ends[i] !== 0;
+        const feature = featureAt(id, final);
+        const fresh = !feature.geometry;
+        if (fresh) {
             feature.geometry = loadGeometry(feature);
             loads++;
         }
+        peak?.load(feature.geometry, fresh, final, binders.length > 0);
         return feature;
     }
     // The pinned GL JS builder gathers dependencies in draw order before
@@ -90,12 +93,14 @@ export function buildDirect(layers, zoom, featureAt, ids, ends) {
         return feature;
     }) : null;
     const dashes = pending ? atlasPositions(dashDependencies) : {};
+    if (pending) peak?.sample();
     for (let i = 0; i < ids.length; i++) {
         const feature = pending ? pending[i] : load(ids[i], i);
         if (fill) builder.addFeature(feature, feature.geometry, i, canonical, images, subdivision);
         else builder.addFeature(feature, feature.geometry, i, canonical, images, dashes, subdivision);
     }
     check();
+    peak?.endBucket();
     return {bucket, loads, dashDependencies};
 }
 

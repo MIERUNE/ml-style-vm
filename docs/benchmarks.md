@@ -393,3 +393,10 @@ Use [`--cache`](measurements/worker-cache.md) to compare retaining projected
 coordinates through tile completion with releasing them after their final
 use. Set `WORKER_HEAP=1` and use `node --expose-gc` for an extra untimed
 pass that measures retained input memory.
+
+Two [worker diagnostics](measurements/worker-transfer.md) extend `--cache`.
+With `node --expose-gc`, `WORKER_PEAK=1` tracks projected rows and points
+through tessellation and samples JS heap after collection. With
+`WORKER_TRANSFER=1`, a Node worker sends the used buffers of each tile to
+the parent by structured clone and by transfer list. Both diagnostics run
+after the traversal timings and Wasm allocation counts.

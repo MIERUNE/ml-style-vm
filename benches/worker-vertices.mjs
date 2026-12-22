@@ -1,12 +1,17 @@
-// Compare PaintScan lifetimes, MVT and geometry costs, or cache lifetimes.
+// Compare PaintScan lifetimes, MVT and geometry costs, cache lifetimes and buffer delivery.
 // Run from the repository root with ML_GL_JS_ROOT and ML_STYLE_SPEC.
 import {strict as assert} from 'node:assert';
 import {readFileSync} from 'node:fs';
 import {buildBenchmark} from './support/build.ts';
+import {GeometryPeak} from './support/worker-peak.mjs';
 import {decodeTile, derefLayers, load, requireGL, workerModule} from '../scripts/worker-gl-js.mjs';
 
 const experiment = process.argv[2] === '--cache' ? 2 : Number(process.argv[2] === '--pipeline');
 const profileHeap = process.env.WORKER_HEAP === '1';
+const profilePeak = process.env.WORKER_PEAK === '1';
+const profileTransfer = process.env.WORKER_TRANSFER === '1';
+if (profilePeak || profileTransfer) assert(experiment === 2, 'WORKER_PEAK and WORKER_TRANSFER require --cache');
+if (profilePeak) assert(global.gc, 'WORKER_PEAK=1 requires node --expose-gc');
 if (profileHeap) assert(global.gc, 'WORKER_HEAP=1 requires node --expose-gc');
 const [styleFile, ...files] = process.argv.slice(experiment ? 3 : 2);
 assert(files.length, 'Usage: node benches/worker-vertices.mjs [--pipeline|--cache] STYLE.json Z14.mvt ...');
@@ -58,6 +63,8 @@ const memory = () => instance.exports.memory.buffer;
 const bytes = a => new Uint8Array(a.arrayBuffer, 0, a.length * a.bytesPerElement);
 const layout = b => [b.layoutVertexArray, b.layoutVertexArray2, b.offsetDistanceArray, b.indexArray, b.indexArray2]
     .filter(Boolean).map(bytes);
+const dashKeys = ['zoomInPaintVertexArray', 'zoomOutPaintVertexArray'];
+const dashBinder = (bucket, layer) => bucket.programConfigurations.get(layer.id).binders['line-dasharray'];
 const perLayer = (id, key) => id + '/' + key;
 const stages = ['decode', 'select', 'geometry', 'paint', 'total'];
 // Keep these indices in sync with Mode in worker_vertices.rs.
@@ -66,6 +73,8 @@ const variants = [['fresh', 'reuse'], ['reuse', 'shared', 'direct'], ['reuse', '
 const times = Object.fromEntries(variants.map(k => [k, []]));
 const allocations = Object.fromEntries(variants.map(k => [k, {}]));
 const heap = {};
+const peaks = {};
+let peakSamples, peak, payloads, payload;
 let samples, indexBytes;
 const empty = [];
 let rows, pbf, direct, output, checking, expected, columns, last, counts, baseline;
@@ -98,9 +107,9 @@ function checkLine(family, result, ref) {
     // keys and their insertion order in addition to the two position arrays.
     assert.deepEqual(Object.keys(result.dashDependencies), Object.keys(ref.dashDependencies), name + ' dashes');
     for (const l of family) {
-        const binder = bucket.programConfigurations.get(l.id).binders['line-dasharray'];
-        const expected = ref.bucket.programConfigurations.get(l.id).binders['line-dasharray'];
-        for (const key of ['zoomInPaintVertexArray', 'zoomOutPaintVertexArray']) {
+        const binder = dashBinder(bucket, l);
+        const expected = dashBinder(ref.bucket, l);
+        for (const key of dashKeys) {
             if (!expected?.[key] && !binder?.[key]) continue;
             assert.equal(binder?.[key]?.length, bucket.layoutVertexArray.length, l.id + ' ' + key);
             const data = bytes(binder[key]);
@@ -167,9 +176,17 @@ const {instance} = await WebAssembly.instantiate(binary, {worker: {
     now: () => performance.now(),
     needs_attributes: i => dynamic.has(layers[i]['source-layer']),
     begin_heap_pass(mode) {
-        if (!profileHeap) return false;
-        samples = [];
-        heap[modes[mode]] = samples;
+        const name = modes[mode];
+        if (profileHeap) heap[name] = [];
+        if (profilePeak && name !== 'reuse') peaks[name] = [];
+        samples = heap[name];
+        peakSamples = peaks[name];
+        return Boolean(samples || peakSamples);
+    },
+    begin_transfer_pass() {
+        if (!profileTransfer) return false;
+        samples = peakSamples = undefined;
+        payloads = [];
         return true;
     },
     verify() {
@@ -177,6 +194,8 @@ const {instance} = await WebAssembly.instantiate(binary, {worker: {
         counts = {buckets: 0, ranges: 0, vertices: 0, layoutBytes: 0, columns: 0, paintBytes: 0, clips: 0, dashBytes: 0};
     },
     begin(i, mode) {
+        if (peakSamples) peak = new GeometryPeak(snapshot);
+        if (payloads) payload = [];
         last = i === tiles.length - 1;
         lastUse = modes[mode] === 'lastUse';
         direct = lastUse || modes[mode] === 'direct';
@@ -238,10 +257,17 @@ const {instance} = await WebAssembly.instantiate(binary, {worker: {
         const features = rows.get(layers[i]['source-layer']);
         const ids = new Uint32Array(memory(), idPtr, len);
         const ends = new Uint32Array(memory(), endPtr, len);
-        const result = direct ? buildDirect(family, zoom, features, ids, ends) :
+        const result = direct ? buildDirect(family, zoom, features, ids, ends, peak) :
             build(family, zoom, Array.from(ids, pbf ? features : j => features[j]), ends);
         const {bucket, loads: built} = result;
         output.push(bucket);
+        if (payload) {
+            payload.push(...layout(bucket));
+            for (const layer of family) {
+                const binder = dashBinder(bucket, layer);
+                for (const key of dashKeys) if (binder?.[key]) payload.push(bytes(binder[key]));
+            }
+        }
         if (checking) {
             if (direct) loads += built;
             const ref = expected.get(id);
@@ -269,6 +295,7 @@ const {instance} = await WebAssembly.instantiate(binary, {worker: {
         // The guest reuses its memory. Keep the owned attribute buffer through the tile.
         const data = new Uint8Array(memory(), ptr, 4 * len).slice();
         output.push(data);
+        if (payload) payload.push(data);
         if (checking) {
             const key = text.decode(new Uint8Array(memory(), keyPtr, n));
             const name = perLayer(layers[i].id, key);
@@ -279,6 +306,15 @@ const {instance} = await WebAssembly.instantiate(binary, {worker: {
         }
     },
     finish() {
+        if (peak) {
+            peakSamples.push(peak.finish(lastUse));
+            peak = undefined;
+        }
+        if (payload) {
+            // Copy just the used bytes. GL JS backing stores can include spare capacity.
+            payloads.push(payload.filter(v => v.byteLength).map(v => v.slice().buffer));
+            payload = undefined;
+        }
         if (checking) {
             assert.deepEqual([...expected.keys()], [], 'Missing buckets');
             assert.deepEqual([...columns.keys()], [], 'Missing paint');
@@ -316,18 +352,28 @@ for (const run of Object.values(allocations)) {
     }
 }
 
-function median(values) {
-    const sorted = values.toSorted((a, b) => a - b);
+const ordered = values => values.toSorted((a, b) => a - b);
+function midpoint(sorted) {
     return (sorted[(sorted.length - 1) >> 1] + sorted[sorted.length >> 1]) / 2;
 }
-function retainedBytes(samples) {
-    assert.equal(samples.length, files.length);
-    return Object.fromEntries(['heapUsed', 'indexBytes'].map(key => {
-        const values = samples.map(s => s[key]).sort((a, b) => a - b);
-        return [key, {median: median(values), p95: values[Math.ceil(0.95 * values.length) - 1], max: values.at(-1)}];
-    }));
+const median = values => midpoint(ordered(values));
+function distribution(values) {
+    const sorted = ordered(values);
+    return {median: midpoint(sorted), p95: sorted[Math.ceil(0.95 * sorted.length) - 1], max: sorted.at(-1)};
 }
-const inputBytes = profileHeap && Object.fromEntries(variants.map(k => [k, retainedBytes(heap[k])]));
+function summarize(samples) {
+    assert.equal(samples.length, files.length);
+    return Object.fromEntries(Object.keys(samples[0]).map(key => [key, distribution(samples.map(s => s[key]))]));
+}
+const summaries = groups => Object.fromEntries(Object.entries(groups).map(([k, rows]) => [k, summarize(rows)]));
+let workerTransfer;
+if (payloads) {
+    assert.equal(payloads.length, files.length);
+    const {measureTransfer} = await import('./support/worker-transfer.mjs');
+    const {cloneMs, transferMs, ...totals} = await measureTransfer(payloads, rounds);
+    workerTransfer = {...totals, cloneMs: distribution(cloneMs), transferMs: distribution(transferMs)};
+    assert.equal(workerTransfer.bytes, baseline.layoutBytes + baseline.paintBytes + baseline.dashBytes);
+}
 const results = stages.map((name, i) => {
     const values = variants.map(k => times[k].map(row => row[i]));
     const delta = (a, b) => median(b.map((v, j) => 100 * (v / a[j] - 1)));
@@ -343,4 +389,6 @@ const results = stages.map((name, i) => {
     return result;
 });
 console.log(JSON.stringify({tiles: files.length, layers: layers.length, warmup, rounds,
-    ...baseline, directLoads, peakCachedRows, allocations, msPerTile: results, retainedInputBytes: inputBytes || undefined}));
+    ...baseline, directLoads, peakCachedRows, allocations, msPerTile: results,
+    retainedInputBytes: profileHeap ? summaries(heap) : undefined,
+    geometryPeak: profilePeak ? summaries(peaks) : undefined, workerTransfer}));
