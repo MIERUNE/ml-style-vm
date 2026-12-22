@@ -29,6 +29,18 @@ Existing tests (`tests/randomized_equivalence.rs`, `tests/optimizer_properties.r
 but do not formally verify bytecode structural invariants or exhaustively explore
 float boundary conditions and arbitrary operator combinations.
 
+## Primitive type predicates
+
+The [compiler checks](../../src/compiler/checks.rs) compare `in` on
+`typeof(get("x"))` for all 16 subsets of the four primitive type names.
+They also check `==` and `!=` in both operand orders. Each expression runs
+against object and dictionary inputs, including missing and null values.
+The checks call the IR and bytecode programs directly so a fallback to the
+tree evaluator cannot conceal a disagreement. Non-primitive names still
+require the tree because arrays and objects share one VM tag.
+
+Run `cargo test --locked --lib -- primitive_type_tests typeof_in_rejects`.
+
 ## State-dependent numeric paint
 
 `tests/state_equivalence.rs` generates nested numeric expressions for line-offset.

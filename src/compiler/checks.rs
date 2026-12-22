@@ -958,6 +958,46 @@ fn changing_ids_never_reuse_a_dictionary_only_result() {
 }
 
 #[test]
+fn primitive_type_tests_agree_with_the_tree_for_every_subset() {
+    let names = ["null", "number", "boolean", "string"];
+    let ty = json!(["typeof", ["get", "x"]]);
+    let check = |input: Json| {
+        let [tree, ir, vm] = expressions(&input, "boolean");
+        assert!(vm_instructions(&vm).is_some(), "{input}");
+        for data in [
+            json!({}),
+            json!({"x":null}),
+            json!({"x":0}),
+            json!({"x":false}),
+            json!({"x":""}),
+            json!({"x":[]}),
+            json!({"x":{}}),
+        ] {
+            for f in [object_feature(data.clone()), feature(data.clone())] {
+                let ctx = EvalContext::new(&f);
+                let expected = tree.try_evaluate(&ctx).unwrap();
+                for e in [&ir, &vm] {
+                    // Evaluate the program directly so a fallback cannot hide a failed guard.
+                    let actual = e.compiled.as_ref().unwrap().eval(&ctx).unwrap();
+                    assert!(same_value(&actual, &expected), "{input} on {data}: {actual:?} vs {expected:?}");
+                }
+            }
+        }
+    };
+    for mask in 0..1 << names.len() {
+        let selected: Vec<_> = names.iter().enumerate().filter(|(i, _)| mask & (1 << i) != 0).map(|(_, n)| n).collect();
+        check(json!(["in", ty, ["literal", selected]]));
+    }
+    check(json!(["in", ty, ["literal", ["boolean", 1, "null", "boolean"]]]));
+    for name in names {
+        for op in ["==", "!="] {
+            check(json!([op, ty, name]));
+            check(json!([op, name, ty]));
+        }
+    }
+}
+
+#[test]
 fn typeof_in_rejects_non_primitive_names_and_compiles_migrated_filters() {
     let other = compile_expression(
         &json!(["in", ["typeof", ["get", "x"]], ["literal", ["object", "string"]]]),

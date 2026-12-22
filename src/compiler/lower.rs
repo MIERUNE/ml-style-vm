@@ -188,13 +188,7 @@ impl Lowering<'_> {
             }
             Node::In { needle, haystack, .. } if k == Boolean => {
                 let Value::Array(items) = literal(haystack)? else { return None };
-                if let Some(result) = self.typeof_in(needle, items) {
-                    return Some(result);
-                }
-                let (ty, x) = self.read(get(needle)?)?;
-                let result = self.membership(ty, x, items)?;
-                // An object or array needle is an error even for an empty list.
-                self.arena.guard(self.arena.cmp(CmpOp::Le, ty, self.arena.lit(STR)), result)
+                self.in_literal_array(needle, items)?
             }
             Node::Coalesce(_) | Node::Case { .. } | Node::Match { .. } => self.selection(e, k)?,
             Node::Comparison { op, lhs, rhs, collator: None, .. } if k == Boolean => {
