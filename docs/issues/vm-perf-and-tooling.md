@@ -74,10 +74,11 @@ Constants were noted at `a8d4472` and remain unchanged on `origin/main` (`2eeec0
   neighboring data tiles" cases were reported 5% to 7% slower (0.1 to 0.2 ms).
   Not reproduced yet; the case is noisy. If it holds, grouping setup is paid
   per call with nothing to group.
-- **Remaining allocations in `MatcherScan::evaluate_many`**. After #48,
-  `grouped_inputs` and `visit_tag_prefix` can process borrowed inputs.
-  The fallback collects a `Vec<Feature>` for the unprocessed suffix, which
-  can still be the full slice when neither path consumes a prefix.
+- **Temporary features in `MatcherScan::evaluate_many` (resolved)**.
+  Classified representatives, grouped misses and the remaining rows now
+  borrow properties and geometry types through the same layer and filter
+  scans. Result indices and classification tables can still allocate.
+  See [allocation and replay checks](../measurements/tile-replay.md#borrowed-matcher-inputs).
 - **~~`FilterBatch::build` enforces `MAX_OPS` before `factor()` deduplicates
   shared outer tests~~ (implemented)**: Updated `src/compiler/fused.rs` to use
   `MAX_OPS * 8` pre-factor with per-filter `inputs.nodes = 0` (leaving

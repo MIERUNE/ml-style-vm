@@ -64,7 +64,7 @@ fn take_url(fields: &mut Map<String, Json>) -> Option<String> {
 }
 
 /// An image placed at four geographic corners.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct ImageSource {
     /// Location of the image resource. A source without one starts empty until the host sets an image.
@@ -301,6 +301,34 @@ mod tests {
         assert_eq!(merged.tiles, ["template"]);
         assert_eq!((merged.min_zoom, merged.max_zoom), (5., 22.));
         assert_eq!(merged.bounds, None);
+    }
+
+    #[test]
+    fn geojson_layer_promote_id_and_source_equality() {
+        let opts = GeoJsonOptions::from_json(&json!({"promoteId": {"_geojsonTileLayer": "fid"}}));
+        assert_eq!(opts.promote_id, None);
+        assert_eq!(opts.layer_promote_id.as_deref(), Some("fid"));
+
+        let style = crate::style::Style::parse_lenient(json!({
+            "version": 8,
+            "sources": {"g": {"type": "geojson", "data": {}, "promoteId": {"_geojsonTileLayer": "fid"}}},
+            "layers": [{"id": "pts", "type": "circle", "source": "g"}]
+        }));
+        let reqs = style.requirements(0.0..24.0);
+        assert!(reqs[&("g".into(), None)].properties.contains("fid"));
+
+        let a = tiled(json!({"type": "vector", "url": "a.json", "minzoom": 2}));
+        let b = a.clone();
+        let c = tiled(json!({"type": "vector", "url": "a.json", "minzoom": 3}));
+        assert_eq!(a, b);
+        assert_ne!(a, c);
+
+        let Source::Image(img1) = Source::from_json(
+            json!({"type": "image", "url": "a.png", "coordinates": [[0, 1], [1, 1], [1, 0], [0, 0]]}),
+        ) else {
+            panic!()
+        };
+        assert_eq!(img1, img1.clone());
     }
 }
 

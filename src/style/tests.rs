@@ -424,7 +424,7 @@ fn programs_are_shared_within_one_compilation_and_declaration() {
     let gap = expr(ls[0].paint(Paint::LineGapWidth));
     assert!(!std::ptr::eq(width, gap));
     let feature = crate::Feature::default();
-    let ctx = EvalContext { feature: Some(&feature), ..Default::default() };
+    let ctx = EvalContext::new(&feature);
     assert_eq!(width.evaluate(&ctx).as_f64(), Some(1.));
     assert_eq!(gap.evaluate(&ctx).as_f64(), Some(0.));
     assert!(!std::ptr::eq(width, expr(compiler.compile()[0].paint(Paint::LineWidth))));

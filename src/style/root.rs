@@ -125,7 +125,43 @@ impl<K: RootKey> RootProperties<K> {
             _ => value,
         }
     }
+}
 
+impl RootProperties<Projection> {
+    /// MapLibre GL JS globeness (`0.0` = flat Web Mercator, `1.0` = vertical-perspective
+    /// globe, `0.0..=1.0` = transition between them) for `projection.type` at `env`.
+    ///
+    /// Expands the `"globe"` shorthand using MapLibre GL JS's zoom `11..12` transition.
+    pub fn globeness(&self, env: &crate::Environment<'_>) -> f64 {
+        let Some(val) = self.evaluate(Projection::Type, env) else {
+            return 0.0;
+        };
+        let zoom = env.globals.zoom;
+        let name_globeness = |name: &str| match name {
+            "vertical-perspective" => 1.0,
+            "globe" => {
+                if zoom.is_nan() {
+                    0.0
+                } else {
+                    (12.0 - zoom).clamp(0.0, 1.0)
+                }
+            }
+            _ => 0.0,
+        };
+        match &val {
+            Value::String(name) => name_globeness(name),
+            Value::ProjectionDefinition(def) => {
+                let from = name_globeness(&def.from);
+                let to = name_globeness(&def.to);
+                let blended = from + (to - from) * def.transition;
+                if blended.is_nan() { 0.0 } else { blended.clamp(0.0, 1.0) }
+            }
+            _ => 0.0,
+        }
+    }
+}
+
+impl<K: RootKey> RootProperties<K> {
     fn compile(style: &J, state: &Arc<Object>, report: Report<'_>) -> Option<Self> {
         let (name, fields) = (K::NAME, K::FIELDS);
         let value = style.get(name)?;
@@ -317,5 +353,39 @@ mod wire_schema {
             }
             Ok(Self { values, key: PhantomData })
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Environment, GlobalState};
+    use serde_json::json;
+
+    #[test]
+    fn projection_globeness_matches_gl_js_curve_and_state_overrides() {
+        let globe = RootProperties::<Projection>::from_style(&json!({"projection": {"type": "globe"}})).unwrap();
+        assert_eq!(globe.globeness(&Environment::at_zoom(3.0)), 1.0);
+        assert_eq!(globe.globeness(&Environment::at_zoom(11.0)), 1.0);
+        assert_eq!(globe.globeness(&Environment::at_zoom(11.5)), 0.5);
+        assert_eq!(globe.globeness(&Environment::at_zoom(12.0)), 0.0);
+        assert_eq!(globe.globeness(&Environment::at_zoom(f64::NAN)), 0.0);
+
+        let dynamic = RootProperties::<Projection>::from_style(&json!({
+            "state": {"p": {"default": "mercator"}},
+            "projection": {"type": ["global-state", "p"]}
+        }))
+        .unwrap();
+        assert_eq!(dynamic.globeness(&Environment::at_zoom(2.0)), 0.0);
+        let override_state = GlobalState::from_values(&json!({"p": "vertical-perspective"})).unwrap();
+        assert_eq!(dynamic.globeness(&Environment::at_zoom(15.0).with_global_state(override_state)), 1.0);
+
+        let transition = RootProperties::<Projection>::from_style(&json!({
+            "projection": {"type": ["interpolate", ["linear"], ["zoom"], 4, "vertical-perspective", 6, "mercator"]}
+        }))
+        .unwrap();
+        assert_eq!(transition.globeness(&Environment::at_zoom(4.0)), 1.0);
+        assert_eq!(transition.globeness(&Environment::at_zoom(5.0)), 0.5);
+        assert_eq!(transition.globeness(&Environment::at_zoom(6.0)), 0.0);
     }
 }
