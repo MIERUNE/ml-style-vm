@@ -1,5 +1,5 @@
 // Run from the repository root with a built GL JS checkout and its dev dependencies.
-// The comparison ends at the tile filter, before sorting, shaping or geometry work.
+// --line-paint also checks line attributes before sorting or geometry work.
 import {ok, strictEqual} from 'node:assert';
 import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
@@ -16,13 +16,14 @@ const {PbfReader} = requireGL('pbf');
 const {rolldown} = await import(pathToFileURL(requireGL.resolve('rolldown')));
 const specModule = resolve(spec, 'dist/index.mjs');
 const {derefLayers} = await import(pathToFileURL(specModule));
+const paint = process.argv[2] === '--line-paint';
 
 // Bundle the worker's real TypeScript implementation, including generated
 // property tables. Resolve its Style Spec imports to the same pinned package.
 const bundle = await rolldown({
-    input: resolve(root, 'src/style/style_layer_index.ts'),
+    input: paint ? 'scripts/worker-line-paint.mjs' : resolve(root, 'src/style/style_layer_index.ts'),
     platform: 'node',
-    resolve: {alias: {'@maplibre/maplibre-gl-style-spec': specModule}},
+    resolve: {alias: {'@maplibre/maplibre-gl-style-spec': specModule, 'gl-js': resolve(root, 'src')}},
     onLog(level, log, forward) {
         if (log.code !== 'CIRCULAR_DEPENDENCY') forward(level, log);
     },
@@ -30,7 +31,7 @@ const bundle = await rolldown({
 const {output} = await bundle.generate({format: 'es'});
 await bundle.close();
 strictEqual(output.length, 1);
-const {StyleLayerIndex} = await import('data:text/javascript;base64,' + Buffer.from(output[0].code).toString('base64'));
+const {StyleLayerIndex, linePaint} = await import('data:text/javascript;base64,' + Buffer.from(output[0].code).toString('base64'));
 
 function worker(style, source, zoom) {
     ok(Number.isInteger(zoom) && zoom >= 0);
@@ -44,6 +45,7 @@ function worker(style, source, zoom) {
     ok(families, 'No worker layers for ' + source);
     return features => {
         const results = Object.create(null);
+        const columns = Object.create(null);
         for (const [name, groups] of Object.entries(families)) {
             const rows = features(name);
             if (!rows?.length) continue;
@@ -57,13 +59,19 @@ function worker(style, source, zoom) {
                     if (filter.filter({zoom}, feature)) hits.push(i);
                 }
                 (results[name] ??= []).push({ids: family.map(l => l.id), hits});
+                if (paint && head.type === 'line' && hits.length) {
+                    for (const layer of family) {
+                        const values = linePaint(layer, zoom, rows, hits);
+                        if (Object.keys(values).length) columns[layer.id] = values;
+                    }
+                }
             }
         }
-        return results;
+        return paint ? {families: results, paint: columns} : results;
     };
 }
 
-const [stylePath, source, z, ...files] = process.argv.slice(2);
+const [stylePath, source, z, ...files] = process.argv.slice(paint ? 3 : 2);
 if (stylePath === '--fixture') {
     const {style, source, zoom, features} = load('tests/compatibility/worker-tiles.json');
     console.log(JSON.stringify(worker(style, source, zoom)(name => features[name])));

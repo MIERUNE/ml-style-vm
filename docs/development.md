@@ -235,6 +235,8 @@ comparison, supply the GL JS checkout, Style Spec package, local style
 and uncompressed vector tiles as described in
 [worker tile comparisons](measurements/worker-tiles.md). This checks
 ordered layer IDs and matching feature indices within each source layer.
+With `internal-testing` it also compares the [line paint attributes](measurements/worker-tiles.md#line-paint-attributes)
+for one vertex per filter hit, including packed colors and both composite endpoints.
 
 ### GL JS integration styles
 

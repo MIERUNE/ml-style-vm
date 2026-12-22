@@ -8,8 +8,12 @@ properties on real tiles. Keep scalar timings for diagnosis only.
 The [worker tile comparison](../measurements/worker-tiles.md) checks visible
 layout families and ordered filter hits against GL JS across 129 tiles,
 including sparse tiles. The test retains the compiled groups across tiles.
+The [line paint check](../measurements/worker-tiles.md#line-paint-attributes)
+also compares six properties against GL JS attribute buffers for one vertex
+per ordered hit.
 
-- Compare property selection and bucket contents with the GL JS worker.
+- Compare actual geometry ranges and bucket contents with the GL JS worker.
+  Extend the attribute check to other layer types and cross-faded patterns.
   Check fractional minimum zooms and promoted IDs, and include a complete
   Liberty snapshot.
 - Time a multi-tile traversal with persistent plans. Check warmup convergence

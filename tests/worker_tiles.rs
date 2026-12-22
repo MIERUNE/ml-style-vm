@@ -1,6 +1,9 @@
-//! Compare source-local layout families and ordered tile-filter hits before bucket building.
+//! Compare source-local families, ordered filter hits and optional line paint attributes.
 #[path = "../benches/support/mvt.rs"]
 mod mvt;
+#[cfg(feature = "internal-testing")]
+#[path = "worker_tiles/paint.rs"]
+mod paint;
 
 use ml_style_vm::{
     Environment, Feature, GeometryType, Properties, Value,
@@ -34,6 +37,8 @@ impl Worker {
         let env = Environment::at_zoom(tile.zoom);
         let mut batches = HashMap::new();
         let mut families = BTreeMap::new();
+        #[cfg(feature = "internal-testing")]
+        let mut columns = BTreeMap::new();
         for (layer, group) in self.layers.iter().zip(&self.groups) {
             if layer.source() != Some(&tile.source)
                 || !matches!(layer.layer_type(), Circle | Fill | FillExtrusion | Heatmap | Line | Symbol)
@@ -61,6 +66,13 @@ impl Worker {
             if hidden {
                 continue;
             }
+            #[cfg(feature = "internal-testing")]
+            if matches!(layer.layer_type(), Line) && !hits.is_empty() {
+                let values = paint::columns(layer, tile.zoom, features, &hits);
+                if !values.is_empty() {
+                    columns.insert(layer.id(), values);
+                }
+            }
             let (source_layer, ids, rows) =
                 families.entry(layer.layout_zoom_group_index()).or_insert_with(|| (name, Vec::new(), hits.clone()));
             assert_eq!(*source_layer, name);
@@ -71,6 +83,9 @@ impl Worker {
         for (name, ids, hits) in families.into_values() {
             out.entry(name).or_default().push(json!({"ids":ids, "hits":hits}));
         }
+        #[cfg(feature = "internal-testing")]
+        return json!({"families":out, "paint":columns});
+        #[cfg(not(feature = "internal-testing"))]
         json!(out)
     }
 }
@@ -87,9 +102,22 @@ fn workers(style: Json) -> Vec<(&'static str, Worker)> {
     vec![("live", Worker::new(style))]
 }
 
+fn families(result: &Json) -> &serde_json::Map<String, Json> {
+    let groups = if cfg!(feature = "internal-testing") { &result["families"] } else { result };
+    groups.as_object().unwrap()
+}
+
+fn fixture_expected(case: &Json) -> Json {
+    if cfg!(feature = "internal-testing") {
+        json!({"families":case["expected"], "paint":case["paint"]})
+    } else {
+        case["expected"].clone()
+    }
+}
+
 fn compare(actual: &Json, expected: &Json, label: &str) {
-    let a = actual.as_object().unwrap();
-    let b = expected.as_object().unwrap();
+    let a = families(actual);
+    let b = families(expected);
     assert!(!b.is_empty(), "no visible GL JS families in {label}");
     assert_eq!(a.len(), b.len(), "{label} source layers");
     for (name, groups) in b {
@@ -107,6 +135,8 @@ fn compare(actual: &Json, expected: &Json, label: &str) {
             }
         }
     }
+    #[cfg(feature = "internal-testing")]
+    paint::compare(&actual["paint"], &expected["paint"], label);
 }
 
 #[test]
@@ -131,12 +161,16 @@ fn shared_layouts_and_ordered_hits() {
         tile.layers.insert(name.clone(), features);
     }
     for (mode, worker) in workers(case["style"].clone()) {
-        compare(&worker.evaluate(&tile), &case["expected"], mode);
+        compare(&worker.evaluate(&tile), &fixture_expected(&case), mode);
     }
 }
 
 fn oracle(args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>) -> Vec<Json> {
-    let output = Command::new("node").arg("scripts/worker-tiles.mjs").args(args).output().unwrap();
+    let mut command = Command::new("node");
+    command.arg("scripts/worker-tiles.mjs");
+    #[cfg(feature = "internal-testing")]
+    command.arg("--line-paint");
+    let output = command.args(args).output().unwrap();
     assert!(output.status.success(), "GL JS failed: {}", String::from_utf8_lossy(&output.stderr));
     String::from_utf8(output.stdout).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect()
 }
@@ -149,19 +183,19 @@ fn gl_js_worker_tiles() {
     let source = env::var("ML_WORKER_SOURCE").unwrap_or_else(|_| "openmaptiles".into());
     let zoom = env::var("ML_WORKER_ZOOM").unwrap_or_else(|_| "14".into());
     let fixture: Json = serde_json::from_str(FIXTURE).unwrap();
-    assert_eq!(oracle(["--fixture"]), [fixture["expected"].clone()]);
+    assert_eq!(oracle(["--fixture"]), [fixture_expected(&fixture)]);
     let args = [style.as_os_str(), source.as_ref(), zoom.as_ref()];
     let expected = oracle(args.into_iter().chain(files.iter().map(|file| file.as_os_str())));
     assert_eq!(expected.len(), files.len());
     let workers = workers(serde_json::from_slice(&fs::read(style).unwrap()).unwrap());
     let mut counts = [0; 4];
-    for (path, reference) in files.iter().zip(expected) {
+    for (path, reference) in files.iter().zip(&expected) {
         let bytes = fs::read(path).unwrap();
         let tile = mvt::Input::decode(&bytes, source.clone(), zoom.parse().unwrap());
         for (mode, worker) in &workers {
-            compare(&worker.evaluate(&tile), &reference, &format!("{} {mode}", path.display()));
+            compare(&worker.evaluate(&tile), reference, &format!("{} {mode}", path.display()));
         }
-        let families = reference.as_object().unwrap().values().flat_map(|list| list.as_array().unwrap());
+        let families = families(reference).values().flat_map(|list| list.as_array().unwrap());
         counts = families.fold(counts, |[groups, layers, hits, pairs], family| {
             let n = family["ids"].as_array().unwrap().len();
             let m = family["hits"].as_array().unwrap().len();
@@ -171,4 +205,6 @@ fn gl_js_worker_tiles() {
     let [groups, layers, hits, pairs] = counts;
     assert!(hits > 0, "the selected tiles produced no matched features");
     println!("worker_tiles: tiles={} families={groups} layers={layers} hits={hits} layer_hits={pairs}", files.len());
+    #[cfg(feature = "internal-testing")]
+    paint::report(&expected);
 }

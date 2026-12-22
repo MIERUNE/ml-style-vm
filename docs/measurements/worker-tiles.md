@@ -39,11 +39,46 @@ their layer IDs and the exact feature index lists with JS. The offline fixture
 also covers a nonadjacent `ref` layer, an empty match list, a missing source
 layer, another source and both zoom limits.
 
-The comparison ends at filtering. It excludes bucket construction, sorting,
-symbol placement and pixels. The harness requires integer minimum zooms
+The default comparison ends at filtering. The harness requires integer minimum zooms
 because the worker rounds down for bucket construction and the VM uses the
 declared display threshold. It also excludes global state, promoted IDs
 and filters that require coordinates or camera data.
+
+## Line paint attributes
+
+On 2026-12-22, the same two traversals with `internal-testing` also checked
+the line attributes written by GL JS 6.23.0. Both freshly compiled and
+archive-restored VM programs matched every bit. The run used `89f818d`
+plus the line paint test, with the toolchain and inputs above.
+
+| Style | Layer and tile pairs | Columns | Source rows | Composite rows | Float32 words |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Americana | 3,886 | 10,119 | 6,258 | 191,129 | 470,419 |
+| Liberty subset | 0 | 0 | 0 | 0 | 0 |
+
+The [GL JS adapter](../../scripts/worker-line-paint.mjs) recalculates
+each matched line layer and uses its `ProgramConfiguration.populatePaintArrays`
+to write one vertex per ordered filter hit. It reads the used portion of
+each attribute buffer as 32-bit words. The [Rust test](../../tests/worker_tiles/paint.rs)
+independently selects feature-dependent width, gap width, offset, blur,
+opacity and color. It evaluates those columns with `write_paint_rows`
+in direct mode. The fixture covers all six properties, including a shared
+layout with different paint and a zoom-only blur that stays uniform.
+
+Each row counts one property on one matching feature. Source expressions
+run at zoom 0 and composite expressions at tile zoom and tile zoom + 1.
+The filter always runs at tile zoom. Each numeric endpoint takes one Float32
+word. Colors use two. The test keeps premultiplied channels in f64 until it
+multiplies by 255, floors, clamps to a byte and packs the RG and BA pairs
+as GL JS does. The counts include only layer and tile pairs with at least
+one such column and hit. The Liberty subset exercises the absence of dynamic
+line attributes.
+
+Sorting, tessellation, actual vertex counts, patterns, dash arrays, symbol
+placement and pixels are outside this check. Paint requiring coordinates is
+unsupported. For a negative control on Americana 14/8803/5377, the unchanged
+reference passed. Flipping one color bit, changing a binder kind, exchanging
+the two width endpoints and removing one word each failed independently.
 
 ## Reproduction
 
@@ -76,4 +111,6 @@ done
 
 To replay a single tile, set `ML_WORKER_TILES` to that file. The live test
 also checks the [offline expectations](../../tests/compatibility/worker-tiles.json)
-against `node scripts/worker-tiles.mjs --fixture`.
+against `node scripts/worker-tiles.mjs --line-paint --fixture`. With default
+Cargo features, the test uses `--fixture` alone and compares only families
+and ordered hits. Without `ML_WORKER_TILES`, the fixture runs entirely in Rust.
