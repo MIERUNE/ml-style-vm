@@ -34,8 +34,9 @@ checking end-to-end drawing, worker transfer and internal copy costs.
 [Reusing a paint scan across buckets](../measurements/composite-endpoints.md#reusing-a-paint-scan-across-buckets)
 reduced native composite paint time by 1.84–2.17% across the two Americana
 tiles in either order. Allocation requests fell from 1,351 to 1,068–1,113.
-The renderer still needs to select only drawable rows and measure the
-cost of mapping those results back to geometry.
+The [worker vertex benchmark](../measurements/worker-vertices.md)
+includes sorting, geometry, expansion to vertex ranges and JS delivery.
+The renderer still needs to measure the impact on a complete frame.
 
 P2 update (2026-12-21, [state-update.md](../measurements/state-update.md)): literal
 `feature-state` VM compilation (PR #57), per-layer `global-state` and `feature-state`
@@ -60,8 +61,9 @@ color encoding and precision before timing.
 
 For JS integration, measure through delivery of JS-readable output, including
 required decoding, transfers and conversions. Report evaluation on decoded
-inputs separately. The [current prototype](../measurements/renderer.md)
-checks selected values on decoded tiles and does not yet produce typed columns.
+inputs separately. The [decoded tile prototype](../measurements/renderer.md)
+checks selected values before packing. The [vertex benchmark](../measurements/worker-vertices.md)
+compares the resulting line and fill buffers byte for byte.
 
 ---
 

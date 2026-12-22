@@ -15,12 +15,18 @@ The [fill check](../measurements/worker-tiles.md#fill-bucket-vertex-ranges)
 adds three properties, outline fallback and a building sort test. Both
 bucket fixtures cover sparse state edits against full evaluation.
 
+The [vertex benchmark](../measurements/worker-vertices.md) measures three
+processes per style with persistent filter groups, GL JS geometry and
+Wasm paint buffers copied to JS. It checks both scan lifetimes against
+the original GL JS buckets before timing.
+
 - Compare independently generated geometry and bucket contents with GL JS.
   Extend the attribute check to other layer types and cross-faded patterns.
   Check fractional minimum zooms and promoted IDs, and include a complete
   Liberty snapshot.
-- Time a multi-tile traversal with persistent plans. Check warmup convergence
-  across processes and report dispersion.
+- Measure the cost of sharing a single decoded representation between
+  geometry and style evaluation. Include JS heap allocation and GPU uploads
+  before drawing conclusions about frame time.
 - Confirm redistribution rights and pin fixtures before enabling scheduled CI.
   Keep renderer-wide claims separate from style evaluation measurements.
 

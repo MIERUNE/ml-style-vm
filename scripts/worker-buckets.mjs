@@ -9,10 +9,10 @@ import {LineAtlas} from 'gl-js/render/line_atlas.ts';
 import {SubdivisionGranularitySetting} from 'gl-js/render/subdivision_granularity_settings.ts';
 import {EvaluationParameters} from 'gl-js/style/evaluation_parameters.ts';
 import {properties, StyleLayerIndex} from './worker-paint.mjs';
-export {StyleLayerIndex};
+export {EvaluationParameters, StyleLayerIndex, properties};
 export {paintSamples} from './worker-paint.mjs';
 
-function build(layers, zoom, rows) {
+export function build(layers, zoom, rows, ends) {
     const fill = layers[0].type === 'fill';
     const params = {layers, zoom, index: 0, overscaling: 1, pixelRatio: 1};
     const bucket = fill ? new FillBucket(params) : new LineBucket(params);
@@ -27,7 +27,13 @@ function build(layers, zoom, rows) {
     const ranges = [];
     // A missing ID leaves no entry in the transferable feature map. Observe
     // every emitted range, including empty ones, at the actual writer instead.
-    configs.populatePaintArrays = (end, feature, index, opts) => {
+    // During the benchmark the guest supplies sorted rows and writes paint.
+    // Give it one end per row without running the GL JS paint binders too.
+    let count = 0;
+    configs.populatePaintArrays = ends ? (end, feature, index) => {
+        strictEqual(index, count++);
+        ends[index] = end;
+    } : (end, feature, index, opts) => {
         strictEqual(feature.index, index);
         ok(end >= (ranges.at(-1)?.[1] ?? 0));
         ranges.push([index, end]);
@@ -46,7 +52,8 @@ function build(layers, zoom, rows) {
         }
     }
     builder.build({options, patternPositions: {}, dashPositions});
-    strictEqual(ranges.at(-1)?.[1] ?? 0, bucket.layoutVertexArray.length);
+    if (ends) strictEqual(count, ends.length);
+    strictEqual((ends ? ends.at(-1) : ranges.at(-1)?.[1]) ?? 0, bucket.layoutVertexArray.length);
     return {bucket, ranges};
 }
 
