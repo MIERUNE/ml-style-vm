@@ -208,6 +208,15 @@ This starts Node once per generated case.
 ML_STYLE_SPEC="$PKG" PROPTEST_CASES=256 cargo test --locked --all-features --test matcher_properties
 ```
 
+### GL JS worker tiles
+
+`cargo test --locked --all-features --test worker_tiles` checks a small
+[fixture](../tests/compatibility/worker-tiles.json) offline. For a live
+comparison, supply the GL JS checkout, Style Spec package, local style
+and uncompressed vector tiles as described in
+[worker tile comparisons](measurements/worker-tiles.md). This checks
+ordered layer IDs and matching feature indices within each source layer.
+
 ### GL JS integration styles
 
 Set `GL_JS_STYLES` to the directory containing the render and query

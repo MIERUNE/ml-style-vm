@@ -1,0 +1,43 @@
+{
+  "source": "map",
+  "zoom": 14,
+  "style": {
+    "version": 8,
+    "sources": {
+      "map": {"type": "vector", "tiles": ["https://example.org/{z}/{x}/{y}.pbf"]},
+      "other": {"type": "vector", "tiles": ["https://example.org/{z}/{x}/{y}.pbf"]}
+    },
+    "layers": [
+      {"id":"road","type":"line","source":"map","source-layer":"roads","filter":["==",["get","class"],"main"]},
+      {"id":"all","type":"line","source":"map","source-layer":"roads"},
+      {"id":"casing","ref":"road","paint":{"line-width":4}},
+      {"id":"empty","type":"line","source":"map","source-layer":"roads","filter":["has","closed"]},
+      {"id":"low","type":"line","source":"map","source-layer":"roads","maxzoom":14},
+      {"id":"high","type":"line","source":"map","source-layer":"roads","minzoom":14},
+      {"id":"hidden","type":"line","source":"map","source-layer":"roads","layout":{"visibility":"none"}},
+      {"id":"absent","type":"fill","source":"map","source-layer":"water"},
+      {"id":"outside","type":"line","source":"other","source-layer":"roads"},
+      {"id":"point","type":"circle","source":"map","source-layer":"places","filter":["==",["geometry-type"],"Point"]}
+    ]
+  },
+  "features": {
+    "roads": [
+      {"type":2,"properties":{"class":"main"}},
+      {"type":2,"properties":{}},
+      {"type":2,"properties":{"class":"main"}}
+    ],
+    "places": [
+      {"type":3,"properties":{}},
+      {"type":1,"properties":{}}
+    ]
+  },
+  "expected": {
+    "roads": [
+      {"ids":["road","casing"],"hits":[0,2]},
+      {"ids":["all"],"hits":[0,1,2]},
+      {"ids":["empty"],"hits":[]},
+      {"ids":["high"],"hits":[0,1,2]}
+    ],
+    "places": [{"ids":["point"],"hits":[1]}]
+  }
+}
