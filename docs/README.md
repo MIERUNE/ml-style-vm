@@ -1,37 +1,41 @@
 # ml-style-vm documentation
 
-[How it works](how-it-works.md) introduces the bytecode VM and the stages of
-processing a style.
+Start with the [Rust example](../README.md#example) to evaluate one expression
+or [How it works](how-it-works.md) for an illustrated tour of the bytecode VM.
 
 ## Use the library or CLI
 
 | Task | Guide |
 | --- | --- |
-| Load a style and diagnose errors | [Validate a document](usage.md#validate-a-style-document) and [inspect individual layers](usage.md#diagnose-layer-expressions) |
+| Load a style and diagnose errors | [JSON text or parsed values](usage.md#choose-a-json-entry-point), [validation](usage.md#validate-a-style-document) and [layer diagnostics](usage.md#diagnose-layer-expressions) |
 | Run a filter or expression | [Filter syntax](usage.md#compile-a-filter) and [evaluation at a fixed zoom](usage.md#evaluate-expressions-at-a-fixed-zoom) |
-| Evaluate many features | [Choose a plan](usage.md#choose-a-plan) for [filters](usage.md#evaluate-multiple-filters-at-a-known-zoom), [properties](usage.md#evaluate-selected-properties) or [layers](usage.md#evaluate-a-group-of-layers) |
-| Integrate a renderer | [Evaluation inputs](usage.md#inspect-evaluation-inputs), [tile coordinates](usage.md#supply-tile-coordinates) and [state changes](usage.md#select-updates-by-feature-state-key) |
+| Evaluate many features | [Choose a plan](usage.md#choose-a-plan), [visit matching layers](usage.md#evaluate-a-group-of-layers) or [retain feature indices](usage.md#retain-matches-by-layer) |
+| Prepare tile data | [Source metadata](usage.md#read-source-metadata), [tile coordinates](usage.md#supply-tile-coordinates) and [required properties](usage.md#find-the-feature-properties-a-style-reads) |
+| Decide what to reevaluate | [Evaluation inputs](usage.md#inspect-evaluation-inputs), [global state](usage.md#select-updates-by-global-state-key) and [feature state](usage.md#select-updates-by-feature-state-key) |
 | Update a style | [Apply layer edits](usage.md#apply-a-batch-of-layer-edits) or [compile successive revisions](usage.md#compile-successive-revisions) |
 | Inspect, lint, migrate or optimize JSON | [Style tools and the `ml-style` CLI](style-tools.md) |
 | Check behavior across implementations | [MapLibre compatibility](compatibility.md) and [evaluation limits](usage.md#compatibility-and-limits) |
+| Configure a build | [Locale support](usage.md#locale-sensitive-comparisons) and [`no_std` with `alloc`](usage.md#using-no_std-with-alloc) |
 
 ## Work on the evaluator
 
 - [Development](development.md) covers local tests, generated data and CI.
   For differences between engines, start with [upstream comparisons](development.md#upstream-comparisons).
   For differences between Rust evaluation paths, see [fuzzing](development.md#fuzzing).
-- The [benchmark guide](benchmarks.md) explains how to run workloads and interpret PR results.
-  The [measurement index](measurements/README.md) lists experiments and their reproduction steps.
+- To investigate performance, [inspect execution paths](benchmarks.md#inspect-a-styles-execution-paths),
+  [run benchmarks](benchmarks.md) or [interpret PR results](benchmarks.md#pull-request-comparisons).
+  The [measurement index](measurements/README.md) lists experiments and reproduction steps.
 - [Releasing](releasing.md) covers the first publication and subsequent releases.
 
 ## Understand the design
 
-[ADR 0001](adr/0001-bytecode-vm.md) records why native and WebAssembly builds
-share a bytecode VM. [ADR 0002](adr/0002-reactive-state-and-control-api.md)
-describes how a renderer can reuse compiled styles across declarative updates
-and check equivalence with a fresh compile. [ADR 0003](adr/0003-gl-js-compatible-defaults-and-quality-options.md)
-keeps the renderer GL JS-compatible by default and adds measured quality
-improvements as opt-in options. [ADR 0004](adr/0004-structural-layer-edits.md)
-proposes adding, removing and moving layers and sources through the layer
-editor without comparing unchanged layers. The [issue index](issues/README.md) tracks the remaining
-design questions and links to the evidence behind them.
+| Architecture decision record | Status | Scope |
+| --- | --- | --- |
+| [0001 · Bytecode VM](adr/0001-bytecode-vm.md) | Accepted | Native and WebAssembly builds share an evaluator. |
+| [0002 · Declarative map updates](adr/0002-reactive-state-and-control-api.md) | Proposed | Incremental updates should agree with a fresh compile. |
+| [0003 · Rendering quality](adr/0003-gl-js-compatible-defaults-and-quality-options.md) | Accepted | ml2drender follows GL JS defaults and offers opt-in quality settings. |
+| [0004 · Structural edits](adr/0004-structural-layer-edits.md) | Proposed | Extend the layer editor to add, remove and move layers and to add or remove sources. |
+
+The [issue index](issues/README.md) tracks open questions and the evidence
+behind them. For structural changes today, use a retained
+[`StyleCompiler`](usage.md#compile-successive-revisions).

@@ -154,3 +154,32 @@ ML_STYLE_BENCH_SAMPLE=1 RUSTFLAGS="-C target-feature=-simd128" \
 
 The executables include the workload and benchmark harness. An application
 linking a different set of library functions may see a different change.
+
+## Compact bytecode and filter dispatch
+
+The [PR #143](https://github.com/MIERUNE/ml-style-vm/pull/143) experiment
+compared the `perf/vm-compact-fused-dispatch` branch with `926698d` on
+2026-12-22. It combined eight-byte instructions, fused filter tests, a
+second level of filter dispatch and changes to code generation. The
+timings cover the combined change. They do not isolate the cost of
+dispatch on real tiles.
+
+The run used macOS arm64, Rust 1.100.1 and Node 26.13.0. To repeat the
+branch comparison, run the [paired tile command](#local-runs) from
+`dc92f10` with `BASE` pointing to a checkout of `926698d`. Keep both Node
+flags for eager compilation. The runner measured 20 pairs and reported
+no same-binary warnings. The merged revision was `93979e8`.
+
+| Target | Reduction in median time across `names/filter/*` phases | Selected results |
+| --- | ---: | --- |
+| Native | 28.3–36.9% | Return 59.42 → 37.59 µs, warm 57.23 → 37.33 µs, switch 70.27 → 46.14 µs, cold 80.74 → 56.07 µs (p ≤ 0.0085) |
+| Wasm `-simd128` | 11.3–17.5% | Warm 62.27 → 51.23 µs (p = 0.00088) |
+| Wasm `+simd128` | 8.6–23.2% | Across seven phases, warm won 15 of 20 pairs and back won 17 of 20 |
+
+The runner builds `tiles.wasm` with `ML_STYLE_BENCH_SAMPLE=1` and measures
+the raw file and its `gzip -n -4` output.
+
+| Target | Raw bytes, base → branch | Gzip bytes, base → branch | Gzip change |
+| --- | ---: | ---: | ---: |
+| `-simd128` | 1,671,219 → 1,649,771 | 588,987 → 585,961 | −3,026 (−0.51%) |
+| `+simd128` | 1,657,975 → 1,634,683 | 583,957 → 581,518 | −2,439 (−0.42%) |
