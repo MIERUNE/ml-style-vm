@@ -1,10 +1,10 @@
-//! Infer a shared result type and index match labels in source order.
+//! Infer a shared result type and preserve source-order diagnostics for match labels.
 
 use super::{Annotation, J, ParseCtx};
 use crate::expr::{Cases, Expr, Node};
-use crate::math;
-use crate::types::{Type, is_subtype};
+use crate::types::{Type, check_subtype, is_subtype};
 use alloc::boxed::Box;
+use alloc::string::String;
 use alloc::vec::Vec;
 
 impl ParseCtx<'_> {
@@ -47,99 +47,138 @@ impl ParseCtx<'_> {
         if args.len() < 5 {
             return self.fail(format!("Expected at least 4 arguments, but found only {}.", args.len() - 1), &[]);
         }
-        if args.len() % 2 != 1 {
+        let (arms, tail) = args[2..args.len() - 1].as_chunks::<2>();
+        if !tail.is_empty() {
             return self.fail("'match' requires an input, label/output pairs and a final fallback value.", &[]);
         }
-        let mut input_type: Option<Type> = None;
+        let cases = match_cases(arms);
         let mut out = self.output_type();
-        // Preserve source-order diagnostics: duplicates must be detected before
-        // parsing each arm's output. Append increasing labels directly, then
-        // switch to a tree on the first inversion to avoid quadratic shifts.
-        enum Labels<K> {
-            Sorted(Vec<(K, u32)>),
-            Tree(alloc::collections::BTreeMap<K, u32>),
-        }
-        impl<K: Ord> Labels<K> {
-            fn insert(&mut self, key: K, output: u32) -> bool {
-                if let Self::Sorted(v) = self {
-                    if v.last().is_none_or(|(last, _)| last < &key) {
-                        v.push((key, output));
-                        return true;
-                    }
-                    *self = Self::Tree(core::mem::take(v).into_iter().collect());
-                }
-                let Self::Tree(t) = self else { unreachable!() };
-                t.insert(key, output).is_none()
-            }
-
-            fn sorted(self) -> Vec<(K, u32)> {
-                match self {
-                    Self::Sorted(v) => v,
-                    Self::Tree(t) => t.into_iter().collect(),
-                }
-            }
-        }
-        let mut numbers = Labels::Sorted(Vec::new());
-        let mut strings = Labels::Sorted(Vec::new());
-        let mut outputs = Vec::with_capacity((args.len() - 3) / 2);
-        let mut i = 2;
-        while i < args.len() - 1 {
-            let labels = match &args[i] {
-                J::Array(a) => a.as_slice(),
-                l => core::slice::from_ref(l),
-            };
-            let lctx = self.child(i, None);
-            if labels.is_empty() {
-                return lctx.fail("Expected at least one branch label.", &[]);
-            }
-            for label in labels {
-                let output = outputs.len() as u32;
-                let (lt, unique) = match label {
-                    J::Number(n) => {
-                        let Some(n) = n.as_f64().filter(|n| n.abs() <= 9007199254740991.0) else {
-                            return lctx.fail("Branch labels must be integers no larger than 9007199254740991.", &[]);
-                        };
-                        if math::floor(n) != n {
-                            return lctx.fail("Numeric branch labels must be integer values.", &[]);
-                        }
-                        // Safe integers round-trip exactly and both signs of zero map to 0.
-                        (Type::Number, numbers.insert(n as i64, output))
-                    }
-                    J::String(s) => (Type::String, strings.insert(s.as_str(), output)),
-                    _ => return lctx.fail("Branch labels must be numbers or strings.", &[]),
-                };
-                match &input_type {
-                    None => input_type = Some(lt),
-                    Some(t) => lctx.require_subtype(t, &lt)?,
-                }
-                if !unique {
-                    return lctx.fail("Branch labels must be unique.", &[]);
-                }
-            }
+        // A label error takes precedence over its own output. Parse all
+        // earlier outputs first so their errors keep their source order.
+        let count = cases.as_ref().err().map_or(arms.len(), |(arm, _)| *arm);
+        let mut outputs = Vec::with_capacity(count);
+        for (arm, [_, output]) in arms.iter().take(count).enumerate() {
             // The reference parser reports match output errors at the label index.
-            let result = self.parse_at(&args[i + 1], i, out.clone())?;
+            let result = self.parse_at(output, 2 * arm + 2, out.clone())?;
             out.get_or_insert_with(|| result.ty.clone());
             outputs.push(result);
-            i += 2;
         }
+        let (input_type, cases) = match cases {
+            Ok(cases) => cases,
+            Err((arm, message)) => return self.fail(message, &[2 * arm + 2]),
+        };
         let input = self.parse_at(&args[1], 1, Some(Type::Value))?;
         let otherwise = self.parse_at(&args[args.len() - 1], args.len() - 1, out.clone())?;
-        let input_type = input_type?;
         if input.ty != Type::Value {
             self.child(1, None).require_subtype(&input_type, &input.ty)?;
         }
         Some(Expr {
             ty: out?,
-            node: Node::Match {
-                input: Box::new(input),
-                cases: if input_type == Type::Number {
-                    Cases::Numbers(numbers.sorted().into_iter().map(|(key, i)| (key as f64, i)).collect())
-                } else {
-                    Cases::Strings(strings.sorted().into_iter().map(|(key, i)| (key.into(), i)).collect())
-                },
-                outputs,
-                otherwise: Box::new(otherwise),
-            },
+            node: Node::Match { input: Box::new(input), cases, outputs, otherwise: Box::new(otherwise) },
         })
+    }
+}
+
+// Sort by key and then by source arm. Among all adjacent equal keys the
+// earliest second occurrence is the first duplicate in source order.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn sort_labels<K: Ord>(keys: &mut Vec<(K, u32)>, sort: impl FnOnce(&mut Vec<(K, u32)>)) -> Result<(), (usize, String)> {
+    let Some(i) = keys.windows(2).position(|p| p[0].0 >= p[1].0) else {
+        return Ok(());
+    };
+    if i == 0 && keys.is_sorted_by(|a, b| a.0 > b.0) {
+        keys.reverse();
+        return Ok(());
+    }
+    // One misplaced label can be inserted into the increasing prefix.
+    let j = i + 1;
+    let tail = &keys[j + 1..];
+    if tail.first().is_none_or(|p| keys[i].0 < p.0) && tail.is_sorted_by(|a, b| a.0 < b.0) {
+        let Err(at) = keys[..j].binary_search_by(|p| p.0.cmp(&keys[j].0)) else {
+            return Err((keys[j].1 as usize, "Branch labels must be unique.".into()));
+        };
+        keys[at..=j].rotate_right(1);
+        return Ok(());
+    }
+    sort(keys);
+    if let Some(arm) = keys.windows(2).filter(|p| p[0].0 == p[1].0).map(|p| p[1].1).min() {
+        return Err((arm as usize, "Branch labels must be unique.".into()));
+    }
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn match_cases(arms: &[[J; 2]]) -> Result<(Type, Cases), (usize, String)> {
+    let mut numbers = Vec::new();
+    let mut strings = Vec::new();
+    let valid = 'scan: {
+        for (arm, [input, _]) in arms.iter().enumerate() {
+            let labels = match input {
+                J::Array(a) => a.as_slice(),
+                l => core::slice::from_ref(l),
+            };
+            if labels.is_empty() {
+                break 'scan Err((arm, "Expected at least one branch label.".into()));
+            }
+            if arm == 0 {
+                // Each later arm contributes at least one more key.
+                let count = labels.len() + arms.len() - 1;
+                if labels[0].is_number() {
+                    numbers.reserve_exact(count);
+                } else {
+                    strings.reserve_exact(count);
+                }
+            }
+            for label in labels {
+                match label {
+                    J::Number(n) => {
+                        let Some(n) = n.as_f64().filter(|n| n.abs() <= 9007199254740991.0) else {
+                            break 'scan Err((
+                                arm,
+                                "Branch labels must be integers no larger than 9007199254740991.".into(),
+                            ));
+                        };
+                        // Safe integers round-trip exactly and both signs of zero map to 0.
+                        let k = n as i64;
+                        if k as f64 != n {
+                            break 'scan Err((arm, "Numeric branch labels must be integer values.".into()));
+                        }
+                        if !strings.is_empty()
+                            && let Some(message) = check_subtype(&Type::String, &Type::Number)
+                        {
+                            break 'scan Err((arm, message));
+                        }
+                        numbers.push((k, arm as u32));
+                    }
+                    J::String(s) => {
+                        if !numbers.is_empty()
+                            && let Some(message) = check_subtype(&Type::Number, &Type::String)
+                        {
+                            break 'scan Err((arm, message));
+                        }
+                        strings.push((s.as_str(), arm as u32));
+                    }
+                    _ => break 'scan Err((arm, "Branch labels must be numbers or strings.".into())),
+                }
+            }
+        }
+        Ok(())
+    };
+    // Only valid labels before the first error can contain an earlier duplicate.
+    sort_labels(&mut numbers, |keys| {
+        if cfg!(target_arch = "wasm32") {
+            // Reuse the allocation for heap sort. On Wasm this saves a second
+            // copy of the general sorter. String comparisons favor sort_unstable.
+            *keys = alloc::collections::BinaryHeap::from(core::mem::take(keys)).into_sorted_vec();
+        } else {
+            keys.sort_unstable();
+        }
+    })?;
+    sort_labels(&mut strings, |keys| keys.sort_unstable())?;
+    valid?;
+    if strings.is_empty() {
+        Ok((Type::Number, Cases::Numbers(numbers.into_iter().map(|(key, i)| (key as f64, i)).collect())))
+    } else {
+        Ok((Type::String, Cases::Strings(strings.into_iter().map(|(key, i)| (key.into(), i)).collect())))
     }
 }

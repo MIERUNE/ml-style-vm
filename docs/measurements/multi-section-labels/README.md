@@ -177,6 +177,83 @@ results in CI.
 | Off | 1,743,756 | 1,732,519 | 615,629 | 611,334 | −4,295 |
 | On | 1,723,285 | 1,718,820 | 611,204 | 609,568 | −1,636 |
 
+## Match compilation
+
+The following measurements cover the parser change in isolation against
+`fc0a758`. Running the probes on a newer checkout also includes intervening
+changes to the library.
+
+The [parser](../../../src/parse/branches.rs) collects borrowed strings or
+safe integers in a single vector with their original arm numbers. It
+keeps increasing keys, reverses decreasing keys and moves a single late
+key into place when possible. Other inputs take at most O(n log n) key
+comparisons. Wasm uses heap sort for numbers to save space. Strings use
+`sort_unstable` on both targets because heap sort made large shuffled
+string tables slower in the Wasm probe.
+
+The parser stops collecting at the first invalid label. Sorting the valid
+prefix by key and arm places duplicates next to one another. The smallest
+arm number of any second occurrence identifies the first duplicate in
+source order. Parsing outputs only up to the first bad arm preserves
+[error precedence](../../../tests/match_labels.rs). An invalid output
+early in a long expression can now incur work on later labels.
+
+The [native probe](matches.rs) times compilation and destruction of one
+`match` expression, excluding input generation. Each process takes the
+median of 11 rounds after five warmups. Each round compiles the input
+`1 + floor(8192 / keys)` times. The table shows median time changes over
+20 alternating process pairs against `fc0a758` on macOS arm64 with
+Rust 1.100.1, default features and release LTO.
+
+- **Last** moves the smallest key to the end.
+- **Mixed** takes key `(5i + 3) mod keys` at each index `i`.
+- **Shuffle** uses a fixed Fisher–Yates permutation in one arm.
+- **Multi** splits that permutation into up to 16 arms with distinct outputs.
+
+| Keys | Type | Sorted | Reverse | Last | Mixed | Shuffle | Multi |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 12 | Number | −9.2% | −25.2% | −23.2% | −22.2% | −20.5% | −9.2% |
+| 12 | String | −4.1% | −15.7% | −15.9% | −12.2% | −5.7% | −1.6% |
+| 96 | Number | −34.1% | −63.4% | −51.5% | −46.0% | −47.3% | −33.1% |
+| 96 | String | −11.6% | −30.3% | −26.4% | −13.8% | −16.6% | −12.0% |
+| 4,096 | Number | −49.4% | −84.2% | −70.1% | −63.7% | −68.8% | −69.2% |
+| 4,096 | String | −18.7% | −58.0% | −41.6% | −35.1% | −45.3% | −43.9% |
+
+At 4,096 keys, all 20 pairs improved for every order and both types.
+The 12-key multi-arm string case improved in 12 of 20 pairs. Its small
+median change is inconclusive.
+
+The previous prototype switched from a vector to a tree after the second
+out-of-order key. A separate 20-pair comparison against that prototype
+showed 62.6% lower compilation time for 4,096 mixed numeric keys and
+36.7% lower time for mixed strings. All 20 pairs improved for each type.
+These timings measure compilation separately from per-feature evaluation.
+
+## Wasm style parsing
+
+The [Node.js probe](matches.mjs) runs the [styles benchmark](../../../benches/styles.rs)
+on two synthetic fill layers, each with 4,096 keys in a `fill-opacity`
+expression. It measures `Style::parse_lenient` on an already decoded style.
+JSON decoding, cloning the input and evaluating the resulting layers are
+outside the timer.
+
+Each fresh Wasm instance reports the median of nine parses after one warmup.
+The percentages below are median changes relative to `fc0a758` across 15
+alternating pairs after four warmup pairs on Node.js 26.13.0.
+
+| SIMD | Type | Sorted | Mixed | Shuffle | Multi |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Off | Number | −7.7% | −3.0% | −7.0% | −6.5% |
+| Off | String | −12.2% | −49.7% | −53.2% | −51.1% |
+| On | Number | −7.8% | −10.6% | −12.9% | −9.8% |
+| On | String | −7.5% | −49.9% | −53.5% | −53.3% |
+
+Compared directly with the previous tree prototype, mixed inputs took
+20.6% less time for numbers and 41.9% less for strings without SIMD. With
+SIMD the reductions were 20.8% and 35.4%. All 15 pairs improved in each
+of those four comparisons. Only the comparisons against the Git baseline
+can be reproduced from the current checkout.
+
 ## Original experiment
 
 Measured on 2026-12-23, macOS arm64, Rust 1.100.1, library revision
@@ -219,6 +296,10 @@ edition = "2024"
 [[bin]]
 name = "label-probe"
 path = "$PWD/docs/measurements/multi-section-labels/probe.rs"
+
+[[bin]]
+name = "match-probe"
+path = "$PWD/docs/measurements/multi-section-labels/matches.rs"
 
 [dependencies]
 ml-style-vm = { path = "$2" }
@@ -356,3 +437,43 @@ loop above with `"$work/updated"` in place of `"$PWD"`. Set
 `ML_STYLE_BENCH_SAMPLE=1` for Cargo and build both `--bench styles` and
 `--bench evaluate`. Keep separate target directories for each revision.
 Measure only the `styles` artifact.
+
+For [match compilation](#match-compilation), start with a fresh run of the
+setup at the top of this section using `fc0a758`. Compare the last column
+(nanoseconds per expression) for the same type, size and order within each
+pair. Take the median of the 20 percentage changes.
+
+```sh
+if [ ! -x "$work/head/target/release/match-probe" ]; then build_label_probe head "$PWD"; fi
+for pair in $(seq 1 20); do
+    if [ $((pair % 2)) = 1 ]; then set -- base head; else set -- head base; fi
+    for side in "$@"; do
+        echo "$pair $side"
+        "$work/$side/target/release/match-probe"
+    done
+done
+```
+
+For the [Wasm style parsing comparison](#wasm-style-parsing), use the original `fc0a758` baseline directory,
+the `wasm32-unknown-unknown` target and `jq`. Each build prints raw and
+gzip-compressed bytes. Save each artifact for the [style parse
+comparison](#wasm-style-parsing) with Node.js.
+
+```sh
+for side in base head; do
+    if [ "$side" = base ]; then source_dir="$work/baseline"; else source_dir="$PWD"; fi
+    for mode in -simd128 +simd128; do
+        artifact=$(cd "$source_dir" && RUSTFLAGS="-C target-feature=$mode" \
+            cargo build --offline --locked --release --target wasm32-unknown-unknown \
+                --target-dir "$work/wasm/$side" --bench styles --message-format=json |
+            jq -r 'select(.reason=="compiler-artifact" and .target.name=="styles" and .executable!=null) | .executable')
+        echo "$side $mode"
+        wc -c < "$artifact"
+        gzip -n -4 -c "$artifact" | wc -c
+        cp "$artifact" "$work/$side$mode.wasm"
+    done
+done
+for mode in -simd128 +simd128; do
+    node docs/measurements/multi-section-labels/matches.mjs "$work/base$mode.wasm" "$work/head$mode.wasm"
+done
+```
