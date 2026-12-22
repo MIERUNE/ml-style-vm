@@ -1,6 +1,18 @@
 //! JSONL adapter for raw expression evaluation. Keep tags in sync with oracle.mjs.
+//!
+//! The optional `mode` selects what `expression` holds:
+//! - absent or `"expression"`: an expression compiled with `compile_expression`;
+//! - `"filter"`: a layer filter in either syntax, compiled with `compile_filter`
+//!   and evaluated with the filter's default `false` for runtime errors;
+//! - `"function"`: a property value (usually a legacy function) for
+//!   `layerType` and `property` (`paint.<name>` or `layout.<name>`), loaded in a
+//!   one-layer style and evaluated with `PropValue::try_evaluate`;
+//! - `"function-convert"`: the same value compiled with `compile_property_expression`.
 use ml_style_vm::{
-    EvalContext, Feature, GeometryType, GlobalState, Object, Properties, Value, color::Color, compile_expression,
+    EvalContext, Expression, Feature, GeometryType, GlobalState, Object, Properties, Value,
+    color::Color,
+    compile_expression, compile_filter, compile_property_expression,
+    style::{Severity, StyleCompiler},
 };
 use serde_json::{Value as J, json};
 use std::sync::Arc;
@@ -91,35 +103,135 @@ fn object(v: &J) -> Result<Arc<Object>, &'static str> {
     }
 }
 
-pub fn evaluate(req: &J) -> Result<J, &'static str> {
+fn parse_error(errors: &ml_style_vm::ParseErrors) -> J {
+    let errors = errors.iter().map(|e| json!({"key":e.path,"message":e.message})).collect::<Vec<_>>();
+    json!({"status":"parse_error","errors":errors})
+}
+
+/// Compiled input for one request. Each case is evaluated the same way.
+enum Program {
+    Expression(Expression),
+    Filter(Expression),
+    Property(ml_style_vm::PropValue),
+}
+
+impl Program {
+    fn evaluate(&self, ctx: &EvalContext) -> J {
+        let result = match self {
+            Self::Expression(e) => e.try_evaluate(ctx),
+            // featureFilter evaluates with error handling. A runtime error yields the default `false`.
+            Self::Filter(e) => Ok(e.evaluate(ctx)),
+            Self::Property(p) => p.try_evaluate(ctx),
+        };
+        match result {
+            Ok(v) => json!({"ok":encode(&v)}),
+            Err(e) => json!({"runtime_error":e.message,"path":e.path}),
+        }
+    }
+}
+
+/// Split `paint.<name>` or `layout.<name>`.
+pub(super) fn property_path(req: &J) -> Result<(&str, &str, &str), &'static str> {
+    let layer_type = req["layerType"].as_str().ok_or("Expected a layerType string")?;
+    let (section, name) = req["property"]
+        .as_str()
+        .and_then(|p| p.split_once('.'))
+        .filter(|(s, _)| matches!(*s, "paint" | "layout"))
+        .ok_or("Expected a property named paint.<name> or layout.<name>")?;
+    Ok((layer_type, section, name))
+}
+
+fn reference_spec(layer_type: &str, section: &str, name: &str) -> Result<J, &'static str> {
+    static REFERENCE: std::sync::LazyLock<J> = std::sync::LazyLock::new(|| {
+        serde_json::from_str(include_str!("../../reference/v8.json")).expect("bundled reference")
+    });
+    let group = format!("{section}_{layer_type}");
+    REFERENCE.get(&group).and_then(|g| g.get(name)).cloned().ok_or("Unknown property for this layer type")
+}
+
+/// Load the value in a one-layer style. Validation errors at the property path count as
+/// load-time rejection, like GL JS validating a style before use. Any other error is a
+/// protocol error. Otherwise read the compiled value. `StyleCompiler::compile` returns the
+/// same fallback style as `Style::parse_lenient` together with the validation diagnostics.
+fn load_property(req: &J, input: &J) -> Result<Result<ml_style_vm::PropValue, J>, String> {
+    let (layer_type, section, name) = property_path(req)?;
+    reference_spec(layer_type, section, name)?;
+    // `line-gradient` requires a GeoJSON source with line metrics.
+    let source = if layer_type == "raster" {
+        json!({"type":"raster"})
+    } else {
+        json!({"type":"geojson","data":{"type":"FeatureCollection","features":[]},"lineMetrics":true})
+    };
+    let style = json!({"version":8,"sources":{"s":source},"layers":[{
+        "id":"l","type":layer_type,"source":"s",section:{name:input}
+    }]});
+    let compilation = StyleCompiler::new().compile(&style);
+    // Paths quote names that are not identifiers, as in `layers[0].paint["circle-radius"]`.
+    let prefixes = [format!("layers[0].{section}.{name}"), format!("layers[0].{section}[{name:?}]")];
+    let mut errors = Vec::new();
+    for d in compilation.diagnostics().iter().filter(|d| d.severity == Severity::Error) {
+        let at_property = prefixes.iter().any(|prefix| {
+            d.path
+                .strip_prefix(prefix.as_str())
+                .is_some_and(|rest| !rest.starts_with(|c: char| c.is_alphanumeric() || c == '-' || c == '_'))
+        });
+        if !at_property {
+            return Err(format!("Unexpected validation error outside the property: {}: {}", d.path, d.message));
+        }
+        errors.push(json!({"key":d.path,"message":d.message}));
+    }
+    if !errors.is_empty() {
+        return Ok(Err(json!({"status":"parse_error","errors":errors})));
+    }
+    let layer = compilation.style().layers().first().ok_or("The layer was not compiled")?;
+    let value =
+        if section == "paint" { layer.paint_properties().get(name) } else { layer.layout_properties().get(name) };
+    Ok(Ok(value.ok_or("The property was not compiled")?.clone()))
+}
+
+pub fn evaluate(req: &J) -> Result<J, String> {
     let input = req.get("expression").ok_or("Missing expression")?;
     let cases = req["cases"].as_array().filter(|a| !a.is_empty()).ok_or("Expected a non-empty cases array")?;
     let spec = &req["spec"];
     if !spec.is_null() && !spec.is_object() {
-        return Err("Expected a property specification");
+        return Err("Expected a property specification".into());
     }
     let state = req.get("globalState").filter(|s| !s.is_null()).map(object).transpose()?.map(GlobalState::from);
-    let parsed = compile_expression(input, spec, state.as_ref());
-    let expr = match parsed {
-        Ok(e) => e,
-        Err(errors) => {
-            let errors = errors.iter().map(|e| json!({"key":e.path,"message":e.message})).collect::<Vec<_>>();
-            return Ok(json!({"status":"parse_error","errors":errors}));
+    let program = match req.get("mode").map_or(Some("expression"), J::as_str) {
+        Some("expression") => compile_expression(input, spec, state.as_ref()).map(Program::Expression),
+        Some("filter") => compile_filter(input, state.as_ref()).map(Program::Filter),
+        Some("function") => match load_property(req, input)? {
+            Ok(value) => Ok(Program::Property(value)),
+            Err(rejected) => return Ok(rejected),
+        },
+        Some("function-convert") => {
+            // Convert only values that pass validation. convertFunction assumes valid input.
+            if let Err(rejected) = load_property(req, input)? {
+                return Ok(rejected);
+            }
+            let (layer_type, section, name) = property_path(req)?;
+            let spec = reference_spec(layer_type, section, name)?;
+            compile_property_expression(input, &spec, state.as_ref()).map(Program::Expression)
         }
+        _ => return Err("Unknown mode".into()),
+    };
+    let program = match program {
+        Ok(p) => p,
+        Err(errors) => return Ok(parse_error(&errors)),
     };
     let mut results = Vec::new();
     for c in cases {
         if !c.is_object() {
-            return Err("Expected a case object");
+            return Err("Expected a case object".into());
         }
         let z = match c.get("zoom").map(decode) {
             None => 0.,
             Some(Value::Number(n)) => n,
-            _ => return Err("Expected a numeric zoom"),
+            _ => return Err("Expected a numeric zoom".into()),
         };
         let f = &c["feature"];
         if !f.is_null() && !f.is_object() {
-            return Err("Expected a feature object");
+            return Err("Expected a feature object".into());
         }
         let ty = match f.get("type") {
             None => GeometryType::Point,
@@ -140,11 +252,7 @@ pub fn evaluate(req: &J) -> Result<J, &'static str> {
             .map_err(|_| "Expected image names")?
             .unwrap_or_default();
         let ctx = EvalContext::at_zoom(z).with_feature(&feature).with_feature_state(&fs).with_available_images(&images);
-        let result = match expr.try_evaluate(&ctx) {
-            Ok(v) => json!({"ok":encode(&v)}),
-            Err(e) => json!({"runtime_error":e.message,"path":e.path}),
-        };
-        results.push(result);
+        results.push(program.evaluate(&ctx));
     }
     Ok(json!({"status":"ok","results":results}))
 }

@@ -1,5 +1,8 @@
 # ml-style-vm documentation
 
+[How it works](how-it-works.md) introduces the bytecode VM and the stages of
+processing a style.
+
 ## Use the library or CLI
 
 | Task | Guide |
@@ -24,5 +27,7 @@
 ## Understand the design
 
 [ADR 0001](adr/0001-bytecode-vm.md) records why native and WebAssembly builds
-share a bytecode VM. The [issue index](issues/README.md) tracks the remaining
+share a bytecode VM. [ADR 0002](adr/0002-reactive-state-and-control-api.md)
+proposes how the VM and renderer could apply declarative map updates from
+React and Svelte 5. The [issue index](issues/README.md) tracks the remaining
 design questions and links to the evidence behind them.

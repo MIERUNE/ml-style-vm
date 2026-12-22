@@ -111,6 +111,9 @@ fn comparison(operator: &str, key: &Json, value: Option<&Json>) -> Json {
     let value = value.cloned().unwrap_or_default();
     match key.as_str() {
         Some("$type") => Json::Array(vec![format!("filter-type-{operator}").into(), value]),
+        // `filter-id-<=` compares `typeof` first, and a missing ID reads as null, so
+        // `null <= null` holds for features without an ID or with a null one.
+        Some("$id") if value.is_null() && matches!(operator, "<=" | ">=") => negate(presence(key)),
         Some("$id") => Json::Array(vec![format!("filter-id-{operator}").into(), value]),
         // Legacy property reads return undefined for an absent key. An expression
         // get returns null instead. Keep the presence guard inside any negation,
@@ -165,6 +168,28 @@ fn compare_labels(left: &Json, right: &Json) -> Ordering {
 
 #[cfg(test)]
 mod tests {
+    use crate::{EvalContext, Feature, Properties, Value, compile_filter};
+
+    #[test]
+    fn id_ordering_against_null_matches_missing_and_null_ids() {
+        let ids = [None, Some(Value::Null), Some(Value::Number(1.)), Some(Value::from("a"))];
+        for (filter, expected) in [
+            (json!([">=", "$id", null]), [true, true, false, false]),
+            (json!(["<=", "$id", null]), [true, true, false, false]),
+            (json!([">", "$id", null]), [false; 4]),
+            (json!(["<", "$id", null]), [false; 4]),
+            (json!(["==", "$id", null]), [true, true, false, false]),
+        ] {
+            let compiled = compile_filter(&filter, None).unwrap();
+            for (id, expected) in ids.iter().zip(expected) {
+                let mut feature = Feature::new(Properties::Object(Default::default()));
+                feature.id = id.clone();
+                let actual = compiled.evaluate(&EvalContext::at_zoom(0.).with_feature(&feature));
+                assert_eq!(actual.as_bool(), Some(expected), "{filter} with id {id:?}");
+            }
+        }
+    }
+
     use super::*;
     use serde_json::json;
 

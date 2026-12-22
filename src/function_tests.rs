@@ -154,3 +154,28 @@ fn converted_stops_keep_first_output_for_equivalent_numeric_labels() {
     );
     crate::compile_property_expression(&function, &spec, None).unwrap();
 }
+
+#[test]
+fn identity_text_and_images_print_inputs_like_javascript_strings() {
+    let cases = [
+        (json!([1, 2]), "1,2"),
+        (json!([1, null, [2, "a"]]), "1,,2,a"),
+        (json!({"a": 1}), "[object Object]"),
+        (json!(1.5), "1.5"),
+        (json!(true), "true"),
+    ];
+    for (input, expected) in cases {
+        let data = feature(json!({"p": input}));
+        let ctx = EvalContext::at_zoom(0.).with_feature(&data);
+        let text =
+            LegacyFunction::new(&json!({"type":"identity","property":"p"}), &json!({"type":"formatted","default":""}))
+                .unwrap()
+                .evaluate(&ctx);
+        assert_eq!(text.to_js_string(), expected, "{input}");
+        let image = LegacyFunction::new(&json!({"type":"identity","property":"p"}), &json!({"type":"resolvedImage"}))
+            .unwrap()
+            .evaluate(&ctx);
+        let Value::ResolvedImage(image) = image else { panic!("{image:?}") };
+        assert_eq!(image.name, expected, "{input}");
+    }
+}

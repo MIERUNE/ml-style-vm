@@ -304,9 +304,9 @@ impl LegacyFunction {
     fn identity(&self, value: &Value) -> Option<Value> {
         match self.output_type.as_str() {
             "color" => Color::parse(value.as_str()?).map(Value::color),
-            "formatted" => Some(Value::Formatted(Arc::new(Formatted::from(value.to_js_string())))),
+            "formatted" => Some(Value::Formatted(Arc::new(Formatted::from(js_to_string(value))))),
             "resolvedImage" => {
-                let name = value.to_js_string();
+                let name = js_to_string(value);
                 (!name.is_empty()).then(|| Value::ResolvedImage(Arc::new(ResolvedImage { name, available: false })))
             }
             ty @ ("padding" | "numberArray" | "colorArray") => expr::convert_property_array(ty, value),
@@ -316,6 +316,28 @@ impl LegacyFunction {
             }
             ty => (ty == legacy_type_name(value)).then(|| value.clone()),
         }
+    }
+}
+
+/// JavaScript `String(value)` for feature property values, which GL JS applies to identity
+/// inputs of formatted and image properties: arrays join their items with commas (null items
+/// print as empty) and objects print as `[object Object]`, unlike the expression `to-string`.
+fn js_to_string(value: &Value) -> String {
+    match value {
+        Value::Array(items) => {
+            let mut out = String::new();
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                if !item.is_null() {
+                    out.push_str(&js_to_string(item));
+                }
+            }
+            out
+        }
+        Value::Object(_) => "[object Object]".into(),
+        _ => value.to_js_string(),
     }
 }
 

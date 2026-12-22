@@ -879,3 +879,20 @@ fn null_paint_is_invalid_in_documents_but_compiles_to_the_default() {
         assert!(Style::parse(style).is_ok());
     }
 }
+
+#[test]
+fn identity_functions_validate_base_and_color_space() {
+    let symbol = |layout: Value| {
+        json!({"version":8,"sources":{"s":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}},
+            "layers":[{"id":"l","type":"symbol","source":"s","layout":layout}]})
+    };
+    assert!(Style::parse(symbol(json!({"text-field":{"type":"identity","property":"p"}}))).is_ok());
+    for function in [
+        json!({"type":"identity","property":"p","base":"2"}),
+        json!({"type":"identity","property":"p","base":0}),
+        json!({"type":"identity","property":"p","colorSpace":"lab"}),
+    ] {
+        assert!(Style::parse(symbol(json!({"text-field":function}))).is_err(), "{function}");
+    }
+    assert!(Style::parse(line(json!({"line-color":{"type":"identity","property":"p","colorSpace":1}}))).is_err());
+}

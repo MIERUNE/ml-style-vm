@@ -5,6 +5,10 @@
 // Stdin: one JSON request per line:
 //   { "expression": <json>, "spec": <StylePropertySpecification>, "globalState": <obj|null>,
 //     "cases": [{ "zoom": <num>, "feature": <Feature>, "featureState": <obj>, "availableImages": [<str>] }] }
+//   An optional "mode" selects how "expression" is compiled (see wire.rs):
+//   "filter" uses featureFilter. "function" validates a one-layer style and uses
+//   normalizePropertyExpression for "layerType" and "property" ("paint.<name>" or
+//   "layout.<name>"). "function-convert" uses createPropertyExpression(convertFunction(...)).
 // Stdout: one JSON response per line with value/error tags (NaN, -0, ±Inf, undefined,
 //   Color, Formatted, ResolvedImage, Padding, ProjectionDefinition, ParseError, RuntimeError, Exception).
 import {resolve} from 'node:path';
@@ -20,6 +24,13 @@ if (!pkg) {
 const mod = await import(pathToFileURL(resolve(pkg, 'dist/index.mjs')).href);
 const {
     createExpression,
+    createPropertyExpression,
+    convertFunction,
+    featureFilter,
+    isFunction,
+    latest,
+    normalizePropertyExpression,
+    validateStyleMin,
     Color,
     Formatted,
     ResolvedImage,
@@ -106,30 +117,118 @@ function dictionary(input) {
     return obj;
 }
 
+// Legacy functions and filters warn on stderr before returning a default.
+console.warn = () => {};
+
+function propertyPath(req) {
+    const [section, name, ...rest] = typeof req.property === 'string' ? req.property.split('.') : [];
+    if (typeof req.layerType !== 'string' || !['paint', 'layout'].includes(section) || !name || rest.length) {
+        throw Error('Expected layerType and a property named paint.<name> or layout.<name>');
+    }
+    const spec = latest[`${section}_${req.layerType}`]?.[name];
+    if (!spec) throw Error('Unknown property for this layer type');
+    return {section, name, spec, rootKey: `layers[0].${section}.${name}`};
+}
+
+const exception = e => ({status: 'parse_exception', name: e?.name ?? 'Error', message: String(e?.message ?? e)});
+const parseErrors = errors => ({
+    status: 'parse_error',
+    errors: errors.map(e => ({key: e.key ?? '', message: e.message ?? String(e)})),
+});
+
+// A plain Error thrown while compiling reports invalid input, like a parse error.
+// Other exceptions (TypeError, RangeError, ...) are reported separately.
+function rejected(e) {
+    return e?.constructor === Error ? parseErrors([{message: String(e.message)}]) : exception(e);
+}
+
+// GL JS validates a style before use. Errors at this property reject it.
+function validateProperty(req) {
+    const {section, name, rootKey} = propertyPath(req);
+    // Keep in sync with wire.rs. line-gradient requires a GeoJSON source with line metrics.
+    const source = req.layerType === 'raster'
+        ? {type: 'raster'}
+        : {type: 'geojson', data: {type: 'FeatureCollection', features: []}, lineMetrics: true};
+    const style = {version: 8, sources: {s: source}, layers: [{
+        id: 'l', type: req.layerType, source: 's', [section]: {[name]: req.expression},
+    }]};
+    const errors = [];
+    for (const e of validateStyleMin(style, latest)) {
+        const message = String(e.message);
+        if (!message.startsWith(rootKey) || /^[\w-]/.test(message.slice(rootKey.length))) {
+            throw Error(`Unexpected validation error outside the property: ${message}`);
+        }
+        errors.push({key: message.slice(0, message.indexOf(':')), message});
+    }
+    return errors.length ? parseErrors(errors) : null;
+}
+
+// Return an object with evaluate(globals, feature, featureState, availableImages) or a status.
+function compile(req, globalState) {
+    switch (req.mode ?? 'expression') {
+    case 'expression': {
+        const spec = req.spec ?? {};
+        if (typeof spec !== 'object' || Array.isArray(spec)) throw Error('Expected a property specification');
+        let parsed;
+        try {
+            parsed = createExpression(req.expression, 'test', spec, globalState);
+        } catch (e) {
+            return exception(e);
+        }
+        if (parsed.result !== 'success') return parseErrors(parsed.value);
+        const expr = parsed.value;
+        return {evaluate: (g, f, fs, images) => expr.evaluateWithoutErrorHandling(g, f, fs, undefined, images)};
+    }
+    case 'filter': {
+        // featureFilter throws a plain Error listing parse errors (feature_filter/index.ts).
+        let compiled;
+        try {
+            compiled = featureFilter(req.expression, 'filter', globalState);
+        } catch (e) {
+            return rejected(e);
+        }
+        return {evaluate: (g, f) => compiled.filter(g, f)};
+    }
+    case 'function': {
+        const {spec, rootKey} = propertyPath(req);
+        const invalid = validateProperty(req);
+        if (invalid) return invalid;
+        let value;
+        try {
+            value = normalizePropertyExpression(req.expression, rootKey, spec, globalState);
+        } catch (e) {
+            return rejected(e);
+        }
+        return {evaluate: (g, f, fs, images) => value.evaluate(g, f, fs, undefined, images)};
+    }
+    case 'function-convert': {
+        const {spec, rootKey} = propertyPath(req);
+        // convertFunction assumes valid input, as in the style migration.
+        const invalid = validateProperty(req);
+        if (invalid) return invalid;
+        let parsed;
+        try {
+            const input = isFunction(req.expression) ? convertFunction(req.expression, spec) : req.expression;
+            parsed = createPropertyExpression(input, rootKey, spec, globalState);
+        } catch (e) {
+            return rejected(e);
+        }
+        if (parsed.result !== 'success') return parseErrors(parsed.value);
+        const expr = parsed.value;
+        return {evaluate: (g, f, fs, images) => expr.evaluateWithoutErrorHandling(g, f, fs, undefined, images)};
+    }
+    default:
+        throw Error('Unknown mode');
+    }
+}
+
 function handleRequest(req) {
     if (!Object.hasOwn(req, 'expression') || !Array.isArray(req.cases) || !req.cases.length) {
         throw Error('Expected expression and a non-empty cases array');
     }
-    const spec = req.spec ?? {};
-    if (typeof spec !== 'object' || Array.isArray(spec)) throw Error('Expected a property specification');
     const globalState = req.globalState == null ? undefined : dictionary(req.globalState);
-    let parsed;
-    try {
-        parsed = createExpression(req.expression, 'test', spec, globalState);
-    } catch (e) {
-        return {
-            status: 'parse_exception',
-            name: e?.name ?? 'Error',
-            message: String(e?.message ?? e),
-        };
-    }
-    if (parsed.result !== 'success') {
-        return {
-            status: 'parse_error',
-            errors: parsed.value.map(e => ({key: e.key ?? '', message: e.message ?? String(e)})),
-        };
-    }
-    const expr = parsed.value;
+    const expr = compile(req, globalState);
+    if (expr.status) return expr;
     const results = [];
     for (const c of req.cases) {
         if (!c || typeof c !== 'object' || Array.isArray(c)) throw Error('Expected a case object');
@@ -147,7 +246,7 @@ function handleRequest(req) {
         }
         let val;
         try {
-            val = expr.evaluateWithoutErrorHandling(globals, feature, featureState, undefined, availableImages);
+            val = expr.evaluate(globals, feature, featureState, availableImages);
         } catch (e) {
             if (e?.name === 'RuntimeError') {
                 results.push({runtime_error: String(e.message ?? e), path: e.path ?? ''});
