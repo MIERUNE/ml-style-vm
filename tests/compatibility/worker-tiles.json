@@ -8,9 +8,18 @@
       "other": {"type": "vector", "tiles": ["https://example.org/{z}/{x}/{y}.pbf"]}
     },
     "layers": [
-      {"id":"road","type":"line","source":"map","source-layer":"roads","filter":["==",["get","class"],"main"]},
-      {"id":"all","type":"line","source":"map","source-layer":"roads"},
-      {"id":"casing","ref":"road","paint":{"line-width":4}},
+      {"id":"road","type":"line","source":"map","source-layer":"roads","filter":["==",["get","class"],"main"],
+        "paint":{
+          "line-opacity":["number",["get","opacity"],1],
+          "line-blur":["step",["zoom"],["number",["get","w"],0],15,0.5],
+          "line-width":["interpolate",["linear"],["zoom"],14,["number",["get","w"],1],15,["*",2,["number",["get","w"],1]]],
+          "line-color":["case",["has","w"],"rgba(255,0,0,0.5)","#335577"]
+        }},
+      {"id":"all","type":"line","source":"map","source-layer":"roads",
+        "paint":{"line-offset":["number",["get","offset"],0],"line-blur":["step",["zoom"],0,15,1]}},
+      {"id":"casing","ref":"road","paint":{"line-width":4,
+        "line-gap-width":["number",["get","w"],0],
+        "line-color":["step",["zoom"],["case",["has","w"],"red","green"],15,"blue"]}},
       {"id":"empty","type":"line","source":"map","source-layer":"roads","filter":["has","closed"]},
       {"id":"low","type":"line","source":"map","source-layer":"roads","maxzoom":14},
       {"id":"high","type":"line","source":"map","source-layer":"roads","minzoom":14},
@@ -22,14 +31,29 @@
   },
   "features": {
     "roads": [
-      {"type":2,"properties":{"class":"main"}},
-      {"type":2,"properties":{}},
+      {"type":2,"properties":{"class":"main","w":2.25,"opacity":0.6}},
+      {"type":2,"properties":{"offset":-1.5}},
       {"type":2,"properties":{"class":"main"}}
     ],
     "places": [
       {"type":3,"properties":{}},
       {"type":1,"properties":{}}
     ]
+  },
+  "paint": {
+    "road": {
+      "line-opacity": {"kind":"source","bits":[1058642330,1065353216]},
+      "line-blur": {"kind":"composite","bits":[1074790400,1056964608,0,1056964608]},
+      "line-width": {"kind":"composite","bits":[1074790400,1083179008,1065353216,1073741824]},
+      "line-color": {"kind":"source","bits":[1191051264,1123942400,1179472896,1190133248]}
+    },
+    "casing": {
+      "line-gap-width": {"kind":"source","bits":[1074790400,0]},
+      "line-color": {"kind":"composite","bits":[1199505408,1132396544,0,1199570688,1124073472,1132396544,0,1199570688]}
+    },
+    "all": {
+      "line-offset": {"kind":"source","bits":[0,3217031168,0]}
+    }
   },
   "expected": {
     "roads": [

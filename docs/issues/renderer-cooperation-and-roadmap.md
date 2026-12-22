@@ -45,6 +45,11 @@ merged on `main` and adopted in `ml2drender`. A single hover update costs well
 under 1 µs of evaluation, so a separate batched `feature-state` update API remains
 deferred unless a workload justifies it.
 
+The [line bucket fixture](../measurements/worker-tiles.md#sparse-feature-state-updates)
+checks P2 correctness for sparse writes by ID and key against full VM
+evaluation and GL JS. A renderer still needs to measure ID lookup, buffer
+updates and transfer costs for its own workload.
+
 ### Benchmark contract
 
 Give both engines the same MVT, style, zoom and state. Allow each to choose
