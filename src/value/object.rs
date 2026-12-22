@@ -81,6 +81,14 @@ impl Object {
     pub fn structural_eq(&self, other: &Self) -> bool {
         super::StructuralEq::default().objects(self, other)
     }
+
+    /// Compare two objects for cache invalidation, using [`Value::cache_eq`] for each entry.
+    ///
+    /// Unlike [`Self::structural_eq`], nested arrays and objects must share storage (`Arc::ptr_eq`)
+    /// and key insertion order is ignored, matching [`crate::GlobalState::cache_eq`].
+    pub fn cache_eq(&self, other: &Self) -> bool {
+        self.len() == other.len() && self.iter().all(|(k, v)| other.get(k.as_ref()).is_some_and(|w| v.cache_eq(w)))
+    }
 }
 
 impl fmt::Debug for Object {
@@ -107,3 +115,35 @@ impl core::ops::Index<&str> for Object {
 
 #[cfg(feature = "archive")]
 wrapper!(Object);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cache_eq_ignores_key_order_and_respects_value_cache_semantics() {
+        let mut a = Object::new();
+        a.insert("x".into(), Value::Number(0.0));
+        a.insert("y".into(), Value::from("hi"));
+        let mut b = Object::new();
+        b.insert("y".into(), Value::from("hi"));
+        b.insert("x".into(), Value::Number(0.0));
+        assert!(a.cache_eq(&b));
+        assert!(!a.structural_eq(&b));
+
+        // Signed zero is distinguished for cache invalidation.
+        b.insert("x".into(), Value::Number(-0.0));
+        assert!(!a.cache_eq(&b));
+
+        // Nested arrays require shared identity (Arc::ptr_eq).
+        let shared = Value::Array(Arc::from([Value::Number(1.0)]));
+        let distinct = Value::Array(Arc::from([Value::Number(1.0)]));
+        let mut c = Object::new();
+        c.insert("arr".into(), shared.clone());
+        let mut d = Object::new();
+        d.insert("arr".into(), shared);
+        assert!(c.cache_eq(&d));
+        d.insert("arr".into(), distinct);
+        assert!(!c.cache_eq(&d));
+    }
+}

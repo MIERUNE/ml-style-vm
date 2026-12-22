@@ -13,6 +13,7 @@ numbers across runs. The [open issues](../issues/README.md) track follow-up work
 | [Typed expression tests](expression-diff-oracle.md) | Eight expression families, specification invariants and live comparisons with Style Spec JS |
 | [Expression replay](expression-replay/README.md) | How to generate requests, compare two evaluators and replay a reduced failure |
 | [Extended expression replay](expression-differential.md) | Typed and basic generators, parse differences, runtime errors and numeric precision |
+| [Expression compatibility](expression-replay/compatibility.md) | Inherited property names, match labels, RGBA conversion and precision checks |
 | [Fuzz seeds and typed mutations](fuzz-seeds.md) | How seed selection and mutation strategy affect coverage and successful compilation |
 | [Archive and value limits](archive-dag-dos.md) | Expansion of shared subtrees and the cost of comparing deeply nested values |
 
@@ -46,6 +47,7 @@ numbers across runs. The [open issues](../issues/README.md) track follow-up work
 | [Value layout](value-size.md) | Native and Wasm value sizes and renderer heap use |
 | [Label expressions](let-split-text-field.md) | Evaluation of `let`, `split`, `join` and `at` in labels |
 | [Scalar color evaluation](direct-color.md) | Cost of returning colors directly |
+| [Wasm color interpolation](wasm-color-hue.md) | SIMD hue and sRGB conversion, numerical checks and paired color ramp timings |
 | [CSS color names](css-names.md) | Lookup strategies for named colors |
 | [Property and operator names](keyword-lookup.md) | Property lookup and recognition of expression special forms |
 | [ICU4X collation](intl-collator.md) | Wasm size with optional locale data |

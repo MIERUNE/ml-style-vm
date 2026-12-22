@@ -42,12 +42,14 @@ pub(super) fn lab_to_rgb([l, a, b, alpha]: [f64; 4]) -> [f64; 4] {
     let x = if a.is_nan() { y } else { y + a / 500.0 };
     let z = if b.is_nan() { y } else { y - b / 200.0 };
     let (y, x, z) = (YN * lab2xyz(y), XN * lab2xyz(x), ZN * lab2xyz(z));
-    [
-        xyz2rgb(3.1338561 * x - 1.6168667 * y - 0.4906146 * z),
-        xyz2rgb(-0.9787684 * x + 1.9161415 * y + 0.033454 * z),
-        xyz2rgb(0.0719453 * x - 0.2289914 * y + 1.4052427 * z),
-        alpha,
-    ]
+    let r = 3.1338561 * x - 1.6168667 * y - 0.4906146 * z;
+    let g = -0.9787684 * x + 1.9161415 * y + 0.033454 * z;
+    let b = 0.0719453 * x - 0.2289914 * y + 1.4052427 * z;
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+    if let Some([red, green]) = super::gamma::encode_pair(r, g, 0.00304) {
+        return [red, green, xyz2rgb(b), alpha];
+    }
+    [xyz2rgb(r), xyz2rgb(g), xyz2rgb(b), alpha]
 }
 
 /// Linearize sRGB, preserving the sign for extended-gamut channels.
@@ -142,8 +144,18 @@ pub(super) fn rgb_to_oklch(rgb: [f64; 4]) -> [f64; 4] {
 pub(super) fn oklch_to_rgb([l, c, h, alpha]: [f64; 4]) -> [f64; 4] {
     let hue = if h.is_nan() { 0.0 } else { h.to_radians() };
     let chroma = c.min(1e6);
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+    let lms = {
+        let (sin, cos) = super::hue::sin_cos(hue);
+        multiply(&OKLAB_TO_LMS, [l, chroma * cos, chroma * sin])
+    };
+    #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
     let lms = multiply(&OKLAB_TO_LMS, [l, chroma * math::cos(hue), chroma * math::sin(hue)]);
     let [r, g, b] = multiply(&XYZ_TO_LINEAR_SRGB, multiply(&LMS_TO_XYZ, lms.map(|v| v * v * v)));
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+    if let Some([red, green]) = super::gamma::encode_pair(r, g, 0.0031308) {
+        return [red, green, linear_to_srgb(b), alpha];
+    }
     [linear_to_srgb(r), linear_to_srgb(g), linear_to_srgb(b), alpha]
 }
 
@@ -173,6 +185,12 @@ pub(super) fn rgb_to_hcl(rgb: [f64; 4]) -> [f64; 4] {
 
 pub(super) fn hcl_to_rgb([h, c, l, alpha]: [f64; 4]) -> [f64; 4] {
     let h = if h.is_nan() { 0.0 } else { h.to_radians() };
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+    {
+        let (sin, cos) = super::hue::sin_cos(h);
+        lab_to_rgb([l, cos * c, sin * c, alpha])
+    }
+    #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
     lab_to_rgb([l, math::cos(h) * c, math::sin(h) * c, alpha])
 }
 

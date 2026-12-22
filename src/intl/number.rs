@@ -483,7 +483,7 @@ mod tests {
             let expr = compile_expression(&nested, &spec, None).unwrap();
             let Value::Object(props) = Value::from_json(&json!({"digits":101})) else { unreachable!() };
             let feature = Feature { properties: Properties::Object(props), ..Default::default() };
-            let ctx = EvalContext { feature: Some(&feature), ..Default::default() };
+            let ctx = EvalContext::new(&feature);
             let error = expr.try_evaluate(&ctx).unwrap_err();
             assert_eq!(error.path, "[2][2]");
             assert!(error.message.contains(key) && error.message.contains("101"), "{error:?}");

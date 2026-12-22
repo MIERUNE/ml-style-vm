@@ -12,6 +12,7 @@ mod interpolation;
 mod lookup;
 mod sequence;
 pub(crate) use coercion::{convert_property_array, rgba as rgba_value, valid_projection};
+pub(crate) use context::ScanInput;
 pub use context::{Environment, EvalContext, Globals};
 pub use feature::{
     CanonicalTileId, EqualityKey, Feature, FeatureParts, GeometryType, Properties, PropertyRef, PropertyString,
