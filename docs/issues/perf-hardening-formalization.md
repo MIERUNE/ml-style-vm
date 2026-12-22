@@ -121,6 +121,8 @@ The two expression inputs now support type-directed mutation and generation
 for numbers, booleans, strings and colors in `fuzz/typed.rs`. Both targets
 also retain byte and unrestricted JSON edits. [Measurements](../measurements/fuzz-seeds.md#typed-mutations)
 compare compiled results and coverage under a fixed CPU budget.
+The [style harness comparison](../measurements/fuzz-seeds.md#style-harness-throughput)
+also measures the effect of reusing identical evaluations on a fixed corpus.
 Varying whole style documents and `TagTable` layouts and structure-aware
 archive mutation remain open.
 

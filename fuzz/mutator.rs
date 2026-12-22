@@ -1,6 +1,14 @@
 //! Mutate a JSON subtree without changing the corpus or crash file format.
 use serde_json::{Value as Json, json};
 
+// Move owned subtrees into the new array. json! would serialize each one
+// into another Value, copying every nested string and array.
+macro_rules! array {
+    ($($item:expr),+ $(,)?) => {
+        Json::Array(vec![$(Json::from($item)),+])
+    };
+}
+
 #[path = "typed.rs"]
 mod typed;
 
@@ -42,11 +50,11 @@ fn edit(node: &mut Json, rng: &mut Rng) {
         1 => json!(["has", key]),
         2 => json!(["zoom"]),
         3 => json!(["==", ["get", "class"], "road"]),
-        4 => json!(["step", ["zoom"], node, number, 1]),
-        5 => json!(["case", ["has", key], node, node]),
-        6 => json!([rng.pick(["+", "-", "*", "/", "<", ">="]), node, number]),
-        7 => json!([rng.pick(["to-number", "to-string", "to-boolean", "typeof"]), node]),
-        8 => json!(["match", ["get", "class"], "road", node, "rail", 2, 0]),
+        4 => array!("step", json!(["zoom"]), node.take(), number, 1),
+        5 => array!("case", json!(["has", key]), node.clone(), node.take()),
+        6 => array!(rng.pick(["+", "-", "*", "/", "<", ">="]), node.take(), number),
+        7 => array!(rng.pick(["to-number", "to-string", "to-boolean", "typeof"]), node.take()),
+        8 => array!("match", json!(["get", "class"]), "road", node.take(), "rail", 2, 0),
         _ => match node {
             Json::String(_) => json!(rng.pick([key, "road", "", "red", "#00ff0080"])),
             Json::Bool(b) => json!(!*b),
@@ -97,7 +105,9 @@ pub unsafe extern "C" fn LLVMFuzzerCustomMutator(data: *mut u8, size: usize, max
 #[test]
 fn edits_are_repeatable_bounded_json() {
     let input = br#"{"stops":[[0,["get","x"]],[8,"blue"]]}"#;
+    let original: Json = serde_json::from_slice(input).unwrap();
     let mut edited_child = false;
+    let mut repeated = false;
     for seed in 0..256 {
         let Some(bytes) = mutate(input, 4096, seed) else { continue };
         assert_ne!(bytes, input);
@@ -105,8 +115,13 @@ fn edits_are_repeatable_bounded_json() {
         assert_eq!(mutate(input, bytes.len() - 1, seed), None);
         let tree = serde_json::from_slice::<Json>(&bytes).unwrap();
         edited_child |= tree["stops"].is_array() && tree["stops"][0][1] != json!(["get", "x"]);
+        if tree[0] == "case" {
+            assert_eq!(tree[2], original);
+            assert_eq!(tree[3], original);
+            repeated = true;
+        }
     }
-    assert!(edited_child);
+    assert!(edited_child && repeated);
 }
 
 #[test]
