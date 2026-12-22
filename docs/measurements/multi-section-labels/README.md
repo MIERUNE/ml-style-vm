@@ -504,3 +504,34 @@ reported by one process.
 Run `cargo test --locked --test allocations multi_section_scan -- --nocapture`
 to check the separate two-field workload. It made zero allocation requests
 over 10,000 calls after warmup. Longer strings can still grow the buffers.
+
+## Colored sections and typed selection
+
+Archive version 23 stores literal text colors and section conversions.
+The compiler can follow up to eight nested selectors using zoom steps,
+property presence tests and typed matches on a property. It consults the
+original match table and keeps the compiled outputs in source order.
+Unsupported formatting and failed conversions fall back to the tree.
+
+The `format_sections` benchmark formats a class, a colored separator and
+a numeric rank converted to text. It checks structural equality on 8,192
+synthetic features and verifies the backend counts. Each timing is the
+median of nine rounds of 393,216 direct evaluations after one warmup.
+It includes dropping the result. It excludes scan reuse and drawing.
+
+Run `cargo bench --locked --bench evaluate --features internal-testing`
+and compare the `format_sections` rows. These preliminary results were
+recorded on macOS arm64 with Rust 1.100.1 on 2026-12-23, with this label
+change applied to `a6f37ee` before integrating the parallel color VM
+changes from PR 169. Other builds ran concurrently. Timings are in ns
+per evaluation.
+
+| Input | Tree | Compiled |
+| --- | ---: | ---: |
+| Object | 256.43 | 136.70 |
+| Tags | 336.35 | 209.33 |
+
+For the selection and archive checks, run
+`cargo test --locked --features archive,internal-verify-vm --test text_field --test archive`.
+The cases include signed zero, numeric strings, skipped image lookups,
+zoom boundaries and a conversion error followed by another successful row.

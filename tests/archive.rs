@@ -628,3 +628,33 @@ fn dynamic_alpha_color_ramp_survives_archive_restore() {
         }
     }
 }
+
+#[test]
+fn formatted_sections_restore_text_color_and_scale() {
+    let expr = ml_style_vm::compile_expression(
+        &json!(["match", ["get","code"], [1, 2],
+            ["format", ["get","a"], {"text-color":"#ff8000","font-scale":0.5},
+                ["coalesce",["get","b"],""], {}, ["get","c"], {"font-scale":2.0}],
+            "other"]),
+        &json!({"type":"formatted"}),
+        None,
+    )
+    .unwrap();
+    let restored = ml_style_vm::Expression::from_archive(round_trip(expr.to_archive().unwrap())).unwrap();
+    assert_eq!(restored.explain().execution, ml_style_vm::analysis::ExecutionPath::Compiled);
+    let Value::Object(props) = Value::from_json(&json!({"code":2,"a":"北","c":"駅"})) else { unreachable!() };
+    let f = Feature::from_properties(props);
+    let ctx = EvalContext::new(&f);
+    for e in [&expr, &restored] {
+        let value = e.try_evaluate(&ctx).unwrap();
+        let sections = &value.as_formatted().unwrap().sections;
+        assert_eq!(sections.len(), 3);
+        assert_eq!(sections[0].text, "北");
+        assert_eq!(sections[0].scale, Some(0.5));
+        assert_eq!(sections[0].text_color.unwrap().rgba(), [1., 128. / 255., 0., 1.]);
+        assert!(sections[1].text.is_empty());
+        assert!(sections[1].scale.is_none() && sections[1].text_color.is_none());
+        assert_eq!(sections[2].text, "駅");
+        assert_eq!(sections[2].scale, Some(2.));
+    }
+}

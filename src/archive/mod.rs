@@ -40,7 +40,7 @@ pub(crate) use codec::{Reader, Wire, Writer};
 use schema::SCHEMA;
 
 /// Record schema revision. Bump on changes to the interpretation of any field.
-pub const ARCHIVE_VERSION: u16 = 22;
+pub const ARCHIVE_VERSION: u16 = 23;
 const RELEASE: &str = env!("CARGO_PKG_VERSION");
 
 /// Opaque cache key component for the archive version, schema, math backend and crate release.

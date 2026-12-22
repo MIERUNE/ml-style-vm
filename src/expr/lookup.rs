@@ -1,7 +1,7 @@
 //! Branch labels and lookup tables for constant arrays.
 //! The AST retains literal values for dependency analysis and compilation.
 use super::{Expr, Node};
-use crate::{Value, hash::HashMap, types::Type};
+use crate::{PropertyRef, Value, hash::HashMap, types::Type};
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 
@@ -82,6 +82,23 @@ pub enum Cases {
 }
 
 impl Cases {
+    /// Match without coercing the input. A different type selects the fallback.
+    pub(crate) fn find(&self, value: PropertyRef<'_>) -> Option<usize> {
+        match value {
+            PropertyRef::Number(n) => self.number(n),
+            PropertyRef::String(s) => self.string(&s),
+            _ => None,
+        }
+    }
+
+    #[cfg(feature = "archive")]
+    pub(crate) fn valid(&self, outputs: usize) -> bool {
+        match self {
+            Self::Numbers(c) => Self::valid_numbers(c, outputs),
+            Self::Strings(c) => c.iter().all(|x| (x.1 as usize) < outputs) && c.windows(2).all(|w| w[0].0 < w[1].0),
+        }
+    }
+
     // Binary search uses total_cmp after normalizing the query's signed zero.
     // The parser stores unique safe integers with positive zero.
     #[cfg(any(debug_assertions, test, feature = "internal-verify-vm", feature = "archive"))]
