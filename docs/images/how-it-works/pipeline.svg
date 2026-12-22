@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 562" width="960" height="562" role="img" aria-labelledby="t d">
+  <title id="t">The three stages</title>
+  <desc id="d">Compile runs once per style: style JSON is checked, simplified and turned into bytecode. Prepare runs once per zoom or tile: pick layers, build shorter programs for this zoom, match names to slots. Run happens for every feature: fill slots, filter, evaluate paint and layout, then the renderer draws.</desc>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 16px; fill: #1f2937; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 15px; }
+    .big { font-size: 26px; font-weight: 700; }
+    .b { font-weight: 700; }
+    .s { font-size: 14.5px; }
+    .mid { text-anchor: middle; }
+    .mute { fill: #64748b; }
+    .rule { fill: #4338ca; }
+    .data { fill: #0f766e; }
+    .no { fill: #b42318; }
+    .w { fill: #ffffff; }
+    .wm { fill: #cbd5e1; }
+    .paper { fill: #ffffff; stroke: #d0d7de; }
+    .c-rule { fill: #eef0ff; stroke: #a5b0fa; stroke-width: 1.5; }
+    .c-data { fill: #e6f7f4; stroke: #7cc9bd; stroke-width: 1.5; }
+    .c-ans { fill: #fff2e6; stroke: #f0b482; stroke-width: 1.5; }
+    .c-vm { fill: #1e293b; }
+    .c-plain { fill: #f6f8fa; stroke: #d0d7de; stroke-width: 1.5; }
+    .line { fill: none; stroke: #64748b; stroke-width: 2.5; }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#64748b"/></marker>
+  </defs>
+  <rect class="paper" x="0.5" y="0.5" width="959" height="561" rx="14"/>
+  <rect class="c-rule" x="16" y="16" width="928" height="158" rx="14"/>
+  <text x="36" y="62" class="big rule">Compile</text>
+  <text x="36" y="88" class="s">once per style</text>
+  <rect class="paper" x="196" y="32" width="160" height="126" rx="10"/>
+  <text x="276" y="106" class="b mid">Style JSON</text>
+  <text x="276" y="127" class="s mid mute">the rules</text>
+  <text x="276" y="145" class="s mid mute">as you wrote them</text>
+  <text x="276" y="74" class="mono mid rule big">{ }</text>
+  <rect class="paper" x="384" y="32" width="160" height="126" rx="10"/>
+  <text x="464" y="106" class="b mid">Check</text>
+  <text x="464" y="127" class="s mid mute">catch mistakes,</text>
+  <text x="464" y="145" class="s mid mute">do fixed math now</text>
+  <g stroke="#4338ca" stroke-width="2.5" fill="#ffffff"><path d="M464 52L440 74M464 52L488 74"/><circle cx="464" cy="52" r="7"/><circle cx="440" cy="74" r="7"/><circle cx="488" cy="74" r="7"/></g>
+  <rect class="paper" x="572" y="32" width="160" height="126" rx="10"/>
+  <text x="652" y="106" class="b mid">Simplify</text>
+  <text x="652" y="127" class="s mid mute">tiny number steps,</text>
+  <text x="652" y="145" class="s mid mute">words get numbers</text>
+  <text x="652" y="71" class="mono mid rule b">x ÷ 2</text>
+  <rect class="c-vm" x="760" y="32" width="160" height="126" rx="10"/>
+  <text x="840" y="106" class="b mid w">Bytecode</text>
+  <text x="840" y="127" class="s mid wm">ready to run</text>
+  <text x="840" y="145" class="s mid wm">again and again</text>
+  <rect x="810" y="49" width="60" height="8" rx="4" fill="#a5b0fa"/>
+  <rect x="810" y="62" width="44" height="8" rx="4" fill="#a5b0fa"/>
+  <rect x="810" y="75" width="60" height="8" rx="4" fill="#a5b0fa"/>
+  <path class="line" d="M356 95H380" marker-end="url(#arrow)"/>
+  <path class="line" d="M544 95H568" marker-end="url(#arrow)"/>
+  <path class="line" d="M732 95H756" marker-end="url(#arrow)"/>
+  <path class="line" d="M480 174V200" marker-end="url(#arrow)"/>
+  <rect class="c-plain" x="16" y="206" width="928" height="116" rx="14"/>
+  <text x="36" y="252" class="big ">Prepare</text>
+  <text x="36" y="278" class="s">once per zoom</text>
+  <text x="36" y="298" class="s">or tile</text>
+  <rect class="paper" x="196" y="222" width="224" height="84" rx="10"/>
+  <text x="308" y="254" class="b mid">Pick layers</text>
+  <text x="308" y="275" class="s mid mute">your renderer keeps those</text>
+  <text x="308" y="293" class="s mid mute">visible at this zoom</text>
+  <rect class="paper" x="446" y="222" width="224" height="84" rx="10"/>
+  <text x="558" y="254" class="b mid">Settle the zoom</text>
+  <text x="558" y="275" class="s mid mute">build shorter programs</text>
+  <text x="558" y="293" class="s mid mute">for this zoom, then reuse them</text>
+  <rect class="paper" x="696" y="222" width="224" height="84" rx="10"/>
+  <text x="808" y="254" class="b mid">Match names to slots</text>
+  <text x="808" y="275" class="s mid mute">"class" goes in the first,</text>
+  <text x="808" y="293" class="s mid mute">"width" in the second</text>
+  <path class="line" d="M420 264H442" marker-end="url(#arrow)"/>
+  <path class="line" d="M670 264H692" marker-end="url(#arrow)"/>
+  <path class="line" d="M480 322V348" marker-end="url(#arrow)"/>
+  <rect class="c-data" x="16" y="354" width="928" height="192" rx="14"/>
+  <text x="36" y="400" class="big data">Run</text>
+  <text x="36" y="426" class="s">for every</text>
+  <text x="36" y="446" class="s">feature</text>
+  <rect class="paper" x="196" y="370" width="160" height="126" rx="10"/>
+  <text x="276" y="444" class="b mid">Fill slots</text>
+  <text x="276" y="465" class="s mid mute">copy in this</text>
+  <text x="276" y="483" class="s mid mute">feature’s values</text>
+  <g class="c-data"><rect x="236" y="388" width="36" height="28" rx="5"/><rect x="280" y="388" width="36" height="28" rx="5"/></g>
+  <rect class="c-vm" x="384" y="370" width="160" height="126" rx="10"/>
+  <text x="464" y="444" class="b mid w">Filter</text>
+  <text x="464" y="465" class="s mid wm">should this layer</text>
+  <text x="464" y="483" class="s mid wm">show it?</text>
+  <path d="M440 386H488L470 404V420L458 413V404z" fill="#7cc9bd"/>
+  <rect class="c-vm" x="572" y="370" width="160" height="126" rx="10"/>
+  <text x="652" y="444" class="b mid w">Paint and layout</text>
+  <text x="652" y="465" class="s mid wm">what color, width,</text>
+  <text x="652" y="483" class="s mid wm">text and so on?</text>
+  <g><circle cx="630" cy="402" r="10" fill="#e8833a"/><path d="M649 402H680" stroke="#e8833a" stroke-width="8" stroke-linecap="round"/></g>
+  <rect class="c-ans" x="760" y="370" width="160" height="126" rx="10"/>
+  <text x="840" y="444" class="b mid">Your renderer</text>
+  <text x="840" y="465" class="s mid mute">draws the</text>
+  <text x="840" y="483" class="s mid mute">feature</text>
+  <path d="M800 414C825 410 845 390 880 392" fill="none" stroke="#e8833a" stroke-width="7" stroke-linecap="round"/>
+  <path class="line" d="M356 433H380" marker-end="url(#arrow)"/>
+  <path class="line" d="M544 433H568" marker-end="url(#arrow)"/>
+  <path class="line" d="M732 433H756" marker-end="url(#arrow)"/>
+  <path class="line" d="M464 496V520" marker-end="url(#arrow)"/>
+  <text x="478" y="518" class="s no">no: skip the rest</text>
+</svg>
