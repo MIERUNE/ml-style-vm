@@ -461,7 +461,7 @@ impl Style {
     }
 
     fn parse_json_document(json: &str) -> Result<J, crate::Errors<Diagnostic>> {
-        crate::compile::parse_json_str(json, crate::compile::MAX_JSON_TEXT_DEPTH).map_err(|message| {
+        crate::compile::parse_json_str(json).map_err(|message| {
             vec![Diagnostic {
                 severity: Severity::Error,
                 code: DiagnosticCode::Structure,
