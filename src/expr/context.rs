@@ -136,9 +136,9 @@ impl<'a> Environment<'a> {
         EvalContext::from(self)
     }
 
-    /// Set the zoom used by filter and layer scans. Defaults to the display zoom.
+    /// Set the zoom used by filter plans, filter groups and layer scans. Defaults to the display zoom.
     /// Pass the integer tile zoom used for filtering, including any overscaling.
-    /// Direct expression and filter evaluations use the context zoom.
+    /// Evaluating an expression directly, including a compiled filter, uses the context zoom.
     pub fn with_filter_zoom(mut self, zoom: f64) -> Self {
         self.filter_zoom = Some(zoom);
         self

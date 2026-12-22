@@ -30,7 +30,7 @@ fn warmed_feature_evaluation() {
     });
     let (layers, diagnostics) = CompiledLayers::compile(&style);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    let paint = layers[0].prepare_properties([Paint::LineWidth, Paint::LineColor]).unwrap();
+    let paint = layers[0].try_property_plan([Paint::LineWidth, Paint::LineColor]).unwrap();
     let filters = [json!(["==", ["get", "class"], "road"]), json!([">", ["get", "rank"], 5])]
         .map(|f| Arc::new(compile_filter(&f, None).unwrap()));
     let plan = FilterPlan::new(&filters);
@@ -119,9 +119,9 @@ fn warmed_text_field_evaluation() {
     });
     let (layers, diagnostics) = CompiledLayers::compile(&style);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    let single_plan = layers[0].prepare_properties([StyleLayout::TextField]).unwrap();
-    let coalesce_plan = layers[1].prepare_properties([StyleLayout::TextField]).unwrap();
-    let americana_plan = layers[2].prepare_properties([StyleLayout::TextField]).unwrap();
+    let single_plan = layers[0].try_property_plan([StyleLayout::TextField]).unwrap();
+    let coalesce_plan = layers[1].try_property_plan([StyleLayout::TextField]).unwrap();
+    let americana_plan = layers[2].try_property_plan([StyleLayout::TextField]).unwrap();
     let direct_coalesce = compile_expression(
         &json!(["coalesce", ["get", "name_en"], ["get", "name"], ""]),
         &json!({"type": "formatted"}),

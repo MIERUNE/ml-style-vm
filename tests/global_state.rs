@@ -100,7 +100,7 @@ fn property_scan_tracks_state_snapshots_and_zoom_without_feature_tags() {
         }
     }]});
     let layers = CompiledLayers::compile(&style).0;
-    let plan = layers[0].prepare_properties([Paint::LineWidth, Paint::LineOffset, Paint::LineWidth]).unwrap();
+    let plan = layers[0].try_property_plan([Paint::LineWidth, Paint::LineOffset, Paint::LineWidth]).unwrap();
     let mut ctx = EvalContext::at_zoom(5.);
     for (state, zoom, width, offset) in [
         (None, 5., 3., 2.),
@@ -143,7 +143,7 @@ fn null_overrides_read_the_declared_default_across_scans() {
     assert!(width.dependencies().contains(Dependencies::GLOBAL_STATE));
     assert!(filter.dependencies().contains(Dependencies::GLOBAL_STATE));
     let mut scan = width.scan();
-    let properties = layer.prepare_properties([Paint::LineWidth]).unwrap();
+    let properties = layer.try_property_plan([Paint::LineWidth]).unwrap();
     let plan = FilterPlan::new(std::slice::from_ref(filter));
     let Value::Object(props) = Value::from_json(&json!({"w":7,"kind":"road"})) else { unreachable!() };
     let feature = Feature::new(Properties::Object(props));
@@ -288,7 +288,7 @@ fn filter_and_property_scans_keep_independent_environment_snapshots() {
     let layers = CompiledLayers::compile(&style).0;
     let layer = &layers[0];
     let filters = FilterPlan::new(std::slice::from_ref(layer.filter().unwrap()));
-    let props = layer.prepare_properties([Paint::LineWidth]).unwrap();
+    let props = layer.try_property_plan([Paint::LineWidth]).unwrap();
     let feature = Feature::default();
     let mut env = ml_style_vm::Environment::at_zoom(5.)
         .with_filter_zoom(10.)

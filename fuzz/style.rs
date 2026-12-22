@@ -266,7 +266,7 @@ fn check_line(doc: &Style, optimized: &Style, features: &[Feature]) {
                 checked.push(e);
             }
         }
-        let plan = layer.prepare_properties([LineOpacity, LineWidth, LineGapWidth, LineOffset, LineBlur, LineColor]);
+        let plan = layer.try_property_plan([LineOpacity, LineWidth, LineGapWidth, LineOffset, LineBlur, LineColor]).ok();
         for z in ZOOMS {
             let mut scan = plan.as_ref().map(|p| p.scan(&ml_style_vm::Environment::at_zoom(z)));
             for feature in features {

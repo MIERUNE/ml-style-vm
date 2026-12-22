@@ -66,7 +66,7 @@ pub mod filter_profile;
 pub mod plan {
     #[cfg(any(test, feature = "internal-testing"))]
     pub use crate::compiler::fused::{FilterBatch, FilterResult, FilterSet, FilterSlot};
-    pub use crate::compiler::fused::{FilterPlan, FilterScan};
+    pub use crate::compiler::fused::{FilterPlan, FilterScan, FilterStats};
     pub use crate::style::batch::matcher::{FilterGroup, Matcher, MatcherError, MatcherScan, Matches};
     pub use crate::style::batch::{
         LayerPlan, LayerPlanError, LayerPlanErrorKind, LayerScan, LayerScanError, PropertyPlan, PropertyScan,

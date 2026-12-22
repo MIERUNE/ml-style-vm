@@ -185,7 +185,7 @@ fn section(count: u32, order: &str) {
     // programs for a zoom interval, so repeated builds exclude that first cost.
     let build = [
         |layers: &CompiledLayers| {
-            drop(black_box(layers.iter().map(|l| l.prepare_properties(KEYS).unwrap()).collect::<Vec<_>>()))
+            drop(black_box(layers.iter().map(|l| l.try_property_plan(KEYS).unwrap()).collect::<Vec<_>>()))
         },
         |layers: &CompiledLayers| {
             // The first scan now builds the filter program for this interval.
@@ -211,7 +211,7 @@ fn section(count: u32, order: &str) {
          property plans {d:.1} us, layer plan + first scan {e:.1} us"
     ));
 
-    let properties: Vec<_> = layers.iter().map(|l| l.prepare_properties(KEYS).unwrap()).collect();
+    let properties: Vec<_> = layers.iter().map(|l| l.try_property_plan(KEYS).unwrap()).collect();
     let plan = LayerPlan::new(layers.iter(), KEYS).unwrap();
     let setup = Setup { layers: &layers, features: &features, buckets: &buckets, properties: &properties, plan: &plan };
     let mut kept = Scans::new(&setup);

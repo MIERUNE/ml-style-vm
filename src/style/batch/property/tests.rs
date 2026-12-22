@@ -40,7 +40,7 @@ fn borrowed_property_rows_remain_correct_at_the_cache_limit() {
             "line-width":["+",["number",["get","w"],0],["number",["get","d"],0]],
             "line-offset":["number",["get","d"],0]}}
     ]}));
-    let plan = doc.layers()[0].prepare_properties([Paint::LineWidth, Paint::LineOffset]).unwrap();
+    let plan = doc.layers()[0].try_property_plan([Paint::LineWidth, Paint::LineOffset]).unwrap();
     let mut scan = plan.scan(&Environment::default());
     let table = Arc::new(TagTable::new(
         vec!["w".into(), "d".into()],
@@ -68,7 +68,7 @@ fn property_rows_follow_dictionary_changes_and_skip_feature_state() {
             "line-blur":["number",["feature-state","blur"],0]}}
     ]}));
     let layer = &doc.layers()[0];
-    let plan = layer.prepare_properties([Paint::LineWidth, Paint::LineOffset]).unwrap();
+    let plan = layer.try_property_plan([Paint::LineWidth, Paint::LineOffset]).unwrap();
     let mut scan = plan.scan(&Environment::at_zoom(3.));
     let table = |w| {
         Arc::new(TagTable::new(
@@ -94,7 +94,7 @@ fn property_rows_follow_dictionary_changes_and_skip_feature_state() {
             assert_eq!(scan.evaluate(&f)[0].as_f64(), Some(width));
         }
     }
-    let plan = layer.prepare_properties([Paint::LineWidth, Paint::LineBlur]).unwrap();
+    let plan = layer.try_property_plan([Paint::LineWidth, Paint::LineBlur]).unwrap();
     let mut scan = plan.scan(&Environment::at_zoom(3.));
     let f = Feature::new(Properties::tags(table(5.), 0..4));
     for blur in [1., 2., 1., 3., 2.] {
@@ -117,7 +117,7 @@ fn single_key_global_state_expression_uses_tag_dictionary_memo() {
             }
         }]
     }));
-    let plan = doc.layers()[0].prepare_properties([Paint::LineWidth]).unwrap();
+    let plan = doc.layers()[0].try_property_plan([Paint::LineWidth]).unwrap();
     assert!(matches!(plan.programs[0].memo, Memo::Tag(0)));
 
     let table = Arc::new(TagTable::new(vec!["w".into()], vec![Value::Number(3.), Value::Number(5.)], vec![0, 0, 0, 1]));
@@ -149,7 +149,7 @@ fn continuous_color_scan_reuses_exclusive_arc_without_aliasing() {
         }]
     }));
     let layer = &doc.layers()[0];
-    let plan = layer.prepare_properties([Paint::FillColor]).unwrap();
+    let plan = layer.try_property_plan([Paint::FillColor]).unwrap();
     let count = 128u32;
     let values = (0..count).map(|i| Value::Number(f64::from(i) / f64::from(count))).collect();
     let tags = (0..count).flat_map(|i| [0, i]).collect();

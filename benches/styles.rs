@@ -114,7 +114,7 @@ fn compare_filters<'a>(
                 if mode == 1 {
                     let start = out.len();
                     out.resize(start + filters.len(), false);
-                    hits += plan.evaluate(&ctx, &mut out[start..]);
+                    hits += plan.evaluate(&ctx, &mut out[start..]).decided_without_evaluation;
                     continue;
                 }
                 out.extend(filters[..].iter().map(|f| predicate(f, &mut ctx)));
@@ -186,10 +186,10 @@ fn measure(input: &[u8], tile: Option<&mvt::Input>) {
             compare(&format!("filter plan {name}"), ["single", "many", "reused scan"], |mode, out| {
                 out.resize(features.len() * width, false);
                 if mode == 2 {
-                    return scan.evaluate_many(features, out) * width;
+                    return scan.evaluate_many(features, out).copied_rows * width;
                 }
                 if mode == 1 {
-                    return plan.evaluate_many(&ctx, features, out) * width;
+                    return plan.evaluate_many(&ctx, features, out).copied_rows * width;
                 }
                 for (feature, row) in features.iter().zip(out.chunks_exact_mut(width)) {
                     ctx.set_feature(feature);
@@ -215,7 +215,7 @@ fn measure(input: &[u8], tile: Option<&mvt::Input>) {
             continue;
         }
         let plan =
-            l.prepare_properties([LineOpacity, LineWidth, LineGapWidth, LineOffset, LineBlur, LineColor]).unwrap();
+            l.try_property_plan([LineOpacity, LineWidth, LineGapWidth, LineOffset, LineBlur, LineColor]).unwrap();
         let name = tile.and(l.source_layer());
         by_layer.entry(name).or_insert_with(Vec::new).push((props, l.paint(LineColor), plan));
     }

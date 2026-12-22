@@ -23,7 +23,7 @@ create one scan per worker. Choose `FilterPlan` for boolean decisions,
 For a tile of features that still need filtering, start with
 `LayerPlan` and `scan.evaluate_many`. A renderer that already caches filter
 matches can skip filtering and evaluate paint only for the matching features.
-For that path, use `layer.prepare_properties(keys)` or `property.scan()`. When comparing these paths,
+For that path, use `layer.try_property_plan(keys)` or `property.scan()`. When comparing these paths,
 include the cost of selecting features only if the renderer needs to do it.
 
 `Globals` holds zoom, pitch, bearing, relative symbol depth and global state. An `Environment` adds
@@ -377,7 +377,7 @@ Reuse the plan across zooms while the filter list is unchanged. Each scan binds 
 `Layer::property_plan` accepts paint keys, layout keys, or a mixture using
 `Property::Paint` and `Property::Layout`, substituting `Value::Null` for any
 unavailable key so callers do not need a separate scalar fallback path. Use
-`Layer::prepare_properties` when unavailable keys should return `None`, or
+`Layer::try_property_plan` when an unavailable key should return a `LayerPlanError`, or
 `PropertyPlan::new` with borrowed property values to select outputs from
 different layers without applying their filters. The plan owns the selection
 and shares the compiled expressions. It can be stored alongside the document
@@ -655,7 +655,7 @@ and `RuntimeError`, so callers can propagate failures with `?`.
 ## Evaluate line properties
 
 For features that have already passed a line layer's filter, use
-`layer.prepare_properties([Paint::LineWidth, Paint::LineColor])` to select
+`layer.try_property_plan([Paint::LineWidth, Paint::LineColor])` to select
 the properties to evaluate. Create a scan with `plan.scan(&env)` and read
 `scan.evaluate(feature)` in the requested order. Consume the returned slice
 before the next call. Use `evaluate_with_state` for per-feature state.
