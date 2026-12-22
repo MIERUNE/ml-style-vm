@@ -95,6 +95,7 @@ Archives still require a trusted source.
 
 ### 3.3 Stateful model-based testing for caches and incremental compilation
 - **Location**: `src/style/incremental.rs`, `src/style/batch/`, `src/scan.rs`.
+- [Generated style revisions](../measurements/fuzz-seeds.md#generated-style-revisions) check a retained `StyleCompiler` and `LayerPlan` scans through edits to line layers, changes to state and a return to the original document.
 - **Idea**: Model `StyleCompiler`, `FilterPlan` (4-slot zoom cache), `PropertyPlan`, `LayerPlan`, and `ExpressionScan` as state machines driven by randomized operation sequences (edits, zoom sweeps, `GlobalState` overrides, `TagTable` rotations, `image_lookup` / `script_support` changes, archive round-trips) and assert bit-exact equivalence against a fresh non-caching reference evaluation after every step.
 
 ### 3.4 Schema-driven single source of truth for spec rules
@@ -110,8 +111,8 @@ Archives still require a trusted source.
 Partially implemented. [Expression replay](../measurements/expression-replay/README.md)
 uses one Node process per comparison and reduces failing requests. The
 [upstream tests](../development.md#upstream-comparisons) also compare generated
-filters and existing GL JS styles. Generating complete styles and reducing
-document-level differences remain open. Track confirmed discrepancies in
+filters and existing GL JS styles. Comparing generated styles with JS and
+reducing document-level JS differences remain open. Track confirmed discrepancies in
 [VM equivalence](formal-vm-equivalence.md). The first confirmed upstream bug
 is the [property name and `match` label lookup](../compatibility.md#property-names-and-match-labels).
 
@@ -121,8 +122,12 @@ The two expression inputs now support type-directed mutation and generation
 for numbers, booleans, strings and colors in `fuzz/typed.rs`. Both targets
 also retain byte and unrestricted JSON edits. [Measurements](../measurements/fuzz-seeds.md#typed-mutations)
 compare compiled results and coverage under a fixed CPU budget.
-Varying whole style documents and `TagTable` layouts and structure-aware
-archive mutation remain open.
+The [style harness comparison](../measurements/fuzz-seeds.md#style-harness-throughput)
+also measures the effect of reusing identical evaluations on a fixed corpus.
+The [document target](../measurements/fuzz-seeds.md#generated-style-revisions)
+generates GeoJSON line styles with one to three parent layers and one to
+three references. Other layer types, varying `TagTable` layouts in those
+documents and structure-aware archive mutation remain open.
 
 ### 4.3 Real-style VM fallback & coverage dashboard
 

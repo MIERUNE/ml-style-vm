@@ -69,8 +69,10 @@ the parser with the VM, so independent Style Spec comparisons still matter.
 - **Grammar-based differential fuzzing** (partially addressed).
   [Typed mutations](../measurements/fuzz-seeds.md#typed-mutations) generate and
   edit expressions in the tree vs. VM, filter batch, filter and property plan,
-  and style optimizer checks. Whole-style generation, `LayerPlan`, grouped
-  matchers and comparisons with `Archive` round-trips remain open.
+  and style optimizer checks. [Generated style revisions](../measurements/fuzz-seeds.md#generated-style-revisions)
+  cover line layers and references, ordered `LayerPlan` results and archive
+  round-trips against a model. Extending this check to other layer types and
+  grouped matchers remains open.
 - **Automated Style Spec JS differential testing** (partially addressed).
   The [expression replay example](../measurements/expression-replay/README.md)
   compares generated or saved JSONL requests, checks boolean properties and

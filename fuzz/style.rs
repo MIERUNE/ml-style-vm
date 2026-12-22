@@ -101,7 +101,7 @@ fn outcome(e: &Expression, feature: &Feature, z: f64) -> Outcome {
 const PER_GEOMETRY: usize = 7;
 
 // The static analyses must agree with what evaluation actually observes.
-fn check_analysis(e: &Expression, features: &[Feature], filter: bool) {
+fn check_analysis(e: &Expression, features: &[Feature], filter: bool) -> Vec<[Outcome; ZOOMS.len()]> {
     let results: Vec<_> = features.iter().map(|f| ZOOMS.map(|z| outcome(e, f, z))).collect();
     let deps = e.dependencies();
     for (zi, z) in ZOOMS.iter().enumerate() {
@@ -148,13 +148,13 @@ fn check_analysis(e: &Expression, features: &[Feature], filter: bool) {
     if filter {
         let constraints = e.filter_constraints(0.0..24.0);
         for (zi, &z) in ZOOMS.iter().enumerate() {
-            let matched: Vec<&Feature> = features
+            let mut matched = features
                 .iter()
                 .zip(&results)
                 .filter(|(_, r)| r[zi] == Outcome::Boolean(true))
                 .map(|(f, _)| f)
-                .collect();
-            if matched.is_empty() {
+                .peekable();
+            if matched.peek().is_none() {
                 continue;
             }
             assert!(
@@ -174,38 +174,46 @@ fn check_analysis(e: &Expression, features: &[Feature], filter: bool) {
             }
         }
     }
+    results
 }
 
 fn check_filter(input: &Json, features: &[Feature]) {
+    const FILTERS: usize = 4;
     let Ok(filter) = timed("compiling a filter", || compile_filter(input, None)) else { return };
-    let filter = Arc::new(filter);
-    check_analysis(&filter, features, true);
-    let fixed = [json!(["has", "x"]), json!(["==", ["get", "class"], "road"]), json!(["<", ["zoom"], 8])];
-    let mut filters = vec![filter.clone()];
-    filters.extend(fixed.iter().map(|f| Arc::new(compile_filter(f, None).unwrap())));
-    let refs: Vec<&_> = filters.iter().map(Arc::as_ref).collect();
-    let batches = FilterBatch::compile(&refs);
+    let reference = check_analysis(&filter, features, true);
+    static FIXED: LazyLock<[Json; 3]> =
+        LazyLock::new(|| [json!(["has", "x"]), json!(["==", ["get", "class"], "road"]), json!(["<", ["zoom"], 8])]);
+    let [has, class, zoom] = FIXED.each_ref().map(|f| Arc::new(compile_filter(f, None).unwrap()));
+    let filters: [_; FILTERS] = [Arc::new(filter), has, class, zoom];
+    let filter = &filters[0];
+    let batches = FilterBatch::compile(&filters.each_ref().map(Arc::as_ref));
     let plan = FilterPlan::new(&filters);
-    for z in ZOOMS {
+    let mut many = vec![true; features.len() * filters.len()];
+    let mut scanned = vec![false; many.len()];
+    for (zi, z) in ZOOMS.into_iter().enumerate() {
         let mut ctx = EvalContext::at_zoom(z);
         let mut scan = plan.scan(&ml_style_vm::Environment::at_zoom(z));
         let mut expression = filter.scan();
-        let mut many = vec![true; features.len() * filters.len()];
+        // Start with opposite values so missing writes show up even on reused buffers.
+        many.fill(true);
+        scanned.fill(false);
         timed("evaluate_many", || plan.evaluate_many(&ctx, features, &mut many));
-        let mut scanned = vec![false; many.len()];
         scan.evaluate_many(features, &mut scanned);
         assert_eq!(scanned, many, "scan.evaluate_many z={z}");
-        for (feature, row) in features.iter().zip(many.chunks_exact(filters.len())) {
+        for (fi, (feature, row)) in features.iter().zip(many.chunks_exact(filters.len())).enumerate() {
             ctx.set_feature(feature);
-            let expected: Vec<bool> =
-                filters.iter().map(|f| matches!(f.evaluate_tree(&ctx), Ok(Value::Bool(true)))).collect();
+            let mut expected = [false; FILTERS];
+            expected[0] = reference[fi][zi] == Outcome::Boolean(true);
+            for (slot, f) in expected[1..].iter_mut().zip(&filters[1..]) {
+                *slot = matches!(f.evaluate_tree(&ctx), Ok(Value::Bool(true)));
+            }
             let public = matches!(timed("evaluating a filter", || filter.evaluate(&ctx)), Value::Bool(true));
             assert_eq!(public, expected[0], "evaluate z={z} {feature:?}");
             assert_eq!(row, &expected[..], "evaluate_many z={z} {feature:?}");
-            let mut single = vec![false; filters.len()];
+            let mut single = [false; FILTERS];
             plan.evaluate(&ctx, &mut single);
             assert_eq!(single, expected, "plan.evaluate z={z} {feature:?}");
-            let mut local = vec![true; filters.len()];
+            let mut local = [true; FILTERS];
             scan.evaluate(feature, &mut local);
             assert_eq!(local, expected, "plan scan z={z} {feature:?}");
             assert_eq!(matches!(expression.evaluate(&ctx), Value::Bool(true)), expected[0]);
@@ -219,10 +227,10 @@ fn check_filter(input: &Json, features: &[Feature]) {
                     }
                 }
                 if let Some(indices) = result.matching_indices() {
-                    let want: Vec<_> =
-                        expected[range.clone()].iter().enumerate().filter_map(|(i, &b)| b.then_some(i)).collect();
-                    assert_eq!(indices.collect::<Vec<_>>(), want, "matching_indices z={z}");
-                    assert_eq!(result.may_match(&all), !want.is_empty(), "may_match z={z}");
+                    let want = &expected[range.clone()];
+                    let matches = want.iter().enumerate().filter_map(|(i, &b)| b.then_some(i));
+                    assert!(indices.eq(matches), "matching_indices z={z} expected {want:?}");
+                    assert_eq!(result.may_match(&all), want.contains(&true), "may_match z={z}");
                 } else {
                     assert!(result.may_match(&all), "may_match without indices z={z}");
                 }
@@ -242,30 +250,44 @@ fn line_style(input: &Json) -> Json {
         }
         Json::Object(p)
     };
-    let as_number = json!(["number", input, 1]);
-    let as_color = json!(["to-color", input, "red"]);
-    let mut colored = paint(&as_number);
-    colored["line-color"] = as_color;
-    json!({"version": 8, "sources": {"s": {"type": "vector"}}, "layers": [
-        {"id": "a", "type": "line", "source": "s", "source-layer": "l", "paint": paint(input)},
-        {"id": "b", "type": "line", "source": "s", "source-layer": "l", "paint": colored},
-    ]})
+    static TEMPLATE: LazyLock<Json> = LazyLock::new(|| {
+        json!({
+            "version": 8, "sources": {"s": {"type": "vector"}}, "layers": [
+                {"id": "a", "type": "line", "source": "s", "source-layer": "l"},
+                {"id": "b", "type": "line", "source": "s", "source-layer": "l"},
+            ]
+        })
+    });
+    // Move both paint maps into the document without serializing their subtrees again.
+    let mut style = TEMPLATE.clone();
+    style["layers"][0]["paint"] = paint(input);
+    let mut colored = paint(&json!(["number", input, 1]));
+    colored["line-color"] = json!(["to-color", input, "red"]);
+    style["layers"][1]["paint"] = colored;
+    style
 }
 
-fn check_line(doc: &Style, optimized: &Style, features: &[Feature]) {
-    assert_eq!(optimized.layers().len(), doc.layers().len());
-    let mut checked = Vec::new();
+fn check_line(doc: &Style, optimized: Option<&Style>, features: &[Feature]) {
+    if let Some(other) = optimized {
+        assert_eq!(other.layers().len(), doc.layers().len());
+    }
     for (i, layer) in doc.layers().iter().enumerate() {
         use ml_style_vm::style::Paint::*;
         let original = PAINT.map(|key| layer.paint(key));
-        let rewritten = PAINT.map(|key| optimized.layers()[i].paint(key));
-        // The style compiler can share one expression across several properties.
-        for e in original.iter().filter_map(|p| p.as_expression()) {
-            if !checked.iter().any(|&other| std::ptr::eq(e, other)) {
-                check_analysis(e, features, false);
-                checked.push(e);
+        let rewritten = optimized.map(|other| PAINT.map(|key| other.layers()[i].paint(key)));
+        // Reuse a scalar result only when both properties point to the very
+        // same expression (including its default). Check every output slot.
+        let sources: [usize; PAINT.len()] = std::array::from_fn(|j| {
+            let Some(expr) = original[j].as_expression() else { return j };
+            if let Some(first) =
+                original[..j].iter().position(|p| p.as_expression().is_some_and(|e| std::ptr::eq(e, expr)))
+            {
+                return first;
             }
-        }
+            check_analysis(expr, features, false);
+            j
+        });
+        let mut expected = [const { Outcome::Null }; PAINT.len()];
         let plan = layer.try_property_plan([LineOpacity, LineWidth, LineGapWidth, LineOffset, LineBlur, LineColor]).ok();
         for z in ZOOMS {
             let mut scan = plan.as_ref().map(|p| p.scan(&ml_style_vm::Environment::at_zoom(z)));
@@ -276,34 +298,51 @@ fn check_line(doc: &Style, optimized: &Style, features: &[Feature]) {
                     assert_eq!(values.len(), PAINT.len());
                 }
                 for (j, key) in PAINT.iter().enumerate() {
-                    let want = bits(&original[j].evaluate(&ctx));
-                    if let Some(values) = row {
-                        assert_eq!(bits(&values[j]), want, "scan layer {i} {key} z={z} {feature:?}");
+                    if sources[j] == j {
+                        expected[j] = bits(&original[j].evaluate(&ctx));
                     }
-                    assert_eq!(bits(&rewritten[j].evaluate(&ctx)), want, "optimized layer {i} {key} z={z} {feature:?}");
+                    let want = &expected[sources[j]];
+                    if let Some(values) = row {
+                        assert_eq!(&bits(&values[j]), want, "scan layer {i} {key} z={z} {feature:?}");
+                    }
+                    if let Some(props) = &rewritten {
+                        assert_eq!(
+                            &bits(&props[j].evaluate(&ctx)),
+                            want,
+                            "optimized layer {i} {key} z={z} {feature:?}"
+                        );
+                    }
                 }
             }
         }
     }
 }
 
-fn check_optimizer(mut optimized: Json, original: &Style, features: &[Feature]) {
+fn check_style(style: Json, features: &[Feature]) {
+    let mut optimized = style.clone();
     timed("optimizing", || optimize(&mut optimized));
-    let mut again = optimized.clone();
-    optimize(&mut again);
-    assert_eq!(again, optimized, "optimize is not idempotent");
-    let doc = timed("compiling an optimized style", || Style::parse_lenient(optimized));
-    check_line(original, &doc, features);
+    // Compare the actual output, including signed zero and object key order.
+    // A no-op still exercises idempotence, analysis and every property scan.
+    let once = serde_json::to_vec(&optimized).unwrap();
+    let changed = once != serde_json::to_vec(&style).unwrap();
+    let original = timed("compiling a style", || Style::parse_lenient(style));
+    let rewritten = changed.then(|| timed("compiling an optimized style", || Style::parse_lenient(optimized.clone())));
+    optimize(&mut optimized);
+    assert!(once == serde_json::to_vec(&optimized).unwrap(), "optimize is not idempotent");
+    check_line(&original, rewritten.as_ref(), features);
 }
 
 fn check_properties(input: &Json) {
-    for spec in [
-        json!({"type": "number", "property-type": "data-driven", "expression": {"interpolated": true, "parameters": ["zoom", "feature"]}}),
-        json!({"type": "color", "property-type": "data-driven", "expression": {"interpolated": true, "parameters": ["zoom", "feature"]}}),
-        json!({"type": "formatted", "property-type": "data-driven", "tokens": true, "expression": {"interpolated": false, "parameters": ["zoom", "feature"]}}),
-        json!({"type": "array", "value": "number", "property-type": "data-constant", "expression": {"interpolated": false, "parameters": ["zoom"]}}),
-    ] {
-        let _ = timed("compiling a property", || compile_property_expression(input, &spec, None));
+    static SPECS: LazyLock<[Json; 4]> = LazyLock::new(|| {
+        [
+            json!({"type": "number", "property-type": "data-driven", "expression": {"interpolated": true, "parameters": ["zoom", "feature"]}}),
+            json!({"type": "color", "property-type": "data-driven", "expression": {"interpolated": true, "parameters": ["zoom", "feature"]}}),
+            json!({"type": "formatted", "property-type": "data-driven", "tokens": true, "expression": {"interpolated": false, "parameters": ["zoom", "feature"]}}),
+            json!({"type": "array", "value": "number", "property-type": "data-constant", "expression": {"interpolated": false, "parameters": ["zoom"]}}),
+        ]
+    });
+    for spec in SPECS.iter() {
+        let _ = timed("compiling a property", || compile_property_expression(input, spec, None));
     }
 }
 
@@ -318,8 +357,6 @@ pub unsafe extern "C" fn LLVMFuzzerTestOneInput(data: *const u8, size: usize) ->
     let Ok(input) = serde_json::from_slice::<Json>(bytes) else { return -1 };
     check_properties(&input);
     check_filter(&input, &FEATURES);
-    let style = line_style(&input);
-    let doc = timed("compiling a style", || Style::parse_lenient(style.clone()));
-    check_optimizer(style, &doc, &FEATURES);
+    check_style(line_style(&input), &FEATURES);
     0
 }

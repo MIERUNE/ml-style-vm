@@ -5,7 +5,7 @@
 //! 1. Internal VM equivalence (`evaluate_tree` vs compiled bytecode `try_evaluate`,
 //!    bound vs runtime `global-state` overrides).
 //! 2. Upstream `@maplibre/maplibre-gl-style-spec` agreement through a persistent
-//!    JSON-Lines Node oracle (`scripts/expression-oracle.mjs`) when `ML_STYLE_SPEC`
+//!    JSON-Lines Node oracle (`examples/expression_replay/oracle.mjs`) when `ML_STYLE_SPEC`
 //!    is set, shrinking any discrepancy to a minimal JSON counterexample.
 use ml_style_vm::{
     EvalContext, Feature, GeometryType, GlobalState, Object, Properties, Value, compile_expression,
@@ -13,401 +13,33 @@ use ml_style_vm::{
 };
 use proptest::prelude::*;
 use serde_json::{Value as J, json};
-use std::io::{BufRead, BufReader, Write};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::{Arc, Mutex, OnceLock};
 
-// ---------------------------------------------------------------------------
-// Lossless wire encoding shared with `scripts/expression-oracle.mjs`
-// ---------------------------------------------------------------------------
+// Share the replay protocol and reduction logic while keeping the property tests' numeric bound.
+#[path = "../examples/expression_replay/diff.rs"]
+mod diff;
+#[path = "../examples/expression_replay/known.rs"]
+mod known;
+#[path = "../examples/expression_replay/wire.rs"]
+mod wire;
 
-#[derive(Debug, Clone, PartialEq)]
-enum EncodedNum {
-    Nan,
-    PosInf,
-    NegInf,
-    NegZero,
-    Finite(f64),
+// Preserve the property suite's tolerance across platform math libraries.
+// The replay CLI uses its tighter 4/64 ULP bounds for numerical investigations.
+fn close(x: f64, y: f64, _: bool) -> bool {
+    (x - y).abs() <= 1e-9 * x.abs().max(y.abs()).max(1.)
 }
 
-impl EncodedNum {
-    fn from_f64(v: f64) -> Self {
-        if v.is_nan() {
-            Self::Nan
-        } else if v == f64::INFINITY {
-            Self::PosInf
-        } else if v == f64::NEG_INFINITY {
-            Self::NegInf
-        } else if v == 0.0 && v.is_sign_negative() {
-            Self::NegZero
-        } else {
-            Self::Finite(v)
-        }
-    }
-
-    fn from_json(v: &J) -> Self {
-        match v["t"].as_str().unwrap_or("") {
-            "nan" => Self::Nan,
-            "inf" => Self::PosInf,
-            "-inf" => Self::NegInf,
-            "-0" => Self::NegZero,
-            "num" => Self::Finite(v["v"].as_f64().unwrap()),
-            other => panic!("unexpected encoded number tag: {other:?} in {v}"),
-        }
-    }
-
-    fn approx_eq(&self, other: &Self, tol: f64) -> bool {
-        match (self, other) {
-            (Self::Nan, Self::Nan)
-            | (Self::PosInf, Self::PosInf)
-            | (Self::NegInf, Self::NegInf)
-            | (Self::NegZero, Self::NegZero) => true,
-            (Self::Finite(a), Self::Finite(b)) => {
-                if a.to_bits() == b.to_bits() {
-                    return true;
-                }
-                let diff = (a - b).abs();
-                let scale = a.abs().max(b.abs()).max(1.0);
-                diff <= tol * scale
-            }
-            _ => false,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq)]
-struct EncodedSection {
-    text: String,
-    image: Option<(String, bool)>,
-    scale: Option<EncodedNum>,
-    font_stack: Option<String>,
-    text_color: Option<[EncodedNum; 4]>,
-    vertical_align: Option<String>,
-}
-
-impl EncodedSection {
-    fn approx_eq(&self, other: &Self, tol: f64) -> bool {
-        let scale_eq = match (&self.scale, &other.scale) {
-            (None, None) => true,
-            (Some(a), Some(b)) => a.approx_eq(b, tol),
-            _ => false,
-        };
-        let color_eq = match (&self.text_color, &other.text_color) {
-            (None, None) => true,
-            (Some(a), Some(b)) => a.iter().zip(b).all(|(x, y)| x.approx_eq(y, tol)),
-            _ => false,
-        };
-        self.text == other.text
-            && self.image == other.image
-            && scale_eq
-            && self.font_stack == other.font_stack
-            && color_eq
-            && self.vertical_align == other.vertical_align
-    }
-}
-
-#[derive(Debug, Clone, PartialEq)]
-enum EncodedValue {
-    Null,
-    Undefined,
-    Bool(bool),
-    Num(EncodedNum),
-    Str(String),
-    Color([EncodedNum; 4]),
-    Formatted(Vec<EncodedSection>),
-    Image { name: String, available: bool },
-    Padding([EncodedNum; 4]),
-    Projection { from: String, to: String, transition: EncodedNum },
-    Array(Vec<EncodedValue>),
-    Object(Vec<(String, EncodedValue)>),
-    Other(String),
-}
-
-fn encode_vm_color(c: &ml_style_vm::color::Color) -> [EncodedNum; 4] {
-    let [r, g, b, a] = c.rgba();
-    [EncodedNum::from_f64(r * a), EncodedNum::from_f64(g * a), EncodedNum::from_f64(b * a), EncodedNum::from_f64(a)]
-}
-
-impl EncodedValue {
-    fn from_vm(v: &Value) -> Self {
-        match v {
-            Value::Null => Self::Null,
-            Value::Bool(b) => Self::Bool(*b),
-            Value::Number(n) => Self::Num(EncodedNum::from_f64(*n)),
-            Value::String(s) => Self::Str(s.to_string()),
-            Value::Color(c) => Self::Color(encode_vm_color(c)),
-            Value::Formatted(f) => Self::Formatted(
-                f.sections
-                    .iter()
-                    .map(|s| EncodedSection {
-                        text: s.text.clone(),
-                        image: s.image.as_ref().map(|i| (i.name.clone(), i.available)),
-                        scale: s.scale.map(EncodedNum::from_f64),
-                        font_stack: s.font_stack.clone(),
-                        text_color: s.text_color.as_ref().map(encode_vm_color),
-                        vertical_align: s.vertical_align.clone(),
-                    })
-                    .collect(),
-            ),
-            Value::ResolvedImage(i) => Self::Image { name: i.name.clone(), available: i.available },
-            Value::Padding(p) => Self::Padding([
-                EncodedNum::from_f64(p[0]),
-                EncodedNum::from_f64(p[1]),
-                EncodedNum::from_f64(p[2]),
-                EncodedNum::from_f64(p[3]),
-            ]),
-            Value::ProjectionDefinition(p) => Self::Projection {
-                from: p.from.clone(),
-                to: p.to.clone(),
-                transition: EncodedNum::from_f64(p.transition),
-            },
-            Value::NumberArray(nums) => Self::Array(nums.iter().map(|n| Self::Num(EncodedNum::from_f64(*n))).collect()),
-            Value::ColorArray(cols) => Self::Array(cols.iter().map(|c| Self::Color(encode_vm_color(c))).collect()),
-            Value::Array(items) => Self::Array(items.iter().map(Self::from_vm).collect()),
-            Value::Object(obj) => {
-                let mut entries: Vec<_> = obj.iter().map(|(k, val)| (k.to_string(), Self::from_vm(val))).collect();
-                entries.sort_by(|a, b| a.0.cmp(&b.0));
-                Self::Object(entries)
-            }
-            other => Self::Other(format!("{other:?}")),
-        }
-    }
-
-    fn from_json(v: &J) -> Self {
-        match v["t"].as_str().unwrap_or("") {
-            "null" => Self::Null,
-            "undefined" => Self::Undefined,
-            "bool" => Self::Bool(v["v"].as_bool().unwrap()),
-            "nan" | "inf" | "-inf" | "-0" | "num" => Self::Num(EncodedNum::from_json(v)),
-            "str" => Self::Str(v["v"].as_str().unwrap().to_owned()),
-            "color" => Self::Color([
-                EncodedNum::from_json(&v["r"]),
-                EncodedNum::from_json(&v["g"]),
-                EncodedNum::from_json(&v["b"]),
-                EncodedNum::from_json(&v["a"]),
-            ]),
-            "formatted" => Self::Formatted(
-                v["sections"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|s| EncodedSection {
-                        text: s["text"].as_str().unwrap().to_owned(),
-                        image: s["image"]
-                            .as_object()
-                            .map(|i| (i["name"].as_str().unwrap().to_owned(), i["available"].as_bool().unwrap())),
-                        scale: if s["scale"].is_null() { None } else { Some(EncodedNum::from_json(&s["scale"])) },
-                        font_stack: s["fontStack"].as_str().map(str::to_owned),
-                        text_color: if s["textColor"].is_null() {
-                            None
-                        } else {
-                            let tc = &s["textColor"];
-                            Some([
-                                EncodedNum::from_json(&tc["r"]),
-                                EncodedNum::from_json(&tc["g"]),
-                                EncodedNum::from_json(&tc["b"]),
-                                EncodedNum::from_json(&tc["a"]),
-                            ])
-                        },
-                        vertical_align: s["verticalAlign"].as_str().map(str::to_owned),
-                    })
-                    .collect(),
-            ),
-            "image" => Self::Image {
-                name: v["name"].as_str().unwrap().to_owned(),
-                available: v["available"].as_bool().unwrap(),
-            },
-            "padding" => {
-                let vals = v["v"].as_array().unwrap();
-                Self::Padding([
-                    EncodedNum::from_json(&vals[0]),
-                    EncodedNum::from_json(&vals[1]),
-                    EncodedNum::from_json(&vals[2]),
-                    EncodedNum::from_json(&vals[3]),
-                ])
-            }
-            "projection" => Self::Projection {
-                from: v["from"].as_str().unwrap().to_owned(),
-                to: v["to"].as_str().unwrap().to_owned(),
-                transition: EncodedNum::from_json(&v["transition"]),
-            },
-            "array" => Self::Array(v["v"].as_array().unwrap().iter().map(Self::from_json).collect()),
-            "object" => {
-                let mut entries: Vec<_> = v["entries"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|pair| {
-                        let arr = pair.as_array().unwrap();
-                        (arr[0].as_str().unwrap().to_owned(), Self::from_json(&arr[1]))
-                    })
-                    .collect();
-                entries.sort_by(|a, b| a.0.cmp(&b.0));
-                Self::Object(entries)
-            }
-            other => Self::Other(format!("{other}:{v}")),
-        }
-    }
-
-    fn approx_eq(&self, other: &Self, tol: f64) -> bool {
-        match (self, other) {
-            (Self::Null, Self::Null) | (Self::Undefined, Self::Undefined) => true,
-            (Self::Bool(a), Self::Bool(b)) => a == b,
-            (Self::Num(a), Self::Num(b)) => a.approx_eq(b, tol),
-            (Self::Str(a), Self::Str(b)) => a == b,
-            (Self::Color(a), Self::Color(b)) | (Self::Padding(a), Self::Padding(b)) => {
-                a.iter().zip(b).all(|(x, y)| x.approx_eq(y, tol))
-            }
-            (Self::Formatted(a), Self::Formatted(b)) => {
-                a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.approx_eq(y, tol))
-            }
-            (Self::Image { name: na, available: aa }, Self::Image { name: nb, available: ab }) => na == nb && aa == ab,
-            (
-                Self::Projection { from: fa, to: ta, transition: xa },
-                Self::Projection { from: fb, to: tb, transition: xb },
-            ) => fa == fb && ta == tb && xa.approx_eq(xb, tol),
-            (Self::Array(a), Self::Array(b)) => a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.approx_eq(y, tol)),
-            (Self::Object(a), Self::Object(b)) => {
-                a.len() == b.len() && a.iter().zip(b).all(|((ka, va), (kb, vb))| ka == kb && va.approx_eq(vb, tol))
-            }
-            _ => false,
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-enum Outcome {
-    Ok(EncodedValue),
-    RuntimeError(String),
-    Exception { name: String, message: String },
-}
-
-#[derive(Debug, Clone)]
-enum OracleResponse {
-    ParseError(Vec<String>),
-    ParseException { name: String, message: String },
-    Evaluated(Vec<Outcome>),
-}
-
-// ---------------------------------------------------------------------------
-// Persistent Node oracle process (spawned once per test binary)
-// ---------------------------------------------------------------------------
-
-struct OracleProcess {
-    _child: Child,
-    stdin: ChildStdin,
-    stdout: BufReader<ChildStdout>,
-}
-
-impl OracleProcess {
-    fn spawn(pkg: &std::ffi::OsStr) -> Self {
-        let mut child = Command::new("node")
-            .arg("scripts/expression-oracle.mjs")
-            .arg(pkg)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .expect("failed to spawn scripts/expression-oracle.mjs");
-        let stdin = child.stdin.take().unwrap();
-        let stdout = BufReader::new(child.stdout.take().unwrap());
-        Self { _child: child, stdin, stdout }
-    }
-
-    fn query(&mut self, request: &J) -> OracleResponse {
-        let payload = serde_json::to_string(request).expect("serialize oracle request");
-        self.stdin.write_all(payload.as_bytes()).expect("write oracle request");
-        self.stdin.write_all(b"\n").expect("write oracle newline");
-        self.stdin.flush().expect("flush oracle stdin");
-        let mut line = String::new();
-        let n = self.stdout.read_line(&mut line).expect("read oracle response");
-        assert!(n > 0, "expression-oracle.mjs exited unexpectedly");
-        let resp: J = serde_json::from_str(&line).expect("parse oracle response JSON");
-        match resp["status"].as_str().unwrap_or("") {
-            "parse_error" => OracleResponse::ParseError(
-                resp["errors"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|e| e["message"].as_str().unwrap_or("").to_owned())
-                    .collect(),
-            ),
-            "parse_exception" => OracleResponse::ParseException {
-                name: resp["name"].as_str().unwrap_or("Error").to_owned(),
-                message: resp["message"].as_str().unwrap_or("").to_owned(),
-            },
-            "ok" => {
-                let outcomes = resp["results"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|item| {
-                        if let Some(ok) = item.get("ok") {
-                            Outcome::Ok(EncodedValue::from_json(ok))
-                        } else if let Some(err) = item.get("runtime_error") {
-                            Outcome::RuntimeError(err.as_str().unwrap_or("").to_owned())
-                        } else if let Some(exc) = item.get("exception") {
-                            Outcome::Exception {
-                                name: exc["name"].as_str().unwrap_or("Error").to_owned(),
-                                message: exc["message"].as_str().unwrap_or("").to_owned(),
-                            }
-                        } else {
-                            panic!("unexpected oracle outcome: {item}");
-                        }
-                    })
-                    .collect();
-                OracleResponse::Evaluated(outcomes)
-            }
-            other => panic!("unexpected oracle status: {other:?} in {resp}"),
-        }
-    }
-}
-
-fn oracle() -> Option<&'static Mutex<OracleProcess>> {
-    static INSTANCE: OnceLock<Option<Mutex<OracleProcess>>> = OnceLock::new();
+fn oracle() -> Option<&'static Mutex<diff::Oracle>> {
+    static INSTANCE: OnceLock<Option<Mutex<diff::Oracle>>> = OnceLock::new();
     INSTANCE
-        .get_or_init(|| std::env::var_os("ML_STYLE_SPEC").map(|pkg| Mutex::new(OracleProcess::spawn(&pkg))))
-        .as_ref()
-}
-
-// ---------------------------------------------------------------------------
-// Documented intentional divergences (keep minimal and explicit)
-// ---------------------------------------------------------------------------
-
-const JS_PROTO_KEYS: &[&str] = &["toString", "constructor", "__proto__", "valueOf", "hasOwnProperty"];
-
-fn contains_known_divergence(expr: &J) -> bool {
-    let Some(arr) = expr.as_array() else { return false };
-    let op = arr.first().and_then(J::as_str).unwrap_or("");
-    // 1. Upstream `coercion.ts` omits `premultiplied = false` in `to-color` for `[r, g, b, a]` arrays.
-    if op == "to-color" && arr.iter().skip(1).any(|a| a == &json!(["get", "rgba_arr"])) {
-        return true;
-    }
-    // 2. Upstream plain JS object lookups collide with `Object.prototype` keys (`match`, `get`, `has`, `feature-state`).
-    if matches!(op, "get" | "has" | "feature-state")
-        && arr.get(1).and_then(J::as_str).is_some_and(|s| JS_PROTO_KEYS.contains(&s))
-    {
-        return true;
-    }
-    if op == "match"
-        && arr.iter().skip(2).any(|a| {
-            a.as_str().is_some_and(|s| JS_PROTO_KEYS.contains(&s))
-                || a.as_array()
-                    .is_some_and(|ls| ls.iter().any(|x| x.as_str().is_some_and(|s| JS_PROTO_KEYS.contains(&s))))
+        .get_or_init(|| {
+            std::env::var_os("ML_STYLE_SPEC").map(|dir| {
+                let mut oracle = diff::Oracle::start(std::path::Path::new(&dir)).expect("start Style Spec oracle");
+                oracle.numbers = close;
+                Mutex::new(oracle)
+            })
         })
-    {
-        return true;
-    }
-    // 3. `split` with empty delimiter splits Unicode scalar values rather than UTF-16 code units.
-    if op == "split" && arr.get(2).and_then(J::as_str) == Some("") {
-        return true;
-    }
-    // 4. Without `intl-collator` (ICU4X), built-in collator approximates search collation with ASCII order.
-    #[cfg(not(feature = "intl-collator"))]
-    if op == "collator" {
-        return true;
-    }
-    arr.iter().any(contains_known_divergence)
+        .as_ref()
 }
 
 // ---------------------------------------------------------------------------
@@ -668,9 +300,17 @@ fn str_expr() -> impl Strategy<Value = J> {
     })
 }
 
-fn collator_expr() -> impl Strategy<Value = J> {
-    (any::<bool>(), any::<bool>())
-        .prop_map(|(cs, ds)| json!(["collator", {"case-sensitive": cs, "diacritic-sensitive": ds}]))
+fn string_comparison(op: &'static str) -> impl Strategy<Value = J> {
+    // Locale-sensitive comparisons require ICU for JS parity. Still exercise
+    // the fallback implementation in the offline VM/tree tests.
+    let locale = cfg!(feature = "intl-collator") || std::env::var_os("ML_STYLE_SPEC").is_none();
+    (str_lit(), prop_key(), any::<bool>(), any::<bool>()).prop_map(move |(s, k, cs, ds)| {
+        let mut expr = json!([op, ["to-string", ["get", k]], s]);
+        if locale {
+            expr.as_array_mut().unwrap().push(json!(["collator", {"case-sensitive": cs, "diacritic-sensitive": ds}]));
+        }
+        expr
+    })
 }
 
 fn bool_expr() -> impl Strategy<Value = J> {
@@ -681,8 +321,8 @@ fn bool_expr() -> impl Strategy<Value = J> {
         dynamic_value().prop_map(|v| json!(["to-boolean", v])),
         (dynamic_value(), dynamic_value()).prop_map(|(a, b)| json!(["==", a, b])),
         (dynamic_value(), dynamic_value()).prop_map(|(a, b)| json!(["!=", a, b])),
-        (str_lit(), prop_key(), collator_expr()).prop_map(|(s, k, c)| json!(["==", ["to-string", ["get", k]], s, c])),
-        (str_lit(), prop_key(), collator_expr()).prop_map(|(s, k, c)| json!(["<", ["to-string", ["get", k]], s, c])),
+        string_comparison("=="),
+        string_comparison("<"),
         (num_lit(), prop_key()).prop_map(|(n, k)| json!(["<", ["to-number", ["get", k], 0], n])),
         (num_lit(), prop_key()).prop_map(|(n, k)| json!([">=", ["to-number", ["get", k], 0], n])),
         (prop_oneof![Just("=="), Just("!="), Just("<"), Just("<="), Just(">"), Just(">=")], num_expr(), num_expr())
@@ -789,27 +429,6 @@ struct EvalCase {
     feature_state: Arc<Object>,
 }
 
-fn decode_special_value(v: &J) -> Value {
-    if let Some(obj) = v.as_object() {
-        if let Some(tag) = obj.get("__special").and_then(J::as_str) {
-            return match tag {
-                "nan" => Value::Number(f64::NAN),
-                "inf" => Value::Number(f64::INFINITY),
-                "-inf" => Value::Number(f64::NEG_INFINITY),
-                "-0" => Value::Number(-0.0),
-                other => panic!("unknown __special tag: {other}"),
-            };
-        }
-        let map: Object =
-            obj.iter().map(|(k, val)| (Arc::<str>::from(k.as_str()), decode_special_value(val))).collect();
-        return Value::Object(Arc::new(map));
-    }
-    if let Some(arr) = v.as_array() {
-        return Value::Array(arr.iter().map(decode_special_value).collect());
-    }
-    Value::from_json(v)
-}
-
 fn build_cases() -> Vec<EvalCase> {
     let raw = vec![
         (
@@ -849,13 +468,13 @@ fn build_cases() -> Vec<EvalCase> {
     ];
     raw.into_iter()
         .map(|(zoom, feature_json, feature_state_json)| {
-            let Value::Object(props) = decode_special_value(&feature_json["properties"]) else { unreachable!() };
+            let Value::Object(props) = wire::decode(&feature_json["properties"]) else { unreachable!() };
             let mut feature = Feature::new(Properties::Object(props))
                 .with_geometry_type(GeometryType::from_mvt(feature_json["type"].as_u64().unwrap() as u32).unwrap());
             if let Some(id) = feature_json.get("id") {
-                feature.id = Some(decode_special_value(id));
+                feature.id = Some(wire::decode(id));
             }
-            let Value::Object(feature_state) = decode_special_value(&feature_state_json) else { unreachable!() };
+            let Value::Object(feature_state) = wire::decode(&feature_state_json) else { unreachable!() };
             EvalCase { zoom, feature_json, feature, feature_state_json, feature_state }
         })
         .collect()
@@ -881,55 +500,29 @@ fn check_expression(expr: &J, spec: &J) -> Result<(), TestCaseError> {
     let compiled_bound = compile_expression(expr, spec, Some(&gs));
     let compiled_unbound = compile_expression(expr, spec, None);
 
-    // Query upstream Style Spec oracle when ML_STYLE_SPEC is set.
-    let upstream = oracle().map(|o| {
+    if let Some(process) = oracle() {
         let req = json!({
-            "expression": expr,
-            "spec": spec,
-            "globalState": gs_json,
+            "expression": expr, "spec": spec, "globalState": gs_json,
             "cases": cases.iter().map(|c| json!({
-                "zoom": c.zoom,
-                "feature": c.feature_json,
-                "featureState": c.feature_state_json,
-                "availableImages": &available_images
+                "zoom": c.zoom, "feature": c.feature_json,
+                "featureState": c.feature_state_json, "availableImages": &available_images
             })).collect::<Vec<_>>(),
         });
-        o.lock().unwrap().query(&req)
-    });
-
-    let skip_known = contains_known_divergence(expr);
-
-    match (&compiled_bound, &upstream) {
-        (Err(rust_err), Some(OracleResponse::ParseError(_))) => {
-            prop_assert!(compiled_unbound.is_err(), "bound failed ({rust_err:?}) but unbound succeeded for {expr}");
-            return Ok(());
+        let mut js = process.lock().unwrap();
+        if let diff::Comparison::Difference(d) = js.check(&req).expect("compare Style Spec response") {
+            let report = known::classify(&mut js, &req, d, true).expect("reduce Style Spec discrepancy");
+            prop_assert!(report.get("known").is_some(), "Style Spec discrepancy: {}", report);
         }
-        (Err(rust_err), None) => {
-            prop_assert!(compiled_unbound.is_err(), "bound failed ({rust_err:?}) but unbound succeeded for {expr}");
-            return Ok(());
-        }
-        (Err(rust_err), Some(OracleResponse::Evaluated(_))) if !skip_known => {
-            return Err(TestCaseError::fail(format!(
-                "ml-style-vm rejected expression that Style Spec accepted:\nexpr: {expr}\nspec: {spec}\nerr: {rust_err:?}"
-            )));
-        }
-        (Ok(_), Some(OracleResponse::ParseError(js_errs))) if !skip_known => {
-            return Err(TestCaseError::fail(format!(
-                "ml-style-vm accepted expression that Style Spec rejected:\nexpr: {expr}\nspec: {spec}\njs_errs: {js_errs:?}"
-            )));
-        }
-        (_, Some(OracleResponse::ParseException { name, message })) if !skip_known => {
-            return Err(TestCaseError::fail(format!(
-                "Style Spec threw uncaught {name} during parse:\nexpr: {expr}\nspec: {spec}\nmessage: {message}"
-            )));
-        }
-        (Err(_), _) => return Ok(()),
-        _ => {}
     }
 
-    let bound = compiled_bound.unwrap();
+    let bound = match compiled_bound {
+        Ok(bound) => bound,
+        Err(rust_err) => {
+            prop_assert!(compiled_unbound.is_err(), "bound failed ({rust_err:?}) but unbound succeeded for {expr}");
+            return Ok(());
+        }
+    };
     let unbound = compiled_unbound.expect("bound compiled so unbound must also compile");
-    let tol = 1e-9;
 
     for (ci, c) in cases.iter().enumerate() {
         let ctx_bound = EvalContext::at_zoom(c.zoom)
@@ -943,10 +536,10 @@ fn check_expression(expr: &J, spec: &J) -> Result<(), TestCaseError> {
         let vm_unbound = unbound.try_evaluate(&ctx_unbound);
         match (&vm_bound, &vm_unbound) {
             (Ok(a), Ok(b)) => {
-                let ea = EncodedValue::from_vm(a);
-                let eb = EncodedValue::from_vm(b);
+                let ea = wire::encode(a);
+                let eb = wire::encode(b);
                 prop_assert!(
-                    ea.approx_eq(&eb, tol),
+                    diff::equivalent(&ea, &eb, false, close),
                     "bound vs unbound mismatch at case {ci}:\nexpr: {expr}\nbound: {ea:?}\nunbound: {eb:?}"
                 );
             }
@@ -963,10 +556,10 @@ fn check_expression(expr: &J, spec: &J) -> Result<(), TestCaseError> {
             let tree = bound.evaluate_tree(&ctx_bound);
             match (&vm_bound, &tree) {
                 (Ok(a), Ok(b)) => {
-                    let ea = EncodedValue::from_vm(a);
-                    let eb = EncodedValue::from_vm(b);
+                    let ea = wire::encode(a);
+                    let eb = wire::encode(b);
                     prop_assert!(
-                        ea.approx_eq(&eb, tol),
+                        diff::equivalent(&ea, &eb, false, close),
                         "VM vs tree mismatch at case {ci}:\nexpr: {expr}\nvm: {ea:?}\ntree: {eb:?}"
                     );
                 }
@@ -974,41 +567,6 @@ fn check_expression(expr: &J, spec: &J) -> Result<(), TestCaseError> {
                 _ => {
                     return Err(TestCaseError::fail(format!(
                         "VM vs tree error mismatch at case {ci}:\nexpr: {expr}\nvm: {vm_bound:?}\ntree: {tree:?}"
-                    )));
-                }
-            }
-        }
-
-        // 2. Upstream Style Spec comparison (when ML_STYLE_SPEC is set).
-        if !skip_known && let Some(OracleResponse::Evaluated(outcomes)) = &upstream {
-            match (&vm_bound, &outcomes[ci]) {
-                (Ok(v), Outcome::Ok(js_val)) => {
-                    let rust_val = EncodedValue::from_vm(v);
-                    prop_assert!(
-                        rust_val.approx_eq(js_val, tol),
-                        "ml-style-vm vs Style Spec value mismatch at case {ci} (zoom={}):\nexpr: {expr}\nspec: {spec}\nrust: {rust_val:?}\njs:   {js_val:?}",
-                        c.zoom
-                    );
-                }
-                (Err(_), Outcome::RuntimeError(msg)) => {
-                    let _ = msg;
-                }
-                (rust_out, Outcome::Exception { name, message }) => {
-                    return Err(TestCaseError::fail(format!(
-                        "Style Spec threw uncaught {name} at case {ci}:\nexpr: {expr}\nspec: {spec}\nrust: {rust_out:?}\njs exception: {name}: {message}"
-                    )));
-                }
-                (Ok(v), Outcome::RuntimeError(msg)) => {
-                    let rust_val = EncodedValue::from_vm(v);
-                    return Err(TestCaseError::fail(format!(
-                        "ml-style-vm succeeded but Style Spec threw RuntimeError at case {ci} (zoom={}):\nexpr: {expr}\nspec: {spec}\nrust: {rust_val:?}\njs runtime_error: {msg}",
-                        c.zoom
-                    )));
-                }
-                (Err(rust_err), Outcome::Ok(js_val)) => {
-                    return Err(TestCaseError::fail(format!(
-                        "ml-style-vm threw error but Style Spec succeeded at case {ci} (zoom={}):\nexpr: {expr}\nspec: {spec}\nrust err: {rust_err:?}\njs: {js_val:?}",
-                        c.zoom
                     )));
                 }
             }
@@ -1162,10 +720,10 @@ fn eval_vm_and_tree(expr: &J, spec: &J, ctx: &EvalContext) -> Result<Result<Valu
         let tree = compiled.evaluate_tree(ctx).map_err(|e| format!("{e:?}"));
         match (&vm, &tree) {
             (Ok(a), Ok(b)) => {
-                let ea = EncodedValue::from_vm(a);
-                let eb = EncodedValue::from_vm(b);
+                let ea = wire::encode(a);
+                let eb = wire::encode(b);
                 prop_assert!(
-                    ea.approx_eq(&eb, 1e-9),
+                    diff::equivalent(&ea, &eb, false, close),
                     "VM vs tree mismatch in invariant check:\nexpr: {expr}\nvm: {ea:?}\ntree: {eb:?}"
                 );
             }
@@ -1192,7 +750,7 @@ fn check_prototype_key_invariants(key: &str) -> Result<(), TestCaseError> {
     // Empty object and empty feature/feature-state must never report any key as present.
     for expr in [json!(["has", key, ["literal", {}]]), json!(["has", key])] {
         let val = eval_vm_and_tree(&expr, &bool_spec, &ctx)?.expect("has must not error");
-        prop_assert_eq!(EncodedValue::from_vm(&val), EncodedValue::Bool(false), "expr={}", expr);
+        prop_assert_eq!(wire::encode(&val), json!({"t":"bool","v":false}), "expr={}", expr);
     }
     for expr in [
         json!(["==", ["get", key, ["literal", {}]], null]),
@@ -1200,7 +758,7 @@ fn check_prototype_key_invariants(key: &str) -> Result<(), TestCaseError> {
         json!(["==", ["feature-state", key], null]),
     ] {
         let val = eval_vm_and_tree(&expr, &bool_spec, &ctx)?.expect("null eq must not error");
-        prop_assert_eq!(EncodedValue::from_vm(&val), EncodedValue::Bool(true), "expr={}", expr);
+        prop_assert_eq!(wire::encode(&val), json!({"t":"bool","v":true}), "expr={}", expr);
     }
     for expr in [
         json!(["to-string", ["get", key, ["literal", {}]]]),
@@ -1208,7 +766,7 @@ fn check_prototype_key_invariants(key: &str) -> Result<(), TestCaseError> {
         json!(["to-string", ["feature-state", key]]),
     ] {
         let val = eval_vm_and_tree(&expr, &str_spec, &ctx)?.expect("to-string on missing key must succeed");
-        prop_assert_eq!(EncodedValue::from_vm(&val), EncodedValue::Str(String::new()), "expr={}", expr);
+        prop_assert_eq!(wire::encode(&val), json!({"t":"str","v":""}), "expr={}", expr);
     }
 
     // `["array", itemType, expr]` only accepts "string" | "number" | "boolean".
@@ -1234,8 +792,8 @@ fn check_prototype_key_invariants(key: &str) -> Result<(), TestCaseError> {
     let eval_enum = compiled_enum.evaluate(&fctx);
     let expected_enum = if matches!(key, "butt" | "round") { key } else { "butt" };
     prop_assert_eq!(
-        EncodedValue::from_vm(&eval_enum),
-        EncodedValue::Str(expected_enum.to_owned()),
+        wire::encode(&eval_enum),
+        json!({"t":"str","v":expected_enum}),
         "enum accepted invalid key {:?}",
         key
     );
@@ -1306,8 +864,8 @@ fn check_boolean_and_ordering_invariants(a: &J, b: &J, x: &J, y: &J, n1: &J, n2:
             match (lhs.try_evaluate(&ctx), rhs.try_evaluate(&ctx)) {
                 (Ok(lv), Ok(rv)) => {
                     prop_assert_eq!(
-                        EncodedValue::from_vm(&lv),
-                        EncodedValue::from_vm(&rv),
+                        wire::encode(&lv),
+                        wire::encode(&rv),
                         "boolean law violated:\nlhs: {}\nrhs: {}",
                         lhs_j,
                         rhs_j
@@ -1500,7 +1058,7 @@ fn projection_and_number_format_safety_invariants() {
     let globe_feature = Feature::new(Properties::Object(Arc::new(globe_props))).with_geometry_type(GeometryType::Point);
     let globe_ctx = EvalContext::at_zoom(0.0).with_feature(&globe_feature);
     let res = compiled.try_evaluate(&globe_ctx).unwrap();
-    assert_eq!(EncodedValue::from_vm(&res), EncodedValue::Str("globe".to_owned()));
+    assert_eq!(wire::encode(&res), json!({"t":"str","v":"globe"}));
 
     // Malformed runtime locales in number-format must never panic.
     let str_spec = data_spec("string", json!(""));
@@ -1564,38 +1122,38 @@ fn prototype_keys_do_not_leak_in_vm() {
     // returning `true` for `["has", "toString"]`, `undefined` for `["to-string", ["get", "toString"]]`,
     // and throwing uncaught JS `TypeError` for `["upcase", ["to-string", ["get", "toString"]]]`.
     // Verify ml-style-vm stays spec-compliant and internally consistent on these keys.
-    let cases: &[(&str, J, J, EncodedValue)] = &[
-        ("has_toString", json!(["has", "toString"]), data_spec("boolean", json!(false)), EncodedValue::Bool(false)),
+    let cases: &[(&str, J, J, J)] = &[
+        ("has_toString", json!(["has", "toString"]), data_spec("boolean", json!(false)), json!({"t":"bool","v":false})),
         (
             "has_constructor",
             json!(["has", "constructor"]),
             data_spec("boolean", json!(false)),
-            EncodedValue::Bool(false),
+            json!({"t":"bool","v":false}),
         ),
-        ("has_proto", json!(["has", "__proto__"]), data_spec("boolean", json!(false)), EncodedValue::Bool(false)),
+        ("has_proto", json!(["has", "__proto__"]), data_spec("boolean", json!(false)), json!({"t":"bool","v":false})),
         (
             "has_toString_obj",
             json!(["has", "toString", ["literal", {}]]),
             data_spec("boolean", json!(false)),
-            EncodedValue::Bool(false),
+            json!({"t":"bool","v":false}),
         ),
         (
             "to_string_get_toString",
             json!(["to-string", ["get", "toString"]]),
             data_spec("string", json!("")),
-            EncodedValue::Str(String::new()),
+            json!({"t":"str","v":""}),
         ),
         (
             "upcase_to_string_get_toString",
             json!(["upcase", ["to-string", ["get", "toString"]]]),
             data_spec("string", json!("")),
-            EncodedValue::Str(String::new()),
+            json!({"t":"str","v":""}),
         ),
         (
             "feature_state_toString",
             json!(["to-string", ["feature-state", "toString"]]),
             data_spec("string", json!("")),
-            EncodedValue::Str(String::new()),
+            json!({"t":"str","v":""}),
         ),
     ];
     let eval_cases = build_cases();
@@ -1603,13 +1161,12 @@ fn prototype_keys_do_not_leak_in_vm() {
         .with_feature(&eval_cases[0].feature)
         .with_feature_state(&eval_cases[0].feature_state);
     for (name, expr, spec, expected) in cases {
-        assert!(contains_known_divergence(expr), "{name} should be tagged as known upstream divergence");
         let compiled = compile_expression(expr, spec, None).unwrap();
-        let actual = EncodedValue::from_vm(&compiled.try_evaluate(&ctx).unwrap());
+        let actual = wire::encode(&compiled.try_evaluate(&ctx).unwrap());
         assert_eq!(&actual, expected, "vm result mismatch for {name}");
         #[cfg(feature = "internal-testing")]
         {
-            let tree = EncodedValue::from_vm(&compiled.evaluate_tree(&ctx).unwrap());
+            let tree = wire::encode(&compiled.evaluate_tree(&ctx).unwrap());
             assert_eq!(&tree, expected, "tree result mismatch for {name}");
         }
     }

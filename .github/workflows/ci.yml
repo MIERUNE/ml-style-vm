@@ -210,7 +210,7 @@ jobs:
           result=$(z3 -T:30 scripts/numeric-cuts.smt2)
           echo "$result"
           test "$result" = unsat
-      - name: Smoke test expression, style and archive fuzzers
+      - name: Smoke test expression, style, document and archive fuzzers
         id: fuzz
         timeout-minutes: 12
         env:
@@ -228,6 +228,7 @@ jobs:
           node scripts/fuzz.ts -runs=50000 -exact_artifact_path="$RUNNER_TEMP/fuzz-input/expression"
           FUZZ_TARGET=style node scripts/fuzz.ts -runs=10000 -exact_artifact_path="$RUNNER_TEMP/fuzz-input/style"
           FUZZ_TARGET=archive node scripts/fuzz.ts -runs=10000 -exact_artifact_path="$RUNNER_TEMP/fuzz-input/archive"
+          FUZZ_TARGET=document node scripts/fuzz.ts -runs=1000 -exact_artifact_path="$RUNNER_TEMP/fuzz-input/document"
       - name: Save failing fuzz input
         if: failure() && steps.fuzz.outcome == 'failure'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
