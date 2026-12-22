@@ -216,7 +216,15 @@ Decoding is outside the timed loops. The benchmark preserves feature IDs, geomet
 
 `cargo bench --bench feature_ops` measures `index-of`, expression and legacy `in` filters with 8, 128 and 1,024 candidates. Half of the feature values match. It also times multilingual labels, decimal and currency labels and comparisons with a collator. Each result is the median time per call over nine rounds after warm-up, excluding compilation.
 
-Single-section text fields can read properties directly, select the first non-null property with `coalesce`, or concatenate properties and literal strings. A `case` with `has` tests can choose between those outputs. The evaluator compiles these patterns automatically. Other forms, including styled `format` sections, keep their usual evaluation path.
+Single-section text fields can read properties directly, select the first non-null property with `coalesce`, or concatenate properties and literal strings. A `case` with `has` tests can choose between those outputs. The evaluator compiles these patterns automatically.
+
+For [multi-section labels](measurements/multi-section-labels/README.md),
+the evaluator can compile `format` runs with literal scales, text literals,
+field reads and empty-string fallbacks. It can also suppress a duplicate
+of the first field while keeping the empty section. Dynamic scales, font
+overrides, colors and vertical alignment use the tree evaluator. The
+compiled path also falls back to the tree for unsupported field values
+and bindings that could exceed the size limit.
 
 For literal arrays containing only strings or only numbers, `index-of` without a start offset builds a lookup table at 24 or more items. The `in` operator builds one at 65 or more items, keeping shorter lists eligible for bytecode. Each table uses extra memory proportional to the list length and preserves the first position of each value.
 

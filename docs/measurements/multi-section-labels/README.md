@@ -71,6 +71,16 @@ These sizes include the harness. Both gzip increases exceed the
 | Off | 1,729,471 | 1,743,756 | 612,924 | 615,649 | +2,725 |
 | On | 1,715,993 | 1,723,285 | 610,026 | 611,191 | +1,165 |
 
+The second comparison used fresh target directories and Apple gzip 475
+with `-n -4`. It also crossed 1 KiB in both modes. Treat these deltas as
+properties of the full benchmark builds. The compressed sizes vary
+between builds.
+
+| SIMD | Base bytes | Compiled sections | Base gzip | Compiled gzip | Gzip change |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Off | 1,729,471 | 1,743,756 | 612,998 | 615,629 | +2,631 |
+| On | 1,715,929 | 1,723,285 | 610,045 | 611,204 | +1,159 |
+
 ## Original experiment
 
 Measured on 2026-12-23, macOS arm64, Rust 1.100.1, library revision
