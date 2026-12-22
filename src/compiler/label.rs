@@ -7,7 +7,7 @@ use alloc::boxed::Box;
 use alloc::string::{String, ToString};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-mod sections;
+pub(super) mod sections;
 use sections::Section;
 
 #[derive(Debug)]
