@@ -55,6 +55,16 @@ enum Insn {
 }
 
 const _: () = assert!(core::mem::size_of::<Insn>() == 8);
+// Packed operand bit-widths:
+// - `pack_cmp`: 5-bit slot (< 32) for flat data (`2 * CAP`) or `TEMPS`, 3-bit `CmpOp` (< 8).
+// - `pack_equal`: 4-bit frame slot (`CAP <= 16`), 4-bit value tag (`OTHER < 16`).
+// - `InSetAccept`: 7-bit frame slot (`CAP <= 128`) plus 1 invert bit.
+const _: () = assert!(2 * super::CAP <= 32);
+const _: () = assert!(TEMPS <= 32);
+const _: () = assert!(super::CAP <= 16);
+const _: () = assert!((super::OTHER as u8) < 16);
+const _: () = assert!(super::CAP <= 128);
+const _: () = assert!((CmpOp::Ge as u8) < 8);
 
 #[inline]
 fn pack_cmp(slot: u8, cmp: CmpOp) -> u8 {
