@@ -13,9 +13,9 @@ number of matches before timing.
   `scan(&env).evaluate_many` per round, pushing indices into one `Vec` per layer.
 
 Native arm64 (macOS), Rust 1.100.1 release, branch `refactor/hide-matcher`
-at `c7a52cc`. Americana (`sha256 5d465d340be4eee1…`) on OpenMapTiles tile
-14/8803/5374 (`sha256 46bb33af4707e964…`, from the
-[decoded tile fixtures](renderer.md#reproduction)). Display zoom 14, no
+at `c7a52cc`. [Americana](filter-batch-factor-budget.md#fixtures-used)
+(`sha256 5d465d340be4eee1…`) on [OpenMapTiles tile 14/8803/5374](poi-z14.sha256)
+(`sha256 46bb33af4707e964…`). Display zoom 14, no
 filter zoom. The table lists source layers with at least one visible grouped layer.
 Medians of 101 rounds after 20 warmup rounds, with each method run 20 times
 per round in rotating order. Load average was about 50 during the run, so
@@ -38,9 +38,23 @@ that read IDs, coordinates or feature state, which filter groups do not accept.
 
 ## Reproduction
 
+Set `TILES` and `STYLES` to the absolute paths of the directories containing
+the decoded tile and style identified above. Run from the repository root.
+
+The measured branch commit `c7a52cc` is outside the history of `main`.
+The first archive extracts the merged version of #128. The second takes
+the two library files affected by #131 from the branch's base, `b902471`.
+Together they reproduce the library sources and lockfile used for the table.
+
 ```sh
-cp docs/measurements/filter-entry-points.rs examples/fep.rs
-cargo build --release --locked --features internal-testing --example fep
-"${CARGO_TARGET_DIR:-target}/release/examples/fep" 14 openmaptiles "$TILES/14-8803-5374.mvt" "$STYLES/americana.json"
-rm examples/fep.rs
+set -eu
+work=$(mktemp -d)
+git archive ebbd46b | tar -xf - -C "$work"
+git archive b902471 src/function.rs src/function_tests.rs | tar -xf - -C "$work"
+cp docs/measurements/filter-entry-points.rs "$work/examples/fep.rs"
+(cd "$work" && cargo run --locked --release --target-dir target --features internal-testing \
+  --example fep -- 14 openmaptiles "$TILES/14-8803-5374.mvt" "$STYLES/americana.json")
 ```
+
+To measure the current commit, replace both archive commands with
+`git archive HEAD | tar -xf - -C "$work"` in a fresh temporary directory.

@@ -9,8 +9,10 @@ an overlapping revision before advancing the baseline.
 
 ## Local runs
 
-Use Rust 1.100 with the wasm32-unknown-unknown target and Node 26. Supply a
-second checkout for BASE or use the current checkout for a control run.
+Use Rust 1.100 with the wasm32-unknown-unknown target and Node 26. Run from
+the revision under test. Set `BASE` to the absolute path of a second Git
+checkout, or set `BASE="$PWD"` for a control run. The Node runner records
+both commit IDs, so it needs Git checkouts for the paired timings.
 
 ```sh
 cargo test --locked --features internal-filter-profile --test tile_replay
@@ -51,7 +53,8 @@ zoom independently of the display zoom.
   here. Only correctness and explicit work invariants fail the replay. Existing
   auto-merge thresholds remain separate.
 
-On macOS arm64 with Rust 1.100.1 the first roads filter pass built eight
+Before the switch to [borrowed inputs](#borrowed-matcher-inputs), the first
+roads filter pass on macOS arm64 with Rust 1.100.1 built eight owned
 features, with 504 local hits. The repeat built zero and served those eight
 representatives from the cross-scan cache. Paint reused all 512 rows on the
 repeat. The distinct input built 512 features on the first filter pass and
@@ -59,14 +62,39 @@ repeat. The distinct input built 512 features on the first filter pass and
 
 ## Borrowed matcher inputs
 
-Compared the borrowed scan implementation with `a37ccb9` on macOS arm64
-using Rust 1.100.1. Run the following in both checkouts. For the baseline,
-copy the updated `tests/allocations.rs` into a clean test checkout first.
-The new allocation limit intentionally fails there after printing the counts.
+To check the current allocation limit, enable `internal-testing`. Without it
+Cargo filters out the matcher test. The counting allocator also requires
+`internal-verify-vm` to be off.
 
 ```sh
-cargo test --offline --locked -p ml-style-vm --test allocations matcher_fallback_borrows_input_rows -- --nocapture
-cargo bench --offline --locked -p ml-style-vm --bench tiles --features internal-filter-profile
+cargo test --locked -p ml-style-vm --features internal-testing --test allocations \
+  matcher_fallback_borrows_input_rows -- --nocapture
+```
+
+The original comparison used `a37ccb9` and `6b474f7` on macOS arm64 with
+Rust 1.100.1. The baseline commit is outside the history of `main`. To
+recreate its library from the repository root, start with its parent
+`798f224` and take `src/style` from the merge of PR #100.
+Use the allocation test from `6b474f7` on both sides.
+
+```sh
+before=$(mktemp -d)
+after=$(mktemp -d)
+git archive 798f224 | tar -xf - -C "$before"
+git archive 7f79e42 src/style | tar -xf - -C "$before"
+git archive 6b474f7 tests/allocations.rs | tar -xf - -C "$before"
+git archive 6b474f7 | tar -xf - -C "$after"
+```
+
+Run the next two commands separately in each directory (`"$before"` and
+`"$after"`) with Cargo dependencies cached. On the baseline the test prints
+the counts and then fails the new allocation limit as expected. Run the
+benchmark on both sides even when that assertion fails.
+
+```sh
+cargo test --offline --locked --target-dir target -p ml-style-vm --test allocations \
+  matcher_fallback_borrows_input_rows -- --nocapture
+cargo bench --offline --locked --target-dir target -p ml-style-vm --bench tiles --features internal-filter-profile
 ```
 
 The warmed matcher checks 10,000 tagged lines against one point filter
@@ -127,8 +155,8 @@ Local arm64 runs showed a smaller filter difference and slower paint on
 the same repeated inputs. The follow-up iterates over bound tags directly
 and visits cached filter hits without computing empty value slices.
 
-To reproduce the local comparison, run the command in [Local runs](#local-runs)
-on the follow-up with `BASE` set to `4ab7a9e`, then to `5d51f7b`. Inspect
+To reproduce the local comparison, run the Node command in [Local runs](#local-runs)
+at `8ae8791` with `BASE` pointing to a checkout of `4ab7a9e`, then `5d51f7b`. Inspect
 the `+simd128` lane. On macOS arm64 with Rust 1.100.1 and Node 26.13.0,
 the four roads paint phases took 33.7%–37.6% less time than at `4ab7a9e`.
 No same-binary comparison met both thresholds. Against `5d51f7b`, six
@@ -137,7 +165,8 @@ thresholds. The local results do not predict other runners.
 
 ### Wasm benchmark sizes
 
-Build each checkout with the same toolchain. For each benchmark, take
+Build in the [two allocation test directories](#borrowed-matcher-inputs)
+with the same toolchain. For each benchmark, take
 the `executable` path from its Cargo artifact record and measure that
 file with `gzip -n -4 -c "$artifact" | wc -c`.
 
@@ -154,3 +183,35 @@ ML_STYLE_BENCH_SAMPLE=1 RUSTFLAGS="-C target-feature=-simd128" \
 
 The executables include the workload and benchmark harness. An application
 linking a different set of library functions may see a different change.
+
+## Compact bytecode and filter dispatch
+
+The [PR #143](https://github.com/MIERUNE/ml-style-vm/pull/143) experiment
+compared branch commit `dc92f10` with its base `926698d` on 2026-12-22.
+It combined eight-byte instructions, fused filter tests, a
+second level of filter dispatch and changes to code generation. The
+timings cover the combined change. They do not isolate the cost of
+dispatch on real tiles.
+
+The run used macOS arm64, Rust 1.100.1 and Node 26.13.0. The runner
+measured 20 pairs and reported no same-binary warnings.
+
+The original `dc92f10` is outside the history of `main`. To measure the
+merged change, run the [paired tile command](#local-runs) from `93979e8`
+with `BASE` pointing to a checkout of its parent `54d12a0`. Keep both
+Node flags for eager compilation. This comparison uses a later base.
+The tables below report the original branch run.
+
+| Target | Reduction in median time across `names/filter/*` phases | Selected results |
+| --- | ---: | --- |
+| Native | 28.3–36.9% | Return 59.42 → 37.59 µs, warm 57.23 → 37.33 µs, switch 70.27 → 46.14 µs, cold 80.74 → 56.07 µs (p ≤ 0.0085) |
+| Wasm `-simd128` | 11.3–17.5% | Warm 62.27 → 51.23 µs (p = 0.00088) |
+| Wasm `+simd128` | 8.6–23.2% | Across seven phases, warm won 15 of 20 pairs and back won 17 of 20 |
+
+The runner builds `tiles.wasm` with `ML_STYLE_BENCH_SAMPLE=1` and measures
+the raw file and its `gzip -n -4` output.
+
+| Target | Raw bytes, base → branch | Gzip bytes, base → branch | Gzip change |
+| --- | ---: | ---: | ---: |
+| `-simd128` | 1,671,219 → 1,649,771 | 588,987 → 585,961 | −3,026 (−0.51%) |
+| `+simd128` | 1,657,975 → 1,634,683 | 583,957 → 581,518 | −2,439 (−0.42%) |

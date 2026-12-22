@@ -4,9 +4,10 @@ Pass the changes for one user action to a single
 [`LayerEditor::apply_edits` call](../../usage.md#apply-a-batch-of-layer-edits).
 The editor compiles each changed layer once, assigns both sharing indices in
 drawing order and reports which layers may need new buckets. Hosts can retain
-programs on unchanged peers. The editor now supports paint changes as well.
-The timings below cover filter and zoom edits only. Changes to sources,
-layer order or state defaults still require a whole-document compile.
+programs on unchanged peers. The timings below cover three edits per layer
+(`layout.visibility`, filter and zoom range). The editor also supports paint
+changes, which this probe does not measure. Changes to sources, layer order
+or state defaults still require a whole-document compile.
 
 ## Native VM results
 
@@ -33,10 +34,11 @@ These measurements exclude rendering and resource requests.
 
 The [probe](layer_edit_probe.rs) starts with Liberty's `road_path_pedestrian`
 or Americana's `road_label`. For eight layers, it adds the first seven other
-`road_` lines active at z14. It alternates between hiding the layers with a
-false filter and zooms 15–24, and showing them with their original filters
-and zoom ranges. It rotates method order over 12 warm-ups and 40 measured
-updates, and checks both sharing indices against a fresh compile in both states.
+`road_` lines active at z14. It alternates between `visibility: "none"`
+with a false filter and zooms 15–24, and `visibility: "visible"` with the
+original filters and zoom ranges. It rotates method order over 12 warm-ups
+and 40 measured updates, and checks both sharing indices against a fresh
+compile in both states.
 
 ## Reproduction
 
