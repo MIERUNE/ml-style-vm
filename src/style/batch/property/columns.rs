@@ -1,0 +1,181 @@
+//! Experiment for matched paint rows. Only built with internal-testing.
+use super::{Environment, EvalContext, Feature, MAX_ROWS, Output, PropertyPlan, PropertyRows, RowCache, Value};
+use crate::{CanonicalTileId, Object};
+use alloc::sync::Arc;
+
+/// Component precision of caller-owned paint buffers.
+pub trait PaintComponent: Copy {
+    /// Convert at the consumer's precision boundary.
+    fn from_paint(value: f64) -> Self;
+}
+
+impl PaintComponent for f32 {
+    fn from_paint(value: f64) -> Self {
+        value as f32
+    }
+}
+
+impl PaintComponent for f64 {
+    fn from_paint(value: f64) -> Self {
+        value
+    }
+}
+
+/// One caller-owned column. Each row holds either z or the pair (z, z + 1).
+/// Keep f64 if the consumer applies opacity or computes geometry before rounding.
+pub enum PaintColumn<'a, const N: usize, T = f32> {
+    /// One numeric paint value per zoom endpoint, in selection order.
+    Number(&'a mut [[T; N]]),
+    /// Premultiplied sRGB channels followed by alpha.
+    Color(&'a mut [[[T; 4]; N]]),
+}
+
+impl<const N: usize, T: PaintComponent> PaintColumn<'_, N, T> {
+    fn len(&self) -> usize {
+        match self {
+            Self::Number(rows) => rows.len(),
+            Self::Color(rows) => rows.len(),
+        }
+    }
+
+    fn write(&mut self, row: usize, end: usize, value: &Value) {
+        match self {
+            Self::Number(rows) => rows[row][end] = T::from_paint(value.as_f64().expect("numeric paint")),
+            Self::Color(rows) => {
+                rows[row][end] = value.as_color().expect("color paint").premultiplied_rgba().map(T::from_paint);
+            }
+        }
+    }
+
+    fn reuse(&mut self, row: usize, previous: usize) {
+        match self {
+            Self::Number(rows) => rows[row] = rows[previous],
+            Self::Color(rows) => rows[row] = rows[previous],
+        }
+    }
+}
+
+/// Write one or two endpoints for the same selected feature indices, in selection order.
+/// Choose N=1 for source paint and N=2 for composite paint. The caller supplies
+/// non-null numeric or color properties and an output column per property.
+/// The matcher has already selected features at the tile zoom.
+pub fn write_paint_columns<'a, const N: usize>(
+    plan: &PropertyPlan,
+    env: &Environment<'_>,
+    features: &[Feature],
+    indices: &[usize],
+    mut state: impl FnMut(usize) -> Option<&'a Object>,
+    columns: &mut [PaintColumn<'_, N>],
+) {
+    let rows = indices.iter().map(|&id| (&features[id], state(id)));
+    write_paint_rows(plan, env, None, rows, columns);
+}
+
+/// Evaluate already selected features held in a renderer bucket. Each row
+/// borrows the feature and any state, and geometry uses the supplied fallback tile.
+/// As in [`write_paint_columns`], the output buffers must match the plan and row count.
+pub fn write_paint_rows<'a, const N: usize, T: PaintComponent>(
+    plan: &PropertyPlan,
+    env: &Environment<'_>,
+    tile: Option<CanonicalTileId>,
+    rows: impl ExactSizeIterator<Item = (&'a Feature, Option<&'a Object>)>,
+    columns: &mut [PaintColumn<'_, N, T>],
+) {
+    assert!(matches!(N, 1 | 2) && env.globals.zoom.is_finite());
+    assert_eq!(columns.len(), plan.output_count());
+    assert!(columns.iter().all(|column| column.len() == rows.len()));
+    if rows.len() == 0 || columns.is_empty() {
+        return;
+    }
+    let z = env.globals.zoom;
+    let mut endpoints: [_; N] = core::array::from_fn(|i| plan.scan_with_width(z + i as f64, 0));
+    let mut ctx = env.context();
+    ctx.canonical = tile;
+    let mut cache = RowCache::default();
+    for (row, (feature, state)) in rows.enumerate() {
+        ctx.set_feature(feature);
+        ctx.set_feature_state(state);
+
+        // Property slots are plan-wide. The prepared bytecode bindings and
+        // cached results are zoom-specific, so keep those separate.
+        let (first, others) = endpoints.split_first_mut().unwrap();
+        let previous = first.table.as_ptr();
+        let bound = first.bind(Some(&feature.properties));
+        let changed = previous != first.table.as_ptr();
+        // The output buffers already own the complete pair. Index earlier
+        // rows with the same eligibility and bounded keys as PropertyScan.
+        if bound
+            && plan.reuse_rows
+            && let Some(key) = cache.key(changed, &first.tags)
+        {
+            if let Some(&source) = cache.offsets.get(&key) {
+                cache.reused = true;
+                for column in &mut *columns {
+                    column.reuse(row, source);
+                }
+                continue;
+            }
+            if cache.offsets.len() < MAX_ROWS {
+                cache.offsets.insert(key, row);
+            }
+        }
+        for other in others {
+            for i in other.touched.drain(..) {
+                other.shared[i] = None;
+            }
+            if bound {
+                if changed {
+                    for program in &mut other.states {
+                        program.dictionary.clear();
+                    }
+                }
+                other.tags.copy_from_slice(&first.tags);
+            }
+        }
+        for (end, rows) in endpoints.iter_mut().enumerate() {
+            ctx.set_zoom(z + end as f64);
+            rows.write_columns(&ctx, bound, row, end, columns);
+        }
+    }
+}
+
+impl PropertyRows<'_> {
+    // Consume each result immediately, without staging a row of Values.
+    fn write_columns<const N: usize, T: PaintComponent>(
+        &mut self,
+        ctx: &EvalContext<'_>,
+        bound: bool,
+        row: usize,
+        end: usize,
+        columns: &mut [PaintColumn<'_, N, T>],
+    ) {
+        for (column, &output) in columns.iter_mut().zip(&self.plan.outputs) {
+            let i = match output {
+                Output::Direct(i) => {
+                    column.write(row, end, &self.plan.direct[i].evaluate(ctx));
+                    continue;
+                }
+                Output::Expression(i) => i,
+            };
+            let program = &self.plan.programs[i];
+            if let Some(slot) = program.shared
+                && let Some(value) = &self.shared[slot]
+            {
+                column.write(row, end, value);
+                continue;
+            }
+            let state = &mut self.states[i];
+            let value = program.value(&self.programs[i], state, ctx, bound, &self.tags);
+            column.write(row, end, &value);
+            if let Some(slot) = program.shared {
+                self.touched.push(slot);
+                self.shared[slot] = Some(value);
+            } else if state.color.is_none()
+                && let Value::Color(mut color) = value
+                && Arc::get_mut(&mut color).is_some()
+            {
+                state.color = Some(color);
+            }
+        }
+    }
+}
