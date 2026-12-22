@@ -74,11 +74,69 @@ as GL JS does. The counts include only layer and tile pairs with at least
 one such column and hit. The Liberty subset exercises the absence of dynamic
 line attributes.
 
-Sorting, tessellation, actual vertex counts, patterns, dash arrays, symbol
-placement and pixels are outside this check. Paint requiring coordinates is
-unsupported. For a negative control on Americana 14/8803/5377, the unchanged
+For a negative control on Americana 14/8803/5377, the unchanged
 reference passed. Flipping one color bit, changing a binder kind, exchanging
 the two width endpoints and removing one word each failed independently.
+
+## Line bucket vertex ranges
+
+On 2026-12-22 the [bucket adapter](../../scripts/worker-line-buckets.mjs)
+ran GL JS 6.23.0's `LineBucketBuilder` on the same tiles. The VM at
+`16960ac` plus this test matched GL JS in both compiled and archive-restored
+form. The counts cover layers with at least one hit and a dynamic column
+from the six properties above. A shared bucket contributes once per such
+layer. The Liberty subset had no qualifying layer.
+
+| Style | Layer and tile pairs reordered | Feature ranges | Vertices | Float32 words |
+| --- | ---: | ---: | ---: | ---: |
+| Americana | 85 | 77,145 | 2,524,662 | 15,237,309 |
+| Liberty subset | 0 | 0 | 0 | 0 |
+
+The adapter records the original feature index and exclusive vertex end
+at each call to `populatePaintArrays`. Rust evaluates `line-sort-key`,
+preserves tile order on ties and checks the index at every draw position.
+For each nonempty range, the adapter checks every word against the first
+vertex and compares that vertex to the sample for the original filter hit.
+This connects the VM column comparison to the full GL JS buffer without
+sending millions of repeated words to Rust.
+
+GL JS supplies the geometry and vertex counts. The test uses overscaling 1
+and disables subdivision. It does not compare tessellators, query indexes,
+pattern or dash attributes, symbol placement or pixels. Paint and sort keys
+that require coordinates are unsupported.
+
+## Sparse feature state updates
+
+The [line fixture](../../tests/compatibility/line-bucket.json) shares
+geometry across two layers with different paint. It includes tied sort
+keys, a multiline feature, a filtered row, ID zero, an absent ID and a
+degenerate line. GL JS emits 22 vertices. Two nonadjacent ranges with
+ID 7 account for 14 of them. The degenerate line stays in the draw order
+with an empty range.
+
+The adapter serializes and restores GL JS's `FeaturePositionMap` and calls
+`LineBucket.update` with replacement states. The [recorded output](../../tests/compatibility/line-bucket.expected.json)
+contains the initial frame and four updates, each with one sample per
+nonempty range for each column. The [Rust test](../../tests/worker_tiles/state.rs)
+compares full evaluation against every frame. It also evaluates just the
+changed rows, uses `feature_state_keys()` to select attributes to rewrite,
+and checks the entire retained buffer against full evaluation.
+
+| Frame | Change | Float32 words written by the Rust test |
+| --- | --- | ---: |
+| 0 | Initial population | 176 |
+| 1 | Set hover and extra width on ID 7 | 98 |
+| 2 | Set hover on ID 0, remove hover and change width on ID 7 | 118 |
+| 3 | Update an unknown ID and the empty range | 0 |
+| 4 | Clear IDs 7 and 0 | 48 |
+
+These counts describe a test renderer's writes. They do not measure GL JS
+uploads or imply a batched VM state API. For negative controls, rerun the
+fixture with each change in isolation. Keeping tile order, skipping the
+second range for ID 7, ignoring removed keys and rewriting every stateful
+attribute on changed rows each failed. Flipping a bit in the second vertex
+of the GL JS width buffer also failed before the adapter reduced the range
+to one sample.
 
 ## Reproduction
 
@@ -109,8 +167,14 @@ for style in americana liberty; do
 done
 ```
 
-To replay a single tile, set `ML_WORKER_TILES` to that file. The live test
-also checks the [offline expectations](../../tests/compatibility/worker-tiles.json)
-against `node scripts/worker-tiles.mjs --line-paint --fixture`. With default
-Cargo features, the test uses `--fixture` alone and compares only families
-and ordered hits. Without `ML_WORKER_TILES`, the fixture runs entirely in Rust.
+To replay a single tile, set `ML_WORKER_TILES` to that file. With
+`internal-testing` the live test checks the [ordered hit expectations](../../tests/compatibility/worker-tiles.json)
+against `node scripts/worker-tiles.mjs --line-paint --fixture` and runs
+`--line-buckets` on the tiles. Default Cargo features cover families and
+ordered hits only.
+
+In a clean shell, `cargo test --locked --all-features --test worker_tiles`
+replays both fixtures offline. With just `ML_GL_JS_ROOT` and `ML_STYLE_SPEC`
+set, the same command also checks the recorded state frames against live
+GL JS. To inspect those frames without tile files, run
+`node scripts/worker-tiles.mjs --line-buckets --fixture`.

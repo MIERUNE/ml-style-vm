@@ -4,6 +4,9 @@ mod mvt;
 #[cfg(feature = "internal-testing")]
 #[path = "worker_tiles/paint.rs"]
 mod paint;
+#[cfg(feature = "internal-testing")]
+#[path = "worker_tiles/state.rs"]
+mod state;
 
 use ml_style_vm::{
     Environment, Feature, GeometryType, Properties, Value,
@@ -39,6 +42,8 @@ impl Worker {
         let mut families = BTreeMap::new();
         #[cfg(feature = "internal-testing")]
         let mut columns = BTreeMap::new();
+        #[cfg(feature = "internal-testing")]
+        let mut order = BTreeMap::new();
         for (layer, group) in self.layers.iter().zip(&self.groups) {
             if layer.source() != Some(&tile.source)
                 || !matches!(layer.layer_type(), Circle | Fill | FillExtrusion | Heatmap | Line | Symbol)
@@ -68,8 +73,9 @@ impl Worker {
             }
             #[cfg(feature = "internal-testing")]
             if matches!(layer.layer_type(), Line) && !hits.is_empty() {
-                let values = paint::columns(layer, tile.zoom, features, &hits);
+                let values = paint::columns(layer, tile.zoom, features, &hits, &[]);
                 if !values.is_empty() {
+                    order.insert(layer.id(), paint::draw_order(layer, &env, features, &hits));
                     columns.insert(layer.id(), values);
                 }
             }
@@ -84,7 +90,7 @@ impl Worker {
             out.entry(name).or_default().push(json!({"ids":ids, "hits":hits}));
         }
         #[cfg(feature = "internal-testing")]
-        return json!({"families":out, "paint":columns});
+        return json!({"families":out, "paint":columns, "order":order});
         #[cfg(not(feature = "internal-testing"))]
         json!(out)
     }
@@ -139,6 +145,13 @@ fn compare(actual: &Json, expected: &Json, label: &str) {
     paint::compare(&actual["paint"], &expected["paint"], label);
 }
 
+fn fixture_feature(row: &Json, kind: GeometryType) -> Feature {
+    let Value::Object(props) = Value::from_json(&row["properties"]) else { unreachable!() };
+    let mut feature = Feature::new(Properties::Object(props)).with_geometry_type(kind);
+    feature.id = row.get("id").map(Value::from_json);
+    feature
+}
+
 #[test]
 fn shared_layouts_and_ordered_hits() {
     let case: Json = serde_json::from_str(FIXTURE).unwrap();
@@ -153,9 +166,8 @@ fn shared_layouts_and_ordered_hits() {
             .unwrap()
             .iter()
             .map(|row| {
-                let Value::Object(props) = Value::from_json(&row["properties"]) else { unreachable!() };
                 let kind = GeometryType::from_mvt(row["type"].as_u64().unwrap() as u32).unwrap();
-                Feature::new(Properties::Object(props)).with_geometry_type(kind)
+                fixture_feature(row, kind)
             })
             .collect();
         tile.layers.insert(name.clone(), features);
@@ -165,11 +177,12 @@ fn shared_layouts_and_ordered_hits() {
     }
 }
 
-fn oracle(args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>) -> Vec<Json> {
+fn oracle(mode: &str, args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>) -> Vec<Json> {
     let mut command = Command::new("node");
     command.arg("scripts/worker-tiles.mjs");
-    #[cfg(feature = "internal-testing")]
-    command.arg("--line-paint");
+    if cfg!(feature = "internal-testing") {
+        command.arg(mode);
+    }
     let output = command.args(args).output().unwrap();
     assert!(output.status.success(), "GL JS failed: {}", String::from_utf8_lossy(&output.stderr));
     String::from_utf8(output.stdout).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect()
@@ -183,9 +196,9 @@ fn gl_js_worker_tiles() {
     let source = env::var("ML_WORKER_SOURCE").unwrap_or_else(|_| "openmaptiles".into());
     let zoom = env::var("ML_WORKER_ZOOM").unwrap_or_else(|_| "14".into());
     let fixture: Json = serde_json::from_str(FIXTURE).unwrap();
-    assert_eq!(oracle(["--fixture"]), [fixture_expected(&fixture)]);
+    assert_eq!(oracle("--line-paint", ["--fixture"]), [fixture_expected(&fixture)]);
     let args = [style.as_os_str(), source.as_ref(), zoom.as_ref()];
-    let expected = oracle(args.into_iter().chain(files.iter().map(|file| file.as_os_str())));
+    let expected = oracle("--line-buckets", args.into_iter().chain(files.iter().map(|file| file.as_os_str())));
     assert_eq!(expected.len(), files.len());
     let workers = workers(serde_json::from_slice(&fs::read(style).unwrap()).unwrap());
     let mut counts = [0; 4];
@@ -193,7 +206,11 @@ fn gl_js_worker_tiles() {
         let bytes = fs::read(path).unwrap();
         let tile = mvt::Input::decode(&bytes, source.clone(), zoom.parse().unwrap());
         for (mode, worker) in &workers {
-            compare(&worker.evaluate(&tile), reference, &format!("{} {mode}", path.display()));
+            let label = format!("{} {mode}", path.display());
+            let output = worker.evaluate(&tile);
+            compare(&output, reference, &label);
+            #[cfg(feature = "internal-testing")]
+            paint::check_order(&output["order"], &reference["ranges"], &label);
         }
         let families = families(reference).values().flat_map(|list| list.as_array().unwrap());
         counts = families.fold(counts, |[groups, layers, hits, pairs], family| {
