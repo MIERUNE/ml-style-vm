@@ -2,8 +2,9 @@
 
 The [label evaluator](../../../src/compiler/label.rs) now compiles
 multiple text sections with literal scales. On a synthetic four-section
-label this reduced evaluation time by 58–59%. The [probe](probe.rs)
-excludes filtering, shaping, placement and drawing.
+label this reduced evaluation time by 56–59% on native arm64 and 69–71%
+on Wasm in Node. The [probe](probe.rs) excludes filtering, shaping,
+placement and drawing.
 
 ## What changed
 
@@ -59,6 +60,27 @@ evaluation only. A renderer still has to shape, place and draw the text.
 | --- | ---: | ---: | ---: |
 | Object | 284.3 | 123.15 | −56.3% |
 | Tags | 270.35 | 114.85 | −57.4% |
+
+## Wasm evaluation
+
+We repeated the same comparison on macOS 26.3 arm64 with Rust 1.100.1,
+release LTO, `wasm32-wasip1` and Node 26.13.0. Each SIMD setting used
+[six pairs of fresh processes](wasm-pairs.csv). The two revisions were
+`fc0a758` and `3e93686`. Each process checked structural equality before
+timing the same inputs. Module startup and compilation were outside the
+timer. The units and paired calculation match the native comparison.
+
+| SIMD | Input | Tree (ns) | Compiled sections (ns) | Change |
+| --- | --- | ---: | ---: | ---: |
+| Off | Object | 326.1 | 99.6 | −70.2% |
+| Off | Tags | 312.95 | 94.1 | −70.1% |
+| On | Object | 312.2 | 97.4 | −69.4% |
+| On | Tags | 309.35 | 91.3 | −70.6% |
+
+All six pairs improved for each input and setting. The improvement
+persists with SIMD disabled. These results cover label evaluation in a
+WASI process. Browser rendering and end-to-end frame time remain unmeasured
+for this label workload.
 
 ## Wasm size
 
@@ -156,6 +178,43 @@ for pair in 1 2 3 4 5 6; do
         echo "$pair $side"
         "$work/$side/target/release/label-probe"
     done
+done
+```
+
+For [Wasm evaluation](#wasm-evaluation), use the two Cargo manifests
+from the integrated comparison above and install the `wasm32-wasip1`
+target. Compare the `let` rows of each pair within one SIMD setting.
+
+```sh
+cat > "$work/run.mjs" <<'EOF'
+import { WASI } from 'node:wasi';
+import { readFileSync } from 'node:fs';
+const wasi = new WASI({version: 'preview1', args: ['label-probe']});
+const module = new WebAssembly.Module(readFileSync(process.argv[2]));
+process.exitCode = wasi.start(new WebAssembly.Instance(module, wasi.getImportObject()));
+EOF
+for mode in +simd128 -simd128; do
+    for side in base head; do
+        RUSTFLAGS="-C target-feature=$mode" cargo build --offline --locked \
+            --release --target wasm32-wasip1 --manifest-path "$work/$side/Cargo.toml" \
+            --target-dir "$work/$side$mode"
+    done
+done
+run_wasm_pair() {
+    for side in "$3" "$4"; do
+        echo "$1 $2 $side"
+        node --no-liftoff --no-wasm-lazy-compilation "$work/run.mjs" \
+            "$work/$side$2/wasm32-wasip1/release/label-probe.wasm"
+    done
+}
+for pair in 1 2 3 4 5 6; do
+    if [ $((pair % 2)) = 1 ]; then
+        run_wasm_pair "$pair" +simd128 base head
+        run_wasm_pair "$pair" -simd128 base head
+    else
+        run_wasm_pair "$pair" -simd128 head base
+        run_wasm_pair "$pair" +simd128 head base
+    fi
 done
 ```
 
