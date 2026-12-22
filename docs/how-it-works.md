@@ -40,37 +40,73 @@ and reuses it for the other primary roads.
 
 ## From style to map in three stages
 
-Work done in an earlier stage doesn't have to be repeated for each feature.
+A style changes rarely, the zoom and tile change as people move the map, and
+there are thousands of features. So the work is split into three stages, and
+anything that can be done in an earlier stage is.
 
 ![Compile runs once per style, prepare runs once per zoom or tile, and run happens for every feature.](images/how-it-works/pipeline.svg)
 
-1. **Compile.** Read the style JSON into a tree and report mistakes, such as
-   dividing a color by two. Then break each rule into tiny steps and write them
-   out as bytecode.
-2. **Prepare.** A rule can change with the zoom level. For those rules, build a
-   shorter program with only the part that applies now. Filters for several layers
-   can also be combined into one program here. These programs are kept and reused,
-   but a filter plan holds only the four most recent zoom ranges. Then note which
-   slot each property name in the tile belongs to.
-3. **Run.** Fill the slots from one feature and run the filter. If the feature
-   passes, run the paint and layout rules. Repeat for the next feature.
+### Compile
 
-### One tile, step by step
+This stage turns each rule into bytecode. The figure follows the width rule.
 
-The filter decides whether a layer shows a feature. The paint and layout rules
-set its color, width, text and so on. They run only for features that pass the
-filter.
+![The width rule is read as JSON, checked as a typed tree, simplified to slots and numbers, and written as five instructions.](images/how-it-works/compile.svg)
+
+1. **Read.** The rule arrives as nested JSON.
+2. **Check.** The JSON becomes a tree, and every part gets a type such as number,
+   color or yes/no. If the types don't fit together, you get an error that points
+   to the part at fault. Math on fixed numbers is also done here.
+3. **Simplify.** Property names become slot positions, and words become numbers.
+   What's left is a set of small steps that work only on numbers.
+4. **Write.** The steps are written out as a list, with jumps where the rule has a
+   choice.
+
+Not every rule ends up as bytecode. A fixed color is already an answer, and a
+rule that depends only on zoom has the same answer for every feature, so that
+answer is worked out once and reused.
+
+### Prepare
+
+The bytecode from the first stage works at any zoom and for any tile. This stage
+fits it to the ones on screen.
+
+![At zoom 12, two of four layers are kept, a zoom rule is cut from 14 instructions to 7, and two names in the tile are matched to slots.](images/how-it-works/prepare.svg)
+
+1. **Pick layers.** A layer can have a zoom range. Your renderer leaves out the
+   layers that aren't visible, so their rules never run.
+2. **Settle the zoom.** Our width rule is the same at every zoom, so the figure
+   uses another one, which blends from `1` at zoom 10 to the road's own width at
+   zoom 14. At zoom 12 only the middle part applies, so a shorter program is
+   built for it. Filters for several layers can also be combined into one program
+   here. These programs are kept and reused, but a filter plan holds only the four
+   most recent zoom ranges.
+3. **Match names.** A vector tile lists its property names once, and its features refer
+   to them by position. Matching that list to the slots once means that no feature
+   has to look up a name.
+
+### Run
+
+This stage repeats for every feature. The figure follows two roads.
+
+![Road A passes the filter and comes out orange and 6 wide. Road B is skipped by the filter, so its other rules never run.](images/how-it-works/run.svg)
+
+1. **Feature.** The renderer hands over one road with its properties.
+2. **Filter.** The road's values go into the filter's slots, and the filter
+   decides whether this layer shows it. If not, the work ends here.
+3. **Paint and layout.** These rules set the color, width, text and so on. Each
+   one that has bytecode fills its own slots and runs.
+4. **Answer.** The renderer gets the values and draws the road.
+
+Here is the same stage for all five roads.
 
 ![Roads A, C and D pass the filter and get a width. Roads B and E are skipped.](images/how-it-works/one-tile.svg)
 
-## How it avoids work
+## More ways it avoids work
 
-| Shortcut | Example |
-| --- | --- |
-| Do fixed math while compiling | `["*", 3, 4]` is stored as `12`. |
-| Drop other zoom levels | A width that blends from `1` at zoom 10 to `["get", "width"]` at zoom 14 compiles to 14 instructions. Prepared for zoom 12, it has 7. |
-| Remember answers | If a rule reads only `class`, the answer for `"primary"` can be reused for the next primary road. |
-| Check filters together | One program can test up to 31 filters and share the questions they have in common. |
+- **Remember answers.** If a rule reads only `class`, the answer for `"primary"`
+  can be reused for the next primary road.
+- **Check filters together.** One combined program can test up to 31 filters and
+  share the questions they have in common.
 
 ## When the VM can't answer
 
