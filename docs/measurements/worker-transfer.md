@@ -36,6 +36,9 @@ points under either policy. The [previous reduction in retained inputs](worker-c
 occurs largely after this work. Neither of the other styles had pending
 dash rows.
 
+The [streaming follow-up](worker-dashes.md) measures removing the pending
+list and releasing rows shared with later families separately.
+
 ## Sampled JS heap during geometry
 
 | Style | Direct median | Last use median | Direct p95 | Last use p95 | Change in median across runs |

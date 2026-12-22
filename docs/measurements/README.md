@@ -43,7 +43,7 @@ numbers across runs. The [open issues](../issues/README.md) track follow-up work
 ## Worker geometry and transfer
 
 Start with the [offline checks](worker-tiles.md#offline-checks). For a live
-comparison, follow the [GL JS setup](worker-tiles.md#gl-js-setup). All five
+comparison, follow the [GL JS setup](worker-tiles.md#gl-js-setup). These
 records use the same [style snapshots and 129 tiles](worker-tiles.md#traversal-inputs).
 
 | Record | What it measures |
@@ -53,6 +53,11 @@ records use the same [style snapshots and 129 tiles](worker-tiles.md#traversal-i
 | [Shared MVT decoding](worker-pipeline.md) | Selected source layers, one geometry load per distinct row and time to deliver the same line and fill buffers |
 | [Dynamic lines and cache lifetime](worker-cache.md) | GL JS line layouts, clipped distances, both dash buffers and the JS heap retained by tile inputs |
 | [Geometry peaks and worker transfer](worker-transfer.md) | Live projected points including pending dashes, sampled JS heap and one-way delivery of tile buffers |
+| [Streaming dashed lines](worker-dashes.md) | Incremental atlas placement, row reuse, live coordinates and the time cost of rereading MVT rows |
+| [Bounded geometry caches](worker-bounded.md) | Per-tile point limits, first-fit and longest-first reuse, repeated coordinate loads and sampled JS heap |
+| [Shared dash atlas](worker-atlas.md) | Asynchronous dash placement, deferred paint ranges and buffer capacity while a tile waits for positions |
+| [Concurrent tile delivery](worker-concurrent.md) | Simultaneous buffer peaks, worker heap and Wasm memory, packing time and delivery with up to eight workers |
+| [Hybrid tile transfer](worker-hybrid.md) | How the packing threshold affects bytes copied, receiver capacity and delivery cost |
 
 ## Style and state updates
 

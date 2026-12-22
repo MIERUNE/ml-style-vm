@@ -30,6 +30,26 @@ and a measurement of the JS input retained at tile completion.
 The [geometry and worker transfer experiment](../measurements/worker-transfer.md)
 counts active and pending coordinates, samples live JS heap during
 tessellation and checks tile buffers sent by a Node worker.
+The [dash streaming experiment](../measurements/worker-dashes.md)
+resolves entries in a bucket-local atlas as each feature arrives.
+It separates removing the pending list from evicting shared coordinates.
+The [bounded cache experiment](../measurements/worker-bounded.md)
+limits retained points across a tile. At 2,048 points, prioritizing
+longer geometries loaded almost the same number of points as first fit
+and opened 6,984 more rows across the 129 tiles.
+The [shared atlas replay](../measurements/worker-atlas.md) checks the
+same cache policies with asynchronous dash placement. The worker can
+release projected coordinates before the reply by retaining vertex ends
+and pattern IDs. It already holds the layout and ordinary paint buffers
+at that point.
+The [concurrent tile replay](../measurements/worker-concurrent.md)
+builds up to eight tiles at once and compares three ways to send the
+same buffers. Transferring original stores avoids packing but passes
+their spare capacity to the receiver.
+The [hybrid transfer experiment](../measurements/worker-hybrid.md)
+copies only stores that shrink by at least half. Across 129 line tiles
+this cut total receiver capacity from 441 MB to 215 MB while copying
+80 MB. The lifetime of those buffers in a browser remains open.
 
 ## Open comparisons
 
@@ -47,9 +67,9 @@ on a longer traversal.
   Extend the attribute check to other layer types and cross-faded patterns.
   Check fractional minimum zooms and promoted IDs, and include a complete
   Liberty snapshot.
-- Measure the renderer's full worker message, including packing, metadata
-  and a shared dash atlas. Track backing stores and GPU uploads alongside
-  JS heap before drawing conclusions about frame time.
+- Measure the complete renderer message with bucket metadata, query data
+  and GPU uploads. Compare receiver memory after tile retention and eviction
+  under browser scheduling with the synchronized Node batches.
 - Confirm redistribution rights and pin fixtures before enabling scheduled CI.
   Keep renderer-wide claims separate from style evaluation measurements.
 
