@@ -20,6 +20,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 mod diff;
 #[path = "../examples/expression_replay/known.rs"]
 mod known;
+#[path = "../examples/expression_replay/style.rs"]
+mod style;
 #[path = "../examples/expression_replay/wire.rs"]
 mod wire;
 
