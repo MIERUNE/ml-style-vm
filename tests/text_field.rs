@@ -96,6 +96,37 @@ fn text_field_shapes_compile_to_label_and_preserve_edge_cases() {
 }
 
 #[test]
+fn multi_section_scan_preserves_empty_runs_across_dictionary_changes() {
+    let input = json!([
+        "format", ["get", "a"], {"font-scale": 1.5}, "\n",
+        ["case", ["==", ["get", "a"], ["get", "b"]], "", ["coalesce", ["get", "b"], ""]],
+        {"font-scale": 0.75}
+    ]);
+    let doc = Style::parse_lenient(json!({"version":8, "layers":[
+        {"id":"labels", "type":"symbol", "layout":{"text-field":input}}
+    ]}));
+    let field = doc.layers()[0].layout(Layout::TextField);
+    assert_eq!(field.as_expression().unwrap().explain().execution, ExecutionPath::Compiled);
+    let plan = PropertyPlan::new([field]);
+    let env = Environment::at_zoom(14.);
+    let mut scan = plan.scan(&env);
+    for (data, expected) in [
+        (json!({"a":"山","b":"Mountain"}), "Mountain"),
+        (json!({"a":"山","b":"山"}), ""),
+        (json!({"a":"山","b":"Hill"}), "Hill"),
+    ] {
+        let feature = tag_feature(&data);
+        for _ in 0..2 {
+            let Value::Formatted(label) = &scan.evaluate(&feature)[0] else { panic!("expected formatted text") };
+            let [first, separator, last] = label.sections.as_slice() else { panic!("expected three sections") };
+            assert_eq!((first.text.as_str(), first.scale), ("山", Some(1.5)));
+            assert_eq!((separator.text.as_str(), separator.scale), ("\n", None));
+            assert_eq!((last.text.as_str(), last.scale), (expected, Some(0.75)));
+        }
+    }
+}
+
+#[test]
 fn property_plan_caches_formatted_text_fields_and_invalidates_on_dictionary_change() {
     let doc = Style::parse_lenient(json!({
         "version": 8,

@@ -464,6 +464,11 @@ fn crc32_repaired_archive_mutations_do_not_panic() {
 #[test]
 fn text_field_label_variants_survive_archive_restore() {
     let inputs = [
+        json!(["let", "v", ["get", "name"], ["format",
+            ["var", "v"], {"font-scale":1.0}, "\n", "",
+            ["case", ["==", ["var", "v"], ["get", "name_en"]], "", ["coalesce", ["get", "name_en"], ""]],
+            {"font-scale":0.8}, ["get","suffix"]
+        ]]),
         json!(["coalesce", ["get", "name_en"], ["get", "name"], ""]),
         json!(["coalesce", ["get", "name_en"], ["get", "name"], "Unknown"]),
         json!(["case", ["has", "name"], ["get", "name"], ""]),
@@ -492,17 +497,19 @@ fn text_field_label_variants_survive_archive_restore() {
         builder.expression(e).unwrap();
     }
     let restored = round_trip(builder.finish()).restore().unwrap();
-    for data in
-        [json!({}), json!({"name": "Main St"}), json!({"name": "A;B - C/D"}), json!({"name_en": null, "name": 42})]
-    {
+    for data in [
+        json!({}),
+        json!({"name": "Main St"}),
+        json!({"name": "A;B - C/D"}),
+        json!({"name_en": null, "name": 42}),
+        json!({"name":"A","name_en":"A"}),
+        json!({"name":"山","name_en":"Mountain","suffix":"!"}),
+    ] {
         let Value::Object(props) = Value::from_json(&data) else { unreachable!() };
         let f = Feature::new(Properties::Object(props));
         let ctx = EvalContext::new(&f);
         for (orig, copy) in exprs.iter().zip(&restored.expressions) {
-            assert_eq!(
-                copy.try_evaluate(&ctx).unwrap().to_js_string(),
-                orig.try_evaluate(&ctx).unwrap().to_js_string()
-            );
+            assert!(copy.try_evaluate(&ctx).unwrap().structural_eq(&orig.try_evaluate(&ctx).unwrap()));
             assert_eq!(copy.explain().execution, orig.explain().execution);
         }
     }
