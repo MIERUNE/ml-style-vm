@@ -424,7 +424,10 @@ fn dispatch_label(
     count(2);
     #[cfg(feature = "internal-filter-profile")]
     crate::filter_profile::update(|p| p.label_calls += 1);
-    let Some(formatted) = label.evaluate(ctx.properties()?) else {
+    let props = ctx.properties()?;
+    let Some(formatted) =
+        label.select(&expression.expr, props, ctx.globals().zoom).and_then(|leaf| leaf.evaluate(props))
+    else {
         count(4);
         return None;
     };
