@@ -225,7 +225,17 @@ ML_STYLE_SPEC="$PKG" ML_GL_JS_STYLES="$GL_JS_STYLES" ML_GL_JS_STYLES_MIN=1900 \
   cargo test --locked --release --all-features --test upstream_corpus -- --nocapture
 ```
 
-The scheduled **Upstream Oracle** workflow (`.github/workflows/upstream-oracle.yml`) runs both checks daily and on manual dispatch, caching the pinned `@maplibre/maplibre-gl-style-spec` package and the extracted MapLibre GL JS `style.json` corpus so pull-request CI stays offline and fast. It also verifies that the checked-in JS oracle fixtures (`named-colors.json`, `color-spaces.json`, `migrate.json`, `layout-groups.json` and `filter-results.json`) have not drifted from the pinned package.
+Add `ML_STYLE_SPEC` to compare validation, layout groups, raw and defaulted
+values, and mixed layout/paint scans against the pinned Style Spec JS package.
+Add `ML_GL_JS_ROOT` to compare text and icon substitution with GL JS's
+`src/util/resolve_tokens.ts` using Node 26. See the
+[corpus measurements and setup](measurements/strict-corpus-oracle.md#layout-groups-property-scans-and-symbols).
+
+The [symbol fixture](../tests/compatibility/symbol-scan.json) runs offline with
+`cargo test --locked --test upstream_corpus symbol_scan`. The scheduled
+**Upstream Oracle** workflow runs the full comparisons daily and on manual
+dispatch. It also regenerates the symbol fixture and checks the existing
+color, migration, layout and filter fixtures for drift.
 
 ## Fuzzing
 

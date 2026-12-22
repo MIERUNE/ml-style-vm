@@ -1,0 +1,9 @@
+{
+  "style": {"version":8,"sources":{"s":{"type":"vector","tiles":["https://example.org/{z}/{x}/{y}.pbf"]}},"layers":[{"id":"labels","type":"symbol","source":"s","source-layer":"places","layout":{"text-field":"{{name}}/{class}/{rank}/{flag}/{missing}","icon-image":["literal","pin-{name}"]},"paint":{"text-opacity":["case",["boolean",["feature-state","hover"],false],["case",["has","rank"],0.75,0.25],0]}},{"id":"shared","ref":"labels"}]},
+  "groups": [["labels","shared"]],
+  "columns": [
+    {"kind":"layout","name":"text-field","results":[{"__type":"formatted","sections":[{"text":"{{name}}/{class}/{rank}/{flag}/{missing}","image":null,"scale":null,"fontStack":null,"textColor":null}]},{"__type":"formatted","sections":[{"text":"{{name}}/{class}/{rank}/{flag}/{missing}","image":null,"scale":null,"fontStack":null,"textColor":null}]},{"__type":"formatted","sections":[{"text":"{{name}}/{class}/{rank}/{flag}/{missing}","image":null,"scale":null,"fontStack":null,"textColor":null}]},{"__type":"formatted","sections":[{"text":"{{name}}/{class}/{rank}/{flag}/{missing}","image":null,"scale":null,"fontStack":null,"textColor":null}]}],"resolved":["{A}/primary/2/true/","{}/secondary/0/false/","{}////","{Ä ö}/null/0/false/"]},
+    {"kind":"layout","name":"icon-image","results":[{"__type":"resolvedImage","name":"pin-{name}","available":false},{"__type":"resolvedImage","name":"pin-{name}","available":false},{"__type":"resolvedImage","name":"pin-{name}","available":false},{"__type":"resolvedImage","name":"pin-{name}","available":false}]},
+    {"kind":"paint","name":"text-opacity","results":[0.75,0.75,0.25,0.75]}
+  ]
+}
