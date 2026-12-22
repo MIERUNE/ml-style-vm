@@ -42,6 +42,19 @@ For six contexts and additional operators, add `--generator typed` or
 node examples/expression_replay/oracle.mjs "$ML_STYLE_SPEC" < "$data/controls.jsonl"
 ```
 
+## Separating known differences
+
+The [typed property tests](../expression-diff-oracle.md) and the replay
+driver share one Node adapter, Rust value tags, comparison logic and
+[classifier](../../../examples/expression_replay/known.rs). The driver still
+reports the first difference per request by default. Add `--new-only` to
+report and fail on unclassified differences. When an earlier case has a
+known difference, the runner checks subsequent cases in the same request.
+
+```sh
+"$run" --compare --new-only < "$data/edge-cases.jsonl"
+```
+
 ### Known causes
 
 [`known.rs`](../../../examples/expression_replay/known.rs) labels a reduced
@@ -54,7 +67,12 @@ unchanged and make both engines agree. `projection-null` covers a JS
 an operator or name is not enough. The stderr summary counts each cause, and
 `--compare --new-only` prints and fails only on unlabelled reports. When the
 first differing case has a known cause, `--new-only` checks the later cases
-of the same request too.
+of the same request too. Boolean assertions always remain visible.
+
+On macOS arm64 with Node 26.13.0 and Style Spec JS 27.6.0, the six controls
+produced two inherited lookups, one rejected label, one color difference and
+two unclassified results involving `tan`. The last two depend on host math
+libraries. With just the first four inputs, `--compare --new-only` exited 0.
 
 With Style Spec 27.6.0 at `5d51f7b`:
 

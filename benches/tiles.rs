@@ -51,7 +51,7 @@ fn replay(name: &str, data: &Tiles, emit: bool) {
     let env = Environment::at_zoom(Z);
     let plans = phase(&format!("{name}/plans"), emit, || {
         (0..COPIES)
-            .map(|_| (data.layers.filter_groups(), data.layers[0].prepare_properties(PAINT).unwrap()))
+            .map(|_| (data.layers.filter_groups(), data.layers[0].try_property_plan(PAINT).unwrap()))
             .collect::<Vec<_>>()
     });
     let mut scans =

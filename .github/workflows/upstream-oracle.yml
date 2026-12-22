@@ -101,12 +101,13 @@ jobs:
           ML_STYLE_SPEC="$HOME/.cache/ml-style-vm/style-spec-oracle/node_modules/@maplibre/maplibre-gl-style-spec" \
             cargo test --locked --all-features --test matcher_properties
           ML_STYLE_SPEC="$HOME/.cache/ml-style-vm/style-spec-oracle/node_modules/@maplibre/maplibre-gl-style-spec" \
-            cargo test --locked --release --all-features --test expression_properties
+            cargo test --locked --release --all-features --test expression_properties \
+              --example expression_replay -- --include-ignored
           {
             echo "### Style Spec JS oracle (\`@maplibre/maplibre-gl-style-spec@$VERSION\`)"
             echo "- Checked-in JS oracle fixtures: 5/5 verified (zero drift)"
             echo "- Differential filter proptests: \`PROPTEST_CASES=$PROPTEST_CASES\` passed"
-            echo "- Differential expression proptests: \`PROPTEST_CASES=$PROPTEST_CASES\` passed"
+            echo "- Expression proptests and replay controls passed with \`PROPTEST_CASES=$PROPTEST_CASES\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
   gl-js-styles:
@@ -144,13 +145,13 @@ jobs:
           npm install --prefix "$HOME/.cache/ml-style-vm/style-spec-oracle" \
             --ignore-scripts --no-save --package-lock=false \
             "@maplibre/maplibre-gl-style-spec@$VERSION"
-      - name: Cache MapLibre GL JS integration styles
+      - name: Cache MapLibre GL JS integration styles and symbol resolver
         id: corpus-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/ml-style-vm/gl-js-styles
-          key: gl-js-styles-v1-${{ env.GL_JS_COMMIT }}
-      - name: Fetch MapLibre GL JS render and query styles
+          path: ~/.cache/ml-style-vm/gl-js
+          key: gl-js-oracle-v2-${{ env.GL_JS_COMMIT }}
+      - name: Fetch MapLibre GL JS render and query styles and symbol resolver
         if: steps.corpus-cache.outputs.cache-hit != 'true'
         run: |
           git init "$RUNNER_TEMP/gl-js"
@@ -158,17 +159,20 @@ jobs:
           git -C "$RUNNER_TEMP/gl-js" config core.sparseCheckout true
           git -C "$RUNNER_TEMP/gl-js" config core.sparseCheckoutCone false
           printf '%s\n' \
+            '/src/util/resolve_tokens.ts' \
             '/test/integration/render/tests/**/style.json' \
             '/test/integration/query/tests/**/style.json' \
             > "$RUNNER_TEMP/gl-js/.git/info/sparse-checkout"
           git -C "$RUNNER_TEMP/gl-js" fetch --depth 1 --filter=blob:none origin "$GL_JS_COMMIT"
           git -C "$RUNNER_TEMP/gl-js" checkout --detach FETCH_HEAD
-          mkdir -p "$HOME/.cache/ml-style-vm/gl-js-styles"
+          oracle="$HOME/.cache/ml-style-vm/gl-js"
+          mkdir -p "$oracle"
           (
-            cd "$RUNNER_TEMP/gl-js/test/integration"
-            find render/tests query/tests -name style.json -exec cp --parents {} "$HOME/.cache/ml-style-vm/gl-js-styles/" \;
+            cd "$RUNNER_TEMP/gl-js"
+            cp --parents src/util/resolve_tokens.ts "$oracle/"
+            find test/integration/{render,query}/tests -name style.json -exec cp --parents -t "$oracle/" {} +
           )
-          count=$(find "$HOME/.cache/ml-style-vm/gl-js-styles" -name style.json | wc -l)
+          count=$(find "$oracle/test/integration" -name style.json | wc -l)
           echo "Extracted $count style.json files"
           if (( count < 1900 )); then
             echo "Expected at least 1900 style.json files, found $count" >&2
@@ -187,12 +191,17 @@ jobs:
         env:
           ML_GL_JS_STYLES_MIN: "1900"
         run: |
-          ML_GL_JS_STYLES="$HOME/.cache/ml-style-vm/gl-js-styles" \
-          ML_STYLE_SPEC="$HOME/.cache/ml-style-vm/style-spec-oracle/node_modules/@maplibre/maplibre-gl-style-spec" \
+          export ML_GL_JS_ROOT="$HOME/.cache/ml-style-vm/gl-js"
+          export ML_STYLE_SPEC="$HOME/.cache/ml-style-vm/style-spec-oracle/node_modules/@maplibre/maplibre-gl-style-spec"
+          node scripts/corpus-oracle.mjs "$ML_STYLE_SPEC" --symbol-fixture > "$RUNNER_TEMP/symbol-scan.json"
+          diff -u tests/compatibility/symbol-scan.json "$RUNNER_TEMP/symbol-scan.json"
+          ML_GL_JS_STYLES="$ML_GL_JS_ROOT/test/integration" \
             cargo test --locked --release --all-features --test upstream_corpus -- --nocapture \
             | tee "$RUNNER_TEMP/upstream-corpus.log"
           summary=$(grep -E '^upstream_corpus:' "$RUNNER_TEMP/upstream-corpus.log")
           diff_summary=$(grep -E '^upstream_corpus_diff:' "$RUNNER_TEMP/upstream-corpus.log")
+          # The pinned corpus contains brace templates. Detect accidentally disabled GL JS checks.
+          grep -Eq ' changed_symbols=[1-9][0-9]*$' "$RUNNER_TEMP/upstream-corpus.log"
           {
             echo "### MapLibre GL JS style corpus (\`${GL_JS_COMMIT:0:12}\`)"
             echo "- \`$summary\`"

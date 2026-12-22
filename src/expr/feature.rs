@@ -498,6 +498,12 @@ impl Feature {
         Self { properties, ..Self::default() }
     }
 
+    /// Create a feature from an attribute dictionary, such as the object in a
+    /// [`Value::Object`] returned by [`Value::from_json`].
+    pub fn from_properties(properties: impl Into<Arc<Object>>) -> Self {
+        Self::new(Properties::Object(properties.into()))
+    }
+
     /// Set the feature identifier.
     pub fn with_id(mut self, id: Value) -> Self {
         self.id = Some(id);

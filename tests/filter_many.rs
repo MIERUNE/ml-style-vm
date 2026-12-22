@@ -36,7 +36,7 @@ fn check(plan: &FilterPlan, expressions: &[Arc<Expression>], batch: &[Feature], 
     let mut ctx = EvalContext::default();
     ctx.set_zoom(z);
     let mut out = vec![true; batch.len() * expressions.len()];
-    let reused = plan.evaluate_many(&ctx, batch, &mut out);
+    let reused = plan.evaluate_many(&ctx, batch, &mut out).copied_rows;
     assert!(ctx.feature().is_none());
     for (row, feature) in out.chunks_exact(expressions.len()).zip(batch) {
         ctx.set_feature(feature);
@@ -109,8 +109,8 @@ fn missing_and_null_are_distinct_for_has() {
     let batch: Vec<_> = (0..80).map(|i| Feature::new(Properties::tags(table.clone(), 0..2 * (i % 2)))).collect();
     let plan = FilterPlan::new(&filters);
     assert_eq!(check(&plan, &filters, &batch, 0.), 78);
-    assert_eq!(plan.evaluate_many(&EvalContext::default(), &[], &mut []), 0);
-    assert_eq!(FilterPlan::new(&[]).evaluate_many(&EvalContext::default(), &batch, &mut []), 0);
+    assert_eq!(plan.evaluate_many(&EvalContext::default(), &[], &mut []).copied_rows, 0);
+    assert_eq!(FilterPlan::new(&[]).evaluate_many(&EvalContext::default(), &batch, &mut []).copied_rows, 0);
 }
 
 #[test]
@@ -259,7 +259,7 @@ fn chunked_scan_rebinds_dictionaries_and_never_copies_across_calls() {
         let mut scan = plan.scan(ctx.environment());
         for chunk in [&a, &b, &a].into_iter().flat_map(|batch| batch.chunks(40)) {
             let mut rows = vec![false; chunk.len() * plan.filter_count()];
-            let copied = scan.evaluate_many(chunk, &mut rows);
+            let copied = scan.evaluate_many(chunk, &mut rows).copied_rows;
             assert!(copied <= chunk.len() - 2);
             for (feature, row) in chunk.iter().zip(rows.chunks_exact(plan.filter_count())) {
                 ctx.set_feature(feature);
@@ -300,7 +300,7 @@ fn packed_dispatch_rebinds_for_reordered_keys_values_and_zoom_changes() {
             for chunk in batch.chunks(40) {
                 let mut rows = vec![true; chunk.len() * filters.len()];
                 let mut ctx = EvalContext::at_zoom(zoom);
-                assert_eq!(scan.evaluate_many(chunk, &mut rows), chunk.len() - 3);
+                assert_eq!(scan.evaluate_many(chunk, &mut rows).copied_rows, chunk.len() - 3);
                 for (row, feature) in rows.chunks_exact(filters.len()).zip(chunk) {
                     ctx.set_feature(feature);
                     for (hit, filter) in row.iter().zip(&filters) {

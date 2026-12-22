@@ -66,6 +66,14 @@ impl Matches {
         &self.indices[self.rows[layer]]
     }
 
+    /// Feature indices for a group, the same as `self.features(group.slot())`.
+    ///
+    /// # Panics
+    /// Panics if the group belongs to a different compilation with more slots.
+    pub fn features_for(&self, group: &FilterGroup) -> &[usize] {
+        self.features(group.slot())
+    }
+
     /// Indices matching at least one layer, in input order without duplicates.
     pub fn union(&self) -> Vec<usize> {
         let mut keep = vec![false; self.len];

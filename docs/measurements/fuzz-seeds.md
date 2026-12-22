@@ -1,7 +1,8 @@
 # Coverage from MapLibre integration styles
 
-For the current harness, see [typed mutations](#typed-mutations) and
-[style harness throughput](#style-harness-throughput).
+For current targets, see [typed mutations](#typed-mutations),
+[style harness throughput](#style-harness-throughput) and
+[generated style revisions](#generated-style-revisions).
 The December 18 measurements below used raw byte mutations.
 
 Measured 2026-12-18 on macOS arm64, Rust 1.100.1, LLVM 23 and Node 26.13.0.
@@ -119,6 +120,44 @@ targets. The same number of iterations costs more, especially for expression.
 The shorter runs above gave more fast inputs and higher median coverage on
 both targets than the previous full runs. CI retains the full counts and
 shares one instrumented evaluator build between the tests and both targets.
+
+## Generated style revisions
+
+The [document target](../../fuzz/document.rs) and [property test](../../tests/document_properties.rs)
+share a 12-byte input. The fuzzer zero-pads shorter nonempty inputs.
+The first four bytes select parent and child counts, the zoom stop and the
+global state default. Six bytes describe the layers. The last two control
+parent edits and drawing order. Each child selects an existing parent,
+so shrinking the input preserves valid references, including forward refs.
+
+Each input produces a v8 GeoJSON line style with two to six layers. A single
+`StyleCompiler` sees the original, an edit and the original again. The test
+computes expected groups, visibility, filter matches, cap, width and gap
+from the generation parameters. It checks scalar evaluation and ordered
+`LayerPlan` rows below and at a zoom stop and above all minimum zooms.
+The feature state cycles through missing, true, false and missing again.
+It checks fresh compilation, incremental compilation, optimization and,
+with `archive`, a serialized round trip. The optimizer must fold each
+child's gap width and leave the second pass unchanged.
+
+On 2026-12-22, using main at `5d51f7b` plus this target on macOS arm64
+with Rust 1.100.1, LLVM 23 and Node 26.13.0, 1,024 release proptest cases
+and the fixed forward-reference case passed. Starting with an empty writable
+corpus and two seeds, libFuzzer completed 10,000 runs in 18 seconds with
+`cov: 4355` and no mismatches. These counts include seed replay and exclude
+compilation. This checks a bounded line-style model. It does not measure
+rendering or JS agreement.
+
+Set `LIBFUZZER` as in [development](../development.md#fuzzing) and run
+the following from the repository root.
+
+```sh
+PROPTEST_RNG_SEED=20261222 PROPTEST_CASES=1024 \
+  cargo test --locked --release --all-features --test document_properties
+export CARGO_TARGET_DIR="$(mktemp -d)"
+FUZZ_TARGET=document node scripts/fuzz.ts -seed=20261222 -runs=10000
+FUZZ_TARGET=document node scripts/fuzz.ts "$CARGO_TARGET_DIR/fuzz/document/seeds/forward-refs"
+```
 
 ## Typed mutations
 

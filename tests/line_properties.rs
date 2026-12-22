@@ -18,7 +18,7 @@ fn compare(doc: &Style, features: &[Feature]) {
     use Paint::*;
     let layer = &doc.layers()[0];
     let plan =
-        layer.prepare_properties([LineOpacity, LineWidth, LineGapWidth, LineOffset, LineBlur, LineColor]).unwrap();
+        layer.try_property_plan([LineOpacity, LineWidth, LineGapWidth, LineOffset, LineBlur, LineColor]).unwrap();
     for zoom in [0., 3.5, 8., 15., 3.5] {
         for f in features {
             let ctx = EvalContext::at_zoom(zoom).with_feature(f);
@@ -42,7 +42,7 @@ fn property_plan_owns_inputs_and_keeps_scan_colors_independent() {
         "line-width": ["number", ["get","w"]],
         "line-color": ["interpolate-lab", ["linear"], ["zoom"], 0, "red", 8, "blue"]
     }));
-    let plan = doc.layers()[0].prepare_properties([Paint::LineColor]).unwrap();
+    let plan = doc.layers()[0].try_property_plan([Paint::LineColor]).unwrap();
 
     drop(doc);
     let mut a = plan.scan(&Environment::at_zoom(0.));
@@ -61,7 +61,7 @@ fn property_scan_passes_tile_to_individual_properties() {
         "line-opacity": ["number", ["get","alpha"]],
         "line-offset": ["case", ["within", {"type":"Polygon","coordinates":[[[-5,-5],[5,-5],[5,5],[-5,5],[-5,-5]]]}], 2, 0]
     }));
-    let plan = doc.layers()[0].prepare_properties([Paint::LineOffset]).unwrap();
+    let plan = doc.layers()[0].try_property_plan([Paint::LineOffset]).unwrap();
     let mut scan = plan.scan(&Environment::at_zoom(5.));
     let mut f = feature(json!({"w":3,"alpha":0.5}));
     f.geometry_type = Some(GeometryType::LineString);
@@ -141,7 +141,7 @@ fn numeric_and_property_scans_follow_the_current_feature_state() {
     let layer = &doc.layers()[0];
     let prop = layer.paint(Paint::LineOffset);
     let mut numeric = prop.scan();
-    let plan = layer.prepare_properties([Paint::LineOffset]).unwrap();
+    let plan = layer.try_property_plan([Paint::LineOffset]).unwrap();
     let mut scan = plan.scan(&ml_style_vm::Environment::at_zoom(5.));
     let f = feature(json!({"w":3, "alpha":0.5}));
     let Value::Object(state) = Value::from_json(&json!({"offset":8})) else { unreachable!() };

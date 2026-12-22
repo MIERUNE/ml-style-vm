@@ -1,5 +1,5 @@
 use ml_style_vm::{
-    EvalContext, Feature, GlobalState, Properties, Value,
+    EvalContext, Feature, GlobalState, Object, Properties, Value,
     analysis::Dependencies,
     plan::FilterPlan,
     style::{CompiledLayers, Paint},
@@ -19,6 +19,32 @@ fn declarations_and_overrides_have_different_shapes() {
 }
 
 #[test]
+fn replacing_global_overrides_preserves_the_feature_its_state_and_zoom() {
+    let style = json!({"state":{"base":{"default":3}}, "layers":[{
+        "id":"road", "type":"line", "paint":{
+            "line-width":["+", ["number", ["global-state","base"]], ["number", ["feature-state","extra"], 0]]
+        }
+    }]});
+    let (layers, issues) = CompiledLayers::compile(&style);
+    assert!(issues.is_empty(), "{issues:?}");
+    let mut width = layers[0].paint(Paint::LineWidth).scan();
+    let road = Feature::default();
+    let other = Feature::default();
+    let state = Object::from_iter([("extra".into(), Value::Number(2.))]);
+    let mut ctx = EvalContext::at_zoom(12.).with_feature_with_state(&road, &state);
+    assert_eq!(width.evaluate(&ctx).as_f64(), Some(5.));
+    ctx.set_global_state(GlobalState::default().with_value("base", 6.));
+    assert_eq!(width.evaluate(&ctx).as_f64(), Some(8.));
+    ctx.set_global_state(None);
+    assert_eq!(width.evaluate(&ctx).as_f64(), Some(5.));
+    assert!(std::ptr::eq(ctx.feature().unwrap(), &road));
+    assert_eq!(ctx.globals().zoom, 12.);
+    let ctx = ctx.with_feature(&other);
+    assert!(ctx.feature_state().is_none());
+    assert_eq!(width.evaluate(&ctx).as_f64(), Some(3.));
+}
+
+#[test]
 fn prepared_properties_follow_actual_inputs_and_preserve_raw_errors() {
     let style = json!({"state":{"x":{"default":3}},"layers":[{
         "id":"road","type":"line","paint":{
@@ -30,9 +56,7 @@ fn prepared_properties_follow_actual_inputs_and_preserve_raw_errors() {
     let mut ctx = EvalContext::at_zoom(12.);
     let mut original = offset.scan();
     for state in [Some(json!({"x":0})), Some(json!({"x":-0.0})), Some(json!({"x":null})), None] {
-        let mut globals_input = ctx.globals().clone();
-        globals_input.global_state = state.map(|v| GlobalState::from_values(&v).unwrap());
-        ctx.set_globals(globals_input);
+        ctx.set_global_state(state.map(|v| GlobalState::from_values(&v).unwrap()));
         let mut scan = offset.scan();
         for z in [12., 9., 12.] {
             ctx.set_zoom(z);
@@ -76,7 +100,7 @@ fn property_scan_tracks_state_snapshots_and_zoom_without_feature_tags() {
         }
     }]});
     let layers = CompiledLayers::compile(&style).0;
-    let plan = layers[0].prepare_properties([Paint::LineWidth, Paint::LineOffset, Paint::LineWidth]).unwrap();
+    let plan = layers[0].try_property_plan([Paint::LineWidth, Paint::LineOffset, Paint::LineWidth]).unwrap();
     let mut ctx = EvalContext::at_zoom(5.);
     for (state, zoom, width, offset) in [
         (None, 5., 3., 2.),
@@ -119,7 +143,7 @@ fn null_overrides_read_the_declared_default_across_scans() {
     assert!(width.dependencies().contains(Dependencies::GLOBAL_STATE));
     assert!(filter.dependencies().contains(Dependencies::GLOBAL_STATE));
     let mut scan = width.scan();
-    let properties = layer.prepare_properties([Paint::LineWidth]).unwrap();
+    let properties = layer.try_property_plan([Paint::LineWidth]).unwrap();
     let plan = FilterPlan::new(std::slice::from_ref(filter));
     let Value::Object(props) = Value::from_json(&json!({"w":7,"kind":"road"})) else { unreachable!() };
     let feature = Feature::new(Properties::Object(props));
@@ -264,7 +288,7 @@ fn filter_and_property_scans_keep_independent_environment_snapshots() {
     let layers = CompiledLayers::compile(&style).0;
     let layer = &layers[0];
     let filters = FilterPlan::new(std::slice::from_ref(layer.filter().unwrap()));
-    let props = layer.prepare_properties([Paint::LineWidth]).unwrap();
+    let props = layer.try_property_plan([Paint::LineWidth]).unwrap();
     let feature = Feature::default();
     let mut env = ml_style_vm::Environment::at_zoom(5.)
         .with_filter_zoom(10.)

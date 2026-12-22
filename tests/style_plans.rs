@@ -94,8 +94,10 @@ fn batch_agrees_with_individual_values_across_tiles_and_zooms() {
     }}]}));
     let l = &doc.layers()[0];
     let keys = [Paint::LineWidth, Paint::LineOpacity, Paint::LineColor, Paint::LineWidth];
-    let plan = l.prepare_properties(keys).unwrap();
-    assert!(l.prepare_properties([Paint::FillColor]).is_none());
+    let plan = l.try_property_plan(keys).unwrap();
+    let err = l.try_property_plan([Paint::LineWidth, Paint::FillColor]).unwrap_err();
+    assert_eq!(err.kind, ml_style_vm::plan::LayerPlanErrorKind::Unavailable);
+    assert_eq!(err.property, Paint::FillColor.into());
     let table = |n| {
         Arc::new(TagTable::new(vec!["w".into()], vec![Value::Number(n), Value::Number(4.)], vec![0, 0, 0, 1, 0, 9]))
     };
@@ -159,7 +161,7 @@ fn mixed_outputs_follow_image_changes() {
         "icon-image":["coalesce",["image","a"],["image","b"]]
     }}]}));
     let plan = d.layers()[0]
-        .prepare_properties([Property::Layout(Layout::IconImage), Property::Paint(Paint::IconOpacity)])
+        .try_property_plan([Property::Layout(Layout::IconImage), Property::Paint(Paint::IconOpacity)])
         .unwrap();
     for name in ["a", "b", "a"] {
         let lookup = |s: &str| s == name;
@@ -340,7 +342,7 @@ fn owned_plans_preserve_selection_after_dropping_layers() {
     fn build() -> (ml_style_vm::plan::PropertyPlan, LayerPlan) {
         let layers = CompiledLayers::compile(&style()).0;
         let keys = [Paint::LineOpacity, Paint::LineWidth, Paint::LineOpacity];
-        let properties = layers[0].prepare_properties(keys).unwrap();
+        let properties = layers[0].try_property_plan(keys).unwrap();
         let group = [&layers[2], &layers[0], &layers[1]];
         (properties, LayerPlan::new(group, keys).unwrap())
     }

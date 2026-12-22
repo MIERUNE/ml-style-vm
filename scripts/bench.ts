@@ -1,6 +1,6 @@
 // Run with Node.js 26 from a checkout of the pull request head.
 import {execFileSync} from 'node:child_process';
-import {appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempDisposableSync, readFileSync, statSync, symlinkSync, writeFileSync} from 'node:fs';
+import {appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempDisposableSync, readFileSync, statSync, symlinkSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {wasmEnv, wasmModes, type WasmMode} from './wasm-build.ts';
@@ -22,7 +22,23 @@ export function prepare(root: string, dir: string) {
     const legacy = root !== headRoot && /\bEvalCtx\b/.test(readFileSync(join(root, 'src/lib.rs'), 'utf8'));
     if (root !== headRoot && !legacy) appendFileSync(join(dir, 'Cargo.toml'), '\n[lib]\nname = "ml_style_vm"\n');
     symlinkSync(join(root, 'src'), join(dir, 'src'), 'dir');
-    symlinkSync(join(legacy ? root : headRoot, 'benches'), join(dir, 'benches'), 'dir');
+    const benches = join(dir, 'benches');
+    const property = join(root, 'src/style/batch/property.rs');
+    if (root !== headRoot && !legacy && existsSync(property) && /\bfn prepare_properties\b/.test(readFileSync(property, 'utf8'))) {
+        // Before try_property_plan and FilterStats the same calls returned Option and usize.
+        // Adapt only the API spellings in a private copy of the head workloads.
+        cpSync(join(headRoot, 'benches'), benches, {recursive: true});
+        for (const name of ['styles.rs', 'tiles.rs', 'line_paint.rs']) {
+            const file = join(benches, name);
+            const source = readFileSync(file, 'utf8')
+                .replaceAll('.try_property_plan(', '.prepare_properties(')
+                .replaceAll('.decided_without_evaluation', '')
+                .replaceAll('.copied_rows', '');
+            writeFileSync(file, source);
+        }
+    } else {
+        symlinkSync(join(legacy ? root : headRoot, 'benches'), benches, 'dir');
+    }
     return legacy;
 }
 

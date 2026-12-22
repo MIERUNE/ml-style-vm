@@ -447,7 +447,7 @@ fn style_globals_work_in_property_scans_and_without_a_feature() {
         }}]
     }));
     let layer = &doc.layers[0];
-    let plan = layer.prepare_properties([Paint::LineWidth, Paint::LineOffset, Paint::LineColor]).unwrap();
+    let plan = layer.try_property_plan([Paint::LineWidth, Paint::LineOffset, Paint::LineColor]).unwrap();
     let input = feature(json!({"rank":3}));
     let mut scan = plan.scan(&crate::Environment::default());
     let values = scan.evaluate(&input);

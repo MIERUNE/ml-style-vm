@@ -7,11 +7,15 @@
 //!
 //! When `ML_STYLE_SPEC` is also set (pointing to an installed `@maplibre/maplibre-gl-style-spec`
 //! package), `upstream_gl_js_style_corpus_differential` compares JS vs Rust validation acceptance
-//! and evaluates every filter, layout, and paint property across 12 zoom/feature contexts against
-//! both the live `Style` and its archive-restored copy.
+//! and evaluates filters and properties across 28 zoom/feature contexts. It checks layout
+//! groups and mixed property scans on live and archive-restored styles. Set `ML_GL_JS_ROOT`
+//! to the GL JS source tree to compare symbol substitution with its TypeScript helper.
 use ml_style_vm::{
-    CanonicalTileId, Environment, Feature, GeometryType, Properties, Value,
-    style::{CompiledLayers, Key, Layout, Paint, Severity, Style, lint, migrate, optimize, validate},
+    CanonicalTileId, Environment, Feature, GeometryType, Object, Properties, Value,
+    style::{
+        CompiledLayers, Key, Layer, Layout, Paint, Property, Severity, Style, lint, migrate, optimize, resolve_tokens,
+        validate,
+    },
 };
 use serde_json::{Value as Json, json};
 use std::collections::{BTreeMap, HashMap};
@@ -333,6 +337,170 @@ fn differential_features() -> Vec<Feature> {
     vec![f1, f2, f3, f4]
 }
 
+const ZOOMS: [f64; 7] = [0., 2.5, 5., 10., 13.75, 14., 22.];
+const TILE: CanonicalTileId = CanonicalTileId { z: 10, x: 512, y: 384 };
+
+fn check_groups(style: &Style, groups: &Json, label: &str) {
+    let mut by_head = BTreeMap::<usize, Vec<&str>>::new();
+    for layer in style.layers() {
+        by_head.entry(layer.layout_zoom_group_index()).or_default().push(layer.id());
+    }
+    assert_eq!(json!(by_head.into_values().collect::<Vec<_>>()), *groups, "{label} layout groups");
+}
+
+#[derive(Clone, Copy)]
+struct ScanColumn<'a> {
+    key: Property,
+    name: &'a str,
+    expected: &'a [Json],
+    resolved: Option<&'a [Json]>,
+}
+
+impl<'a> ScanColumn<'a> {
+    fn parse(entry: &'a Json) -> Option<Self> {
+        let name = entry["name"].as_str().expect("missing property name");
+        let key = match entry["kind"].as_str().unwrap() {
+            "layout" => Property::Layout(Layout::from_name(name)?),
+            "paint" => Property::Paint(Paint::from_name(name)?),
+            other => panic!("unknown property kind: {other}"),
+        };
+        let expected = entry["results"].as_array().expect("missing property results");
+        let resolved = entry.get("resolved").map(|v| v.as_array().expect("invalid symbol results").as_slice());
+        Some(Self { key, name, expected, resolved })
+    }
+}
+
+struct OracleInputs {
+    features: Vec<Feature>,
+    state: std::sync::Arc<Object>,
+    images: Vec<String>,
+    gl_js: bool,
+}
+
+impl OracleInputs {
+    fn new(gl_js: bool) -> Self {
+        let Value::Object(state) = Value::from_json(&json!({"hover": true, "color": "#00ff00", "opacity": 0.5})) else {
+            unreachable!()
+        };
+        Self { features: differential_features(), state, images: vec!["icon-a".into(), "dot".into()], gl_js }
+    }
+
+    fn evaluate(&self, layer: &Layer, column: Option<ScanColumn<'_>>) -> (Vec<Json>, Vec<Json>) {
+        let mut out = Vec::with_capacity(ZOOMS.len() * self.features.len());
+        let mut raw = Vec::new();
+        let Some(c) = column else {
+            let filter = layer.filter().expect("compiled filter missing");
+            for zoom in ZOOMS {
+                let env = Environment::at_zoom(zoom);
+                for feature in &self.features {
+                    let mut ctx = env.context().with_feature(feature);
+                    ctx.canonical = Some(TILE);
+                    out.push(Json::Bool(filter.evaluate(&ctx).is_truthy()));
+                }
+            }
+            return (out, raw);
+        };
+        let prop = match c.key {
+            Property::Layout(k) => layer.layout(k),
+            Property::Paint(k) => layer.paint(k),
+            _ => unreachable!(),
+        };
+        for zoom in ZOOMS {
+            let env = Environment::at_zoom(zoom).with_available_images(&self.images);
+            for feature in &self.features {
+                let mut ctx = env.context().with_feature(feature).with_feature_state(&self.state);
+                ctx.canonical = Some(TILE);
+                out.push(serialize_value(&prop.evaluate(&ctx), c.name, &self.images));
+                raw.push(match prop.try_evaluate(&ctx) {
+                    Ok(Value::Null) => Json::Null,
+                    Ok(v) => serialize_value(&v, c.name, &self.images),
+                    Err(_) => json!({"__error": true}),
+                });
+            }
+        }
+        (out, raw)
+    }
+
+    // Keep one scan alive across all features at a zoom so the comparison
+    // exercises row reuse and the order of mixed layout and paint outputs.
+    // Return the number of samples where substitution changed the string.
+    fn check_scan(&self, label: &str, layer: &Layer, columns: &[ScanColumn<'_>], zooms: &[f64]) -> usize {
+        let mut changed = 0;
+        let plan = layer
+            .try_property_plan(columns.iter().map(|c| c.key))
+            .unwrap_or_else(|e| panic!("{label} could not prepare properties for {}: {e:?}", layer.id()));
+        for c in columns {
+            assert_eq!(c.expected.len(), zooms.len() * self.features.len(), "{label} {}", c.name);
+            if self.gl_js && matches!(c.key, Property::Layout(Layout::TextField | Layout::IconImage)) {
+                assert_eq!(
+                    layer.layout_properties().resolves_tokens(c.name),
+                    c.resolved.is_some(),
+                    "{label} {} {} substitution eligibility",
+                    layer.id(),
+                    c.name
+                );
+            }
+            if let Some(resolved) = c.resolved {
+                assert_eq!(resolved.len(), c.expected.len(), "{label} {} resolved samples", c.name);
+            }
+        }
+        for (zi, &zoom) in zooms.iter().enumerate() {
+            let env = Environment::at_zoom(zoom).with_available_images(&self.images);
+            let mut scan = plan.scan(&env);
+            scan.set_tile(TILE);
+            for (fi, feature) in self.features.iter().enumerate() {
+                let idx = zi * self.features.len() + fi;
+                let row = scan.evaluate_with_state(feature, self.state.as_ref());
+                assert_eq!(row.len(), columns.len(), "{label} {} scan width", layer.id());
+                for (value, c) in row.iter().zip(columns) {
+                    let actual = serialize_value(value, c.name, &self.images);
+                    let expected = &c.expected[idx];
+                    assert!(
+                        agreement(&actual, expected) <= Agreement::Ulps,
+                        "{label} {} {:?} scan at zoom {zoom}, feature {fi}: JS={expected} Rust={actual}",
+                        layer.id(),
+                        c.key
+                    );
+                    if let Some(resolved) = c.resolved {
+                        let input = value.as_str().unwrap_or_else(|| {
+                            panic!("{label} {} {:?} expected a string template, got {value:?}", layer.id(), c.key)
+                        });
+                        let expanded = resolve_tokens(&feature.properties, input);
+                        changed += usize::from(expanded != input);
+                        assert_eq!(
+                            expanded,
+                            resolved[idx],
+                            "{label} {} {:?} substitution at zoom {zoom}, feature {fi}",
+                            layer.id(),
+                            c.key
+                        );
+                    }
+                }
+            }
+        }
+        changed
+    }
+}
+
+#[test]
+fn symbol_scan_matches_gl_js_and_style_spec() {
+    let case: Json = serde_json::from_str(include_str!("compatibility/symbol-scan.json")).unwrap();
+    let style = Style::parse_lenient(case["style"].clone());
+    let columns: Vec<_> = case["columns"].as_array().unwrap().iter().map(|e| ScanColumn::parse(e).unwrap()).collect();
+    assert_eq!(columns.len(), 3);
+    let inputs = OracleInputs::new(true);
+    let check = |doc: &Style| {
+        check_groups(doc, &case["groups"], "symbols");
+        assert_eq!(inputs.check_scan("symbols", &doc.layers()[0], &columns, &[0.]), 4);
+    };
+    check(&style);
+    #[cfg(feature = "archive")]
+    {
+        let bytes = style.to_archive().unwrap().to_bytes().unwrap();
+        check(&Style::from_archive(ml_style_vm::archive::Archive::from_bytes(&bytes).unwrap()).unwrap());
+    }
+}
+
 #[test]
 fn upstream_gl_js_style_corpus_differential() {
     let (Some(root), Some(spec)) = (std::env::var_os("ML_GL_JS_STYLES"), std::env::var_os("ML_STYLE_SPEC")) else {
@@ -364,18 +532,16 @@ fn upstream_gl_js_style_corpus_differential() {
         }
         let row: Json = serde_json::from_str(line).unwrap_or_else(|err| panic!("invalid oracle JSON: {err}"));
         let file = row["file"].as_str().expect("missing file key").to_owned();
-        js_rows.insert(file, row);
+        assert!(js_rows.insert(file.clone(), row).is_none(), "duplicate oracle row for {file}");
     }
     assert!(js_rows.len() >= min_styles, "JS oracle produced {} styles, expected at least {min_styles}", js_rows.len(),);
 
-    let zooms = [0.0f64, 2.5, 5.0, 10.0, 13.75, 14.0, 22.0];
-    let features = differential_features();
-    let state_obj = match Value::from_json(&json!({"hover": true, "color": "#00ff00", "opacity": 0.5})) {
-        Value::Object(o) => o,
-        _ => unreachable!(),
-    };
-    let canonical = CanonicalTileId { z: 10, x: 512, y: 384 };
-    let available = vec!["icon-a".to_string(), "dot".to_string()];
+    let inputs = OracleInputs::new(std::env::var_os("ML_GL_JS_ROOT").is_some());
+    let samples = ZOOMS.len() * inputs.features.len();
+    let mut groups_checked = 0;
+    let mut scans_checked = 0;
+    let mut symbols_checked = 0;
+    let mut changed_symbols = 0;
 
     let mut both_valid = 0usize;
     let mut both_invalid = 0usize;
@@ -422,6 +588,11 @@ fn upstream_gl_js_style_corpus_differential() {
             Style::from_archive(Archive::from_bytes(&bytes).unwrap()).unwrap()
         };
 
+        check_groups(&style, &js_row["groups"], rel);
+        #[cfg(feature = "archive")]
+        check_groups(&restored, &js_row["groups"], &format!("{rel} restored"));
+        groups_checked += js_row["groups"].as_array().unwrap().len();
+        let mut columns = BTreeMap::<&str, Vec<ScanColumn<'_>>>::new();
         let mut layer_by_id = HashMap::new();
         for l in style.layers() {
             layer_by_id.entry(l.id()).or_insert(l);
@@ -446,57 +617,19 @@ fn upstream_gl_js_style_corpus_differential() {
             let kind = entry["kind"].as_str().unwrap();
             let expected = entry["results"].as_array().unwrap();
 
-            // Results with defaults applied, and raw results (`try_evaluate`) for properties.
-            // `None` for a property name ml-style-vm does not know: counted, not compared.
-            let eval_layer = |l: &ml_style_vm::style::Layer| -> Option<(Vec<Json>, Vec<Json>)> {
-                let mut out = Vec::with_capacity(zooms.len() * features.len());
-                let mut raw = Vec::with_capacity(zooms.len() * features.len());
-                let prop = match kind {
-                    "filter" => {
-                        let filter = l.filter().expect("compiled filter missing");
-                        for &z in &zooms {
-                            let env = Environment::at_zoom(z);
-                            for feat in &features {
-                                let mut ctx = env.context().with_feature(feat);
-                                ctx.canonical = Some(canonical);
-                                out.push(Json::Bool(filter.evaluate(&ctx).is_truthy()));
-                            }
-                        }
-                        return Some((out, raw));
-                    }
-                    "layout" => {
-                        let name = entry["name"].as_str().unwrap();
-                        Layout::from_name(name)?;
-                        l.layout(name)
-                    }
-                    "paint" => {
-                        let name = entry["name"].as_str().unwrap();
-                        Paint::from_name(name)?;
-                        l.paint(name)
-                    }
-                    other => panic!("unknown entry kind: {other}"),
-                };
-                let name = entry["name"].as_str().unwrap();
-                for &z in &zooms {
-                    let env = Environment::at_zoom(z).with_available_images(&available);
-                    for feat in &features {
-                        let mut ctx = env.context().with_feature(feat).with_feature_state(&state_obj);
-                        ctx.canonical = Some(canonical);
-                        out.push(serialize_value(&prop.evaluate(&ctx), name, &available));
-                        raw.push(match prop.try_evaluate(&ctx) {
-                            Ok(Value::Null) => Json::Null,
-                            Ok(v) => serialize_value(&v, name, &available),
-                            Err(_) => json!({"__error": true}),
-                        });
-                    }
+            let column = if kind == "filter" {
+                None
+            } else if let Some(column) = ScanColumn::parse(entry) {
+                if let Some(resolved) = column.resolved {
+                    symbols_checked += resolved.len();
                 }
-                Some((out, raw))
-            };
-
-            let Some((actual, actual_raw)) = eval_layer(layer) else {
+                columns.entry(id).or_default().push(column);
+                Some(column)
+            } else {
                 *unsupported.entry(format!("{kind} {}", entry["name"].as_str().unwrap_or("?"))).or_default() += 1;
                 continue;
             };
+            let (actual, actual_raw) = inputs.evaluate(layer, column);
             entries_checked += 1;
             let label = format!("{rel} L{li} {kind} {:?}", entry["name"]);
             let a = agreement(&Json::Array(expected.clone()), &Json::Array(actual.clone()));
@@ -504,7 +637,8 @@ fn upstream_gl_js_style_corpus_differential() {
             if a >= Agreement::Approx {
                 eval_mismatches.push(format!("{label} ({a:?}): js={expected:?} rs={actual:?}"));
             }
-            if let Some(expected_raw) = entry.get("raw").and_then(Json::as_array) {
+            if column.is_some() {
+                let expected_raw = entry["raw"].as_array().expect("missing raw property results");
                 let a = agreement(&Json::Array(expected_raw.clone()), &Json::Array(actual_raw.clone()));
                 *raw_agreement.entry(a).or_default() += 1;
                 if a >= Agreement::Approx {
@@ -517,8 +651,8 @@ fn upstream_gl_js_style_corpus_differential() {
                 let restored_layer = restored_by_id
                     .get(id)
                     .unwrap_or_else(|| panic!("{rel} L{li} ({id}): layer missing after archive restore"));
-                let restored_actual = eval_layer(restored_layer);
-                if restored_actual.as_ref() != Some(&(actual.clone(), actual_raw.clone())) {
+                let restored_actual = inputs.evaluate(restored_layer, column);
+                if restored_actual.0 != actual || restored_actual.1 != actual_raw {
                     archive_mismatches.push(format!(
                         "{rel} L{li} {kind} {:?}: live={actual:?} restored={restored_actual:?}",
                         entry["name"]
@@ -526,8 +660,17 @@ fn upstream_gl_js_style_corpus_differential() {
                 }
             }
         }
+        for (id, selection) in columns {
+            changed_symbols += inputs.check_scan(rel, layer_by_id[id], &selection, &ZOOMS);
+            #[cfg(feature = "archive")]
+            inputs.check_scan(&format!("{rel} restored"), restored_by_id[id], &selection, &ZOOMS);
+            scans_checked += selection.len() * samples;
+        }
     }
 
+    println!(
+        "upstream_corpus_diff: layout_groups={groups_checked} scan_values={scans_checked} resolved_symbols={symbols_checked} changed_symbols={changed_symbols}"
+    );
     println!(
         "upstream_corpus_diff: styles={} both_valid={} both_invalid={} js_invalid_rs_valid={} rs_invalid_js_valid={} entries={} evaluations={} eval_mismatches={} raw_mismatches={} archive_mismatches={}",
         js_rows.len(),
@@ -536,7 +679,7 @@ fn upstream_gl_js_style_corpus_differential() {
         js_invalid_rs_valid.len(),
         rs_invalid_js_valid.len(),
         entries_checked,
-        entries_checked * zooms.len() * features.len(),
+        entries_checked * samples,
         eval_mismatches.len(),
         raw_mismatches.len(),
         archive_mismatches.len(),
