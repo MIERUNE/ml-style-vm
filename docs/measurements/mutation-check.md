@@ -50,8 +50,11 @@ seed and 10 times the CI count.
 | V1 | 124,547 | not detected |
 
 `expression_properties` with `ML_STYLE_SPEC` detects S6 (1 failure) and
-T1 (8 failures), but not V1. It runs only in the nightly
-[Upstream Oracle](../../.github/workflows/upstream-oracle.yml) workflow.
+T1 (8 failures), but not V1. At the time it ran only in the nightly
+[Upstream Oracle](../../.github/workflows/upstream-oracle.yml) workflow. The
+`internal-testing internal-verify-vm archive` test job in CI now runs it on
+every pull request. It took 1 s, and `matcher_properties` 15 s, in a local
+debug build.
 
 [js_numbers.rs](../../tests/js_numbers.rs) and [js_strings.rs](../../tests/js_strings.rs)
 now hold JS reference values for `%` and for `downcase` and `upcase` beyond
