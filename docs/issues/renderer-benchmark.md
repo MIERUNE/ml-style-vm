@@ -1,6 +1,10 @@
 # Validate renderer workloads before publishing comparisons
 
-Status — open.
+The open questions concern independent geometry, delivery to a browser
+renderer and fixture coverage. The [benchmark contract](renderer-cooperation-and-roadmap.md#benchmark-contract)
+defines equivalent inputs and outputs.
+
+## Workloads checked
 
 The [prototype](../measurements/renderer.md) checks ordered matches and selected
 properties on real tiles. Keep scalar timings for diagnosis only.
@@ -26,6 +30,8 @@ and a measurement of the JS input retained at tile completion.
 The [geometry and worker transfer experiment](../measurements/worker-transfer.md)
 counts active and pending coordinates, samples live JS heap during
 tessellation and checks tile buffers sent by a Node worker.
+
+## Open comparisons
 
 The [cold filter replay](../measurements/cold-bind/README.md) measures
 initial binding and warm matching separately on a 21-view Americana path.

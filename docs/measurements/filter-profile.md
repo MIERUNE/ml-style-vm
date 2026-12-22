@@ -96,20 +96,23 @@ group member against scalar results on A, B, A before timing.
 
 ## Reproduction
 
-Use the same STYLES and TILES as the renderer benchmark. Each command
-prints per-source results. Sum counts and phase medians across source
-layers for the tables above.
+Use the same STYLES and TILES as the [renderer benchmark](renderer.md#reproduction).
+The original timings used default features. The [current harness](../../benches/filters.rs)
+requires `internal-testing` because `Matcher` is now internal. The Wasm runner
+selects this feature automatically. Use `internal-filter-profile` (Wasm
+`--counts`) for counters in a separate run. Sum counts and phase medians
+across source layers for the tables above.
 
 ```sh
 a="$TILES/14-8803-5377.mvt"
 b="$TILES/14-14554-6452.mvt"
 profile_filters() {
-    cargo bench --locked --bench filters -- --mvt 14 openmaptiles "$@"
+    cargo bench --locked --bench filters --features internal-testing -- --mvt 14 openmaptiles "$@"
     cargo bench --locked --bench filters --features internal-filter-profile -- --mvt 14 openmaptiles "$@"
     node benches/wasm.ts --simd --filters --mvt 14 openmaptiles "$@"
     node benches/wasm.ts --simd --filters --counts --mvt 14 openmaptiles "$@"
 }
 profile_filters "$a" "$STYLES/americana.json" "$STYLES/liberty.json"
 profile_filters "$b" "$STYLES/americana.json"
-cargo bench --locked --bench filters -- --pair 14 openmaptiles "$a" "$b" "$STYLES/americana.json" "$STYLES/liberty.json"
+cargo bench --locked --bench filters --features internal-testing -- --pair 14 openmaptiles "$a" "$b" "$STYLES/americana.json" "$STYLES/liberty.json"
 ```
