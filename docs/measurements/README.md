@@ -21,6 +21,7 @@ numbers across runs. The [open issues](../issues/README.md) track follow-up work
 | [Expression replay](expression-replay/README.md) | How to generate requests, compare two evaluators and replay a reduced failure |
 | [Extended expression replay](expression-differential.md) | Typed and basic generators, parse differences, runtime errors and numeric precision |
 | [Legacy filter and function replay](legacy-replay/README.md) | Legacy filters and stop functions compared with `featureFilter`, `normalizePropertyExpression` and `convertFunction` |
+| [Style migration replay](style-replay/README.md) | Compare filters and paint before and after migrating 240 v8 styles with Rust and Style Spec JS |
 | [Expression compatibility](expression-replay/compatibility.md) | Inherited property names, match labels, RGBA conversion and precision checks |
 | [Fuzz seeds and typed mutations](fuzz-seeds.md) | Coverage, successful compilation and [generated style revisions](fuzz-seeds.md#generated-style-revisions) |
 | [Seeded mutations](mutation-check.md) | Which test layer detects 12 single-line bugs, and the fuzz runs needed for the rest |
