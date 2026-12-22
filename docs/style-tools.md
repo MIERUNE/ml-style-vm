@@ -1,6 +1,10 @@
 # Style tools
 
-The Rust API takes parsed JSON. The separate `ml-style` package reads a file or standard input (`-`) and prints JSON. All checks run offline.
+The Rust functions `validate`, `lint`, `migrate` and `optimize` take parsed JSON.
+To validate and compile a style from JSON text, use
+[`Style::parse_str`](usage.md#choose-a-json-entry-point).
+The separate `ml-style` CLI reads a file or standard input (`-`) and prints
+JSON. All checks run offline.
 
 ```sh
 cargo install --path cli --locked
@@ -88,12 +92,46 @@ Validate before extracting requirements. Both requirements queries include the a
 
 ## Optional paint rewrites
 
-For runtime evaluation, use `LayerPlan::new` to select properties and visit matching layers. Check layer visibility and zoom bounds separately.
+[`style::optimize`](usage.md#optimize-a-style-document) folds constant
+numeric and boolean paint expressions and combines adjacent `match` arms
+with identical scalar outputs. Use `style::optimize_with_options` or
+`ml-style optimize` to select additional rewrites. The three options below
+are off by default. Invalid expressions, filters and layout declarations
+stay as written.
 
-This mode spends extra compilation time and memory on specialized programs. It shares identical rewrites across layers. Custom references use the original programs. Recompile from the original style after changing a filter.
+| CLI option | Builder on `OptimizationOptions::default()` | Effect |
+| --- | --- | --- |
+| `--reorder-labels` | `.with_reorder_labels(true)` | Combine nonadjacent `match` arms with identical scalar outputs. |
+| `--simplify-cases` | `.with_simplify_cases(true)` | Fold a numeric or boolean `case` when literal conditions select a constant result. |
+| `--prune-by-filter` | `.with_prune_by_filter(true)` | Remove unreachable labels from paint `match` expressions using the layer filter. |
 
-`OptimizationOptions::prune_by_filter` (CLI `--prune-by-filter`) removes unreachable labels from paint `match` expressions, including nested ones. It considers direct property reads such as `["get", "class"]` with scalar outputs of one type. If the filter guarantees a single branch, the optimizer can replace the match with that branch's value. `matches_pruned` counts rewritten match nodes and `changed` counts distinct paint declarations.
+### When to prune by filter
 
-This option is off by default. The result assumes paint is evaluated only for features passing the original layer filter. If you change or remove the filter, optimize again from the original style.
+Only enable pruning when paint runs exclusively on features that pass the
+layer's filter. For example, if the filter accepts only primary roads, the
+optimizer can reduce a width chosen by road class to a single value.
 
-`style::optimize_with_options(&mut input, &options)` returns counts of folded constants and compacted matches. The default options preserve the behavior of `style::optimize`. Use `OptimizationOptions::default().with_reorder_labels(true)` to group nonadjacent match arms with identical scalar outputs. Use `with_simplify_cases(true)` to fold numeric and boolean cases whose selected output and preceding conditions are literals after compilation. The optimizer leaves invalid expressions, filters and layout declarations intact.
+```rust
+use ml_style_vm::style::{OptimizationOptions, optimize_with_options};
+use serde_json::json;
+
+let mut style = json!({"layers": [{
+    "id": "main", "type": "line",
+    "filter": ["==", ["get", "class"], "primary"],
+    "paint": {"line-width": ["match", ["get", "class"], "primary", 5, "path", 1, 0]}
+}]});
+let options = OptimizationOptions::default().with_prune_by_filter(true);
+let report = optimize_with_options(&mut style, &options);
+assert_eq!(style["layers"][0]["paint"]["line-width"], json!(["literal", 5]));
+assert_eq!((report.changed, report.matches_pruned), (1, 1));
+```
+
+Keep the original style. If the filter changes to accept paths, optimizing
+the original again preserves the width of 1 for paths. Editing only the
+filter in the optimized document would leave the width at 5.
+
+Pruning considers direct property reads such as `["get", "class"]` and
+scalar outputs of one type. It can also simplify nested matches.
+`matches_pruned` counts rewritten nodes and `changed` counts distinct
+paint declarations. For runtime filtering and paint evaluation, see
+[`LayerPlan`](usage.md#evaluate-a-group-of-layers).

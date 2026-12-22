@@ -1,10 +1,31 @@
 # Evaluating styles
 
-For a complete document, start with [validation](#validate-a-style-document).
+For a complete document, start with [JSON input](#choose-a-json-entry-point)
+and [validation](#validate-a-style-document).
 For a renderer, [choose a plan](#choose-a-plan) and
 [identify the inputs](#inspect-evaluation-inputs) that can change its results.
 When the style changes, [apply a batch of layer edits](#apply-a-batch-of-layer-edits)
 or [compile the next revision](#compile-successive-revisions).
+
+## Choose a JSON entry point
+
+If you have JSON text, pass it directly to the string API. These functions
+check [nesting](#expression-nesting) before deserialization. If you already
+have a `serde_json::Value`, use the corresponding value API.
+
+| Task | JSON text | Parsed value |
+| --- | --- | --- |
+| [Validate and compile a style](#validate-a-style-document) | `Style::parse_str` | `Style::parse` |
+| Load a style without validation | `Style::parse_lenient_str` | `Style::parse_lenient` |
+| Load leniently with an optional [editor](#apply-a-batch-of-layer-edits) | `Style::parse_lenient_with_editor_str` | `Style::parse_lenient_with_editor` |
+| [Detect legacy layer filter syntax](#compile-a-filter) | `compile_filter_str` | `compile_filter` |
+| Require expression filter syntax | `compile_filter_expression_str` | `compile_filter_expression` |
+| Compile against a result type | `compile_expression_str` | `compile_expression` |
+| Apply property-specific camera restrictions | `compile_property_expression_str` | `compile_property_expression` |
+
+Even the lenient text loaders return an error for malformed or excessively
+nested JSON. The expression compilers take a parsed property specification
+in both forms.
 
 ## Compile a filter
 
@@ -16,15 +37,22 @@ as string literals, so the same input is always true.
 
 ## Choose a plan
 
-Use `ml_style_vm::plan` for repeated evaluation. Share a plan across workers and
-create one scan per worker. Choose `FilterPlan` for boolean decisions,
-`PropertyPlan` for selected values, or `LayerPlan` for properties of matching layers.
+Choose by the output your caller needs. Share a plan across workers and
+create one scan per worker.
 
-For a tile of features that still need filtering, start with
-`LayerPlan` and `scan.evaluate_many`. A renderer that already caches filter
-matches can skip filtering and evaluate paint only for the matching features.
-For that path, use `layer.try_property_plan(keys)` or `property.scan()`. When comparing these paths,
-include the cost of selecting features only if the renderer needs to do it.
+| Output | API |
+| --- | --- |
+| One value per feature | [`Expression::scan` or `PropertyValue::scan`](#evaluate-expressions-at-a-fixed-zoom) |
+| One boolean per feature and filter | [`FilterPlan`](#evaluate-multiple-filters-at-a-known-zoom) |
+| Selected paint or layout values for features you already chose | [`PropertyPlan`](#evaluate-selected-properties) |
+| A callback for each matching layer, optionally with property values | [`LayerPlan`](#evaluate-a-group-of-layers) |
+| Owned feature indices per visible layer for reuse after the call | [`FilterGroup` and `Matches`](#retain-matches-by-layer) |
+
+For example, use `LayerPlan` to filter a tile and evaluate paint in one pass.
+If you cache the matches, use `PropertyPlan` to reevaluate paint for just
+those features.
+
+### Bind the evaluation environment
 
 `Globals` holds zoom, pitch, bearing, relative symbol depth and global state. An `Environment` adds
 image resources, script support and an optional filter zoom. Use `EvalContext::from(&env)` for
@@ -325,7 +353,7 @@ The analysis handles direct zoom comparisons, zoom steps, property equality, num
 Use `FilterPlan` when many features share the same set of filters. Select layers for one source layer first. The plan shares ownership of the expressions via `Arc` and can outlive the document. Reuse the plan and the output buffer across features and tiles.
 
 ```rust
-use ml_style_vm::{Environment, Feature, plan::FilterPlan, Properties, Value, compile_filter};
+use ml_style_vm::{Environment, Feature, Object, plan::FilterPlan, Value, compile_filter};
 use serde_json::json;
 use std::sync::Arc;
 
@@ -334,8 +362,7 @@ let filters = ["primary", "path"].map(|class| {
     Arc::new(compile_filter(&json!(["==", ["get", "class"], class]), None).unwrap())
 });
 let features = ["path", "primary"].map(|class| {
-    let Value::Object(props) = Value::from_json(&json!({"class": class})) else { unreachable!() };
-    Feature::new(Properties::Object(props))
+    Feature::from_properties(Object::from_iter([("class".into(), Value::from(class))]))
 });
 let plan = FilterPlan::new(&filters);
 let env = Environment::at_zoom(zoom);
@@ -344,13 +371,15 @@ let env = Environment::at_zoom(zoom);
 let mut scan = plan.scan(&env);
 let mut results = vec![false; filters.len()];
 for feature in &features {
-    scan.evaluate(feature, &mut results);
+    let stats = scan.evaluate(feature, &mut results);
+    assert!(stats.decided_without_evaluation <= filters.len());
     assert_eq!(results.iter().filter(|&&hit| hit).count(), 1);
 }
 
 // Or evaluate all features with the same context, one row per feature.
 let mut rows = vec![false; features.len() * filters.len()];
-scan.evaluate_many(&features, &mut rows);
+let stats = scan.evaluate_many(&features, &mut rows);
+assert_eq!(stats.copied_rows, 0); // These features use object properties.
 assert_eq!(rows, [false, true, true, false]);
 ```
 
@@ -365,13 +394,25 @@ For a hash index, convert each required literal with `PropertyRef::from(equality
 
 For MVT input, `Expression::scan()`, `PropertyValue::scan()`, and `FilterPlan::scan(&env)` keep dictionary mappings local to the caller. Create one scan per worker and reuse it across features. A change of dictionary rebuilds the mapping. For a single evaluation, call `evaluate` directly. `FilterPlan::evaluate_many` already uses local mappings.
 
-The plan selects active zoom steps before generating batch code. It also uses necessary conditions to skip impossible filters and, when enough filters require distinct values of a property, tests only the matching group and the common filters. `scan.dispatch_key()` reports that property. For per-feature state, use `scan.evaluate_with_state(feature, state, &mut results)`. The bulk operation evaluates features without feature state. `evaluate` returns the number of decisions made without individual evaluation.
+The plan skips impossible filters and can select a group of candidates by
+property value. `scan.dispatch_key()` reports the first such property. Large
+groups can narrow the candidates again using a second property.
 
-When an entire source layer shares one context, `evaluate_many` writes a row of filter results per feature. It can reuse rows within a run of MVT features that share a dictionary and have identical inputs to the filters. The return value counts copied rows. For chunked input, reuse a `FilterScan` and call `scan.evaluate_many` with
+Read matches from the output buffer. The returned `FilterStats` describes
+work saved during the call.
+
+- `evaluate` and `evaluate_with_state` report `decided_without_evaluation`,
+  the number of filter decisions made without individual evaluation.
+- `evaluate_many` evaluates without feature state and reports `copied_rows`.
+  It can reuse earlier rows in the same call when MVT features share a
+  dictionary and have identical filter inputs.
+
+For chunked input, reuse a `FilterScan` and call `scan.evaluate_many` with
 a buffer of `chunk.len() * plan.filter_count()` booleans. Dictionary bindings
 can be reused across chunks. Each call fills its own rows independently.
 
-Use the per-feature API for changing feature state or to avoid storing the whole matrix. The batch method evaluates rows individually for object properties, dynamic keys and filters that need feature IDs or coordinates. It also stops indexing when the first rows have little reuse.
+Use `scan.evaluate_with_state(feature, state, &mut results)` for changing feature state.
+The batch method evaluates rows individually for object properties, dynamic keys and filters that need feature IDs or coordinates. It also stops indexing when the first rows have little reuse.
 
 Reuse the plan across zooms while the filter list is unchanged. Each scan binds the filter zoom from its environment. `scan.zoom_range()` reports the interval shared by the underlying program. A plan caches up to four intervals. Direct `step` expressions on zoom select an interval. Other zoom reads use the scan's runtime value, including comparisons and interpolation inside the selected arm. Create a new scan for a changed zoom. Filter results can change even within the same interval. Eviction leaves existing scans usable. A nonfinite zoom or missing feature triggers individual evaluation.
 
@@ -492,6 +533,8 @@ assert_eq!(matches.union(), [0, 1]);
 
 The base layer passes the filter at tile zoom 12. Its width is 6 at display zoom 12.5. Without `with_filter_zoom(12.)`, the filter would run at 12.5 and exclude the layer.
 
+### Retain matches by layer
+
 Use filter groups when the caller needs to revisit each layer's matches in
 feature order. Call `CompiledLayers::filter_groups()`
 once before transferring the layers to a renderer. This returns one optional group
@@ -518,9 +561,15 @@ A group can retain one 256 KiB tile cache between scans. Concurrent scans
 can evaluate independently when that cache is busy. Reuse requires matching
 display and filter zooms. Results do not borrow the cache or the input.
 
+### Configure a layer scan
+
 The [MapLibre Style Spec](https://maplibre.org/maplibre-style-spec/layers/#filter) evaluates layer filters at integer zooms. For GL JS vector tiles, pass the tile's `overscaledZ` to `with_filter_zoom`. The display zoom alone cannot determine this value. Setting the geometry tile with `scan.set_tile` does not change the filter zoom.
 
-The layer plan selects a filter program when you create the scan. Scans in the same zoom interval can share it. A direct zoom read in one filter can restrict reuse for the entire group to a single zoom value. Each plan currently keeps the four most recently used intervals. Cycling through five distinct intervals can therefore rebuild the filter program on every scan. Eviction leaves existing scans valid.
+The layer plan selects a filter program when you create the scan. It uses
+the same [zoom intervals as `FilterPlan`](#evaluate-multiple-filters-at-a-known-zoom).
+Direct zoom steps determine the intervals. Other zoom reads use the scan's
+filter zoom at runtime. Cycling through five distinct intervals can evict
+programs from the four-entry cache. Existing scans remain valid.
 
 On native targets with `std`, workers can wait briefly for a cache lookup. Compilation happens outside the lock, so concurrent first scans can still build the same program. WebAssembly and `no_std` builds use nonblocking lookups.
 
@@ -550,10 +599,14 @@ renderer-specific token substitution.
 
 ## Apply a batch of layer edits
 
-Use `style::LayerEditor` when the layer IDs, source bindings and
-root state defaults stay fixed. The editor stores compact layer declarations
-and compiled programs. It resolves legacy `ref` inheritance once at initialization.
+Use `style::LayerEditor` for changes to paint, layout, filters, zoom bounds
+and drawing order on a fixed set of layers. For changes to layer IDs,
+source bindings or root defaults, [compile the next revision](#compile-successive-revisions).
 Source data, including inline GeoJSON, stays with the host.
+
+The editor resolves legacy `ref` inheritance once at initialization. Editing
+a parent's filter leaves the child's inherited filter unchanged. To keep them
+in sync, edit both in the same batch or recompile the document.
 
 When loading both the document and an editor, use
 `Style::parse_lenient_with_editor(json)`. They share the initial compiled
@@ -719,10 +772,35 @@ families in document order. A URL string becomes one face with an empty
 Unicode range list. Use `Style::into_parts()` to take ownership of these
 fields.
 
-With the optional `archive` feature, include `archive::format_key()` in the
-cache key alongside the input and compilation options. The renderer API
-changes bump the format from 18 to 19. Recompile older cached styles from
-the original JSON when the format key changes.
+## Cache compiled styles and expressions
+
+Enable the experimental `archive` feature to save a compiled style or expression
+across runs. Only load archives from trusted sources. Limit the input size
+before decoding. Combine
+[`archive::format_key()`](../src/archive/mod.rs) with a digest of the input
+and compilation options to identify a cache entry. The key includes the
+format version, schema, math backend and crate release. Keep the original
+JSON and recompile if the key changes or restoration fails.
+
+```rust
+# #[cfg(feature = "archive")]
+# {
+use ml_style_vm::{archive::Archive, style::Style};
+
+let json = r#"{"version":8,"sources":{},"layers":[{"id":"sky","type":"background"}]}"#;
+let style = Style::parse_str(json).unwrap();
+let bytes = style.to_archive().unwrap().to_bytes().unwrap();
+
+let archive = Archive::from_bytes(&bytes).unwrap();
+let restored = Style::from_archive(archive).unwrap();
+assert_eq!(restored.layers()[0].id(), "sky");
+# }
+```
+
+For a standalone expression, use `Expression::to_archive` and
+`Expression::from_archive`. To store filter plans or property keys alongside
+a style, use `ArchiveBuilder` and keep the returned IDs. A restored filter
+plan [specializes on its first scan for each zoom interval](../tests/archive.rs).
 
 ## Evaluate map-wide properties
 
@@ -895,7 +973,10 @@ Properties of layer types missing from the selected property table are not compi
 
 ## Optimize a style document
 
-`style::optimize(&mut style)` simplifies supported paint expressions and returns the number of replacements. Serialize the updated `serde_json::Value` to save or distribute the style.
+`style::optimize(&mut style)` simplifies paint expressions and returns the
+number of changed paint declarations. Serialize the updated `serde_json::Value`
+to save or distribute the style. See [optional rewrites and CLI flags](style-tools.md#optional-paint-rewrites)
+for more options, including [when to prune by filter](style-tools.md#when-to-prune-by-filter).
 
 ```rust
 use ml_style_vm::style::optimize;
@@ -939,7 +1020,7 @@ Changing the feature requires rebuilding cached archives. The feature leaves
 - String comparison approximates search collation, with specific rules for German umlauts and Swedish letter order. Results can differ from the full locale data used by `Intl.Collator`.
 - For a property that may be absent, use `layer.paint_properties().get(name)`. Calling `layer.paint(name)` with an unknown key panics.
 - Internal hash tables use a fixed seed for reproducibility. They do not resist inputs crafted to cause hash collisions.
-- Math functions such as `sin` and `cos` use `libm` with or without `std`. Results can differ from JavaScript’s `Math` functions in the last bits.
+- With `std`, expressions such as `sin` and `cos` use Rust's `f64` methods. With `no_std`, they use [`libm`](../src/math.rs). Results can differ in the last bits between builds and from JavaScript's `Math` functions.
 - With an empty delimiter, `split` returns one string per Unicode scalar value. For example, `["split", "😀", ""]` yields `["😀"]`. JavaScript splits the same input into two UTF-16 surrogate halves, which Rust strings cannot represent separately.
 - Number formatting uses US grouping and decimal separators for all locales. The `number-format` expression checks three-letter currency codes, simple and compound unit identifiers, and the basic structure of locale tags. It does not canonicalize locales or fully validate Unicode extension contents. Invalid constant options fail compilation. Invalid dynamic options produce evaluation errors.
 
@@ -947,7 +1028,10 @@ Changing the feature requires rebuilding cached archives. The feature leaves
 
 The compiler accepts up to 128 nested JSON arrays or objects per expression, including containers inside `literal`. It checks filters before syntax detection and checks legacy functions before conversion. The resulting expression must also fit the limit, including any `literal` wrapper added by the style compiler. Excessive nesting produces a parse error or a layer diagnostic.
 
-When loading untrusted JSON text—especially on small-stack targets such as `wasm32`—prefer the stack-safe string entry points (`Style::parse_str`, `Style::parse_lenient_str`, `Style::parse_lenient_with_editor_str`, `compile_expression_str`, `compile_property_expression_str`, `compile_filter_str`, `compile_filter_expression_str`). They run an iterative O(1)-stack nesting check (127 containers, matching `serde_json`'s default recursion bound) before invoking `serde_json`, preventing stack overflows during deserialization or `Drop`.
+The [JSON text APIs](#choose-a-json-entry-point) also check the entire input
+before calling `serde_json`. This iterative check allows up to 127 nested
+containers, matching the default deserializer limit. In a complete style,
+the outer document, layer list and layer objects count toward those 127 levels.
 
 ```rust
 use ml_style_vm::style::Style;

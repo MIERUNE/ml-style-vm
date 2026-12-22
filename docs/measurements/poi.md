@@ -64,18 +64,20 @@ MVT decoding, paint, layout or drawing.
 
 ## Reproduction
 
-Set STYLES and TILES as in the renderer measurements.
+Set `STYLES` and `TILES` as in the [renderer measurements](renderer.md#reproduction).
+The [current filter benchmark](filter-profile.md#reproduction) and the
+[matcher property tests](../../tests/matcher_properties.rs) require `internal-testing`.
 
 ```sh
 for pass in 1 2 3; do
-    cargo bench --locked --bench filters -- --pair-poi 14 openmaptiles \
+    cargo bench --locked --bench filters --features internal-testing -- --pair-poi 14 openmaptiles \
         "$TILES/14-8803-5377.mvt" "$TILES/14-14554-6452.mvt" "$STYLES/americana.json"
 done
-cargo test --locked --test limits --test matcher_properties
-cargo test --locked --features internal-testing --test matcher_properties
+cargo test --locked --features internal-testing --test limits --test matcher_properties
 ```
 
-For the optional split trial in a clean checkout, apply
+For the original split trial, use a disposable checkout of `6a1eeeb`,
+apply the [split patch](poi-first.patch) with
 `git apply docs/measurements/poi-first.patch` and repeat the commands.
 The generated matcher checks cover exact and necessary equality implications
 and conservative pruning on objects and two dictionary orderings. The
