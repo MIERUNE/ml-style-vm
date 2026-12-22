@@ -117,7 +117,7 @@ fn main() {
         "line-blur":["number",["get","key2"]],"line-gap-width":["number",["get","key3"]]
     }}]}));
     let props = doc.layers()[0]
-        .prepare_properties([Paint::LineWidth, Paint::LineOffset, Paint::LineBlur, Paint::LineGapWidth])
+        .try_property_plan([Paint::LineWidth, Paint::LineOffset, Paint::LineBlur, Paint::LineGapWidth])
         .unwrap();
     let filters = FilterPlan::new(
         &(0..4)

@@ -15,7 +15,7 @@ fn feature(props: Json) -> Feature {
 
 fn verify(plan: &FilterPlan, filters: &[Arc<Expression>], ctx: &mut EvalContext) -> usize {
     let mut actual = vec![true; filters.len()];
-    let fast = plan.evaluate(ctx, &mut actual);
+    let fast = plan.evaluate(ctx, &mut actual).decided_without_evaluation;
     let expected = filters.iter().map(|f| matches!(f.evaluate(ctx), Value::Bool(true))).collect::<Vec<_>>();
     assert_eq!(actual, expected, "at zoom {} on {:?}", ctx.globals().zoom, ctx.feature());
     fast
@@ -215,7 +215,7 @@ fn continuous_zoom_and_large_batches() {
         ctx.set_zoom(z);
         let mut scan = plan.scan(&ml_style_vm::Environment::at_zoom(17.).with_filter_zoom(z));
         let mut hits = vec![false; filters.len()];
-        let n = scan.evaluate(&f, &mut hits);
+        let n = scan.evaluate(&f, &mut hits).decided_without_evaluation;
         assert_eq!(n, verify(&plan, &filters, &mut ctx));
         assert_eq!(
             hits,
@@ -228,7 +228,7 @@ fn continuous_zoom_and_large_batches() {
             assert_eq!(n, 0);
         }
     }
-    assert_eq!(FilterPlan::new(&[]).evaluate(&ctx, &mut []), 0);
+    assert_eq!(FilterPlan::new(&[]).evaluate(&ctx, &mut []), Default::default());
 }
 
 #[test]
@@ -441,7 +441,7 @@ fn shared_key_index_keeps_duplicate_names_and_program_local_slots() {
     let doc = Style::parse_lenient(json!({"layers":[{"id":"roads","type":"line","paint":{
         "line-width":["number",["get","w"],0],"line-offset":["number",["get","offset"],0]
     }}]}));
-    let props = doc.layers()[0].prepare_properties([Paint::LineWidth, Paint::LineOffset]).unwrap();
+    let props = doc.layers()[0].try_property_plan([Paint::LineWidth, Paint::LineOffset]).unwrap();
     let filters = FilterPlan::new(&[
         Arc::new(filter(json!(["has", "missing"]))),
         Arc::new(filter(json!(["==", ["get", "offset"], 7]))),
@@ -528,4 +528,44 @@ fn greedy_batch_packing_handles_cap_overflow_order_strings_and_zoom_rebinds() {
     assert!(ne_bounds.may_match(11.0, &f.properties));
     assert!(!ne_bounds.may_match(12.0, &f.properties));
     assert!(ne_bounds.may_match(13.0, &f.properties));
+}
+
+#[test]
+fn one_shot_evaluation_uses_the_filter_zoom_like_a_scan() {
+    use ml_style_vm::Environment;
+    let filters = [Arc::new(filter(json!([">=", ["zoom"], 12]))), Arc::new(filter(json!(["<", ["zoom"], 12])))];
+    let plan = FilterPlan::new(&filters);
+    let f = feature(json!({}));
+    for (display, filter_zoom, expected) in
+        [(14., 10., [false, true]), (10., 14., [true, false]), (14., 14., [true, false])]
+    {
+        let env = Environment::at_zoom(display).with_filter_zoom(filter_zoom);
+        let mut scanned = [false; 2];
+        plan.scan(&env).evaluate(&f, &mut scanned);
+        let ctx = EvalContext::from(&env).with_feature(&f);
+        let mut once = [false; 2];
+        plan.evaluate(&ctx, &mut once);
+        let mut many = [false; 2];
+        plan.evaluate_many(&ctx, std::slice::from_ref(&f), &mut many);
+        assert_eq!((scanned, once, many), (expected, expected, expected), "display {display}, filter {filter_zoom}");
+        // A compiled filter evaluated directly keeps the display zoom.
+        assert_eq!(filters[0].evaluate(&ctx).is_truthy(), display >= 12.);
+    }
+}
+
+#[test]
+fn feature_state_survives_the_combined_builder() {
+    let f = Feature::from_properties(match Value::from_json(&json!({"k": 1})) {
+        Value::Object(o) => o,
+        _ => unreachable!(),
+    });
+    let Value::Object(state) = Value::from_json(&json!({"hover": true})) else { unreachable!() };
+    let read = compile_expression(&json!(["feature-state", "hover"]), &json!({"type": "boolean"}), None).unwrap();
+    let get = compile_expression(&json!(["get", "k"]), &json!({"type": "number"}), None).unwrap();
+    let ctx = EvalContext::default().with_feature_and_state(&f, &state);
+    assert!(matches!(read.evaluate(&ctx), Value::Bool(true)));
+    assert!(matches!(get.evaluate(&ctx), Value::Number(n) if n == 1.));
+    // The documented pitfall: selecting a feature afterwards clears the state.
+    let cleared = EvalContext::default().with_feature_state(&state).with_feature(&f);
+    assert!(!matches!(read.evaluate(&cleared), Value::Bool(true)));
 }

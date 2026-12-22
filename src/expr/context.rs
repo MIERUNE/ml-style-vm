@@ -136,9 +136,9 @@ impl<'a> Environment<'a> {
         EvalContext::from(self)
     }
 
-    /// Set the zoom used by filter and layer scans. Defaults to the display zoom.
+    /// Set the zoom used by filter plans, filter groups and layer scans. Defaults to the display zoom.
     /// Pass the integer tile zoom used for filtering, including any overscaling.
-    /// Direct expression and filter evaluations use the context zoom.
+    /// Evaluating an expression directly, including a compiled filter, uses the context zoom.
     pub fn with_filter_zoom(mut self, zoom: f64) -> Self {
         self.filter_zoom = Some(zoom);
         self
@@ -324,9 +324,17 @@ impl<'a> EvalContext<'a> {
         self.feature_state = Some(state);
     }
 
-    /// Select a feature, clearing any previous state. Call [`Self::with_feature_state`] afterwards.
+    /// Select a feature, clearing any previous state. Call [`Self::with_feature_state`] afterwards,
+    /// or use [`Self::with_feature_and_state`].
     pub fn with_feature(mut self, feature: &'a Feature) -> Self {
         self.set_feature(feature);
+        self
+    }
+
+    /// Select a feature with its state. Unlike chaining [`Self::with_feature`] after
+    /// [`Self::with_feature_state`], the state is kept.
+    pub fn with_feature_and_state(mut self, feature: &'a Feature, state: &'a Object) -> Self {
+        self.set_feature_with_state(feature, state);
         self
     }
 

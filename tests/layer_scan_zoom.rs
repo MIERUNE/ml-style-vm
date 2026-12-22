@@ -83,7 +83,7 @@ fn mixed_selection_preserves_order_and_rebinds_tags_with_or_without_sharing() {
     let paint = Property::Paint(Paint::CircleRadius);
     let layout = Property::Layout(Layout::CircleSortKey);
     for selection in [vec![paint, layout], vec![paint, layout, paint]] {
-        let plan = layer.prepare_properties(selection.clone()).unwrap();
+        let plan = layer.try_property_plan(selection.clone()).unwrap();
         let mut scan = plan.scan(&ml_style_vm::Environment::at_zoom(12.));
         for (radius, rank) in [(2., 7.), (4., 8.), (2., 7.)] {
             let table = Arc::new(TagTable::new(

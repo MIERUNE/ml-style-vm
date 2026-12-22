@@ -49,7 +49,7 @@ fn check_batches(
         "line-opacity":["case",["==",["get","v"],scale],0.25,0.75]
     }}]}));
     let layer = &doc.layers()[0];
-    let line = layer.prepare_properties([Paint::LineWidth, Paint::LineOpacity]).unwrap();
+    let line = layer.try_property_plan([Paint::LineWidth, Paint::LineOpacity]).unwrap();
     let mut dictionary: Vec<_> = (0..10).map(|v| json!(v)).collect();
     dictionary.extend([json!(null), json!("road"), json!(true), json!(-0.0), json!("1")]);
     // 15 denotes a missing property.
@@ -239,7 +239,7 @@ proptest! {
         let layer = &doc.layers()[0];
         let offset = layer.paint(Paint::LineOffset);
         let expr = offset.as_expression().unwrap();
-        let plan = layer.prepare_properties([Paint::LineOffset]).unwrap();
+        let plan = layer.try_property_plan([Paint::LineOffset]).unwrap();
         let mut numbers = offset.scan();
         let table = TagTable::new(
             vec!["width".into(), "opacity".into()],

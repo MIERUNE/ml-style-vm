@@ -271,7 +271,7 @@ fn dynamic_overrides_match_static_recompilation() {
         let filter_plan = FilterPlan::new(&filters);
         let pkeys: Vec<Vec<Paint>> = layers.iter().map(paint_keys).collect();
         let prop_plans: Vec<_> =
-            layers.iter().zip(&pkeys).map(|(l, k)| l.prepare_properties(k.clone()).unwrap()).collect();
+            layers.iter().zip(&pkeys).map(|(l, k)| l.try_property_plan(k.clone()).unwrap()).collect();
         let mut property_scans: Vec<Vec<_>> =
             layers.iter().zip(&pkeys).map(|(l, ks)| ks.iter().map(|k| l.paint(*k).scan()).collect()).collect();
         let mut expr_scans: Vec<Vec<_>> = layers
