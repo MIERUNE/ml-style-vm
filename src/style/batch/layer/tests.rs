@@ -3,6 +3,7 @@ use crate::{
     Properties,
     style::{Layout, Paint, Style},
 };
+use core::sync::atomic::Ordering::Relaxed;
 
 #[test]
 fn image_lookup_only_serializes_image_dependent_plans() {
@@ -25,24 +26,27 @@ fn image_lookup_only_serializes_image_dependent_plans() {
         .unwrap();
         let plan = LayerPlan::new(style.layers(), [Layout::IconImage]).unwrap();
         assert_eq!(plan.inputs.contains(D::AVAILABLE_IMAGES), reads_images, "{icon}");
-        let calls = core::cell::Cell::new(0);
+        let calls = core::sync::atomic::AtomicUsize::new(0);
         let lookup = |name: &str| {
-            calls.set(calls.get() + 1);
+            calls.fetch_add(1, Relaxed);
             name == "cafe"
         };
         let env = Environment::at_zoom(5.).with_image_lookup(&lookup);
         let mut single = plan.scan(&env);
         let mut expected = Vec::new();
         for (i, feature) in features.iter().enumerate() {
-            single.evaluate(feature, |layer, row| expected.push((i, layer, row[0].to_json(), calls.get()))).unwrap();
+            single
+                .evaluate(feature, |layer, row| expected.push((i, layer, row[0].to_json(), calls.load(Relaxed))))
+                .unwrap();
         }
         assert_eq!(expected.len(), features.len());
-        calls.set(0);
+        calls.store(0, Relaxed);
         let mut bulk = plan.scan(&env);
         let mut actual = Vec::new();
-        bulk.evaluate_many(&features, |i, layer, row| actual.push((i, layer, row[0].to_json(), calls.get()))).unwrap();
+        bulk.evaluate_many(&features, |i, layer, row| actual.push((i, layer, row[0].to_json(), calls.load(Relaxed))))
+            .unwrap();
         assert_eq!(actual, expected, "{icon}");
-        assert_eq!(calls.get(), if reads_images { features.len() } else { 0 }, "{icon}");
+        assert_eq!(calls.load(Relaxed), if reads_images { features.len() } else { 0 }, "{icon}");
         // One filter and two object features use two match slots only on the batch path.
         assert_eq!(bulk.matches.len(), if reads_images { 1 } else { features.len() }, "{icon}");
     }
@@ -150,19 +154,19 @@ fn script_support_observes_the_visitor_and_the_scan_environment() {
     .unwrap();
     let plan = LayerPlan::new(style.layers(), [Layout::TextSize]).unwrap();
     let features = [Feature::default(), Feature::default(), Feature::default()];
-    let count = core::cell::Cell::new(0);
+    let count = core::sync::atomic::AtomicUsize::new(0);
     let check = |s: &str| match s {
-        "東京" => count.get() < 2,
-        "العربية" => count.get() == 1,
+        "東京" => count.load(Relaxed) < 2,
+        "العربية" => count.load(Relaxed) == 1,
         _ => panic!("unexpected text"),
     };
     let env = Environment::default().with_supported_script(&check);
     let mut sizes = Vec::new();
     plan.scan(&env)
         .evaluate_many(&features, |i, _, row| {
-            assert_eq!(i, count.get());
+            assert_eq!(i, count.load(Relaxed));
             sizes.push(row[0].as_f64().unwrap());
-            count.set(i + 1);
+            count.store(i + 1, Relaxed);
         })
         .unwrap();
     assert_eq!(sizes, [10., 20.]);

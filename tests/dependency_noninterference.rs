@@ -323,8 +323,7 @@ impl ContextData {
         .with_supported_script(&check);
         let ctx = env
             .context()
-            .with_feature(&self.feature)
-            .with_feature_state(&self.feature_state)
+            .with_feature_with_state(&self.feature, &self.feature_state)
             .with_line_progress(self.line_progress)
             .with_heatmap_density(self.heatmap_density)
             .with_elevation(self.elevation)

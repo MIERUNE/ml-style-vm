@@ -82,6 +82,7 @@ pub struct Feature {
 /// Borrowed input for a [property scan](crate::plan::PropertyScan::evaluate_parts).
 /// Use a full [Feature] when an expression needs coordinates.
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub struct FeatureParts<'a> {
     /// Object attributes or a range of tags in a shared dictionary.
     pub properties: &'a Properties,
@@ -89,6 +90,25 @@ pub struct FeatureParts<'a> {
     pub geometry_type: Option<GeometryType>,
     /// Feature identifier, independent of the attribute dictionary.
     pub id: Option<PropertyRef<'a>>,
+}
+
+impl<'a> FeatureParts<'a> {
+    /// Borrow properties without a geometry type or identifier.
+    pub fn new(properties: &'a Properties) -> Self {
+        Self { properties, geometry_type: None, id: None }
+    }
+
+    /// Set the geometry kind read by `geometry-type`.
+    pub fn with_geometry_type(mut self, geometry_type: impl Into<Option<GeometryType>>) -> Self {
+        self.geometry_type = geometry_type.into();
+        self
+    }
+
+    /// Set the identifier read by `id`.
+    pub fn with_id(mut self, id: impl Into<Option<PropertyRef<'a>>>) -> Self {
+        self.id = id.into();
+        self
+    }
 }
 
 /// Feature attributes stored in an object or as pairs of indices into a shared tile dictionary.

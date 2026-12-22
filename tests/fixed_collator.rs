@@ -70,7 +70,7 @@ fn locale_and_sensitivity_follow_dynamic_inputs() {
 #[cfg(feature = "intl-collator")]
 #[test]
 fn changing_only_locale_changes_ascii_comparison() {
-    let mut c = ml_style_vm::Collator { locale: Some("tr".into()), case_sensitive: false, diacritic_sensitive: false };
+    let mut c = ml_style_vm::Collator::default();
     for (tag, equal) in [("tr", false), ("fr", true), ("tr", false), ("invalid tag", true)] {
         c.locale = Some(tag.into());
         for _ in 0..2 {

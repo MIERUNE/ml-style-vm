@@ -251,7 +251,7 @@ pub fn evaluate(req: &J) -> Result<J, String> {
             .transpose()
             .map_err(|_| "Expected image names")?
             .unwrap_or_default();
-        let ctx = EvalContext::at_zoom(z).with_feature(&feature).with_feature_state(&fs).with_available_images(&images);
+        let ctx = EvalContext::at_zoom(z).with_feature_with_state(&feature, &fs).with_available_images(&images);
         results.push(program.evaluate(&ctx));
     }
     Ok(json!({"status":"ok","results":results}))
