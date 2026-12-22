@@ -12,7 +12,7 @@ construction, vertex packing and drawing in the renderer.
 
 | Priority | Current status | Remaining check |
 | --- | --- | --- |
-| P0 · Caller-owned numeric and color columns | Prototype behind `internal-testing` | Measure copies and complete frame time for the rows actually drawn. |
+| P0 · Caller-owned numeric and color columns | Prototype behind `internal-testing` tested on [one road layer](../measurements/typed-paint-frames/README.md) | Measure several data-driven layers, including internal copies and worker transfer. |
 | P1 · Composite paint at z and z + 1 | Part of the P0 prototype | Preserve both endpoints and use the same tile zoom for filtering. |
 | P2 · Batched feature-state changes | Deferred | Measure ID lookup, buffer updates and transfer for many changed IDs. |
 
