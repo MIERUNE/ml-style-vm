@@ -28,6 +28,9 @@ numbers across runs. The [open issues](../issues/README.md) track follow-up work
 
 ## Tiles and renderer integration
 
+See [typed paint in rendered frames](typed-paint-frames/README.md) for the
+cost of evaluating and consuming line attributes during a pan and zoom.
+
 | Record | What it measures |
 | --- | --- |
 | [Tile replay](tile-replay.md) | Native and Wasm work counts and timings for dictionary and zoom changes, including [borrowed inputs](tile-replay.md#borrowed-matcher-inputs) and [compact bytecode](tile-replay.md#compact-bytecode-and-filter-dispatch) |
