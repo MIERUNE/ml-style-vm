@@ -132,25 +132,24 @@ and worker transfer. GPU uploads and full frame time remain unmeasured.
 
 ## Reproduction
 
-Use the [local worker setup](worker-pipeline.md#reproduction) with Node
-26.13.0, Rust 1.100.1 and Wasm SIMD on macOS arm64, GL JS 6.23.0 at
-`af818e1b7`, Rolldown 1.3.4 and Style Spec 27.6.0. The generated test uses
-`@maplibre/vt-pbf` from the GL JS checkout and needs no downloaded tiles.
+The run used Node 26.13.0, Rust 1.100.1 and Wasm SIMD on macOS arm64.
+With the [GL JS setup](worker-tiles.md#gl-js-setup), the generated test
+uses `@maplibre/vt-pbf` from that checkout and needs no downloaded tiles.
 
 ```sh
-export ML_GL_JS_ROOT="$GL_JS" ML_STYLE_SPEC="$PKG"
 cargo test --locked --test mvt
 node --test scripts/worker-vertices.test.mjs
+```
 
-manifest="$PWD/docs/measurements/poi-z14.sha256"
-(cd "$TILES" && shasum -a 256 -c "$manifest") || exit 1
-set --
-while read -r hash tile; do set -- "$@" "$TILES/$tile"; done < "$manifest"
-test "$#" -eq 129 || exit 1
-export WORKER_HEAP=1 WARMUP=3 ROUNDS=6
+For the full run, prepare the [traversal inputs](worker-tiles.md#traversal-inputs)
+in the same shell. Scope `WORKER_HEAP` to the command that enables garbage
+collection so later benchmarks can run without `--expose-gc`.
+
+```sh
 for run in 1 2 3; do
     for style in "$STYLES/americana.json" "$STYLES/liberty.json" tests/compatibility/worker-lines.json; do
-        node --expose-gc benches/worker-vertices.mjs --cache "$style" "$@" || exit 1
+        WORKER_HEAP=1 WARMUP=3 ROUNDS=6 \
+          node --expose-gc benches/worker-vertices.mjs --cache "$style" "$@" || exit 1
     done
 done
 ```

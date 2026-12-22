@@ -352,9 +352,22 @@ to budget by elapsed time.
 
 Both JSON targets use [integration seeds](../fuzz/style-seeds.json) from the MapLibre Style Spec render tests and GL JS 6.15.0 render and query tests. The generator reads pinned commits from local Git repositories. It extracts filters, string-led arrays (including literal arrays) and legacy stop objects from layout and paint. It drops duplicates and inputs over 4096 bytes. See the [coverage measurements](measurements/fuzz-seeds.md).
 
+To check the committed seeds, point `SPEC_REPO` and `GL_JS_REPO` at Git
+clones containing the revisions in the [generator](../scripts/collect-fuzz-seeds.ts).
+The Style Spec package installed by npm lacks the required history.
+Generate a temporary file first so a missing revision leaves the tracked
+fixture intact.
+
 ```sh
-node scripts/collect-fuzz-seeds.ts "$SPEC_REPO" "$GL_JS_REPO" > fuzz/style-seeds.json
+SPEC_REPO=/absolute/path/to/maplibre-gl-style-spec
+GL_JS_REPO=/absolute/path/to/maplibre-gl-js
+candidate=$(mktemp)
+node scripts/collect-fuzz-seeds.ts "$SPEC_REPO" "$GL_JS_REPO" > "$candidate" &&
+    diff -u fuzz/style-seeds.json "$candidate"
 ```
+
+When updating the seeds, review the diff before copying `"$candidate"` to
+`fuzz/style-seeds.json`.
 
 The default expression target accepts one JSON expression per input. The runner builds a dictionary of quoted operator names from the fixtures. Successful parses are evaluated at three zoom levels on point, line, polygon and degenerate polygon features. The harness flags a compilation or individual evaluation taking at least one second. Invalid JSON is discarded. The run count includes discarded mutations. The corpus and crash artifacts are stored under `target/fuzz/`.
 

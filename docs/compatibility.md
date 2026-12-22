@@ -78,10 +78,20 @@ An image source can start empty. Its `ImageSource::url` is now an
 
 ## Document validation
 
-`Style::parse` and `validate` reject explicit `null` values for paint properties
-in a style document. Omit the property to use its default. For runtime edits,
-`CompiledLayers::compile` treats `null` as a reset, as GL JS does in
-`setPaintProperty`.
+To use a paint property's default in a style document, omit the property.
+An explicit `"line-width": null` has different effects depending on the API.
+
+| Operation | Result |
+| --- | --- |
+| [Validate the document](usage.md#validate-a-style-document) with `Style::parse` or `style::validate` | A `PropertyType` error at the paint property. |
+| [Compile only the layers](usage.md#diagnose-layer-expressions) with `CompiledLayers::compile` | The width evaluates to its default of 1 without a compilation diagnostic. |
+| [Edit a layer](usage.md#apply-a-batch-of-layer-edits) with `LayerEditor::set_paint_property` or `LayerEdit::paint` | Passing JSON `null` removes the declaration, as in GL JS `setPaintProperty`. |
+
+When inspecting a leniently compiled layer, call
+`layer.paint_properties().declared(key)` or `layer.layout_properties().declared(key)`.
+An omitted property returns `None` and an explicit null returns
+`Some(Declared::Null)`. Both give `false` for `is_set(key)`. A declaration
+that explicitly supplies the default value gives `true`.
 
 A `text-font` expression must spell out its possible font lists as literals.
 A `line-gradient` on a non-ref line layer requires a GeoJSON source with
