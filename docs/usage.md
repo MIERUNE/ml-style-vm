@@ -1,11 +1,72 @@
 # Evaluating styles
 
-For a complete document, start with [JSON input](#choose-a-json-entry-point)
-and [validation](#validate-a-style-document).
-For a renderer, [choose a plan](#choose-a-plan) and
-[identify the inputs](#inspect-evaluation-inputs) that can change its results.
-When the style changes, [apply a batch of layer edits](#apply-a-batch-of-layer-edits)
-or [compile the next revision](#compile-successive-revisions).
+Start with [five roads and one layer](#evaluate-five-roads) to see filtering
+and paint evaluation together. For an overview of the VM, see the
+[illustrated walkthrough](how-it-works.md).
+
+| Task | Sections |
+| --- | --- |
+| Load and check JSON | [Entry points](#choose-a-json-entry-point), [validation](#validate-a-style-document), [layer diagnostics](#diagnose-layer-expressions) |
+| Evaluate features | [Filter syntax](#compile-a-filter), [a single expression](#evaluate-expressions-at-a-fixed-zoom), [choosing a batch plan](#choose-a-plan) |
+| Prepare a tile | [Source metadata](#read-source-metadata), [required properties](#find-the-feature-properties-a-style-reads), [MVT attributes](#read-vector-tile-attributes), [coordinates](#supply-tile-coordinates) |
+| Render a tile | [Select visible layers](#evaluate-a-group-of-layers), [keep matches](#retain-matches-by-layer), [set display and filter zooms](#configure-a-layer-scan) |
+| Respond to input changes | [Evaluation inputs](#inspect-evaluation-inputs), [global state](#select-updates-by-global-state-key), [feature state](#select-updates-by-feature-state-key) |
+| Update or reuse a style | [Choose an update path](#choose-an-update-path), [layer edits](#apply-a-batch-of-layer-edits), [whole-document revisions](#compile-successive-revisions), [persistent caches](#cache-compiled-styles-and-expressions) |
+| Investigate unexpected results | [Plan and scan errors](#diagnose-a-plan-or-scan-error), [runtime fallbacks](#error-handling), [compatibility and limits](#compatibility-and-limits) |
+
+## Evaluate five roads
+
+The [example style](examples/roads.json) has one visible line layer.
+It hides paths, draws primary roads at half their recorded width and
+gives every other road a width of 1. The five features come from the
+[tile diagram](how-it-works.md#run). The example supplies them in memory,
+so the VM never needs to fetch the source URL.
+
+Run `cargo test --locked -p ml-style-vm --doc UsageExamples` from the
+repository root to check this example and the others in this guide.
+If you copy the code into your own project, adjust the path to the style.
+
+The `LayerPlan` requests width and color in that order. Its callback
+receives the original feature index for each match.
+
+```rust
+use ml_style_vm::{Environment, Feature, Object, Value, color::Color, plan::LayerPlan};
+use ml_style_vm::style::{Paint, Style};
+
+let json = std::fs::read_to_string("docs/examples/roads.json").unwrap();
+let style = Style::parse_str(&json).unwrap();
+let plan = LayerPlan::new(style.layers(), [Paint::LineWidth, Paint::LineColor]).unwrap();
+
+let roads = [
+    ("A", "primary", 12.0),
+    ("B", "path",     2.0),
+    ("C", "primary",  8.0),
+    ("D", "minor",    5.0),
+    ("E", "path",     1.0),
+];
+let features = roads.map(|(_, class, width)| {
+    Feature::from_properties(Object::from_iter([
+        ("class".into(), Value::from(class)),
+        ("width".into(), Value::Number(width)),
+    ]))
+});
+
+let env = Environment::at_zoom(12.0);
+let mut scan = plan.scan(&env);
+let orange = Color::parse("orange").unwrap();
+let mut drawn = Vec::new();
+scan.evaluate_many(&features, |index, _, row| {
+    assert_eq!(row[1].as_color(), Some(&orange));
+    drawn.push((roads[index].0, row[0].as_f64().unwrap()));
+}).unwrap();
+assert_eq!(drawn, [("A", 6.0), ("C", 4.0), ("D", 1.0)]);
+```
+
+Roads B and E never reach the callback. To see which inputs the filter
+and paint read, [inspect this style with the CLI](style-tools.md#inspect-the-example-style).
+To see what happens when a width is a string, [check for runtime errors](#error-handling).
+For decoded vector tiles, [read the same attributes from a dictionary](#read-vector-tile-attributes).
+For tiles with several layers, [group them by source and source layer](#evaluate-a-group-of-layers).
 
 ## Choose a JSON entry point
 
@@ -26,6 +87,103 @@ have a `serde_json::Value`, use the corresponding value API.
 Even the lenient text loaders return an error for malformed or excessively
 nested JSON. The expression compilers take a parsed property specification
 in both forms.
+
+## Validate a style document
+
+Choose how to handle invalid input before you evaluate a style. A filter
+that fails to compile leaves a layer unfiltered in a lenient preview.
+A failed property expression falls back to its default.
+
+| Goal | API for parsed JSON | What you get |
+| --- | --- | --- |
+| Load a style once | `Style::parse(input)` | A style if there are no errors. Warnings are accepted. |
+| Report diagnostics only | `style::validate(&input)` or [`style::lint(&input)`](style-tools.md#validation-and-linting) | Findings for the original document. Lint adds warnings such as unused sources and empty zoom intervals. |
+| Preview a revision and inspect findings | [`StyleCompiler::compile`](#compile-successive-revisions) | A `Compilation` with both the fallback style and all diagnostics. |
+| Skip document checks | `Style::parse_lenient(input)` | A style with fallbacks. Use [layer diagnostics](#diagnose-layer-expressions) to see which expressions failed. |
+
+Call `Style::parse(&input)` to keep the JSON for later edits. Passing an
+owned value moves `sources` and `metadata` into the style, avoiding a copy
+of large inline GeoJSON. Moved collections keep their spare capacity.
+
+Replacing the [road style's](examples/roads.json) width expression with a
+legacy function produces a warning. Removing one operand from the filter
+adds an error. The example keeps the last accepted style while inspecting
+the broken revision.
+
+```rust
+use ml_style_vm::style::{Severity, StyleCompiler};
+use serde_json::{Value, json};
+
+let text = std::fs::read_to_string("docs/examples/roads.json").unwrap();
+let mut input: Value = serde_json::from_str(&text).unwrap();
+let mut compiler = StyleCompiler::new();
+
+input["layers"][0]["paint"]["line-width"] = json!({"stops": [[0, 1], [10, 5]]});
+let first = compiler.compile(&input);
+assert!(first.diagnostics().iter().any(|d| d.severity == Severity::Warning));
+let active = first.into_result().unwrap();
+
+input["layers"][0]["filter"] = json!(["==", ["get", "class"]]);
+let candidate = compiler.compile(&input);
+assert!(candidate.style().layers()[0].filter().is_none());
+let findings = candidate.into_result().unwrap_err();
+assert!(findings.iter().any(|d| d.severity == Severity::Error && d.path == "layers[0].filter"));
+assert!(findings.iter().any(|d| d.severity == Severity::Warning));
+assert!(active.layers()[0].filter().is_some());
+```
+
+Use `severity` to decide whether to accept the revision and `code` to
+categorize a finding. A path such as `layers[3].paint["line-width"][2]`
+points into the original JSON even if an earlier layer was skipped.
+The [CLI reports the same filter error](style-tools.md#check-the-exit-status).
+
+### What validation covers
+
+- Document checks include required structure, duplicate IDs, layer
+  references, source compatibility and zoom bounds. Hosts validate
+  `Source::Unsupported` sources and their compatibility with layers.
+- Property checks cover literal types and ranges, legacy function stops,
+  expression compilation and output types. Paint transitions must be
+  supported by the layer type and have nonnegative `duration` and `delay`.
+  Legacy layer functions and unmet property requirements produce warnings.
+  The validator uses known defaults and skips conditions that depend on
+  runtime values.
+- [GeoJSON filters](compatibility.md#geojson-source-filters) use expression
+  syntax such as `["==", ["get", "class"], "road"]`. Diagnostics include the
+  source ID and expression path. The compiler checks `clusterProperties` only
+  when clustering is enabled. Both the reducer at index `[0]` and the mapper
+  at `[1]` must be independent of `zoom` and `feature-state`. Lenient loading
+  skips invalid filters and keeps successfully compiled cluster properties.
+
+These checks cover a subset of v8. They do not fetch resources, verify
+external source layers, validate every root option or guarantee that
+[runtime results](#error-handling) stay in range.
+
+## Diagnose layer expressions
+
+Use `CompiledLayers::compile` to inspect the layers a preview can use.
+It returns the layers and `Compilation` diagnostics for skipped layers
+without a type, failed filters and invalid property expressions or values.
+The paths and messages match the layer compilation findings from
+`style::validate`.
+
+```rust
+use ml_style_vm::style::CompiledLayers;
+use serde_json::json;
+
+let style = json!({"version": 8, "layers": [
+    {"id": "roads", "type": "line", "paint": {"line-width": ["+", 1, "bad"]}}
+]});
+let (layers, diagnostics) = CompiledLayers::compile(&style);
+assert_eq!(layers.len(), 1);
+assert_eq!(diagnostics[0].path, r#"layers[0].paint["line-width"][2]"#);
+```
+
+The compiler reports unknown properties when it has a property table for
+that layer type. If the table is missing, it skips the properties without
+reporting each one. Use [document validation](#validate-a-style-document)
+to check sources, resource URLs, layer IDs and [explicit null paint
+values](compatibility.md#document-validation).
 
 ## Compile a filter
 
@@ -136,9 +294,10 @@ assert!(filter.evaluate(&ctx).is_truthy());
 assert_eq!(width.evaluate(&ctx).as_f64(), Some(3.));
 ```
 
-Scans share compiled code and keep dictionary mappings local to each worker.
-You can reuse a scan when switching tiles or zooms. For several properties or
-layers, use a `PropertyPlan` or `LayerPlan` to share work across expressions.
+Expression and property scans share compiled code and keep dictionary
+mappings local to each worker. They read the current context on each call,
+so you can reuse them across tiles and zooms. A [plan's scan](#configure-a-layer-scan)
+binds its environment at creation.
 
 ## Inspect evaluation inputs
 
@@ -147,8 +306,8 @@ Use `PropertyValue::from` to wrap a `Value` or `Expression`. Passing an
 and `as_expression()` borrow the underlying value when available. Both can
 return `None` for a legacy function. Use `evaluate()` for all three forms.
 Use `is_constant()` to check zoom and feature dependence even when the
-property is an expression. Use `PropertyMap::declared` to check how a
-property was written in the original JSON.
+property is an expression. Use `PropertyMap::declared` to distinguish
+[omitted properties from explicit nulls](compatibility.md#document-validation).
 
 Use `property.evaluate(&ctx)` to supply the same feature state, image lookup, and globals as a prepared property. A constant property may still read the sprite dictionary. `is_input_independent()` checks whether a property or expression requires any external evaluation input.
 
@@ -172,40 +331,13 @@ Symbol filters can read `pitch` and `bearing` in degrees (both default to zero).
 
 Standalone filters accept all three operators. `StyleCompiler` rejects them in other layer filters and in paint or layout properties. Include each input reported by `Dependencies::PITCH`, `Dependencies::BEARING` or `Dependencies::DISTANCE_FROM_CAMERA` in any filter cache key. Relative depth can vary between symbols in the same view.
 
-### Supply tile coordinates
+## Prepare a tile
 
-For `within` and `distance`, pass the source layer's extent and canonical tile ID to
-`Feature::with_tile_geometry`. Both this method and `with_geojson_geometry` bind the tile ID to the coordinates.
-`EvalContext::with_canonical` only supplies a fallback for raw coordinates from `with_geometry`.
-An extent of zero is invalid. The builder scales each point in place to an
-extent of 8192, preserving fractional values and coordinates outside the tile.
-Use `Feature::with_geometry` for coordinates already in those units.
-Use `GeometryType::from_mvt(code)` for a tile geometry code. Code zero maps to
-`GeometryType::Unknown`. An absent geometry type yields null. GeoJSON input
-maps multi-part geometries to the type of their parts.
-
-If your host already tiles GeoJSON, pass the resulting coordinates to
-`with_tile_geometry` to evaluate the same shapes the renderer draws.
-`with_geojson_geometry` projects the original coordinates directly.
-See [GeoJSON preprocessing](compatibility.md#geojson-geometry) for cases
-where clipping or simplification changes the result.
-
-```rust
-use ml_style_vm::{CanonicalTileId, EvalContext, Feature, GeometryType, compile_expression};
-use serde_json::json;
-use std::num::NonZeroU32;
-
-let feature = Feature::default()
-    .with_geometry_type(GeometryType::Point)
-    .with_tile_geometry(vec![vec![[2048., 2048.]]], NonZeroU32::new(4096).unwrap(), CanonicalTileId { z: 0, x: 0, y: 0 });
-let ctx = EvalContext::new(&feature);
-let distance = compile_expression(
-    &json!(["distance", {"type": "Point", "coordinates": [0, 0]}]),
-    &json!({"type": "number"}),
-    None,
-).unwrap();
-assert_eq!(distance.try_evaluate(&ctx).unwrap().as_f64(), Some(0.));
-```
+Start with the [source metadata](#read-source-metadata). Before decoding,
+[identify the required properties](#find-the-feature-properties-a-style-reads)
+and [check which filters can match](#check-when-a-filter-can-match).
+The host decodes the tile and supplies [attributes](#read-vector-tile-attributes)
+and, for spatial predicates, [coordinates](#supply-tile-coordinates).
 
 ### Read source metadata
 
@@ -241,64 +373,6 @@ For vector sources, `TileJson::sparse` defaults to `false`. A style can explicit
 
 For vector sources, `vector_encoding()` returns `VectorEncoding::Mvt` (the default) or `VectorEncoding::Mlt`. The caller supplies the tile decoder. For raster DEM sources, `dem_encoding()` defaults to `DemEncoding::Mapbox`. For `DemEncoding::Custom`, read the coefficients from `TiledSource::dem_factors`.
 
-### Select updates by global state key
-
-Call `Layer::global_state_keys()` once per compiled layer revision. Cache the
-returned `analysis::LayerGlobalStateKeys` (skipping layers where `is_empty()` is
-true) and compare snapshots with `GlobalState::changed_keys(previous, next)` to
-check every group that intersects the changed keys. A single key can affect
-multiple groups. With incomplete inputs `global_state_keys()` returns `None`, so
-keep the layer eligible for a full update.
-
-```rust
-use ml_style_vm::{GlobalState, style::Style};
-use serde_json::json;
-
-let style = Style::parse_lenient(json!({"layers":[{
-    "id":"roads", "type":"line",
-    "layout":{"visibility":["global-state","show"]},
-    "paint":{"line-width":["number",["global-state","width"],1]}
-}]}));
-let layer = &style.layers()[0];
-let keys = layer.global_state_keys().unwrap();
-assert!(!keys.is_empty());
-assert!(keys.visibility.contains("show"));
-assert!(!keys.layout.contains("show"));
-assert!(keys.paint.contains("width"));
-assert!(layer.paint("line-width").global_state_keys().contains("width"));
-
-let next = GlobalState::from_values(&json!({"width": 3})).unwrap();
-let changed: Vec<&str> = GlobalState::changed_keys(None, Some(&next)).collect();
-assert_eq!(changed, ["width"]);
-```
-
-Use `Expression::global_state_keys()` for a filter or expression and
-`PropertyValue::global_state_keys()` to select individual properties. These
-sets include every branch and binding, even when compilation fixed the
-value of a global. The host decides which resources to rebuild. Runtime
-dependency flags still describe the inputs needed for evaluation.
-
-### Select updates by feature state key
-
-Call `Layer::feature_state_keys()` to find which feature-state keys a layer's
-paint properties read, or `PropertyValue::feature_state_keys()` and
-`Expression::feature_state_keys()` for individual properties and expressions.
-A computed key or an uncompiled layer declaration yields `PropertyKeys::All`,
-for which `contains` is always true.
-
-```rust
-use ml_style_vm::{analysis::PropertyKeys, style::Style};
-use serde_json::json;
-
-let style = Style::parse_lenient(json!({"layers":[{
-    "id":"roads", "type":"line",
-    "paint":{"line-width":["case",["boolean",["feature-state","hover"],false],4,1]}
-}]}));
-let layer = &style.layers()[0];
-assert_eq!(layer.feature_state_keys(), PropertyKeys::Known(["hover".into()].into()));
-assert!(layer.paint("line-width").feature_state_keys().contains("hover"));
-```
-
 ### Find the feature properties a style reads
 
 `Expression::property_keys()` and `PropertyValue::property_keys()` inspect compiled expressions, filters and legacy functions on demand. `Layer::property_keys()` also includes paint, layout and token substitution in `text-field` and `icon-image`. Use `PropertyKeys::for_layers` to combine selected layers, or query a document by source, source layer and a half-open range of style zooms.
@@ -319,7 +393,12 @@ assert_eq!(keys, PropertyKeys::Known(["class".into(), "name".into()].into()));
 
 `Known` includes all possible branches and may be empty. A dynamic key, a whole-object `["properties"]` read or an uncompiled layer declaration yields `All`. A key looked up in an explicit object only counts if evaluating the key or object itself reads feature properties. `keys.contains(name)` is always true for `All`.
 
-These queries cover compiled layer evaluation. Before dropping attributes, check `CompiledLayers::compile` for skipped layers and retain any inputs needed for source processing such as `promoteId`, GeoJSON filters, clustering and application-specific lookups. Use the entire range of display zooms where the tile may be reused, including overzoom.
+Before dropping attributes, [validate the style](#validate-a-style-document)
+and include every display zoom that can reuse the tile. The layer queries
+above leave `promoteId` to the caller. To include it automatically and
+account for a separate filter zoom, use
+[source requirements](style-tools.md#choose-which-tile-inputs-to-keep).
+Keep inputs to GeoJSON filters, clustering and application code separately.
 
 ### Check when a filter can match
 
@@ -347,6 +426,104 @@ The analysis handles direct zoom comparisons, zoom steps, property equality, num
 `property_number_range` gives inclusive numeric bounds. `property_allows` also checks exclusions and distinguishes an absent key (`None`) from a present null (`Some(&Value::Null)`). Use `bounds.may_match(zoom, &feature.properties)` with complete properties to reject impossible candidates before evaluation.
 
 `Style::property_keys` considers display zoom only. To exclude entire layers whose filters cannot pass, use `doc.filtered_property_keys("map", Some("roads"), 8.0..12.0, None)` when the filter uses the display zoom. If the renderer evaluates filters at a separate tile zoom, pass that range as the last argument, for example `Some(14.0..15.0)` for tiles evaluated at zoom 14. Both ranges are half-open. All potential reads of surviving layers are retained.
+
+### Read vector tile attributes
+
+A Mapbox Vector Tile (MVT) layer has a shared key dictionary, a value
+dictionary and a sequence of key and value indices for each feature.
+Pass the decoded dictionaries and the concatenated indices to
+`TagTable::from_tags`. Use `TagTable::new` if you already have a
+`Vec<Value>`. The evaluator accepts both tagged features and
+[features built from objects](#evaluate-five-roads).
+
+Here are roads A and B from the [example](examples/roads.json). Each row
+has two attributes, so its range spans **four indices** in the flat array.
+The pair `(1, 2)` on road A selects key 1 (`width`) and value 2 (`12`).
+
+```rust
+use ml_style_vm::{Environment, Feature, Properties, TagTable, TagValue};
+use ml_style_vm::{plan::LayerPlan, style::{Paint, Style}};
+use std::sync::Arc;
+
+let table = Arc::new(TagTable::from_tags(
+    vec!["class".into(), "width".into()],
+    vec![
+        TagValue::String("primary".into()), TagValue::String("path".into()),
+        TagValue::Number(12.), TagValue::Number(2.),
+    ],
+    vec![
+        0, 0, 1, 2,  // A: class = primary, width = 12
+        0, 1, 1, 3,  // B: class = path, width = 2
+    ],
+));
+let features = [0..4, 4..8].map(|range| {
+    Feature::new(Properties::tags(table.clone(), range))
+});
+assert_eq!(features[0].properties.get("width").unwrap().as_f64(), Some(12.));
+assert_eq!(features[1].properties.get("class").unwrap().as_str(), Some("path"));
+
+let text = std::fs::read_to_string("docs/examples/roads.json").unwrap();
+let style = Style::parse_str(&text).unwrap();
+let plan = LayerPlan::new(style.layers(), [Paint::LineWidth]).unwrap();
+let mut scan = plan.scan(&Environment::at_zoom(12.));
+let mut widths = Vec::new();
+scan.evaluate_many(&features, |i, _, row| widths.push((i, row[0].as_f64().unwrap()))).unwrap();
+assert_eq!(widths, [(0, 6.)]);
+```
+
+`Properties::get` returns a borrowed `PropertyRef` for the last valid pair
+with that key. A missing key returns `None` and an explicit null returns
+`Some(PropertyRef::Null)`. See [how filters treat missing values](compatibility.md#missing-values-and-explicit-nulls).
+Call `to_value()` to keep a result. It shares strings from an object or tile
+dictionary and copies text borrowed with `PropertyRef::from(text)`.
+
+For raw access, `TagRange::new(table.clone(), start..end).pairs()` preserves
+repeated keys and unchecked dictionary indices. Resolve each pair with
+`table.key(k)` and `table.value(v)`. The `keys()` and `values()` iterators
+follow dictionary order.
+
+Reuse scans to avoid binding the same dictionary repeatedly. When several
+programs read a small subset of a wide dictionary, call
+`table.with_key_index()` before sharing the table in an `Arc`. The optional
+index includes all positions of duplicate names. Each program keeps its
+own slots and cached values. The current implementation indexes 64–1,024
+keys and uses the index for requests of at most one eighth of the dictionary.
+It costs 4–6 bytes per indexed key. See the [binding measurements](measurements/zoom-bind/README.md#dictionary-index).
+
+### Supply tile coordinates
+
+For `within` and `distance`, pass the source layer's extent and canonical tile ID to
+`Feature::with_tile_geometry`. Both this method and `with_geojson_geometry` bind the tile ID to the coordinates.
+`EvalContext::with_canonical` only supplies a fallback for raw coordinates from `with_geometry`.
+An extent of zero is invalid. The builder scales each point in place to an
+extent of 8192, preserving fractional values and coordinates outside the tile.
+Use `Feature::with_geometry` for coordinates already in those units.
+Use `GeometryType::from_mvt(code)` for a tile geometry code. Code zero maps to
+`GeometryType::Unknown`. An absent geometry type yields null. GeoJSON input
+maps multi-part geometries to the type of their parts.
+
+If your host already tiles GeoJSON, pass the resulting coordinates to
+`with_tile_geometry` to evaluate the same shapes the renderer draws.
+`with_geojson_geometry` projects the original coordinates directly.
+See [GeoJSON preprocessing](compatibility.md#geojson-geometry) for cases
+where clipping or simplification changes the result.
+
+```rust
+use ml_style_vm::{CanonicalTileId, EvalContext, Feature, GeometryType, compile_expression};
+use serde_json::json;
+use std::num::NonZeroU32;
+
+let feature = Feature::default()
+    .with_geometry_type(GeometryType::Point)
+    .with_tile_geometry(vec![vec![[2048., 2048.]]], NonZeroU32::new(4096).unwrap(), CanonicalTileId { z: 0, x: 0, y: 0 });
+let ctx = EvalContext::new(&feature);
+let distance = compile_expression(
+    &json!(["distance", {"type": "Point", "coordinates": [0, 0]}]),
+    &json!({"type": "number"}),
+    None,
+).unwrap();
+assert_eq!(distance.try_evaluate(&ctx).unwrap().as_f64(), Some(0.));
+```
 
 ## Evaluate multiple filters at a known zoom
 
@@ -476,76 +653,111 @@ inputs such as `scan.line_progress` or `scan.distance_from_camera` before evalua
 
 ## Evaluate a group of layers
 
-Group layers by source and source-layer, then select visible layers for the
-display zoom. Pass the layers and requested keys to `LayerPlan::new`. The plan visits matches in input order.
-It shares repeated filters except those that can invoke host callbacks.
-The callback receives the index in the input group and a temporary row of
-values. Skipped layers retain their positions. The plan can outlive the layers,
-so a renderer can keep its own array of drawing commands in the same order.
+Select the layers for one feature stream before building a `LayerPlan`.
+The caller chooses which layers are visible. The plan runs their filters
+and evaluates the requested properties on matches.
+
+1. Match the source ID and, for vector tiles, the source-layer name.
+2. Exclude layers where `layer.is_hidden(&env.context())` is true. This
+   checks `minzoom <= display zoom < maxzoom` and evaluates `visibility`
+   with the current global state.
+3. Keep layers in drawing order and group them by the outputs you need.
+   For example, request `Paint::LineWidth` only from line layers.
+
+The base line below becomes visible at display zoom 12.5. Its filter
+requires a zoom below 12.25, so it passes at tile zoom 12. Its width
+still interpolates at 12.5. The inner line requires a `name` attribute
+that neither feature has.
 
 ```rust
-use ml_style_vm::{Environment, Feature, plan::LayerPlan, style::{Paint, CompiledLayers}};
+use ml_style_vm::{Environment, Feature, plan::LayerPlan, style::{LayerType, Paint, Style}};
 use serde_json::json;
 
-let input = json!({"layers":[
-    {"id":"base","type":"line","filter":["<",["zoom"],12.25],
-     "paint":{"line-width":["interpolate",["linear"],["zoom"],12,4,13,8]}},
-    {"id":"inner","type":"line","filter":["has","name"],"paint":{"line-width":3}}
-]});
-let layers = CompiledLayers::compile(&input).0;
-let plan = LayerPlan::new(&layers, [Paint::LineWidth]).unwrap();
+let style = Style::parse(json!({
+    "version": 8,
+    "sources": {"map": {"type": "vector", "url": "local://tilejson"}},
+    "layers": [
+        {"id": "paper", "type": "background"},
+        {"id": "base", "type": "line", "source": "map", "source-layer": "road",
+         "minzoom": 12.5, "filter": ["<", ["zoom"], 12.25],
+         "paint": {"line-width": ["interpolate", ["linear"], ["zoom"], 12, 4, 13, 8]}},
+        {"id": "inner", "type": "line", "source": "map", "source-layer": "road",
+         "filter": ["has", "name"], "paint": {"line-width": 3}},
+        {"id": "detail", "type": "line", "source": "map", "source-layer": "road",
+         "minzoom": 13}
+    ]
+})).unwrap();
+
 let env = Environment::at_zoom(12.5).with_filter_zoom(12.);
+let ctx = env.context();
+let roads: Vec<_> = style.layers().iter().filter(|layer| {
+    layer.source() == Some("map") && layer.source_layer() == Some("road")
+        && layer.layer_type() == &LayerType::Line && !layer.is_hidden(&ctx)
+}).collect();
+assert_eq!(roads.iter().map(|l| l.id()).collect::<Vec<_>>(), ["base", "inner"]);
+
+let plan = LayerPlan::new(roads.iter().copied(), [Paint::LineWidth]).unwrap();
 let mut scan = plan.scan(&env);
-let feature = Feature::default();
-
-let mut ids = Vec::new();
-scan.evaluate(&feature, |index, row| {
-    ids.push(layers[index].id().to_owned());
-    assert_eq!(row[0].as_f64(), Some(6.));
-}).unwrap();
-assert_eq!(ids, ["base"]);
-
 let features = [Feature::default(), Feature::default()];
 let mut hits = Vec::new();
 scan.evaluate_many(&features, |feature, layer, row| {
-    hits.push((feature, layer, row[0].as_f64()));
+    hits.push((feature, roads[layer].id(), row[0].as_f64().unwrap()));
 }).unwrap();
-assert_eq!(hits, [(0, 0, Some(6.)), (1, 0, Some(6.))]);
-
-// Visit matches without evaluating paint.
-let filters = LayerPlan::filters_only(&layers);
-let mut by_layer = vec![Vec::new(); filters.layer_count()];
-filters.scan(&env).evaluate_many(&features, |feature, layer, _| {
-    by_layer[layer].push(feature);
-}).unwrap();
-assert_eq!(by_layer[0], [0, 1]);
-
-// Retain feature indices for each layer after the scan ends.
-use ml_style_vm::GeometryType;
-let groups = layers.filter_groups();
-let (base, inner) = (groups[0].as_ref().unwrap(), groups[1].as_ref().unwrap());
-assert_eq!(base.index(), inner.index());
-let matches = base.evaluate_many(&env, &features, |f| (&f.properties, GeometryType::LineString));
-assert_eq!(matches.features_for(base), [0, 1]);
-assert!(matches.features_for(inner).is_empty());
-assert_eq!(matches.union(), [0, 1]);
+assert_eq!(hits, [(0, "base", 6.0), (1, "base", 6.0)]);
 ```
 
-The base layer passes the filter at tile zoom 12. Its width is 6 at display zoom 12.5. Without `with_filter_zoom(12.)`, the filter would run at 12.5 and exclude the layer.
+The callback's layer index refers to `roads`. Index 0 means `base` even
+though the first layer in the document is `paper`. Features arrive in
+slice order, then matching layers in plan order. Keep the matching IDs or
+drawing commands alongside the plan, which can outlive the original layers.
+Copy any values you need after the callback returns. The values precede
+any renderer-specific substitution of placeholders in text and icon names.
+
+Use `LayerPlan::filters_only(roads.iter().copied())` to visit the same
+matches with empty value slices. The plan shares repeated filters except
+those that can invoke host callbacks.
 
 ### Retain matches by layer
 
-Use filter groups when the caller needs to revisit each layer's matches in
-feature order. Call `CompiledLayers::filter_groups()`
-once before transferring the layers to a renderer. This returns one optional group
-handle per layer. For each tile, evaluate one handle per distinct `group.index()`
-with `group.evaluate_many(&env, &features, parts)`, supplying only the features
-of that source and source layer. Read each member with `hits.features_for(&group)`.
+Use filter groups to revisit each layer's matches in feature order.
+`CompiledLayers::filter_groups()` returns one optional handle per layer.
+Each group selects its visible layers for the supplied environment.
+
+This example adds a paths layer to the [road style](examples/roads.json).
+The two layers share one group. Evaluate it once and look up each layer's
+feature indices after the call.
+
+```rust
+use ml_style_vm::{Environment, Feature, GeometryType, Object, Value, style::Style};
+use serde_json::json;
+
+let text = std::fs::read_to_string("docs/examples/roads.json").unwrap();
+let mut input: serde_json::Value = serde_json::from_str(&text).unwrap();
+input["layers"].as_array_mut().unwrap().push(json!({
+    "id": "paths", "type": "line", "source": "map", "source-layer": "road",
+    "filter": ["==", ["get", "class"], "path"]
+}));
+let layers = Style::parse(input).unwrap().into_parts().layers;
+let groups = layers.filter_groups();
+let roads = groups[0].as_ref().unwrap();
+let paths = groups[1].as_ref().unwrap();
+assert_eq!(roads.index(), paths.index());
+
+let features = ["primary", "path", "minor"].map(|class| {
+    Feature::from_properties(Object::from_iter([("class".into(), Value::from(class))]))
+});
+let env = Environment::at_zoom(12.);
+let hits = roads.evaluate_many(&env, &features, |f| (&f.properties, GeometryType::LineString));
+assert_eq!(hits.features_for(roads), [0, 2]);
+assert_eq!(hits.features_for(paths), [1]);
+assert_eq!(hits.union(), [0, 1, 2]);
+```
+
+Create handles once before transferring the layers to a renderer. For each
+tile, evaluate one handle per distinct `group.index()` using only features
+of that source and source layer. The input slice can contain your own records.
+The accessor can run more than once per record. The result owns its lists.
 Slots remain stable across zooms and hidden members have empty results.
-Use the normal unfiltered or full-feature path for layers without a handle.
-The input slice can contain your own records. Return their properties and
-geometry type from the accessor, which may run more than once per record.
-The result owns its index lists.
 
 Display zoom selects visible layers. Set `env.with_filter_zoom(tile_zoom)` for
 predicates that use tile zoom. The group reuses its last selection within the
@@ -563,45 +775,214 @@ display and filter zooms. Results do not borrow the cache or the input.
 
 ### Configure a layer scan
 
-The [MapLibre Style Spec](https://maplibre.org/maplibre-style-spec/layers/#filter) evaluates layer filters at integer zooms. For GL JS vector tiles, pass the tile's `overscaledZ` to `with_filter_zoom`. The display zoom alone cannot determine this value. Setting the geometry tile with `scan.set_tile` does not change the filter zoom.
+A renderer can use three different inputs for the same tile. Keep them
+separate when [choosing tile attributes](style-tools.md#account-for-overzoom)
+and when evaluating the features.
 
-The layer plan selects a filter program when you create the scan. It uses
-the same [zoom intervals as `FilterPlan`](#evaluate-multiple-filters-at-a-known-zoom).
+| Input | How to supply it | What uses it |
+| --- | --- | --- |
+| Display zoom | `Environment::at_zoom(12.5)` | `Layer::is_hidden` and paint or layout expressions |
+| Filter zoom | `.with_filter_zoom(12.)` on the environment | Filters in `FilterPlan`, `LayerPlan` and `FilterGroup`. Defaults to display zoom. |
+| Canonical tile ID | [Bind geometry to the feature](#supply-tile-coordinates) or call `scan.set_tile(tile)` | Spatial predicates on tile coordinates. A feature's own tile takes precedence. Clear the fallback with `scan.set_tile(None)`. |
+
+The [Style Spec](https://maplibre.org/maplibre-style-spec/layers/#filter)
+uses integer zooms for layer filters. For GL JS vector tiles use the tile's
+`overscaledZ`. The display zoom alone cannot determine it. A filter evaluated
+directly as an `Expression` uses the context zoom, even if the environment
+has a separate filter zoom. To compare it with a plan, set the context
+zoom to the plan's filter zoom first.
+
+A scan takes a snapshot of the environment. Create a new scan when display
+zoom, filter zoom, global state or image resources change. Image lookup and
+script support callbacks still run in evaluation order. For a
+[feature-state change](#select-updates-by-feature-state-key), pass the new
+state to the existing scan.
+
+### Diagnose a plan or scan error
+
+A `LayerPlanError` identifies the first unsupported request by layer index,
+layer ID and property. A `LayerScanError` occurs before any rows reach the
+callback. After correcting the inputs, you can retry the whole batch.
+
+| Error | How to handle it |
+| --- | --- |
+| `LayerPlanErrorKind::Unavailable` | Check that every selected layer supports every output. Split line and fill layers before requesting line widths. |
+| `LayerPlanErrorKind::SampleInput` | Evaluate the property separately with an `EvalContext` or [property scan](#evaluate-selected-properties) supplying inputs such as `line_progress`. |
+| `LayerScanError::FeatureStateRequired` | Switch from `evaluate_many` to [one call per feature](#select-updates-by-feature-state-key) with its state. |
+| `LayerScanError::MissingTile` | Supply the canonical tile for each feature with unbound geometry. A scan fallback works for features from the same tile. |
+
+### Reuse a layer scan across tiles
+
+At scan creation the plan selects a filter program using the
+[same zoom intervals as `FilterPlan`](#evaluate-multiple-filters-at-a-known-zoom).
 Direct zoom steps determine the intervals. Other zoom reads use the scan's
 filter zoom at runtime. Cycling through five distinct intervals can evict
 programs from the four-entry cache. Existing scans remain valid.
 
-On native targets with `std`, workers can wait briefly for a cache lookup. Compilation happens outside the lock, so concurrent first scans can still build the same program. WebAssembly and `no_std` builds use nonblocking lookups.
+On native targets with `std`, workers can wait briefly for a cache lookup.
+Compilation happens outside the lock, so concurrent first scans can build
+the same program. WebAssembly and `no_std` builds use nonblocking lookups.
 
-A scan owns a snapshot of its environment, including global state and image resources. Create a new scan when the display zoom or state changes. Image lookups and script support checks still run in evaluation order on every check.
+For filter-only plans and selected line paint properties,
+`LayerScan::evaluate_many` can reuse matches and values across tile
+dictionaries when relevant attributes and geometry type agree. The default
+budget is 256 KiB per scan, allocated on demand. It covers retained keys,
+results and the lookup table. Temporary buffers and allocator overhead
+are extra.
 
-Every layer must support every requested key. Construction returns a
-`LayerPlanError` identifying the layer and key for unavailable properties
-and expressions requiring sample inputs such as `line-progress`. Evaluate
-these individually with `EvalContext`.
+Use `plan.scan(&env).with_cache_budget(512 * 1024)` for a larger budget.
+`.with_cache_budget(0)` disables cross-tile reuse and keeps reuse within
+one batch. If a filter or selected property can invoke a host callback,
+the scan preserves single-feature evaluation order. Other plans can
+still batch features when the callback is present.
 
-Bulk calls visit features in slice order and matching layers in plan order.
-Plans reading feature state reject bulk calls. Use
-`scan.evaluate_with_state(&feature, &state, visit)` for individual states.
-`scan.evaluate(&feature, visit)` evaluates with no feature state.
-For spatial expressions, use `scan.set_tile(tile)` when the feature does
-not carry its own tile ID. Pass `None` to clear the fallback. The scan
-checks these inputs before emitting any rows.
+## Choose an update path
 
-For filter-only plans and selected line paint properties, `LayerScan::evaluate_many` can reuse matching layers and any requested values across tile dictionaries when the relevant attributes and geometry type agree. Changing the display or filter zoom invalidates these entries. The default budget is 256 KiB per scan, allocated on demand. It covers retained keys, results and the lookup table. Temporary buffers and allocator overhead are extra.
+| What changed? | What to do |
+| --- | --- |
+| Display zoom or filter zoom | [Select visible layers](#evaluate-a-group-of-layers) for the display zoom. Reuse a compatible plan and [bind a fresh scan](#configure-a-layer-scan). |
+| Global state overrides | [Check which keys changed](#select-updates-by-global-state-key). Recheck visibility when needed and create new scans for the affected plans. |
+| One feature's state | [Find its affected paint properties](#select-updates-by-feature-state-key) and pass the new state to the existing scan. |
+| Paint, layout, filters or zoom bounds on the same layers | [Apply a batch with `LayerEditor`](#apply-a-batch-of-layer-edits). A rejected batch leaves the editor unchanged. |
+| Layer IDs, types, order or membership, sources or declared state defaults | Edit your JSON and [compile the next revision](#compile-successive-revisions) with a retained `StyleCompiler`. Keep the active style until you accept the new one. |
 
-Use `plan.scan(&env).with_cache_budget(512 * 1024)` for a larger budget or `.with_cache_budget(0)` to disable cross-tile reuse. Reuse within a single batch remains enabled.
-When a filter or selected property can call an installed image lookup or script support callback, the scan preserves single-feature evaluation order. Other plans can still batch features when the callback is present.
+### Select updates by global state key
 
-The plan accepts one set of keys common to every selected layer. Build separate groups
-for different property selections. Property values are evaluated before any
-renderer-specific token substitution.
+A style declares defaults in `state`. At evaluation time a non-null
+override takes precedence. An absent or null override restores the
+declared default. A key with neither value reads as null.
 
-## Apply a batch of layer edits
+Call `Layer::global_state_keys()` once per layer revision. Compare
+`GlobalState::changed_keys(previous, next)` with each of the four sets
+below. A key can belong to several sets.
 
-Use `style::LayerEditor` for changes to paint, layout, filters and zoom bounds
-on a fixed set of layers. For changes to layer IDs, drawing order, sources
-or root defaults, [compile the next revision](#compile-successive-revisions).
+| Set | What to reconsider |
+| --- | --- |
+| `visibility` | Which layers belong in the plan. Call `layer.is_hidden(&env.context())` again. |
+| `filter` | Which features match. Refresh any retained matches. |
+| `layout` | Layout values other than visibility, including labels. |
+| `paint` | Paint values for matching features. |
+
+Skip layers with empty key sets. For an incomplete layer the method
+returns `None`, so keep it eligible for a full update. For individual
+expressions and properties, use `Expression::global_state_keys()` or
+`PropertyValue::global_state_keys()`. These include all branches and
+bindings, even keys fixed at compile time.
+
+Here the width override changes only paint. The old scan still returns
+the default width of 3. A new scan on the same plan returns 6. Hiding
+the layer changes the selection itself.
+
+```rust
+use ml_style_vm::{Environment, GlobalState, style::{Paint, Style}};
+use serde_json::json;
+
+let style = Style::parse(json!({
+    "version": 8,
+    "state": {"show": {"default": "visible"}, "width": {"default": 3}},
+    "sources": {"map": {"type": "vector", "url": "local://tilejson"}},
+    "layers": [{
+        "id": "roads", "type": "line", "source": "map", "source-layer": "road",
+        "layout": {"visibility": ["global-state", "show"]},
+        "paint": {"line-width": ["number", ["global-state", "width"]]}
+    }]
+})).unwrap();
+let layer = &style.layers()[0];
+let keys = layer.global_state_keys().unwrap();
+assert!(keys.visibility.contains("show"));
+assert!(!keys.layout.contains("show"));
+
+let env = Environment::at_zoom(12.);
+let plan = layer.property_plan([Paint::LineWidth]);
+let mut original = plan.scan(&env);
+let overrides = GlobalState::default().with_value("width", 6.);
+let changed: Vec<_> = GlobalState::changed_keys(None, Some(&overrides)).collect();
+assert_eq!(changed, ["width"]);
+assert!(keys.paint.contains(changed[0]));
+
+let wider = env.clone().with_global_state(overrides.clone());
+assert_eq!(original.evaluate(None)[0].as_f64(), Some(3.));
+assert_eq!(plan.scan(&wider).evaluate(None)[0].as_f64(), Some(6.));
+
+let reset = env.clone().with_global_state(overrides.clone().without_key("width"));
+assert_eq!(plan.scan(&reset).evaluate(None)[0].as_f64(), Some(3.));
+let hidden = env.with_global_state(overrides.with_value("show", "none"));
+assert!(!layer.is_hidden(&wider.context()));
+assert!(layer.is_hidden(&hidden.context()));
+```
+
+Use `GlobalState::from_declarations(&input["state"])` for style defaults
+and `GlobalState::from_values(&values)` for a flat map of overrides.
+The latter preserves object values, including a field named `default`.
+`GlobalState::from_object` accepts an existing `Object` or `Arc<Object>`.
+Clone a snapshot before `with_value` or `without_key` to compare it with
+the result. A null override and a missing override compare alike.
+
+Individual expression and property scans read the current `EvalContext`
+on each call. Use `ctx.set_global_state(None)` to clear overrides while
+preserving zoom, feature and feature state. For standalone compilers,
+pass `None` to read the context at evaluation time or `Some(&state)` to
+bind a snapshot at compile time.
+
+### Select updates by feature state key
+
+For a hover change, look up the affected feature in every tile where it
+appears. The renderer owns this mapping, including any
+[ID override](#read-source-metadata). Use `Layer::feature_state_keys()`
+to select layers and `PropertyValue::feature_state_keys()` to narrow the
+change to individual paint properties. A computed key or an uncompiled
+layer declaration yields `PropertyKeys::All`, which contains every key.
+
+This variation of the [road style](examples/roads.json) highlights a road
+by raising its opacity from 0.5 to 1. Only the opacity plan needs state.
+The next call without state returns to 0.5.
+
+```rust
+use ml_style_vm::{Environment, Feature, Object, Value, analysis::Dependencies};
+use ml_style_vm::plan::{LayerPlan, LayerScanError};
+use ml_style_vm::style::{Paint, Style};
+use serde_json::json;
+
+let text = std::fs::read_to_string("docs/examples/roads.json").unwrap();
+let mut input: serde_json::Value = serde_json::from_str(&text).unwrap();
+input["layers"][0]["paint"]["line-opacity"] =
+    json!(["case", ["boolean", ["feature-state", "hover"], false], 1, 0.5]);
+let style = Style::parse(input).unwrap();
+let layer = &style.layers()[0];
+assert!(layer.feature_state_keys().contains("hover"));
+assert!(!layer.paint(Paint::LineWidth).feature_state_keys().contains("hover"));
+
+let widths = LayerPlan::new([layer], [Paint::LineWidth]).unwrap();
+let opacity = LayerPlan::new([layer], [Paint::LineOpacity]).unwrap();
+assert!(!widths.dependencies().contains(Dependencies::FEATURE_STATE));
+assert!(opacity.dependencies().contains(Dependencies::FEATURE_STATE));
+
+let road = Feature::from_properties(Object::from_iter([("class".into(), Value::from("primary"))]));
+let hover = Object::from_iter([("hover".into(), Value::Bool(true))]);
+let mut scan = opacity.scan(&Environment::at_zoom(12.));
+let batch = scan.evaluate_many(std::slice::from_ref(&road), |_, _, _| unreachable!());
+assert_eq!(batch, Err(LayerScanError::FeatureStateRequired));
+
+let mut values = Vec::new();
+let mut record = |_: usize, row: &[Value]| values.push(row[0].as_f64().unwrap());
+scan.evaluate(&road, &mut record).unwrap();
+scan.evaluate_with_state(&road, &hover, &mut record).unwrap();
+scan.evaluate(&road, &mut record).unwrap();
+assert_eq!(values, [0.5, 1.0, 0.5]);
+```
+
+Check `plan.dependencies()` before choosing the batch path. For a
+`LayerPlan`, this covers its filters and selected outputs. For a
+`PropertyPlan`, it covers only the selected outputs. If the renderer
+already knows which features matched, [evaluate just their paint](#evaluate-selected-properties).
+For a standalone expression, inspect `Expression::feature_state_keys()`.
+
+### Apply a batch of layer edits
+
+`LayerEditor::new` needs a `layers` array, unique string IDs and a type
+or valid direct reference for each layer. It uses the same fallbacks as
+[`CompiledLayers::compile`](#diagnose-layer-expressions). To check the entire
+input, [validate the document](#validate-a-style-document) first.
 Source data, including inline GeoJSON, stays with the host.
 
 The editor resolves legacy `ref` inheritance once at initialization. Editing
@@ -617,8 +998,11 @@ revision. Look up a layer with `editor.layer(id)` or `editor.layer_index(id)`.
 For one edit, call `set_paint_property`, `set_layout_property`, `set_filter` or
 `set_layer_zoom_range`. The property setters and `LayerEdit` constructors take
 a typed key or its JSON name. Pass literals directly and use `json!` for expressions.
-Each call returns the same `LayerChanges` as a one-item batch. Use `apply_edits`
-to validate and commit several changes together.
+Each call returns the same `LayerChanges` as a one-item batch.
+
+The first batch sets the minimum zoom to 8. The next batch tries to raise
+it to 12, but the new width expression is invalid. Both the zoom and the
+width keep their previous values.
 
 ```rust
 use ml_style_vm::style::{LayerEdit, LayerEditor, Layout, Paint};
@@ -639,22 +1023,40 @@ let changes = editor.apply_edits([
 ])?;
 assert_eq!(changes.edited, [0, 1]);
 assert_eq!(editor.layers()[0].min_zoom(), 8.);
+
+let rejected = editor.apply_edits([
+    LayerEdit::zoom_range("roads", Some(12.), None),
+    LayerEdit::paint("roads", Paint::LineWidth, json!(["+", 1, "bad"])),
+]);
+assert!(rejected.is_err());
+assert_eq!(editor.layers()[0].min_zoom(), 8.);
+let ctx = ml_style_vm::EvalContext::default();
+assert_eq!(editor.layers()[0].paint(Paint::LineWidth).evaluate(&ctx).as_f64(), Some(3.));
+
+editor.set_paint_property("roads", Paint::LineWidth, json!(null))?;
+assert!(editor.layers()[0].paint_properties().declared(Paint::LineWidth).is_none());
+assert_eq!(editor.layers()[0].paint(Paint::LineWidth).evaluate(&ctx).as_f64(), Some(1.));
 # Ok::<(), ml_style_vm::Errors<ml_style_vm::style::Diagnostic>>(())
 ```
 
-Operations run in input order. The last assignment to a field wins. Use JSON
-null to clear a filter, layout or paint declaration and `None` to clear a zoom bound
-(unlike MapLibre GL JS `setLayerZoomRange`, where `null` leaves the bound unchanged).
-Check that floating-point inputs are finite, since `serde_json` converts non-finite numbers to null.
-The editor checks targets and bounds while staging edits, then validates only the
-touched layout properties, paint properties and filter of each changed layer. A rejected batch leaves
-the previous revision usable. A batch with no changes returns empty lists.
+The editor checks targets and zoom bounds in input order. The last
+assignment to each field wins. It validates the final values of touched
+filters, layout and paint properties. An unrelated invalid declaration
+can keep its fallback while other edits succeed.
 
-`edited` lists the layers recompiled once for the batch. `affected` also includes
-peers whose layout or zoom group may have changed (paint-only edits leave layout
-groups unchanged). The lists `filter_edited`, `layout_edited`, `paint_edited`
-and `zoom_edited` identify the fields that changed in the final revision.
-All lists contain indices in drawing order.
+Pass [JSON `null`](compatibility.md#document-validation) to clear a filter,
+layout or paint declaration. Check floating-point inputs first because
+`serde_json` converts non-finite numbers to `null`. Use `None` to clear a
+zoom bound. In GL JS `setLayerZoomRange`, `null` keeps the existing bound.
+
+`LayerChanges` lists layer indices in drawing order. A batch with no net
+changes returns empty lists.
+
+| Field | Which layers it includes |
+| --- | --- |
+| `edited` | Layers whose declarations changed. Each is recompiled once per batch. |
+| `affected` | Edited layers and peers whose layout or zoom group may have changed. A paint-only edit adds no peers on its own. |
+| `filter_edited`, `layout_edited`, `paint_edited`, `zoom_edited` | Layers with changes to that part of the final revision. |
 
 Pass the edited indices for which `changes.is_paint_only(i)` is false to
 `editor.layers().filter_groups_for_layers(&indices)`. Replace every returned
@@ -663,15 +1065,14 @@ can keep its filter but still require new feature attributes, coordinates or
 mesh data. A new property read may require decoding a tile again if the host
 previously discarded that attribute.
 
-## Compile successive revisions
-
-Compiled styles and layers are read-only. Use `doc.layers()` to borrow layers in compilation order and `doc.global_state()` to inspect the declared defaults. Consume the style with `doc.into_parts()` to move resources such as inline GeoJSON into a renderer. The resulting `CompiledLayers` preserves the order of `doc.layers()`. When moving layers into another collection, keep this order if you use `layout_group_index()` or `layout_zoom_group_index()` as indices.
+### Compile successive revisions
 
 Keep the editable JSON in your application. A `StyleCompiler` borrows each
-revision for the call and shares unchanged layer programs with the previous
-style. The compiler checks layer IDs, exact JSON syntax, inherited declarations
-and the defaults of referenced state keys. It rebuilds sharing indices in document order and validates
-source references on every edit. Changed layers can reuse unchanged expressions.
+revision for the call and reuses unchanged layer programs. Even a changed
+layer can reuse individual expressions. The compiler checks layer IDs,
+exact JSON syntax, inherited declarations and the defaults of referenced
+state keys. It rebuilds sharing indices in document order and validates
+source references on every revision.
 
 ```rust
 use ml_style_vm::style::StyleCompiler;
@@ -690,9 +1091,19 @@ assert_eq!(first.layers()[0].id(), "bg");
 assert_eq!(second.layers()[0].id(), "renamed");
 ```
 
-`Compilation::style()` borrows the fallback style even when errors are present.
-Use `into_parts()` to keep the findings and the style together or `into_result()`
-to reject errors. Earlier styles remain usable.
+`Compilation::style()` borrows the preview even when errors are present.
+Use `Compilation::into_parts()` to keep the findings and the style together.
+As in the [validation example](#validate-a-style-document), `into_result()`
+accepts warnings. If any error occurs, it returns all findings, including
+warnings. Earlier styles remain usable.
+
+Compiled styles and layers are read-only. Use `doc.layers()` to borrow layers
+in compilation order and `doc.global_state()` to inspect declared defaults.
+`Style::into_parts` moves resources such as inline GeoJSON into the caller
+and preserves layer order in `CompiledLayers`. Preserve this order in other
+collections if you use `layout_group_index()` or `layout_zoom_group_index()`
+as indices.
+
 After selecting the new revision's visible layers for the same source, call
 `plan.is_compatible_with(layers)` on a `LayerPlan` to reuse it for the same
 output keys. The check compares layer IDs in order, filters and selected values.
@@ -700,12 +1111,39 @@ Editing an unrelated paint property can leave the plan usable. Create a new
 scan when the environment changes. For a single load,
 `Style::parse(json)` (or `Style::parse(&json)`) avoids retaining the revision cache.
 
-### Error handling
+## Error handling
 
 Expression compilation returns `ParseErrors`. Strict document compilation
 returns `Errors<Diagnostic>` on failure. Both support indexing, iteration and
 conversion to a vector. They implement `std::error::Error`, as do `ParseError`
 and `RuntimeError`, so callers can propagate failures with `?`.
+
+In the [road style](examples/roads.json), a primary road needs a numeric
+width. With `"wide"` as input, division fails and `evaluate` returns the
+default width of 1. A minor road takes the other branch, which returns
+1 without reading the width. Use `try_evaluate` to tell the cases apart.
+
+```rust
+use ml_style_vm::{EvalContext, Feature, Object, Value, style::{Paint, Style}};
+
+let json = std::fs::read_to_string("docs/examples/roads.json").unwrap();
+let style = Style::parse_str(&json).unwrap();
+let width = style.layers()[0].paint(Paint::LineWidth);
+let road = |class: &str| {
+    Feature::from_properties(Object::from_iter([
+        ("class".into(), Value::from(class)),
+        ("width".into(), Value::from("wide")),
+    ]))
+};
+let primary = road("primary");
+let minor = road("minor");
+let mut ctx = EvalContext::at_zoom(12.0).with_feature(&primary);
+assert_eq!(width.evaluate(&ctx).as_f64(), Some(1.0));
+assert!(width.try_evaluate(&ctx).is_err());
+
+ctx.set_feature(&minor);
+assert_eq!(width.try_evaluate(&ctx).unwrap().as_f64(), Some(1.0));
+```
 
 ## Evaluate line properties
 
@@ -817,87 +1255,25 @@ Terrain takes a raster DEM source name and a constant exaggeration. The evaluato
 
 ## Reuse compiled expressions
 
-An omitted paint or layout property and an explicit `null` both evaluate to the property's default. Use `layer.paint_properties().declared(key)` or `layer.layout_properties().declared(key)` to distinguish omission (`None`) from explicit `null` (`Some(Declared::Null)`). The `is_set` method returns false for both and true for an explicit value, even when that value equals the default.
+A single call to `StyleCompiler::compile` shares repeated filters and
+property expressions across layers. Property declarations must also match
+because they control type checks, allowed inputs and fallback values.
+Compiled layers own their data and can outlive the style. Legacy `ref`
+layers inherit fields from their immediate parent and keep their own
+paint declarations.
 
-`StyleCompiler::compile` borrows the style JSON. Compiled layers own their data and can outlive the style. Legacy `ref` layers read inherited fields directly from their immediate parent and keep their own paint declarations.
-
-A single call to `StyleCompiler::compile` shares repeated filters and property expressions across layers. Property declarations must also match, since they control type checks, allowed inputs and fallback values. The compiler retains the previous revision for reuse. Keep the returned layers to reuse them across features and zoom levels.
-
-For MVT input, `TagTable::from_tags` accepts compact `TagValue` entries and flat key/value index pairs.
-`TagTable::new` also accepts a pre-existing `Vec<Value>` and converts it once.
-`Properties::get` returns an `Option<PropertyRef<'_>>` for both kinds of storage.
-Use `as_str()` or `as_f64()` for a borrowed lookup and `to_value()` when the value must outlive the input.
-A missing key returns `None`, while an explicit null returns `Some(PropertyRef::Null)`.
-
-When several filters and property plans use the same wide MVT dictionary,
-call `table.with_key_index()` before putting the table in an `Arc`. This
-optional index maps names to every matching dictionary position. Each
-program still assigns its own slot numbers and caches its own values.
-The current implementation indexes 64–1,024 keys and uses the index for
-sparse requests of at most one eighth of the dictionary. It uses 4–6
-additional bytes per indexed key. Reuse scans when possible to avoid
-binding altogether. [Binding measurements](measurements/zoom-bind/README.md)
-cover initial construction and reuse.
-
-For raw dictionary access, `keys()` and `values()` iterate in dictionary order.
-`Properties::tags(table, start..end)` counts individual indices. For raw access, `TagRange::pairs()` preserves repeated keys and unchecked indices. Use `Properties::get` for the last valid value of a key.
-
-```rust
-use ml_style_vm::{PropertyRef, TagRange, TagTable, TagValue};
-
-let table = TagTable::from_tags(vec!["road".into()], vec![TagValue::Bool(true)], vec![0, 0]);
-let tags = TagRange::new(table.into(), 0..2);
-let table = tags.table();
-let mut pairs = tags.pairs();
-let (key, value) = pairs.next().unwrap();
-assert_eq!(table.key(key), Some("road"));
-assert!(matches!(table.value(value), Some(PropertyRef::Bool(true))));
-```
-
-`PropertyRef::from(text)` borrows a `&str` without allocating. Its `to_value()` copies
-the text. For a string from an object or tile dictionary, `to_value()` retains the
-existing shared string. The dictionary itself owns its entries.
-
-Both `Properties::Object` and `Properties::Tags` can use the same bytecode evaluator. The compiler keeps the expression tree for unsupported expressions and for inputs that fail runtime checks. No VM-specific setup is required.
+Keep the layers to reuse their programs across features and zoom levels.
+Keep the [compiler across revisions](#compile-successive-revisions) to
+reuse unchanged programs after an edit. Object properties and
+[vector tile attributes](#read-vector-tile-attributes) use the same
+evaluator. Unsupported expressions and inputs that fail runtime checks
+use the original expression tree.
 
 Legacy filters that order a property against a string literal, such as `[">=", "code", "40201"]`, also compile. Strings compare in UTF-16 code-unit order, as in JavaScript, and values of other types do not match. In expression syntax, such as `["<", ["get", "code"], "b"]`, a value of another type is an error. These comparisons compile only where a `FilterPlan` turns that error into a rejected feature, which currently means zoom-dependent filters at a fixed zoom. Elsewhere they keep the expression tree.
 
 For zoom-dependent color interpolation, the VM can select a branch once when the nonconstant stops use the same `match` input and labels with literal colors. At a fixed zoom, a scan can precompute the interpolated color for each branch.
 
 The VM can also select literal arrays and fixed image names. An explicit `image` checks `Environment::image_lookup` on each evaluation, falling back to `Environment::available_images` when no callback is set. Use `let lookup = |name: &str| sprites.contains_key(name);` and `ctx.with_image_lookup(&lookup)` before calling `property.evaluate(&ctx)` to query a sprite dictionary directly. An implicit conversion from a string leaves the image marked unavailable. Image fallbacks using `coalesce` retain the tree evaluator's handling of unavailable names.
-
-Style expressions read global state at evaluation time. For each key, the context takes precedence over the declared default. A key set to null in the context reads the declared default, as after GL JS `setGlobalStateProperty(name, null)`. A key without a value in either source yields null.
-
-Use `GlobalState::from_object` for an existing `Object` or `Arc<Object>`.
-`with_value` and `without_key` update one key and reuse the map when possible.
-Clone the snapshot first to retain the previous values for `GlobalState::changed_keys`.
-`ctx.set_global_state(None)` clears all overrides and preserves zoom and feature inputs.
-
-For a `LayerPlan`, create a fresh scan when overrides change. Individual expression and property scans read the current context on each call.
-
-```rust
-use ml_style_vm::{EvalContext, GlobalState, style::{Paint, CompiledLayers}};
-use serde_json::json;
-
-let style = json!({
-    "state": {"width": {"default": 3}},
-    "layers": [{"id":"road", "type":"line", "paint":{
-        "line-width": ["number", ["global-state", "width"]]
-    }}]
-});
-let layers = CompiledLayers::compile(&style).0;
-let width = layers[0].paint(Paint::LineWidth);
-let overrides = GlobalState::default().with_value("width", 6.);
-let mut ctx = EvalContext::at_zoom(12.);
-assert_eq!(width.evaluate(&ctx).as_f64(), Some(3.));
-let mut property = width.scan();
-ctx.set_global_state(overrides.clone());
-assert_eq!(property.evaluate(&ctx).as_f64(), Some(6.));
-ctx.set_global_state(overrides.without_key("width"));
-assert_eq!(property.evaluate(&ctx).as_f64(), Some(3.));
-```
-
-Standalone compilers bind a snapshot with `Some(&state)` and read the context at evaluation time with `None`. Choose `GlobalState::from_declarations(&style["state"])` for style defaults or `GlobalState::from_values(&values)` for a flat map. The latter preserves object values, including any field named `default`. Use `layer.is_hidden(&ctx)` to check visibility with the same inputs as the layer properties. If a filter reads global state, reuse its `FilterPlan` and create a new scan when the environment changes.
 
 ### Zoom curves and legacy functions
 
@@ -915,50 +1291,6 @@ For example, suppose a feature has size 1 at zoom 0 and size 10 at zoom 2. With 
 | Direct evaluation with `evaluate()` | 1/3 | 4 |
 
 Lenient loading represents an empty camera function by its constant fallback.
-
-## Validate a style document
-
-Validation checks legacy function stops, output types and property limits. GeoJSON source filters use expression syntax such as `["==", ["get", "class"], "road"]`. Diagnostics include the source ID and expression path. The compiler checks `clusterProperties` only when clustering is enabled. Neither the reducer at index `[0]` nor the mapper at index `[1]` may read `zoom` or `feature-state`. Lenient loading skips invalid filters and retains successfully compiled cluster properties.
-
-Use `Style::parse(style)` to reject styles with validation errors. Pass `&style` to keep the JSON for later edits, or pass an owned `style` to move `sources` and `metadata` into the compiled style without copying large inline GeoJSON documents (moved collections keep their spare capacity). A successful result accepts warnings. Use `StyleCompiler::new().compile(&style).into_parts()` to inspect warnings or recover a document with fallback values. Both reuse the compiled layers and root properties.
-
-Call `style::validate(&style)` for diagnostics alone. Use `severity` to decide whether to reject the style and `code` to categorize findings. A path such as `layers[3].paint["line-width"][2]` identifies an argument in the original document, even when an earlier layer failed to compile.
-
-```rust
-use ml_style_vm::style::{StyleCompiler, Severity};
-let style = serde_json::json!({"version":8, "sources":{}, "layers":[]});
-let (document, diagnostics) = StyleCompiler::new().compile(&style).into_parts();
-assert!(document.layers().is_empty());
-assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error));
-```
-
-Checks cover required structure, duplicate IDs, layer references, source compatibility, zoom ranges, literal property types and ranges, and errors from the expression compiler. Legacy layer functions and unmet property requirements produce warnings. Paint transitions are checked against the reference for the layer type, including nonnegative `duration` and `delay` values. Validation uses known defaults and skips conditions that depend on runtime values.
-
-Use `lint` to flag empty zoom intervals, missing tile templates and [source combinations that GL JS accepts](style-tools.md#validation-and-linting) even when they cannot produce visible output.
-
-For source types outside the bundled reference, the host is responsible for source validation and layer compatibility. These sources are represented as `Source::Unsupported`.
-
-This is a subset of v8 validation. It does not fetch resources, verify external source layers, validate all root options or prove that expression results stay in range. `Style::parse_lenient` skips validation. Invalid filters leave layers unfiltered and invalid property expressions fall back to defaults.
-
-## Diagnose layer expressions
-
-For source references, document structure, property ranges and lint warnings, see [style tools](style-tools.md).
-
-`CompiledLayers::compile` returns the compiled layers together with what the compiler had to drop on the way: layers skipped for lack of a `type`, filters and property expressions that do not compile, values that do not convert to the property type, and properties absent from the layer's active property table. Each dropped filter compiles to no filter and each dropped property to its default, so the diagnostics describe exactly the layers you get. Each finding is a `Diagnostic` with code `Compilation`, a path from the document root such as `layers[0].filter`, and the error message. These are the same entries that `validate` reports for layer compilation.
-
-```rust
-use ml_style_vm::style::CompiledLayers;
-use serde_json::json;
-
-let style = json!({"version": 8, "layers": [
-    {"id": "roads", "type": "line", "paint": {"line-width": ["+", 1, "bad"]}}
-]});
-let (layers, diagnostics) = CompiledLayers::compile(&style);
-assert_eq!(layers.len(), 1);
-assert_eq!(diagnostics[0].path, r#"layers[0].paint["line-width"][2]"#);
-```
-
-Properties of layer types missing from the selected property table are not compiled, so they are not reported either. The diagnostics do not validate sources, resource URLs, layer IDs or the document as a whole.
 
 ## Optimize a style document
 
