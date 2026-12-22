@@ -384,3 +384,49 @@ fn paint_edit_updates_needs_geometry_and_uncompiled_inputs() {
     editor.apply_edits([LayerEdit::Paint { id: "a", property: "line-width", value: J::Null }]).unwrap();
     assert!(!editor.layers()[0].needs_geometry());
 }
+
+#[test]
+fn typed_keys_literal_values_and_layer_lookup_ergonomics() {
+    use super::{Layout, Paint};
+    let doc = json!({"layers":[
+        {"id":"roads","type":"line","source":"s","paint":{"line-color":"black","line-width":1}},
+        {"id":"roads-casing","type":"line","source":"s","paint":{"line-color":"gray","line-width":2}}
+    ]});
+    let mut editor = LayerEditor::new(&doc).unwrap();
+    assert_eq!(editor.index_of("roads"), Some(0));
+    assert_eq!(editor.index_of("roads-casing"), Some(1));
+    assert_eq!(editor.index_of("missing"), None);
+    assert_eq!(editor.layer("roads").map(|l| l.id()), Some("roads"));
+    assert!(editor.layer("missing").is_none());
+
+    // Paint-only edit on a shared layout group does not include the unedited peer in `affected`.
+    assert_eq!(
+        editor.layer("roads").unwrap().layout_group_index(),
+        editor.layer("roads-casing").unwrap().layout_group_index()
+    );
+    let changes = editor.set_paint_property("roads", Paint::LineColor, "red").unwrap();
+    assert_eq!(changes.edited, [0]);
+    assert_eq!(changes.affected, [0]);
+
+    // Plain literals, typed keys, string names, and expressions all work seamlessly.
+    editor.set_paint_property("roads", "line-width", 3.0).unwrap();
+    editor
+        .set_paint_property("roads", Paint::LineWidth, json!(["interpolate", ["linear"], ["zoom"], 10, 1, 16, 8]))
+        .unwrap();
+    let batch = editor
+        .apply_edits([
+            LayerEdit::layout("roads", Layout::Visibility, "none"),
+            LayerEdit::filter("roads", json!(["==", ["get", "class"], "primary"])),
+            LayerEdit::zoom_range("roads", Some(8.0), None),
+        ])
+        .unwrap();
+    // Filter/layout/zoom edits report both old/new layout-group peers in `affected`.
+    assert_eq!(batch.edited, [0]);
+    assert_eq!(batch.affected, [0, 1]);
+    assert_eq!(editor.layer("roads").unwrap().min_zoom(), 8.0);
+
+    editor.set_layout_property("roads", Layout::Visibility, J::Null).unwrap();
+    editor.set_filter("roads", J::Null).unwrap();
+    editor.set_layer_zoom_range("roads", None, None).unwrap();
+    assert_eq!(editor.layer("roads").unwrap().min_zoom(), f64::NEG_INFINITY);
+}
