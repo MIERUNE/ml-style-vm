@@ -36,6 +36,10 @@ standalone evaluators accept requests and reports containing an `input`.
 For six contexts and additional operators, add `--generator typed` or
 `--generator basic` to `--generate`. See the
 [extended measurements](../expression-differential.md) for seeds and controls.
+Requests with a `mode` of `filter`, `function` or `function-convert` compare
+legacy filters and stop functions. The [legacy replay](../legacy-replay/README.md)
+describes these modes, their generators and their
+[controls](legacy-controls.jsonl).
 
 ```sh
 "$run" < "$data/controls.jsonl"

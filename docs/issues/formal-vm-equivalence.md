@@ -84,9 +84,16 @@ the parser with the VM, so independent Style Spec comparisons still matter.
   RGBA array conversion and numeric precision. The [compatibility guide](../compatibility.md#property-names-and-match-labels)
   and [regression tests](../../tests/compatibility.rs) record the decisions
   for lookups, labels and color arrays. The [remaining 261 reports](../measurements/expression-replay/compatibility.md#precision-recheck)
-  are near-zero rounding and a one-ULP `libm` `tan` difference. Deciding
-  whether to match V8's `tan`, extending generation to legacy filters and
-  functions, and testing full styles remain open.
+  are near-zero rounding and a one-ULP `libm` `tan` difference. The
+  [legacy replay](../measurements/legacy-replay/README.md) extends generation
+  to legacy filters and to stop functions, both loaded in a one-layer style
+  and converted to expressions. Its 180,000 requests found three ml-style-vm
+  evaluation differences and a validation gap. `$id` ordering against null,
+  identity array strings and identity `base`/`colorSpace` validation are
+  fixed. Identity images still fall back to the function default for an
+  empty input, and composite functions with array outputs return unusable
+  values in both engines. Deciding these, whether to match V8's `tan`, and
+  testing full styles remain open.
 
 ## Checks before adoption
 

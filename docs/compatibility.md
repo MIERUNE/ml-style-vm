@@ -47,6 +47,13 @@ for duplicate `match` labels, so a single `"__proto__"` label fails with
 reproduce it. Until it is fixed, a style shared across engines can avoid the
 difference by choosing names outside JavaScript's object prototype.
 
+Legacy functions follow the same rule. A source function reading an absent
+`constructor` property uses its default. A categorical label `constructor`
+is a valid stop, and an identity `line-cap` that reads `toString` returns the
+default. Style Spec JS 27.6.0 reads the inherited member, rejects the label
+as a duplicate (`stop domain values must be unique`) and accepts `toString` as
+an enum value. See the [legacy replay](measurements/legacy-replay/README.md#categorical-labels-and-enum-values-style-spec-js-bug).
+
 ## Color arrays and alpha
 
 `to-color` reads `[r, g, b, a]` as straight RGB channels in the range
@@ -136,6 +143,21 @@ Consider a symbol size that goes from 1 at zoom 0 to 10 at zoom 2 for the same f
 | Call `compile_property_expression` and evaluate the result | 5.5 | Conversion uses linear zoom interpolation for interpolatable properties. |
 
 These distinctions follow `createFunction` and `convertFunction` in `@maplibre/maplibre-gl-style-spec` 26.4.4. Use direct evaluation to preserve the original function. The [usage guide](usage.md#zoom-curves-and-legacy-functions) describes migration behavior.
+
+## Legacy function validation
+
+Style validation checks some legacy function fields more strictly than
+Style Spec JS 27.6.0. It rejects `"base": 0`, although the reference sets a
+minimum of 0. It rejects `colorSpace` on properties other than colors and
+color arrays. It applies a property's minimum to each array element, so
+`line-dasharray` stops such as `[-1]` fail. Style Spec JS checks only the
+element type. These checks apply to identity functions too.
+
+`compile_filter` lowers malformed legacy comparisons without validating them.
+A missing value counts as `null`, so `["none", ["==", "a"]]` compiles. Style
+Spec JS rejects that filter in `featureFilter`, and `Style::parse` rejects it.
+The [legacy replay](measurements/legacy-replay/README.md#rejected-or-permissive-input-intentional)
+lists the reported cases.
 
 ## Duplicate stops in legacy functions
 

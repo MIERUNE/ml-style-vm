@@ -28,6 +28,13 @@ The renderer still owns resource requests, bucket invalidation, transition timin
 and frame boundaries. Changes to layer order remain outside this API.
 See the [native measurements](../measurements/layer-edits/README.md).
 
+The [Wasm replay check](../measurements/reactive-map/README.md#bounded-replay)
+found that reapplying the entire edit history made cache expiry depend on
+the number of prior updates. [ml2drender #271](https://github.com/MIERUNE/ml2drender/pull/271)
+(`541cbe9`) bounds restoration to at most one batch (zero batches when edits
+restore the base declaration), preserves clearing inherited `ref` fields, and
+leaves the previous revision intact on rejected edits. No VM change was needed.
+
 ## Differential checks, 2026-12-22
 
 The [corpus test](../measurements/strict-corpus-oracle.md#layout-groups-property-scans-and-symbols)
