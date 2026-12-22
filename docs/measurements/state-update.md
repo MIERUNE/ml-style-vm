@@ -1,8 +1,14 @@
 # Feature-state paint evaluation cost, 2026-12-20
 
-Native arm64 (macOS), Rust 1.100 release, `origin/main` `de3cd8d`.
-Workload: decoded Americana snapshot tiles from [renderer.md](renderer.md#reproduction),
-one synthetic overlay line layer with three paint properties.
+The first table measures `de3cd8d`, before #57 added compilation of literal
+`feature-state` reads. See the [prototype results](#cost-after-the-patch)
+for the same workload with compilation enabled. For current integrations,
+see [selecting updates by feature state key](../usage.md#select-updates-by-feature-state-key)
+and the [state equivalence tests](../../tests/state_equivalence.rs).
+
+The native run used macOS arm64, Rust 1.100 release,
+[decoded Americana snapshot tiles](renderer.md#reproduction) and one
+synthetic overlay line layer with three paint properties.
 
 | Variant | Paint expressions | Execution path |
 |---|---|---|
@@ -24,28 +30,38 @@ alternating variant order. Ratios are medians of per-round ratios.
 
 ## Reading
 
-- Feature-state paint costs about 8–10× the equivalent compiled path per
-  feature, about 80 ns per stateful property. The difference comes from the
-  tree interpreter, not from passing a state object: the hover-on case, which
-  skips the `match`, is still about 6× slower than "none".
+- On `de3cd8d`, feature-state paint cost about 8–10× as much per feature
+  as the "none" variant, about 80 ns per stateful property. Even the hover-on
+  case, which skips the `match`, took about 6× as long as "none".
 - A hover update touches one or a few features. At ~0.25 µs per feature and
   ~0.17 µs per scan, the evaluation cost of a single update is negligible.
   A batch update API would not change this.
 - The cost that scales is initial population. GL JS and `ml2drender` evaluate
   state-dependent paint for **every** feature when a bucket is built, so an
-  overlay layer pays the interpreter on each tile load and on bulk
-  `setFeatureState` calls (for example, styling thousands of features from
-  application data). Compiling `feature-state` reads addresses that; a
-  batch update API does not.
+  overlay layer on this revision paid the interpreter cost on each tile
+  load and on bulk `setFeatureState` calls (for example, styling thousands
+  of features from application data). Compiling `feature-state` reads
+  reduced that cost.
 
 ## Reproduction
 
+From the repository root, set `TILES` to the absolute path of the decoded
+tiles. The benchmark driver and the state-key prototype were removed in
+`60afd13`. Retrieve both from `b7b69e2` and use a disposable copy of the
+baseline for both runs.
+
 ```sh
-git worktree add --detach /tmp/mlvm-state de3cd8d
-cp docs/measurements/state-update.rs /tmp/mlvm-state/examples/p2state.rs
-cd /tmp/mlvm-state
-cargo run --release --example p2state -- "$TILES/14-14554-6452.mvt" transportation
-cargo run --release --example p2state -- "$TILES/14-8803-5377.mvt" building
+set -e
+work=$(mktemp -d)
+git archive de3cd8d | tar -xf - -C "$work"
+git show b7b69e2:docs/measurements/state-update.rs > "$work/examples/p2state.rs"
+git show b7b69e2:docs/measurements/state-keys.patch > "$work/state-keys.patch"
+(
+  cd "$work"
+  export CARGO_TARGET_DIR="$work/target"
+  cargo run --locked --release --example p2state -- "$TILES/14-14554-6452.mvt" transportation
+  cargo run --locked --release --example p2state -- "$TILES/14-8803-5377.mvt" building
+)
 ```
 
 The example prints each property's `ExecutionPath` to stderr, asserts equal
@@ -96,16 +112,26 @@ Same benchmark and tiles as above, all three stateful properties now Compiled.
 - It remains about 4.3× "none". The comparison is not like for like: in
   "none" and "global-state" the opacity and width are evaluated once per scan
   (camera memo) and the color hits the per-dictionary tag memo, while every
-  stateful property must run per feature. The remaining gap is mostly lost
-  memoization, not interpretation. Not yet profiled.
+  stateful property must run per feature. See the
+  [follow-up profile](#where-the-remaining-time-goes) for the cost of running
+  those programs and looking up state.
 
-Reproduce: apply both patches to a `de3cd8d` checkout, copy the two `.rs`
-files into `examples/`, then
+Continue in the same shell after the [baseline run](#reproduction). The
+original prototype included the state-key methods alongside the compile
+patch. Only the compile patch went into #57.
 
 ```sh
-cargo test --release --features internal-verify-vm,internal-testing
-cargo run --release --features internal-verify-vm --example feature-state-diff
-cargo run --release --example p2state -- "$TILES/14-14554-6452.mvt" transportation
+probe="$PWD/docs/measurements"
+cp "$probe/feature-state-diff.rs" "$work/examples/"
+(
+  cd "$work"
+  export CARGO_TARGET_DIR="$work/target"
+  git apply state-keys.patch "$probe/feature-state-compile.patch"
+  cargo test --locked --release --features internal-verify-vm,internal-testing
+  cargo run --locked --release --features internal-verify-vm --example feature-state-diff
+  cargo run --locked --release --example p2state -- "$TILES/14-14554-6452.mvt" transportation
+  cargo run --locked --release --example p2state -- "$TILES/14-8803-5377.mvt" building
+)
 ```
 
 ### Archive and size
@@ -116,7 +142,7 @@ cargo run --release --example p2state -- "$TILES/14-14554-6452.mvt" transportati
   `cargo test --release --features archive,internal-verify-vm --test archive`
   passes (9 tests). `src/compiler/input.rs` is in the archive schema
   fingerprint, so the new `ContextInput::State` variant changes it.
-  Bump `ARCHIVE_VERSION` in the PR, as #51 did.
+  The [PR branch](#pr-branch-on-e81c855-ci-script) bumped `ARCHIVE_VERSION` accordingly.
 - `styles.wasm` built with `buildBenchmark('styles', mode)`, Rust 1.100,
   `RUSTFLAGS=--remap-path-prefix=$PWD=/bench`, gzip level 4 via Node zlib
   (CI uses `gzip -n -4`; expect small differences):

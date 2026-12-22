@@ -5,11 +5,12 @@ Use the [built-in benchmarks](#run-locally) for a quick local check or
 see [how CI compares revisions](#pull-request-comparisons) and
 [what affects automatic merging](#automatic-merging).
 
-The [measurement index](measurements/README.md) links to individual
-experiments, including [tile replay](measurements/tile-replay.md) and
-[renderer integration](measurements/README.md#tiles-and-renderer-integration).
-The [filter zoom migration check](#filter-zoom-migration-check) records a
-historical comparison on rendered tiles.
+| Question | Start here |
+| --- | --- |
+| Which expressions run in the VM at a given zoom? | [Inspect a style](#inspect-a-styles-execution-paths) |
+| Does a change affect allocation or repeated scans? | [Allocation checks](#allocation-regression-checks) and [tile replay](measurements/tile-replay.md#local-runs) |
+| How much time goes to decoding, geometry and transfer? | [Renderer workloads](#renderer-style-tile-evaluation) |
+| Where are the results and reproduction steps for a past experiment? | [Measurement index](measurements/README.md) and [historical filter zoom comparison](measurements/filter-zoom-migration.md) |
 
 ## Run locally
 
@@ -140,20 +141,29 @@ Timing starts with parsed JSON and excludes file access, input preparation and d
 
 ### Allocation regression checks
 
-Run `cargo test --release --test allocations -- --nocapture` to count requests
-to the system allocator on the test thread. After a warmup, each case
-alternates two features for 10,000 rows. The direct filter, filter scan,
+Run the [allocation tests](../tests/allocations.rs) on a native `std` build
+with `internal-verify-vm` off. Enable `internal-testing` to include
+[paint scan reuse](measurements/composite-endpoints.md#reusing-a-paint-scan-across-buckets)
+and [borrowed matcher inputs](measurements/tile-replay.md#borrowed-matcher-inputs).
+
+```sh
+cargo test --locked --release --features internal-testing --test allocations -- --nocapture
+```
+
+The counter tracks requests to the system allocator on the test thread.
+Reallocation counts as one request for the new size. The warmed feature
+test alternates two features for 10,000 rows. The direct filter, filter scan,
 `FilterScan::evaluate_many` and paint scan must allocate zero times with
-both object and MVT tag inputs.
-Layer compilation and label concatenation have diagnostic counts only.
-Reallocation counts as one request for the new size. The test runs on
-native std builds without the reference evaluator (`internal-verify-vm`).
-See [local measurements](measurements/performance-guards.md).
+both object and MVT tag inputs. Layer compilation and label concatenation
+have diagnostic counts only. Separate tests check selected text fields and
+[direct color evaluation](measurements/direct-color.md).
+See the [original allocation counts](measurements/performance-guards.md).
 
 ### Inspect a style's execution paths
 
 ```sh
 cargo run --release --example paths --features internal-testing -- style.json
+cargo run --release --example paths --features internal-filter-profile -- --zoom 14 style.json
 ```
 
 The example emits one JSON object per file. It counts filter and explicitly
@@ -162,9 +172,13 @@ shared programs. Literal declarations, defaults and legacy functions are
 excluded. Each group reports constants, VM programs and their total
 instruction count, lowered IR, specialized labels and tree evaluation.
 `tree_sites` identifies candidate layers and properties for investigation.
-Check `diagnostics` before interpreting the counts. These are static plans
-before zoom specialization. Runtime fallback and call frequency require
-measurements on feature data.
+Check `diagnostics` before interpreting the counts.
+
+The first command reports static plans. The second adds `tree_reasons` and
+the backend and fallback counts under `prepared` for zoom 14. A camera-only
+expression can stay on the tree and run once per layer. A compiled expression
+can still fall back for particular inputs. Use [runtime counters](measurements/vm-profile/README.md#what-the-counters-measure)
+to check which paths actually run on feature data.
 
 ### Real styles
 
@@ -248,7 +262,11 @@ Use the default build for performance measurements. The comparison runs (`intern
 
 ### Style edits and layer groups
 
+Use the `styles` directory from [Real styles](#real-styles). The last two
+commands also use the uncompressed `tile` from [Local vector tiles](#local-vector-tiles).
+
 ```sh
+style="$styles/americana.json"
 cargo bench --bench plans -- "$style"
 cargo bench --bench plans -- --mvt 14 openmaptiles "$tile" "$style"
 node benches/wasm.ts --plans --mvt 14 openmaptiles "$tile" "$style"
@@ -268,129 +286,39 @@ plan construction, tile decoding and drawing.
 
 ## Filter zoom migration check
 
-The native release comparison used one renderer per run and 235 Tokyo tiles
-at 512 × 512 pixels in zoom order from z6 through z16. The OpenFreeMap cache
-lacked 20 resource requests in every run. Each cell is the median total time
-in milliseconds spent in `render()` across three runs with rotating order.
-The three columns use the same style compiler and compare the dedicated
-renderer paths, general scans with a z0 plan, and general scans with interval
-selection. The renderer revisions for the latter two are 4291666 and 869a5ba.
-
-| Workload | Dedicated | Fixed z0 | Shared intervals |
-| --- | ---: | ---: | ---: |
-| Eight transportation filters with a z10 step | 381.16 | 373.50 | 386.43 |
-| Bright with data-driven road width, opacity and color | 2043.13 | 1982.18 | 2024.78 |
-| Bright | 2051.46 | 2035.11 | 2033.97 |
-
-The running RGBA digest matched at every tile. In the first workload the z0
-plan was out of range for 117,840 of 118,080 filter decisions. A separate
-instrumented run checked that every scan covered the requested zoom after
-the change. This fixes selection of the compiled program. The timings do
-not establish a speedup. They exclude style loading and resource provision.
+The [native comparison](measurements/filter-zoom-migration.md#native-rendering)
+found that a fixed z0 plan missed the requested interval on most filter
+decisions in the step workload. Selecting the interval at the filter zoom
+preserved the rendered pixels. See [how to set the filter zoom](usage.md#configure-a-layer-scan).
 
 ### WebAssembly rendering after removing the dedicated evaluators
 
-The Node.js comparison used SIMD128 builds, the same 235 Tokyo views and
-one warm-up followed by four measured runs per style in alternating order.
-Each run had 22 missing resource requests. The digest of all RGBA frames
-matched across builds and runs for each style. The table gives median total
-time in milliseconds inside `renderer_render`.
-
-| Style | Dedicated | General scans (ml2drender 1df56b8, ml-style-vm 2f16403) |
-| --- | ---: | ---: |
-| Bright | 2153.08 | 2130.17 |
-| Liberty | 1453.08 | 1443.64 |
-| Positron | 1503.31 | 1507.62 |
-
-The small timing differences do not establish a speedup. The renderer
-module grew from 3,274,692 to 3,379,030 bytes before compression and from
-1,191,518 to 1,226,692 bytes with gzip level 9. This comparison includes
-the full migration. Neither build used wasm-opt.
+The [Wasm comparison](measurements/filter-zoom-migration.md#webassembly-rendering)
+records timings and module sizes for three styles across 235 Tokyo views.
+All frame digests matched.
 
 ### Property scan trade-offs
 
-On an Americana z14 tile with 7,063 features, the native six-property
-benchmark took 138.5 ns per row at 203d2a9 and 45.4 ns with row caching.
-The Tokyo rendering comparison over 235 views showed no clear change in
-total rendering time.
-
-The largest observed short-scan regression was **45.1%** for a fresh scan
-per 16 features, from 136.3 to 197.8 ns per feature
-(`(197.8 / 136.3 - 1) × 100`). This measures property evaluation including
-scan creation and destruction. It does not measure frame time.
-
-The standard `line_paint` benchmark splits 16 features across ten layers.
-A separate local probe used only the first layer of [that benchmark](../benches/line_paint.rs),
-its six paint keys and zoom 14.5. It built the plan and tagged features
-before timing, skipped filtering and passed each result slice to `black_box`.
-For the 16-feature case, each scan evaluated the same table with numeric
-`brunnel = 0` and `ramp` ranging from 0 through 15 in order. The dictionary
-switch cases used 1,024 features grouped into distinct tables of the stated size.
-
-Both native builds used macOS arm64 and Rust 1.100.1 with the Cargo bench
-profile. Each round evaluated 65,536 features. The table gives the median
-of four run medians in ns per feature, with nine rounds per run and
-alternating build order.
-
-| Workload | 203d2a9 | c770887 |
-| --- | ---: | ---: |
-| Fresh scan per 8 features | 159.3 | 220.0 |
-| Fresh scan per 16 features | 136.3 | 197.8 |
-| Reused scan, new dictionary every 8 features | 109.7 | 135.6 |
-| Reused scan, new dictionary every 32 features | 98.5 | 116.2 |
-
-Short scans can pay for inserting rows without getting a hit. A single early
-hit also keeps lookups enabled for the rest of that dictionary, even if
-all subsequent keys are unique.
+[Short scans](measurements/property-scan-cache.md#property-scan-trade-offs)
+can pay for cache insertions without reusing a row. Include scan creation
+and destruction when benchmarking a fresh scan per bucket.
 
 ### Render regression check
 
-With ml2drender `1df56b8` held fixed, ml-style-vm `203d2a9` and `c770887`
-matched on **1,851 case statuses** and **1,107 RGBA hashes**. The 744
-skipped cases had no images. The same nine cases exceeded the reference
-pixel tolerance in both builds and their rendered images had matching hashes.
-
-| Suite | Pass | Fail | Skip | Statuses compared | Hashes compared |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| MapLibre GL JS | 1,087 | 9 | 744 | 1,840 | 1,096 |
-| ml2drender projected views | 11 | 0 | 0 | 11 | 11 |
-| Total | 1,098 | 9 | 744 | 1,851 | 1,107 |
-
-Run the native CLI once per VM revision in separate ml2drender checkouts
-with separate build directories. Set the workspace dependency
-`ml2drender-style` to the corresponding VM path. Use the same toolchain
-(Rust 1.100.1 on macOS arm64) and fixtures in both runs. The recorded
-`fixtures/VERSION` lists MapLibre GL JS `99db4c8b80c0c2edd160fb753468cc6c2d7987a8`
-and demotiles `601ae60796ceceda2cbd2ed3d2ea92d17a84be4b`.
-
-```sh
-cargo run --release --locked --bin ml2drender -- render-tests
-```
-
-Compare `target/test-report/render/results.json` from each checkout by
-unique case ID. The CLI computes `hash` with fixed-key SipHash over RGBA
-bytes. The following check includes skipped statuses and detects missing
-or additional cases. Run it from the parent of the two checkouts.
-
-```python
-import json
-from pathlib import Path
-
-def results(checkout):
-    rows = json.loads((Path(checkout) / "target/test-report/render/results.json").read_text())
-    cases = {r["id"]: (r["status"], r.get("hash")) for r in rows}
-    assert len(cases) == len(rows)
-    return cases
-
-before, after = results("before"), results("after")
-assert before == after
-print(len(after), sum(bool(h) for _, h in after.values()))
-```
+The [regression check](measurements/property-scan-cache.md#render-regression-check)
+compares case IDs, statuses and RGBA hashes across VM revisions. It includes
+skipped cases so a missing result cannot silently pass.
 
 ## Renderer-style tile evaluation
 
-See the [prototype results and reproduction steps](measurements/renderer.md)
-for a comparison of GL JS Style Spec and Wasm SIMD on decoded vector tiles.
+Compare GL JS Style Spec and Wasm SIMD on [decoded vector tiles](measurements/renderer.md)
+or measure [MVT decoding through delivery of typed arrays](measurements/boundary.md).
+Both Node runners enable `internal-testing` to access the internal matcher.
+For [filter timings and counters](measurements/filter-profile.md#reproduction),
+the Wasm runner also selects the feature automatically. With Cargo, pass
+`--features internal-testing` for timings or `--features internal-filter-profile`
+for counts.
+
 The [worker vertex benchmark](measurements/worker-vertices.md) starts with
 MVT bytes and compares fresh and reused paint scans through delivery of
 line and fill buffers to JS. It reports timings and Wasm allocation requests
