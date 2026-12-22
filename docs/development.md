@@ -370,7 +370,7 @@ cargo test --locked --features internal-testing --test boundary_soundness
 z3 -T:30 scripts/numeric-cuts.smt2
 ```
 
-The filtered rows tests compare ordered Matcher indices and LayerPlan outputs
+The filtered rows tests compare ordered matcher indices (with `internal-testing`) and LayerPlan outputs
 with the original tree across a paint rewrite and archive round trip. They
 compare premultiplied color channels bit for bit and check Unicode split/join
 against literal replacement for nonempty delimiters.

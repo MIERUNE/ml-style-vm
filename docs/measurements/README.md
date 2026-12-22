@@ -38,6 +38,7 @@ numbers across runs. The [open issues](../issues/README.md) track follow-up work
 | --- | --- |
 | [Real-tile filter profile](filter-profile.md) | Initial binding, repeated scans, dispatch and VM work by source layer |
 | [Zoom intervals and dictionary reuse](zoom-bind/README.md) | Scan setup and the distribution of dictionary widths |
+| [Retained per-layer matches](filter-entry-points.md) | `Matcher`, `FilterGroup` and `LayerPlan::filters_only` collecting indices per layer |
 | [Filter batch budget](filter-batch-factor-budget.md) | How shared predicates and compiler limits affect batch splitting |
 | [Americana POI experiment](poi.md) | Attribute grouping on two tiles |
 | [POI traversal](poi-traversal.md) | Follow-up across 129 tiles with persistent groups and changing dictionaries |

@@ -410,7 +410,7 @@ let parts = FeatureParts {
 assert_eq!(scan.evaluate_parts(parts)[0].as_f64(), Some(6.));
 ```
 
-For a compact tile row, borrow the same `Properties` passed to `Matcher`
+For a compact tile row, borrow the same `Properties` passed to `FilterGroup::evaluate_many`
 and supply its geometry type and optional ID in `FeatureParts`. A string ID
 can borrow a `&str` via `Some(name.into())`. Use
 `scan.evaluate_parts_with_state(parts, &state)` for per-feature state.
@@ -478,43 +478,41 @@ filters.scan(&env).evaluate_many(&features, |feature, layer, _| {
 assert_eq!(by_layer[0], [0, 1]);
 
 // Retain feature indices for each layer after the scan ends.
-use ml_style_vm::{GeometryType, plan::Matcher};
-let matcher = Matcher::new(&layers).unwrap();
-let matches = matcher.scan(&env).evaluate_many(&features, |f| {
-    (&f.properties, GeometryType::LineString)
-});
-assert_eq!(matches.features(0), [0, 1]);
-assert!(matches.features(1).is_empty());
+use ml_style_vm::GeometryType;
+let groups = layers.filter_groups();
+let (base, inner) = (groups[0].as_ref().unwrap(), groups[1].as_ref().unwrap());
+assert_eq!(base.index(), inner.index());
+let matches = base.evaluate_many(&env, &features, |f| (&f.properties, GeometryType::LineString));
+assert_eq!(matches.features_for(base), [0, 1]);
+assert!(matches.features_for(inner).is_empty());
 assert_eq!(matches.union(), [0, 1]);
 ```
 
 The base layer passes the filter at tile zoom 12. Its width is 6 at display zoom 12.5. Without `with_filter_zoom(12.)`, the filter would run at 12.5 and exclude the layer.
 
-Use `Matcher` when the caller needs to revisit each layer's matches in feature
-order. The input slice can contain your own records. Return their properties
-and geometry type from the accessor, which may run more than once per record.
-The result owns its index lists and uses the layer order passed to `Matcher::new`.
-An unfiltered layer matches every feature. Select sources and visible layers first.
-
-When working with a full compiled layer list, call `CompiledLayers::filter_groups()`
+Use filter groups when the caller needs to revisit each layer's matches in
+feature order. Call `CompiledLayers::filter_groups()`
 once before transferring the layers to a renderer. This returns one optional group
 handle per layer. For each tile, evaluate one handle per distinct `group.index()`
 with `group.evaluate_many(&env, &features, parts)`, supplying only the features
 of that source and source layer. Read each member with `hits.features_for(&group)`.
 Slots remain stable across zooms and hidden members have empty results.
 Use the normal unfiltered or full-feature path for layers without a handle.
+The input slice can contain your own records. Return their properties and
+geometry type from the accessor, which may run more than once per record.
+The result owns its index lists.
 
 Display zoom selects visible layers. Set `env.with_filter_zoom(tile_zoom)` for
 predicates that use tile zoom. The group reuses its last selection within the
 same zoom interval when visibility is input independent. Dynamic visibility
 is checked again on every call.
 
-Filters can read properties, geometry type and zoom. Construction reports the
-first unsupported layer and its dependencies. For IDs, coordinates or other
+Grouped filters can read properties, geometry type and zoom. Layers whose
+filters read anything else have no handle. For IDs, coordinates or other
 inputs, use `LayerPlan::filters_only` with full features and the appropriate
 evaluation context. Use `LayerScan::evaluate_with_state` for feature state.
 
-A matcher can retain one 256 KiB tile cache between scans. Concurrent scans
+A group can retain one 256 KiB tile cache between scans. Concurrent scans
 can evaluate independently when that cache is busy. Reuse requires matching
 display and filter zooms. Results do not borrow the cache or the input.
 
