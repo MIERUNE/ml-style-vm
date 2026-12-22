@@ -101,12 +101,13 @@ jobs:
           ML_STYLE_SPEC="$HOME/.cache/ml-style-vm/style-spec-oracle/node_modules/@maplibre/maplibre-gl-style-spec" \
             cargo test --locked --all-features --test matcher_properties
           ML_STYLE_SPEC="$HOME/.cache/ml-style-vm/style-spec-oracle/node_modules/@maplibre/maplibre-gl-style-spec" \
-            cargo test --locked --release --all-features --test expression_properties
+            cargo test --locked --release --all-features --test expression_properties \
+              --example expression_replay -- --include-ignored
           {
             echo "### Style Spec JS oracle (\`@maplibre/maplibre-gl-style-spec@$VERSION\`)"
             echo "- Checked-in JS oracle fixtures: 5/5 verified (zero drift)"
             echo "- Differential filter proptests: \`PROPTEST_CASES=$PROPTEST_CASES\` passed"
-            echo "- Differential expression proptests: \`PROPTEST_CASES=$PROPTEST_CASES\` passed"
+            echo "- Expression proptests and replay controls passed with \`PROPTEST_CASES=$PROPTEST_CASES\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
   gl-js-styles:

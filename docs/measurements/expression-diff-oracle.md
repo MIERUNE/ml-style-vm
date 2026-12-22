@@ -6,18 +6,37 @@ invariant proptests with the persistent JSON-Lines Node oracle of the
 [expression replay example](expression-replay/README.md)
 (`examples/expression_replay/oracle.mjs`), backed by `@maplibre/maplibre-gl-style-spec`.
 
-The suite originally shipped its own oracle, `scripts/expression-oracle.mjs`. That script was
-superseded by `examples/expression_replay/oracle.mjs`, whose request format is the same and whose
-responses are a superset (straight `rgba` color channels, `numberArray`/`colorArray` tags, UTF-16
-strings, runtime error paths), and was removed. The findings and throughput below were recorded
-with the former script.
+The original `scripts/expression-oracle.mjs` now imports the replay oracle for callers
+using the old JSONL entry point. The request format stays the same. Responses also include
+straight `rgba` color channels, `numberArray`/`colorArray` tags, UTF-16 strings and runtime
+error paths. The findings and throughput below were recorded with the former implementation.
 
 The replay example covers the same `number`/`string`/`boolean`/`color` families through its own
 generators (`--generator typed|basic`). This suite adds the array, `formatted` and
 `resolvedImage` families, `collator` comparisons, VM vs tree and bound vs runtime `global-state`
 checks, and invariants that need no Node.
 
-## Design
+## Shared replay support
+
+The property tests now use the [replay adapter and classifier](expression-replay/README.md#separating-known-differences).
+The tests retain the
+numeric bound `1e-9 * max(1, |a|, |b|)`. The replay CLI retains its ULP
+limits. With seed 20261222, the expression `cos(tan(round(ln2)))` gave
+0.01338820214867596 in Rust and 0.013388202148675738 in JS on macOS arm64.
+The difference passes the property bound and exceeds the replay bound.
+Live locale comparisons use the ICU feature. Offline tests still exercise
+the fallback collator when ICU is disabled.
+
+Set `PKG` to the local directory of the built Style Spec 27.6.0 package
+containing `dist/index.mjs` to reproduce the combined run.
+
+```sh
+PROPTEST_RNG_SEED=20261222 PROPTEST_CASES=256 ML_STYLE_SPEC="$PKG" \
+  cargo test --locked --release --all-features --test expression_properties \
+  --example expression_replay -- --include-ignored
+```
+
+## Original design
 
 - **Wire schema** (shared with `examples/expression_replay/wire.rs`): distinguishes `NaN`, `-0`, `+Inf`, `-Inf`, `undefined` vs `null`,
   `Color`, `Formatted`, `ResolvedImage`, `Padding`, `ProjectionDefinition`, `ParseError`,

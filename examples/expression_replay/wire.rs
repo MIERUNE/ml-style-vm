@@ -24,7 +24,7 @@ fn color(c: &Color) -> J {
     json!({"t":"color","r":r,"g":g,"b":b,"a":a,"rgba":c.rgba().map(number)})
 }
 
-fn encode(value: &Value) -> J {
+pub(super) fn encode(value: &Value) -> J {
     match value {
         Value::Null => json!({"t":"null"}),
         Value::Bool(v) => json!({"t":"bool","v":v}),
@@ -56,7 +56,7 @@ fn encode(value: &Value) -> J {
 }
 
 // Only context values use the single-key escape. Expression literals are always Style Spec JSON.
-fn decode(v: &J) -> Value {
+pub(super) fn decode(v: &J) -> Value {
     match v {
         J::Object(m) => {
             if m.len() == 1

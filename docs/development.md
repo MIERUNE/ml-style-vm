@@ -191,12 +191,16 @@ Set `ML_STYLE_SPEC` to run the same suite against the persistent Node oracle
 of the expression replay example (`examples/expression_replay/oracle.mjs`).
 
 ```sh
-ML_STYLE_SPEC="$PKG" PROPTEST_CASES=256 cargo test --locked --release --all-features --test expression_properties
+ML_STYLE_SPEC="$PKG" PROPTEST_CASES=256 cargo test --locked --release --all-features \
+  --test expression_properties --example expression_replay -- --include-ignored
 ```
 
 The [expression replay example](measurements/expression-replay/README.md)
 compares parsing, values and runtime errors with Style Spec JS. It reduces
 disagreements to JSONL inputs that can be replayed with the same runner.
+Use `--compare --new-only` to report only differences that the
+[shared classifier](measurements/expression-replay/README.md#separating-known-differences)
+cannot explain. The default comparison reports known differences too.
 The [extended comparison](measurements/expression-differential.md) covers
 typed and basic generators and shows how to interpret the reports.
 
