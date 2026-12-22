@@ -252,9 +252,10 @@ fn scalar_color_ramps_return_values_without_allocating() {
     }
 }
 
+#[cfg(feature = "internal-testing")]
 #[test]
 fn matcher_fallback_borrows_input_rows() {
-    use ml_style_vm::{GeometryType, plan::Matcher};
+    use ml_style_vm::{GeometryType, internal_testing::Matcher};
 
     // Reading geometry type disables the single-key tag shortcut. No output
     // indices are needed, so a temporary per-input buffer would dominate.

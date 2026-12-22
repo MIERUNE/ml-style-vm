@@ -87,10 +87,323 @@ fn replace(expr: &mut J, req: &J, index: usize, lookup: bool) -> bool {
     changed
 }
 
+// Legacy filter operators whose first argument names a feature property.
+fn legacy_key_operator(op: &J) -> bool {
+    matches!(op.as_str(), Some("==" | "!=" | "<" | ">" | "<=" | ">=" | "in" | "!in" | "has" | "!has"))
+}
+
+fn own(case: &J, key: &str) -> bool {
+    case["feature"]["properties"].get(key).is_some()
+}
+
+// Rename inherited JS names read as feature properties, unless the feature has its own value.
+fn rename_filter_keys(filter: &mut J, case: &J) -> bool {
+    let Some(args) = filter.as_array_mut() else { return false };
+    match args.as_mut_slice() {
+        [op, key, ..] if legacy_key_operator(op) && prototype(key) => {
+            if own(case, key.as_str().unwrap()) || own(case, "__absent__") {
+                return false;
+            }
+            *key = json!("__absent__");
+            true
+        }
+        [op, ..] if matches!(op.as_str(), Some("all" | "any" | "none")) => {
+            let mut changed = false;
+            for child in args.iter_mut().skip(1) {
+                changed |= rename_filter_keys(child, case);
+            }
+            changed
+        }
+        _ => false,
+    }
+}
+
+// Add the null that Rust assumes for a legacy comparison without a value.
+fn complete_comparisons(filter: &mut J) -> bool {
+    let Some(args) = filter.as_array_mut() else { return false };
+    match args.first().and_then(J::as_str) {
+        Some("==" | "!=" | "<" | ">" | "<=" | ">=") if args.len() == 2 && args[1].is_string() => {
+            args.push(J::Null);
+            true
+        }
+        Some("all" | "any" | "none") => {
+            let mut changed = false;
+            for child in args.iter_mut().skip(1) {
+                changed |= complete_comparisons(child);
+            }
+            changed
+        }
+        _ => false,
+    }
+}
+
+// After a substitution removes one cause, the engines must agree or differ only by another
+// confirmed cause. Each step removes a cause, so the recursion terminates.
+fn resolved(probe: &J, oracle: &mut Oracle) -> Result<bool, Box<dyn Error>> {
+    Ok(match oracle.check(probe)? {
+        Comparison::Match => true,
+        Comparison::BothRejected => false,
+        Comparison::Difference(d) => {
+            let report = json!({"input":probe,"kind":d.kind,"case":d.case,"rust":d.rust,"js":d.js});
+            cause(&report, oracle)?.is_some()
+        }
+    })
+}
+
+fn same_rust_results(probe: &J, req: &J) -> Result<bool, Box<dyn Error>> {
+    Ok(wire::evaluate(probe)?["results"] == wire::evaluate(req)?["results"])
+}
+
+fn filter_cause(report: &J, oracle: &mut Oracle) -> Result<Option<&'static str>, Box<dyn Error>> {
+    let req = &report["input"];
+    let mut probe = req.clone();
+    if report["kind"] == "parse"
+        && report["rust"]["status"] == "ok"
+        && report["js"]["errors"].as_array().is_some_and(|errors| {
+            errors.iter().all(|e| e["message"].as_str().is_some_and(|m| m.contains("'undefined' value invalid")))
+        })
+        && complete_comparisons(&mut probe["expression"])
+        && same_rust_results(&probe, req)?
+        && resolved(&probe, oracle)?
+    {
+        return Ok(Some("filter-arity"));
+    }
+    let Some(index) = report["case"].as_u64().map(|i| i as usize) else { return Ok(None) };
+    let case = &req["cases"][index];
+    let mut probe = req.clone();
+    let renamed =
+        rename_filter_keys(&mut probe["expression"], case) | replace(&mut probe["expression"], req, index, true);
+    if report["kind"] == "value"
+        && renamed
+        && wire::evaluate(&probe)?["results"][index] == report["rust"]
+        && oracle.query(&probe)?["results"][index] != report["js"]
+        && resolved(&probe, oracle)?
+    {
+        return Ok(Some("inherited-property"));
+    }
+    Ok(None)
+}
+
+static REFERENCE: std::sync::LazyLock<J> = std::sync::LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../reference/v8.json")).expect("bundled reference")
+});
+
+// Replace negative numbers inside array outputs (stop outputs, the default or a constant) with zero.
+fn clamp_array_elements(value: &mut J) -> bool {
+    fn clamp(output: &mut J) -> bool {
+        let Some(items) = output.as_array_mut() else { return false };
+        let mut changed = false;
+        for item in items.iter_mut().filter(|n| n.as_f64().is_some_and(|n| n < 0.)) {
+            *item = json!(0);
+            changed = true;
+        }
+        changed
+    }
+    if value.is_array() {
+        return clamp(value);
+    }
+    let mut changed = value.get_mut("default").is_some_and(clamp);
+    for stop in value.get_mut("stops").and_then(J::as_array_mut).into_iter().flatten() {
+        changed |= stop.get_mut(1).is_some_and(clamp);
+    }
+    changed
+}
+
+// A valid fallback for a property without a default value in the reference.
+fn sample_default(req: &J) -> Option<J> {
+    let (layer, section, name) = wire::property_path(req).ok()?;
+    let spec = &REFERENCE[format!("{section}_{layer}")][name];
+    if spec.get("default").is_some() {
+        return None;
+    }
+    Some(match (spec["type"].as_str()?, spec["value"].as_str()) {
+        ("color", _) => json!("red"),
+        ("resolvedImage" | "string" | "formatted", _) => json!("x"),
+        ("number", _) => json!(1),
+        ("array", Some("number")) => json!([1]),
+        _ => return None,
+    })
+}
+
+// A wire item that is NaN, or a string that printed one.
+fn not_a_number(item: &J) -> bool {
+    item["t"] == "nan" || item["v"].as_str().is_some_and(|v| v.contains("NaN"))
+}
+
+fn function_cause(report: &J, oracle: &mut Oracle) -> Result<Option<&'static str>, Box<dyn Error>> {
+    let req = &report["input"];
+    let function = &req["expression"];
+    // Style Spec validation tracks categorical labels in a plain object.
+    if report["kind"] == "parse"
+        && report["rust"]["status"] == "ok"
+        && report["js"]["errors"].as_array().is_some_and(|errors| {
+            errors
+                .iter()
+                .all(|e| e["message"].as_str().is_some_and(|m| m.ends_with("stop domain values must be unique")))
+        })
+        && let Some(stops) = function["stops"].as_array()
+    {
+        let mut probe = req.clone();
+        let mut changed = false;
+        for (i, stop) in probe["expression"]["stops"].as_array_mut().unwrap().iter_mut().enumerate() {
+            let label = if stop[0].is_object() { &mut stop[0]["value"] } else { &mut stop[0] };
+            if prototype(label) {
+                *label = json!(format!("__label{i}__"));
+                changed = true;
+            }
+        }
+        if changed
+            && stops.len() == probe["expression"]["stops"].as_array().unwrap().len()
+            && wire::evaluate(&probe)?["status"] == "ok"
+            && resolved(&probe, oracle)?
+        {
+            return Ok(Some("categorical-label"));
+        }
+        return Ok(None);
+    }
+    // Rust validation rejects base 0 and color spaces of other property types on purpose.
+    // Dropping the field must make the engines agree. For a color space, JS must not change.
+    if report["kind"] == "parse"
+        && report["js"]["status"] == "ok"
+        && let Some(errors) = report["rust"]["errors"].as_array()
+    {
+        for (field, message, name) in [
+            ("base", "Expected a positive numeric base.", "positive-base"),
+            ("colorSpace", "Expected a color space for a color property.", "color-space-type"),
+        ] {
+            // Other errors must be explained by the residual check.
+            let only = errors.iter().any(|e| e["message"] == message);
+            let expected = if field == "base" { function[field] == json!(0) } else { function.get(field).is_some() };
+            if only && expected {
+                let mut probe = req.clone();
+                probe["expression"].as_object_mut().unwrap().shift_remove(field);
+                if (field == "base" || oracle.query(&probe)? == report["js"]) && resolved(&probe, oracle)? {
+                    return Ok(Some(name));
+                }
+            }
+        }
+        // Rust applies a property minimum to array elements. Style Spec JS validates
+        // elements against the element type only (validate_array.ts).
+        if errors.iter().any(|e| e["message"].as_str().is_some_and(|m| m.ends_with("violates the minimum of 0.")))
+            && let Some(mut probe) = Some(req.clone())
+            && clamp_array_elements(&mut probe["expression"])
+            && resolved(&probe, oracle)?
+        {
+            return Ok(Some("array-minimum"));
+        }
+        return Ok(None);
+    }
+    let Some(index) = report["case"].as_u64().map(|i| i as usize) else { return Ok(None) };
+    if !matches!(report["kind"].as_str(), Some("runtime" | "value" | "exception")) {
+        return Ok(None);
+    }
+    let case = &req["cases"][index];
+    // Rust reports an unknown enum string at the root. Style Spec JS returns it unchecked.
+    if report["kind"] == "runtime"
+        && let Some(found) = report["js"]["ok"]["v"].as_str()
+        && report["js"]["ok"]["t"] == "str"
+        && let Ok((layer, section, name)) = wire::property_path(req)
+        && let Some(values) = REFERENCE[format!("{section}_{layer}")][name]["values"].as_object()
+        && !values.contains_key(found)
+        && report["rust"]["runtime_error"].as_str().is_some_and(|m| {
+            m.starts_with("Expected value to be one of") && m.ends_with(&format!("but found {found:?} instead."))
+        })
+    {
+        return Ok(Some("enum-value"));
+    }
+    // Style Spec JS checks identity enum values with `spec.values[input]`, which sees Object.prototype.
+    if report["kind"] == "value"
+        && function["type"] == "identity"
+        && let Some(key) = function["property"].as_str()
+        && prototype(&case["feature"]["properties"][key])
+    {
+        let mut probe = req.clone();
+        probe["cases"][index]["feature"]["properties"][key] = json!("__absent__");
+        if wire::evaluate(&probe)?["results"][index] == report["rust"]
+            && oracle.query(&probe)?["results"][index] != report["js"]
+            && resolved(&probe, oracle)?
+        {
+            return Ok(Some("inherited-enum"));
+        }
+    }
+    if let Some(key) = function["property"].as_str().filter(|k| prototype(&json!(k)))
+        && !own(case, key)
+        && !own(case, "__absent__")
+    {
+        let mut probe = req.clone();
+        probe["expression"]["property"] = json!("__absent__");
+        // The JS result must change. Otherwise the name was not the cause.
+        if wire::evaluate(&probe)?["results"][index] == report["rust"]
+            && oracle.query(&probe)?["results"][index] != report["js"]
+            && resolved(&probe, oracle)?
+        {
+            return Ok(Some("inherited-property"));
+        }
+    }
+    // A Style Spec function can return a plain string for a formatted property. GL JS wraps it
+    // with Formatted.factory before use. Compare with the single section that would produce.
+    if report["kind"] == "value"
+        && report["js"]["ok"]["t"] == "str"
+        && report["rust"]["ok"]["t"] == "formatted"
+        && wire::property_path(req)
+            .is_ok_and(|(layer, section, name)| REFERENCE[format!("{section}_{layer}")][name]["type"] == "formatted")
+    {
+        let text = &report["js"]["ok"]["v"];
+        let section =
+            json!({"text":text,"image":null,"scale":null,"fontStack":null,"textColor":null,"verticalAlign":null});
+        if report["rust"]["ok"]["sections"] == json!([section]) {
+            return Ok(Some("formatted-string"));
+        }
+    }
+    // Composite functions blend zoom stops even for arrays that cannot blend, and Style Spec
+    // JS returns NaN items or strings such as "ANaN". Rust keeps the lower stop. Dropping the
+    // zoom stops above the lower one removes the blend: both engines then read that stop.
+    if report["kind"] == "value"
+        && req["mode"] == "function"
+        && let Some(stops) = function["stops"].as_array()
+        && stops.first().is_some_and(|s| s[0].is_object())
+        && report["js"]["ok"]["v"].as_array().is_some_and(|items| items.iter().any(not_a_number))
+        && report["rust"]["ok"]["v"].as_array().is_some_and(|items| !items.iter().any(not_a_number))
+        && let Some(zoom) = case.get("zoom").map_or(Some(0.0), J::as_f64)
+        && let Some(lower) = stops.iter().filter_map(|s| s[0]["zoom"].as_f64()).filter(|z| *z <= zoom).reduce(f64::max)
+    {
+        let mut probe = req.clone();
+        let kept = stops.iter().filter(|s| s[0]["zoom"].as_f64().is_some_and(|z| z <= lower)).cloned();
+        probe["expression"]["stops"] = J::Array(kept.collect());
+        if probe["expression"]["stops"].as_array().unwrap().len() < stops.len()
+            && wire::evaluate(&probe)?["results"][index] == report["rust"]
+            && resolved(&probe, oracle)?
+        {
+            return Ok(Some("composite-array-step"));
+        }
+    }
+    // Without any default, a Style Spec function returns undefined where Rust returns null.
+    if report["kind"] == "value"
+        && report["js"]["ok"]["t"] == "undefined"
+        && report["rust"]["ok"]["t"] == "null"
+        && function.get("default").is_none()
+        && let Some(default) = sample_default(req)
+    {
+        let mut probe = req.clone();
+        probe["expression"]["default"] = default.clone();
+        // The null must become the supplied default, now in both engines.
+        let rust = wire::evaluate(&probe)?;
+        if rust["results"][index]["ok"].get("t").is_some_and(|t| t != "null") && resolved(&probe, oracle)? {
+            return Ok(Some("undefined-result"));
+        }
+    }
+    Ok(None)
+}
+
 pub(super) fn cause(report: &J, oracle: &mut Oracle) -> Result<Option<&'static str>, Box<dyn Error>> {
     let req = &report["input"];
     if req["assertTrue"] == true {
         return Ok(None);
+    }
+    match req["mode"].as_str() {
+        Some("filter") => return filter_cause(report, oracle),
+        Some("function" | "function-convert") => return function_cause(report, oracle),
+        _ => {}
     }
     let expr = &req["expression"];
     let error = &report["js"]["errors"][0];

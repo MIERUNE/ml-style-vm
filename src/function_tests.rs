@@ -154,3 +154,63 @@ fn converted_stops_keep_first_output_for_equivalent_numeric_labels() {
     );
     crate::compile_property_expression(&function, &spec, None).unwrap();
 }
+
+#[test]
+fn identity_text_and_images_print_inputs_like_javascript_strings() {
+    let cases = [
+        (json!([1, 2]), "1,2"),
+        (json!([1, null, [2, "a"]]), "1,,2,a"),
+        (json!({"a": 1}), "[object Object]"),
+        (json!(1.5), "1.5"),
+        (json!(true), "true"),
+    ];
+    for (input, expected) in cases {
+        let data = feature(json!({"p": input}));
+        let ctx = EvalContext::at_zoom(0.).with_feature(&data);
+        let text =
+            LegacyFunction::new(&json!({"type":"identity","property":"p"}), &json!({"type":"formatted","default":""}))
+                .unwrap()
+                .evaluate(&ctx);
+        assert_eq!(text.to_js_string(), expected, "{input}");
+        let image = LegacyFunction::new(&json!({"type":"identity","property":"p"}), &json!({"type":"resolvedImage"}))
+            .unwrap()
+            .evaluate(&ctx);
+        let Value::ResolvedImage(image) = image else { panic!("{image:?}") };
+        assert_eq!(image.name, expected, "{input}");
+    }
+}
+
+#[test]
+fn identity_images_without_a_name_ignore_the_default() {
+    let f = LegacyFunction::new(
+        &json!({"type":"identity","property":"p","default":"pin"}),
+        &json!({"type":"resolvedImage"}),
+    )
+    .unwrap();
+    for input in [json!(""), json!(null), json!([]), json!([null]), json!([""])] {
+        let data = feature(json!({"p": input}));
+        let value = f.evaluate(&EvalContext::at_zoom(0.).with_feature(&data));
+        assert!(value.is_null(), "{input}: {value:?}");
+    }
+    let data = feature(json!({}));
+    let value = f.evaluate(&EvalContext::at_zoom(0.).with_feature(&data));
+    assert_eq!(value.to_js_string(), "pin", "a missing property uses the default");
+}
+
+#[test]
+fn composite_arrays_keep_the_lower_stop_unless_numbers_blend() {
+    let at = |stops: Json, spec: Json| {
+        let f = LegacyFunction::new(&json!({"property":"p","type":"categorical","stops":stops}), &spec).unwrap();
+        let data = feature(json!({"p": 0}));
+        f.evaluate(&EvalContext::at_zoom(5.).with_feature(&data)).to_json()
+    };
+    let font = json!({"type":"array","value":"string","expression":{"interpolated":false}});
+    assert_eq!(at(json!([[{"zoom":0,"value":0},["A"]],[{"zoom":10,"value":0},["B"]]]), font), json!(["A"]));
+    let dash = json!({"type":"array","value":"number","expression":{"interpolated":false}});
+    let uneven = json!([[{"zoom":0,"value":0},[1,2]],[{"zoom":10,"value":0},[3]]]);
+    assert_eq!(at(uneven, dash.clone()), json!([1.0, 2.0]));
+    let even = json!([[{"zoom":0,"value":0},[1,2]],[{"zoom":10,"value":0},[3,4]]]);
+    assert_eq!(at(even, dash.clone()), json!([2.0, 3.0]));
+    let longer = json!([[{"zoom":0,"value":0},[1,2]],[{"zoom":10,"value":0},[3,4,5]]]);
+    assert_eq!(at(longer, dash), json!([2.0, 3.0]));
+}

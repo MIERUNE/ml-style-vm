@@ -62,12 +62,12 @@ mod errors;
 pub mod filter_profile;
 /// Reusable plans and worker-local scans for filters, properties and layers.
 ///
-/// Use [`plan::LayerPlan`] to visit matches and [`plan::Matcher`] to retain feature indices per layer.
+/// Use [`plan::LayerPlan`] to visit matches and [`plan::FilterGroup`] to retain feature indices per layer.
 pub mod plan {
     #[cfg(any(test, feature = "internal-testing"))]
     pub use crate::compiler::fused::{FilterBatch, FilterResult, FilterSet, FilterSlot};
     pub use crate::compiler::fused::{FilterPlan, FilterScan, FilterStats};
-    pub use crate::style::batch::matcher::{FilterGroup, Matcher, MatcherError, MatcherScan, Matches};
+    pub use crate::style::batch::matcher::{FilterGroup, Matches};
     pub use crate::style::batch::{
         LayerPlan, LayerPlanError, LayerPlanErrorKind, LayerScan, LayerScanError, PropertyPlan, PropertyScan,
     };
@@ -123,6 +123,8 @@ pub mod internal_testing {
         fused::{FILTERS, FUSION},
         tile_inputs::STRATEGY,
     };
+    #[cfg(feature = "internal-testing")]
+    pub use crate::style::batch::matcher::{Matcher, MatcherError, MatcherScan};
     #[cfg(feature = "internal-testing")]
     pub use crate::style::batch::property::columns::{
         PaintColumn, PaintComponent, PaintMode, PaintScan, write_paint_columns, write_paint_rows,

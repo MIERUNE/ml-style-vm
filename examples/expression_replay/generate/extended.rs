@@ -377,6 +377,7 @@ pub(super) fn requests(count: usize, seed: u64, mode: Generator) -> impl Iterato
     let strategy = match mode {
         Generator::Basic => (basic_expr(), spec()).boxed(),
         Generator::Typed => typed_expr().boxed(),
+        _ => unreachable!("not an extended generator"),
     };
     let cases: Vec<_> = ZOOMS
         .into_iter()

@@ -18,16 +18,34 @@ use std::{
     process::ExitCode,
 };
 
-const USAGE: &str = "expression_replay [--compare [--new-only]] [--generate COUNT [--generator typed|basic]] [--seed N]\n\
+const USAGE: &str = "expression_replay [--compare [--new-only]] [--generate COUNT [--generator typed|basic|filter|function|function-convert]] [--seed N]\n\
     Reads one JSON request per line. --compare uses ML_STYLE_SPEC and emits replayable differences.\n\
     --new-only skips confirmed differences and checks subsequent cases.\n\
     --generate emits requests unless --compare is also set.\n\
-    --generator selects the extended typed or untyped (basic) strategies.";
+    --generator selects the extended typed or untyped (basic) strategies, legacy filters\n\
+    (filter) or legacy property functions loaded in a style (function) or converted (function-convert).";
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Generator {
     Typed,
     Basic,
+    Filter,
+    Function,
+    FunctionConvert,
+}
+
+impl Generator {
+    const ALL: [(&str, Self); 5] = [
+        ("typed", Self::Typed),
+        ("basic", Self::Basic),
+        ("filter", Self::Filter),
+        ("function", Self::Function),
+        ("function-convert", Self::FunctionConvert),
+    ];
+
+    fn name(self) -> &'static str {
+        Self::ALL.iter().find(|(_, g)| *g == self).unwrap().0
+    }
 }
 
 fn run() -> Result<ExitCode, Box<dyn Error>> {
@@ -43,11 +61,8 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
             "--compare" => compare = true,
             "--generate" => count = Some(args.next().ok_or(USAGE)?.parse()?),
             "--generator" => {
-                generator = Some(match args.next().as_deref() {
-                    Some("typed") => Generator::Typed,
-                    Some("basic") => Generator::Basic,
-                    _ => return Err(USAGE.into()),
-                });
+                let name = args.next().ok_or(USAGE)?;
+                generator = Some(Generator::ALL.iter().find(|(n, _)| *n == name).ok_or(USAGE)?.1);
             }
             "--seed" => seed = args.next().ok_or(USAGE)?.parse()?,
             "--help" | "-h" => {
@@ -97,10 +112,7 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
                         report["seed"] = json!(seed);
                     }
                     if let Some(mode) = generator {
-                        report["generator"] = json!(match mode {
-                            Generator::Typed => "typed",
-                            Generator::Basic => "basic",
-                        });
+                        report["generator"] = json!(mode.name());
                     }
                     writeln!(out, "{report}")?;
                     out.flush()?;
@@ -149,7 +161,7 @@ fn serve(reader: impl BufRead, mut out: impl Write) -> Result<(), Box<dyn Error>
         }
         let result = serde_json::from_str::<J>(&line)
             .map_err(|e| e.to_string())
-            .and_then(|req| wire::evaluate(req.get("input").unwrap_or(&req)).map_err(String::from))
+            .and_then(|req| wire::evaluate(req.get("input").unwrap_or(&req)))
             .unwrap_or_else(|e| json!({"status":"input_error","message":e}));
         writeln!(out, "{result}")?;
         out.flush()?;

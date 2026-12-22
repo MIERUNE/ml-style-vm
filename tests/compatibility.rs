@@ -193,3 +193,78 @@ mod expressions {
         }
     }
 }
+
+// Style Spec JS 27.6.0 looks up legacy function inputs in plain objects that inherit
+// Object.prototype. These names are ordinary labels and feature keys here.
+mod legacy_functions {
+    use ml_style_vm::{
+        EvalContext, Feature, Object, Properties, Value,
+        style::{Severity, Style, validate},
+    };
+    use serde_json::{Value as Json, json};
+    use std::sync::Arc;
+
+    const NAMES: [&str; 4] = ["__proto__", "constructor", "toString", "hasOwnProperty"];
+
+    fn style(layer_type: &str, section: &str, name: &str, value: Json) -> Json {
+        json!({"version":8,"sources":{"s":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}},
+            "layers":[{"id":"l","type":layer_type,"source":"s",section:{name:value}}]})
+    }
+
+    fn feature(entries: &[(&str, &str)]) -> Feature {
+        let mut properties = Object::new();
+        for (key, value) in entries {
+            properties.insert((*key).into(), Value::from(*value));
+        }
+        Feature::new(Properties::Object(Arc::new(properties)))
+    }
+
+    // JS validation rejects these labels as duplicates (`value in {}` in validate_function.ts).
+    #[test]
+    fn categorical_labels_may_use_prototype_names() {
+        let stops: Vec<Json> = NAMES.iter().enumerate().map(|(i, name)| json!([name, i + 1])).collect();
+        let function = json!({"type":"categorical","property":"kind","stops":stops,"default":9});
+        let input = style("circle", "paint", "circle-radius", function);
+        let errors = validate(&input).into_iter().filter(|d| d.severity == Severity::Error).collect::<Vec<_>>();
+        assert!(errors.is_empty(), "{errors:?}");
+        let style = Style::parse(&input).unwrap();
+        let radius = style.layers()[0].paint("circle-radius");
+        for (i, name) in NAMES.iter().enumerate() {
+            let f = feature(&[("kind", name)]);
+            assert_eq!(radius.evaluate(&EvalContext::new(&f)).as_f64(), Some(i as f64 + 1.), "{name}");
+        }
+        let f = feature(&[("kind", "other")]);
+        assert_eq!(radius.evaluate(&EvalContext::new(&f)).as_f64(), Some(9.));
+    }
+
+    // JS reads an inherited member such as `Object` for an absent `constructor` property.
+    #[test]
+    fn source_functions_ignore_inherited_names() {
+        for key in NAMES {
+            let parse = |property: &str| {
+                let function = json!({"type":"identity","property":property,"default":"none"});
+                Style::parse(style("symbol", "layout", "text-field", function)).unwrap()
+            };
+            let (named, absent) = (parse(key), parse("__absent__"));
+            let empty = feature(&[]);
+            let ctx = EvalContext::new(&empty);
+            let expected = absent.layers()[0].layout("text-field").evaluate(&ctx);
+            assert!(named.layers()[0].layout("text-field").evaluate(&ctx).structural_eq(&expected), "{key}");
+            let own = feature(&[(key, "own")]);
+            let text = named.layers()[0].layout("text-field").evaluate(&EvalContext::new(&own)).to_js_string();
+            assert_eq!(text, "own", "{key}");
+        }
+    }
+
+    // JS accepts any name found on `spec.values`, including inherited members.
+    #[test]
+    fn identity_enum_values_exclude_prototype_names() {
+        let function = json!({"type":"identity","property":"cap"});
+        let style = Style::parse(style("line", "layout", "line-cap", function)).unwrap();
+        let cap = style.layers()[0].layout("line-cap");
+        for (input, expected) in NAMES.iter().map(|name| (*name, "butt")).chain([("round", "round")]) {
+            let f = feature(&[("cap", input)]);
+            assert_eq!(cap.evaluate(&EvalContext::new(&f)).as_str(), Some(expected), "{input}");
+        }
+    }
+}

@@ -28,6 +28,13 @@ The renderer still owns resource requests, bucket invalidation, transition timin
 and frame boundaries. Changes to layer order remain outside this API.
 See the [native measurements](../measurements/layer-edits/README.md).
 
+The [Wasm replay check](../measurements/reactive-map/README.md#bounded-replay)
+found that reapplying the entire edit history made cache expiry depend on
+the number of prior updates. [ml2drender #271](https://github.com/MIERUNE/ml2drender/pull/271)
+(`541cbe9`) bounds restoration to at most one batch (zero batches when edits
+restore the base declaration), preserves clearing inherited `ref` fields, and
+leaves the previous revision intact on rejected edits. No VM change was needed.
+
 ## Differential checks, 2026-12-22
 
 The [corpus test](../measurements/strict-corpus-oracle.md#layout-groups-property-scans-and-symbols)
@@ -61,7 +68,7 @@ renderer-level comparisons.
    property evaluation and total separately. The current prototype deduplicates
    by filter JSON and evaluates a subset of declarations once per match.
    Its speedups do not predict full worker latency.
-3. Compare Matcher plus per-layer PropertyScan against LayerScan::evaluate_many
+3. Compare filter groups plus per-layer PropertyScan against LayerScan::evaluate_many
    where the requested keys and output order permit equivalent work. Charge
    regrouping and output conversion when needed. Measure a JS consumer with
    batch transfer separately from the Wasm-resident loop.
