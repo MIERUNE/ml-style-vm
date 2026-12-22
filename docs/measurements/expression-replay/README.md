@@ -41,6 +41,11 @@ legacy filters and stop functions. The [legacy replay](../legacy-replay/README.m
 describes these modes, their generators and their
 [controls](legacy-controls.jsonl).
 
+For a v8 document, supply `style`, `layer`, `paint` and `cases` in place of
+an expression request. The [style migration replay](../style-replay/README.md)
+checks validation, compilation and migration in both engines. It also
+checks whether migration changes the filter or paint in either engine.
+
 ```sh
 "$run" < "$data/controls.jsonl"
 node examples/expression_replay/oracle.mjs "$ML_STYLE_SPEC" < "$data/controls.jsonl"

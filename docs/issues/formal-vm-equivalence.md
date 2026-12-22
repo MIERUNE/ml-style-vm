@@ -78,8 +78,14 @@ fixed. Identity images with an empty name give no image, and composite
 array outputs that Style Spec JS turns into NaN keep the lower stop, as the
 converted expression does.
 
-Decide whether to match V8's `tan`. Extend generation and failure reduction
-to full styles.
+The [style migration replay](../measurements/style-replay/README.md)
+crosses legacy filters with line paint functions in 240 single-layer styles.
+All 22 changes in evaluated paint came from the same exponential composite
+function after migration by Style Spec JS. The reducer can narrow the
+evaluation contexts while keeping the style intact.
+
+Decide whether to match V8's `tan`. Extend generation to multi-layer styles
+and reduce the style documents themselves when a comparison fails.
 
 ## Checks before adoption
 
