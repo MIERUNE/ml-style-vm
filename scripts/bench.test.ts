@@ -1,6 +1,30 @@
 import assert from 'node:assert/strict';
+import {mkdirSync, mkdtempDisposableSync, readFileSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join, resolve} from 'node:path';
 import {test} from 'node:test';
-import {changes, measurePairs, parse, report, samplesReport, signTest} from './bench.ts';
+import {changes, measurePairs, parse, prepare, report, samplesReport, signTest} from './bench.ts';
+
+test('older plan APIs use the same workloads without changing the head benchmarks', () => {
+    using temp = mkdtempDisposableSync(join(tmpdir(), 'ml-style-plan-api-'));
+    const root = join(temp.path, 'old');
+    mkdirSync(join(root, 'src/style/batch'), {recursive: true});
+    for (const name of ['Cargo.toml', 'Cargo.lock', 'src/lib.rs']) writeFileSync(join(root, name), '');
+    writeFileSync(join(root, 'src/style/batch/property.rs'), 'pub fn prepare_properties<K>() {}');
+    const base = join(temp.path, 'base');
+    const head = join(temp.path, 'head');
+    prepare(root, base);
+    prepare(resolve(import.meta.dirname, '..'), head);
+    for (const file of ['styles.rs', 'tiles.rs', 'line_paint.rs']) {
+        const old = readFileSync(join(base, 'benches', file), 'utf8');
+        const current = readFileSync(join(head, 'benches', file), 'utf8');
+        assert.match(old, /\.prepare_properties\(/);
+        assert.doesNotMatch(old, /\.(try_property_plan|copied_rows|decided_without_evaluation)\b/);
+        assert.match(current, /\.try_property_plan\(/);
+        assert.equal(old.replaceAll('.prepare_properties(', '.try_property_plan('),
+            current.replace(/\.(copied_rows|decided_without_evaluation)\b/g, ''));
+    }
+});
 
 function samples(head: number, count = 20) {
     return Array.from({ length: 20 }, (_, i) => ({ base: 100, head: i < count ? head : 200 - head }));
