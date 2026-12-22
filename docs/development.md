@@ -187,7 +187,8 @@ records the GL JS revision used for the render and query styles.
 
 The [expression property tests](measurements/expression-diff-oracle.md)
 check eight expression families and specification invariants offline.
-Set `ML_STYLE_SPEC` to run the same suite against a persistent Node process.
+Set `ML_STYLE_SPEC` to run the same suite against the persistent Node oracle
+of the expression replay example (`examples/expression_replay/oracle.mjs`).
 
 ```sh
 ML_STYLE_SPEC="$PKG" PROPTEST_CASES=256 cargo test --locked --release --all-features --test expression_properties

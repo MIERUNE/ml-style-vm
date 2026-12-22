@@ -5,8 +5,9 @@
 //! 1. Internal VM equivalence (`evaluate_tree` vs compiled bytecode `try_evaluate`,
 //!    bound vs runtime `global-state` overrides).
 //! 2. Upstream `@maplibre/maplibre-gl-style-spec` agreement through a persistent
-//!    JSON-Lines Node oracle (`scripts/expression-oracle.mjs`) when `ML_STYLE_SPEC`
-//!    is set, shrinking any discrepancy to a minimal JSON counterexample.
+//!    JSON-Lines Node oracle (`examples/expression_replay/oracle.mjs`, the same one the
+//!    expression replay example uses) when `ML_STYLE_SPEC` is set, shrinking any
+//!    discrepancy to a minimal JSON counterexample.
 use ml_style_vm::{
     EvalContext, Feature, GeometryType, GlobalState, Object, Properties, Value, compile_expression,
     compile_property_expression,
@@ -18,7 +19,7 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::{Arc, Mutex, OnceLock};
 
 // ---------------------------------------------------------------------------
-// Lossless wire encoding shared with `scripts/expression-oracle.mjs`
+// Wire encoding of `examples/expression_replay/oracle.mjs` (see its `wire.rs` counterpart)
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq)]
@@ -231,7 +232,10 @@ impl EncodedValue {
                 to: v["to"].as_str().unwrap().to_owned(),
                 transition: EncodedNum::from_json(&v["transition"]),
             },
-            "array" => Self::Array(v["v"].as_array().unwrap().iter().map(Self::from_json).collect()),
+            // `from_vm` flattens typed number and color arrays into plain arrays as well.
+            "array" | "numberArray" | "colorArray" => {
+                Self::Array(v["v"].as_array().unwrap().iter().map(Self::from_json).collect())
+            }
             "object" => {
                 let mut entries: Vec<_> = v["entries"]
                     .as_array()
@@ -301,14 +305,15 @@ struct OracleProcess {
 
 impl OracleProcess {
     fn spawn(pkg: &std::ffi::OsStr) -> Self {
+        let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/expression_replay/oracle.mjs");
         let mut child = Command::new("node")
-            .arg("scripts/expression-oracle.mjs")
+            .arg(script)
             .arg(pkg)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
             .spawn()
-            .expect("failed to spawn scripts/expression-oracle.mjs");
+            .expect("failed to spawn examples/expression_replay/oracle.mjs");
         let stdin = child.stdin.take().unwrap();
         let stdout = BufReader::new(child.stdout.take().unwrap());
         Self { _child: child, stdin, stdout }
@@ -321,7 +326,7 @@ impl OracleProcess {
         self.stdin.flush().expect("flush oracle stdin");
         let mut line = String::new();
         let n = self.stdout.read_line(&mut line).expect("read oracle response");
-        assert!(n > 0, "expression-oracle.mjs exited unexpectedly");
+        assert!(n > 0, "expression_replay/oracle.mjs exited unexpectedly");
         let resp: J = serde_json::from_str(&line).expect("parse oracle response JSON");
         match resp["status"].as_str().unwrap_or("") {
             "parse_error" => OracleResponse::ParseError(
