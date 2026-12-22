@@ -44,6 +44,7 @@ const SOURCE: u64 = schema!(
     "../compiler/input.rs",
     "../compiler/ir.rs",
     "../compiler/label.rs",
+    "../compiler/label/sections.rs",
     "../compiler/mod.rs",
     "../compound.rs",
     "../convert.rs",
