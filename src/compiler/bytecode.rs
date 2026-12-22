@@ -3,7 +3,7 @@
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use super::{Bin, CmpOp, InputFrame, MatchLookup, Op, Unary, compare, same};
+use super::{Bin, CmpOp, InputFrame, MatchLookup, Op, Unary, same};
 
 #[cfg(any(debug_assertions, test, feature = "internal-verify-vm", feature = "archive"))]
 mod verify;
@@ -65,15 +65,13 @@ fn pack_cmp(slot: u8, cmp: CmpOp) -> u8 {
 #[cfg(any(debug_assertions, test, feature = "internal-verify-vm", feature = "archive"))]
 #[inline]
 fn unpack_cmp(packed: u8) -> Option<(u8, CmpOp)> {
-    let (slot, cmp) = unpack_cmp_fast(packed);
-    // A reserved tag decodes to the fallback and cannot round-trip.
-    (cmp as u8 == packed >> 5).then_some((slot, cmp))
+    let (slot, tag) = unpack_cmp_fast(packed);
+    Some((slot, CmpOp::from_tag(tag)?))
 }
 
 #[inline]
-fn unpack_cmp_fast(packed: u8) -> (u8, CmpOp) {
-    // Emission and archive verification exclude unknown tags before execution.
-    (packed & 31, CmpOp::from_tag_or(packed >> 5, CmpOp::Ge))
+fn unpack_cmp_fast(packed: u8) -> (u8, u8) {
+    (packed & 31, packed >> 5)
 }
 
 #[inline]
@@ -719,7 +717,7 @@ impl Bytecode {
                 }
                 Insn::SavedTest(packed, k, y, n) => {
                     let (i, c) = unpack_cmp_fast(packed);
-                    if compare(c, scratch[i as usize], consts[k as usize]) { y } else { n }
+                    if CmpOp::test_tag(c, scratch[i as usize], consts[k as usize]) { y } else { n }
                 }
                 Insn::Math(op, i, next) => {
                     acc = op.apply(scratch[i as usize], acc);
@@ -740,7 +738,7 @@ impl Bytecode {
                 }
                 Insn::Test(packed, k, y, n) => {
                     let (i, c) = unpack_cmp_fast(packed);
-                    if compare(c, data[i as usize], consts[k as usize]) { y } else { n }
+                    if CmpOp::test_tag(c, data[i as usize], consts[k as usize]) { y } else { n }
                 }
                 Insn::Lookup(table, next) => {
                     acc = self.lookups[table as usize].get(acc);
@@ -761,7 +759,7 @@ impl Bytecode {
                     if tag != super::NUM {
                         return None;
                     }
-                    if compare(c, value, consts[k as usize]) { y } else { n }
+                    if CmpOp::test_tag(c, value, consts[k as usize]) { y } else { n }
                 }
                 Insn::InSet(i, s, y, n) => {
                     let [tag, id] = frame[i as usize];
@@ -776,7 +774,7 @@ impl Bytecode {
                 }
                 Insn::TestAccept(packed, k, m, next) => {
                     let (i, c) = unpack_cmp_fast(packed);
-                    if compare(c, data[i as usize], consts[k as usize]) {
+                    if CmpOp::test_tag(c, data[i as usize], consts[k as usize]) {
                         mask |= masks[m as usize];
                     }
                     next
@@ -787,7 +785,7 @@ impl Bytecode {
                     if tag != super::NUM {
                         return None;
                     }
-                    if compare(c, value, consts[k as usize]) {
+                    if CmpOp::test_tag(c, value, consts[k as usize]) {
                         mask |= masks[m as usize];
                     }
                     next
@@ -795,7 +793,7 @@ impl Bytecode {
                 Insn::NumCmpAccept(packed, k, m, next) => {
                     let (i, c) = unpack_cmp_fast(packed);
                     let [tag, value] = frame[i as usize];
-                    if tag == super::NUM && compare(c, value, consts[k as usize]) {
+                    if tag == super::NUM && CmpOp::test_tag(c, value, consts[k as usize]) {
                         mask |= masks[m as usize];
                     }
                     next
@@ -846,9 +844,22 @@ mod tests {
                 assert_eq!(op.name(), *name);
                 assert_eq!(pack_cmp(slot, op), packed);
                 assert_eq!(unpack_cmp(packed), Some((slot, op)));
-                assert_eq!(unpack_cmp_fast(packed), (slot, op));
+                assert_eq!(unpack_cmp_fast(packed), (slot, op as u8));
             } else {
                 assert_eq!(unpack_cmp(packed), None);
+            }
+        }
+    }
+
+    #[test]
+    fn comparison_tags_preserve_float_semantics() {
+        let values = [f64::NEG_INFINITY, -1., -0., 0., 1., f64::INFINITY, f64::NAN];
+        for x in values {
+            for y in values {
+                let expected = [x == y, x != y, x < y, x > y, x <= y, x >= y];
+                for (tag, result) in expected.into_iter().enumerate() {
+                    assert_eq!(CmpOp::test_tag(tag as u8, x, y), result, "tag {tag}, x {x}, y {y}");
+                }
             }
         }
     }

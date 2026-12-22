@@ -1,19 +1,53 @@
 # Shared comparison tags, literal pools and dictionary lookups
 
-The comparison uses `fc0a758` and the VM refactoring on the same base.
-Measurements ran on macOS arm64 with Rust 1.100.1 and Node 26.13.0 on
-2026-12-23. These are VM workloads. No renderer is involved.
+The baseline is `fc0a758`. Local measurements ran on macOS arm64 with
+Rust 1.100.1 and Node 26.13.0 on 2026-12-23. These benchmarks measure
+the VM in isolation.
 
-## Evaluation
+## Direct numeric comparisons
+
+The interpreter now uses the three-bit comparison tag to choose a numeric
+operation directly. The parser, constant folder and verifier use the same
+six operator definitions. The archive verifier still rejects reserved
+tags 6 and 7. The earlier implementation decoded each tag into an enum
+before matching the enum again.
+
+Each cell shows the median change in thread CPU time relative to `fc0a758`,
+first in the listed case order and then with case and library load order
+reversed. Negative values mean less time. The largest absolute median
+difference between repeated runs of the new code was 2.22%. The
+`dictionary/match_24` results varied with load order on Wasm. The probe
+measures the complete effect of the change, including code layout.
+
+| Expression | Native | Wasm `-simd128` |
+| --- | ---: | ---: |
+| `object/road_width` | -13.12% / -13.67% | -4.81% / -6.80% |
+| `tags/road_width` | -2.36% / -8.11% | -5.49% / -6.24% |
+| `tags/global_filter` | -8.19% / -6.38% | -6.34% / -7.19% |
+| `shared/step` | -30.04% / -30.39% | -32.98% / -33.41% |
+| `shared/road_width` | -11.41% / -12.78% | -5.77% / -6.27% |
+| `shared/curve` | -12.77% / -16.84% | -11.89% / -14.86% |
+| `dictionary/match_24` | -0.21% / -0.02% | -1.66% / +4.33% |
+| `shared/in_zoom_24` | -18.32% / -9.63% | -6.45% / -4.14% |
+
+To reproduce this probe, use the [CPU procedure](#reproduction) below
+with the eight expressions above. Load the base, `7c0e27e` and the direct
+comparison build in one process. Use A for the base, B for `7c0e27e` and
+C and D for two calls to the direct comparison build. Rotate through
+ABDC, BCAD, CDBA, DACB for 60 rounds per expression. Compare C to A and
+D to C within each round. On native, read the thread clock around the
+library call for each group of 65,536 evaluations.
+
+## Earlier implementation at `7eeba6e`
 
 An initial implementation passed a closure to a second function for each
 dictionary lookup and used a checked tuple in the interpreter. A separate
 same-thread comparison on the earlier base (`491fe30`) showed slower
 `shared/road_width` and `shared/in_zoom_24` evaluations in two runs.
-The final version expands a single lookup closure inside the string arm of
-`encode`. The interpreter reads a tag directly and the verifier checks that
-the tag round-trips. The base also changed, so the numbers below compare
-only the final sources with their own base.
+Revision `7eeba6e` expanded a single lookup closure inside the string arm of
+`encode`. The interpreter converted tags to operators and the verifier
+checked that the tags round-tripped. The table compares `7eeba6e` with
+its own base, `fc0a758`.
 
 Each cell gives the median paired change in evaluation time over 60 pairs,
 then the result with library loading and case order reversed. Positive
@@ -36,7 +70,7 @@ also ran slower in both orders. These are exploratory measurements of
 individual expressions on a busy host. They warrant a check on an
 independent machine before accepting the change.
 
-## Two regressions on the CI runner
+### CI results before direct comparison
 
 The [first CI run](https://github.com/MIERUNE/ml-style-vm/actions/runs/51095178086)
 compared `fc0a758` with `7eeba6e` using Rust 1.100.1 and Node 26.13.1.
@@ -48,13 +82,20 @@ paired change grouped by which binary ran first. Each order has ten pairs.
 | Native | `shared/curve` | +5.69% | +5.89% | +5.69% | 0.00028 |
 | Wasm `-simd128` | `shared/step` | +5.52% | +6.72% | +6.45% | 0.00029 |
 
-With object inputs, the same expressions changed by −0.52% and −0.06%.
+A [second run](https://github.com/MIERUNE/ml-style-vm/actions/runs/51101573331)
+used the same code at `7c0e27e`. Native `shared/curve` was slower in all
+20 pairs again (+4.02%). Native `shared/road_width` increased by 4.88%
+and 7.87% in the two runs. Neither change for `shared/road_width` met both
+reporting thresholds. Scalar Wasm `shared/step` changed direction (−2.99%).
+
+With object inputs on the first run, `curve` changed by −0.52% and
+`step` by −0.06%.
 With a separate dictionary per feature, they changed by +2.28% and −0.37%.
 The different outcomes by input type do not identify the cause. In the
 shared-input benchmark, `step` reads only the numeric `rank` field, so
 it never calls the string lookup closure.
 
-To check the order split, download the run's `evaluation-samples` artifact.
+To check the order split, download the first run's `evaluation-samples` artifact.
 In `samples.json` use `nativeNs["default/evaluate/shared/curve/eval"]`
 and `wasmNs["-simd128/shared/step/eval"]`. Compute `100 × (head/base − 1)`
 per pair and take separate medians for even and odd zero-based indices.
@@ -80,7 +121,7 @@ the thread clock in the driver around each call to the library that runs
 different architecture from CI. It cannot establish whether the same
 slowdowns will recur on the CI runner.
 
-## Tile replay
+### Tile replay before direct comparison
 
 The `tiles` benchmark reported 26 timings for each of native, scalar Wasm
 and SIMD Wasm. None of the 78 comparisons met both reporting thresholds
@@ -89,7 +130,7 @@ both sides also flagged no changes. Each target was assessed separately
 with the repository's 5% median paired change and Holm-adjusted two-sided
 sign test at p ≤ 0.05. This cannot rule out smaller changes.
 
-## Executable sizes
+### Executable sizes before direct comparison
 
 Sizes in bytes include the benchmark harness. The native `tiles` executable
 changed from 2,098,848 to 2,098,832 bytes and `evaluate` from 1,495,216
@@ -121,7 +162,7 @@ For the tile comparison above, build `tiles` with the
 Use `wasmSizes` on the release artifacts for the size table.
 
 The focused CPU check is separate from the standard wall clock report.
-To repeat it, take the six cases above from
+To repeat it, take the six cases at `7eeba6e` from
 [`benches/evaluate.rs`](../../benches/evaluate.rs) and keep the compiled
 expressions and feature arrays alive for the run.
 

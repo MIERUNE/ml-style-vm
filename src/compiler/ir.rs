@@ -3,18 +3,6 @@ use super::*;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-#[inline]
-pub(super) fn compare(op: CmpOp, x: f64, y: f64) -> bool {
-    match op {
-        CmpOp::Eq => x == y,
-        CmpOp::Ne => x != y,
-        CmpOp::Lt => x < y,
-        CmpOp::Gt => x > y,
-        CmpOp::Le => x <= y,
-        CmpOp::Ge => x >= y,
-    }
-}
-
 pub(super) fn flag(b: bool) -> f64 {
     if b { 1. } else { 0. }
 }
@@ -117,7 +105,7 @@ impl Bin {
             Bin::Pow => crate::value::number::js_pow(a, b),
             Bin::Min => crate::value::number::js_min(a, b),
             Bin::Max => crate::value::number::js_max(a, b),
-            Bin::Compare(op) => flag(compare(op, a, b)),
+            Bin::Compare(op) => flag(CmpOp::test_tag(op as u8, a, b)),
         }
     }
 }
@@ -242,7 +230,7 @@ impl Arena {
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn cmp(&self, op: CmpOp, x: NodeId, y: NodeId) -> NodeId {
         if let (Some(a), Some(b)) = (self.constant(x), self.constant(y)) {
-            return self.lit(flag(compare(op, a, b)));
+            return self.lit(flag(CmpOp::test_tag(op as u8, a, b)));
         }
         self.bin(Bin::Compare(op), x, y)
     }

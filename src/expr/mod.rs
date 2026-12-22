@@ -103,23 +103,30 @@ pub type CompoundFn = fn(&TreeContext, &[Expr], &str) -> EvalResult;
 // A comparison has the same tag in packed bytecode operands and archived trees.
 // Keep the discriminants explicit so changing declaration order cannot change either encoding.
 macro_rules! comparison_ops {
-    ($($op:ident = $tag:literal => $name:literal),+ $(,)?) => {
+    ($($op:ident = $tag:literal => $symbol:tt),+ $(,)?) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
         #[repr(u8)]
         pub enum CmpOp { $($op = $tag),+ }
 
         impl CmpOp {
+            #[cfg(any(debug_assertions, test, feature = "internal-verify-vm", feature = "archive"))]
+            pub(crate) fn from_tag(tag: u8) -> Option<Self> {
+                match tag { $($tag => Some(Self::$op),)+ _ => None }
+            }
+
+            // The verifier checks packed tags. Execute the same numeric comparison
+            // in the interpreter and in constant folding, including unordered inputs.
             #[inline]
-            pub(crate) fn from_tag_or(tag: u8, fallback: Self) -> Self {
-                match tag { $($tag => Self::$op,)+ _ => fallback }
+            pub(crate) fn test_tag(tag: u8, x: f64, y: f64) -> bool {
+                match tag { $($tag => x $symbol y,)+ _ => false }
             }
 
             pub(crate) fn parse(name: &str) -> Option<Self> {
-                match name { $($name => Some(Self::$op),)+ _ => None }
+                match name { $(stringify!($symbol) => Some(Self::$op),)+ _ => None }
             }
 
             pub fn name(self) -> &'static str {
-                match self { $(Self::$op => $name),+ }
+                match self { $(Self::$op => stringify!($symbol)),+ }
             }
         }
 
@@ -129,12 +136,12 @@ macro_rules! comparison_ops {
 }
 
 comparison_ops! {
-    Eq = 0 => "==",
-    Ne = 1 => "!=",
-    Lt = 2 => "<",
-    Gt = 3 => ">",
-    Le = 4 => "<=",
-    Ge = 5 => ">=",
+    Eq = 0 => ==,
+    Ne = 1 => !=,
+    Lt = 2 => <,
+    Gt = 3 => >,
+    Le = 4 => <=,
+    Ge = 5 => >=,
 }
 
 impl CmpOp {
