@@ -107,8 +107,7 @@ fn sort_labels<K: Ord>(keys: &mut Vec<(K, u32)>, sort: impl FnOnce(&mut Vec<(K, 
     Ok(())
 }
 
-// Keep label collection and sorting out of the recursive parser on all targets.
-#[inline(never)]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn match_cases(arms: &[[J; 2]]) -> Result<(Type, Cases), (usize, String)> {
     let mut numbers = Vec::new();
     let mut strings = Vec::new();
@@ -122,12 +121,13 @@ fn match_cases(arms: &[[J; 2]]) -> Result<(Type, Cases), (usize, String)> {
                 break 'scan Err((arm, "Expected at least one branch label.".into()));
             }
             if arm == 0 {
-                // Each later arm contributes at least one more key.
+                // Each later arm contributes at least one more key. Leave room
+                // for small multi-label arms with the usual Vec growth policy.
                 let count = labels.len() + arms.len() - 1;
                 if labels[0].is_number() {
-                    numbers.reserve_exact(count);
+                    numbers.reserve(count);
                 } else {
-                    strings.reserve_exact(count);
+                    strings.reserve(count);
                 }
             }
             for label in labels {
