@@ -9,7 +9,7 @@ use alloc::boxed::Box;
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 
-const MAX_KEYS: usize = 12;
+const MAX_KEYS: usize = 16;
 const MAX_ROWS: usize = 1024;
 const SAMPLE: usize = 32;
 const EARLY_SAMPLE: usize = 8;

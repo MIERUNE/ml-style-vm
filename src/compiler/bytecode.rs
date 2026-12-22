@@ -19,29 +19,86 @@ enum Insn {
     ReturnMask,
     Accept(u32, Pc),
     Bail,
-    Const(f64, Pc),
+    Const(u16, Pc),
     Load(u8, Pc),
     // As a value both targets are the same. A predicate branches directly.
-    Truthy(u8, f64, Pc, Pc),
+    Truthy(u8, u16, Pc, Pc),
     CheckedLoad(u8, u8, Pc),
     NotNan(u8, Pc, Pc),
     Unary(Unary, Pc),
     Save(u8, Pc),
     SaveOrdered(u8, Pc),
     Recall(u8, Pc),
-    SavedTest(u8, CmpOp, f64, Pc, Pc),
+    // Packed (slot | cmp << 5), const_idx, yes, no.
+    SavedTest(u8, u16, Pc, Pc),
     Math(Bin, u8, Pc),
-    ConstLeft(Bin, f64, Pc),
-    ConstRight(Bin, f64, Pc),
+    ConstLeft(Bin, u16, Pc),
+    ConstRight(Bin, u16, Pc),
     Lerp(u8, Pc),
     Branch(Pc, Pc),
-    // These instructions test a frame slot against an immediate value.
-    Test(u8, CmpOp, f64, Pc, Pc),
-    NumberTest(u8, CmpOp, f64, Pc, Pc),
+    // These instructions test a frame slot against a pooled constant.
+    // Packed (index | cmp << 5), const_idx, yes, no.
+    Test(u8, u16, Pc, Pc),
+    NumberTest(u8, u16, Pc, Pc),
     Ranges(u16, Pc),
     Lookup(u16, Pc),
-    Equal(u8, u8, f64, Pc, Pc),
-    InSet(u8, u64, Pc, Pc),
+    // Packed ((even_index / 2) | tag << 4), const_idx, yes, no.
+    Equal(u8, u16, Pc, Pc),
+    InSet(u8, u16, Pc, Pc),
+    // Fused leaf mask predicates: test and conditionally OR a pooled mask, then jump to `next`.
+    TestAccept(u8, u16, u16, Pc),
+    NumberAccept(u8, u16, u16, Pc),
+    NumCmpAccept(u8, u16, u16, Pc),
+    EqualAccept(u8, u16, u16, Pc),
+    // Packed (slot | (invert << 7)), set_idx, mask_idx, next.
+    InSetAccept(u8, u16, u16, Pc),
+}
+
+const _: () = assert!(core::mem::size_of::<Insn>() == 8);
+
+#[inline]
+fn pack_cmp(slot: u8, cmp: CmpOp) -> u8 {
+    debug_assert!(slot < 32);
+    slot | ((cmp as u8) << 5)
+}
+
+#[cfg(any(debug_assertions, test, feature = "internal-verify-vm", feature = "archive"))]
+#[inline]
+fn unpack_cmp(packed: u8) -> Option<(u8, CmpOp)> {
+    let cmp = match packed >> 5 {
+        0 => CmpOp::Eq,
+        1 => CmpOp::Ne,
+        2 => CmpOp::Lt,
+        3 => CmpOp::Gt,
+        4 => CmpOp::Le,
+        5 => CmpOp::Ge,
+        _ => return None,
+    };
+    Some((packed & 31, cmp))
+}
+
+#[inline]
+fn unpack_cmp_fast(packed: u8) -> (u8, CmpOp) {
+    let cmp = match packed >> 5 {
+        0 => CmpOp::Eq,
+        1 => CmpOp::Ne,
+        2 => CmpOp::Lt,
+        3 => CmpOp::Gt,
+        4 => CmpOp::Le,
+        _ => CmpOp::Ge,
+    };
+    (packed & 31, cmp)
+}
+
+#[inline]
+fn pack_equal(even_index: u8, tag: u8) -> u8 {
+    debug_assert!(even_index.is_multiple_of(2) && even_index < 32 && tag < 16);
+    (even_index / 2) | (tag << 4)
+}
+
+#[inline]
+fn unpack_equal(packed: u8) -> (u8, u8) {
+    ((packed & 15) * 2, packed >> 4)
 }
 
 #[cfg(feature = "internal-filter-profile")]
@@ -73,6 +130,11 @@ impl Insn {
             Self::Lookup(..) => "Lookup",
             Self::Equal(..) => "Equal",
             Self::InSet(..) => "InSet",
+            Self::TestAccept(..) => "TestAccept",
+            Self::NumberAccept(..) => "NumberAccept",
+            Self::NumCmpAccept(..) => "NumCmpAccept",
+            Self::EqualAccept(..) => "EqualAccept",
+            Self::InSetAccept(..) => "InSetAccept",
         }
     }
 }
@@ -102,6 +164,36 @@ fn number_test(nodes: &[Op], expr: &Op) -> Option<(usize, CmpOp, f64)> {
         && tag as usize == 2 * slot
     {
         return Some((slot, *c, *n));
+    }
+    None
+}
+
+fn equal_test(nodes: &[Op], expr: &Op) -> Option<(u8, u8, f64)> {
+    if let Op::If(cond, a, b) = expr
+        && let Some((i, CmpOp::Eq, t)) = load_test(nodes, &nodes[*cond])
+        && let Some((j, CmpOp::Eq, v)) = load_test(nodes, &nodes[*a])
+        && i % 2 == 0
+        && j == i + 1
+        && t == t as u8 as f64
+        && (t as u8) < 16
+        && matches!(nodes[*b], Op::Const(0.0))
+    {
+        return Some((i, t as u8, v));
+    }
+    None
+}
+
+// Non-bailing numeric comparison (`if tag == NUM { data <op> n } else { 0 }`),
+// produced by `FilterBatch` lowering when `on_error == Some(false)`.
+fn soft_number_test(nodes: &[Op], expr: &Op) -> Option<(u8, CmpOp, f64)> {
+    if let Op::If(cond, a, b) = expr
+        && let Some((tag, CmpOp::Eq, super::NUM)) = load_test(nodes, &nodes[*cond])
+        && let Some((val, c, n)) = load_test(nodes, &nodes[*a])
+        && tag % 2 == 0
+        && val == tag + 1
+        && matches!(nodes[*b], Op::Const(0.0))
+    {
+        return Some((tag / 2, c, n));
     }
     None
 }
@@ -220,6 +312,9 @@ fn string_set(nodes: &[Op], expr: &Op) -> Option<(u8, u64, bool)> {
 struct Emitter<'a> {
     nodes: &'a [Op],
     tape: Vec<Insn>,
+    consts: Vec<f64>,
+    sets: Vec<u64>,
+    masks: Vec<u32>,
     ranges: Vec<Ranges>,
     lookups: Vec<Arc<MatchLookup>>,
     saved: [Option<&'a Op>; TEMPS],
@@ -236,6 +331,9 @@ impl Bytecode {
         let mut p = Emitter {
             nodes,
             tape: vec![Insn::Return, Insn::Bail],
+            consts: Vec::new(),
+            sets: Vec::new(),
+            masks: Vec::new(),
             ranges: Vec::new(),
             lookups: Vec::new(),
             saved: [None; TEMPS],
@@ -246,11 +344,48 @@ impl Bytecode {
         } else {
             p.value(root, 0, RET)?
         };
-        Some(Self { tape: Tape(p.tape.into()), start, ranges: p.ranges, lookups: p.lookups })
+        let tape = Tape(Arc::new(TapeData {
+            ops: p.tape.into(),
+            consts: p.consts.into(),
+            sets: p.sets.into(),
+            masks: p.masks.into(),
+        }));
+        Some(Self { tape, start, ranges: p.ranges, lookups: p.lookups })
     }
 }
 
 impl<'a> Emitter<'a> {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn intern_const(&mut self, value: f64) -> Option<u16> {
+        let bits = value.to_bits();
+        if let Some(i) = self.consts.iter().position(|x| x.to_bits() == bits) {
+            return i.try_into().ok();
+        }
+        let idx = self.consts.len().try_into().ok()?;
+        self.consts.push(value);
+        Some(idx)
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn intern_set(&mut self, value: u64) -> Option<u16> {
+        if let Some(i) = self.sets.iter().position(|&x| x == value) {
+            return i.try_into().ok();
+        }
+        let idx = self.sets.len().try_into().ok()?;
+        self.sets.push(value);
+        Some(idx)
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn intern_mask(&mut self, value: u32) -> Option<u16> {
+        if let Some(i) = self.masks.iter().position(|&x| x == value) {
+            return i.try_into().ok();
+        }
+        let idx = self.masks.len().try_into().ok()?;
+        self.masks.push(value);
+        Some(idx)
+    }
+
     fn lookup(&self, expr: &Op, d: u8) -> Option<u8> {
         if matches!(expr, Op::Const(_) | Op::Load(..)) {
             return None;
@@ -261,11 +396,64 @@ impl<'a> Emitter<'a> {
             .map(|i| i as u8)
     }
 
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn emit(&mut self, i: Insn) -> Option<Pc> {
         let pc = self.tape.len().try_into().ok()?;
         self.tape.push(i);
         Some(pc)
     }
+    // Fuse leaf predicates inside boolean condition trees (`all`/`any`/`case`) directly
+    // with mask accumulation so matching leaves do not jump through a separate `Accept`.
+    fn mask_cond(&mut self, cond: &'a Op, bits: u32, next: Pc) -> Option<Pc> {
+        if let Op::Const(n) = cond {
+            return if *n != 0. { self.emit(Insn::Accept(bits, next)) } else { Some(next) };
+        }
+        if let Some((i, cmp, v)) = load_test(self.nodes, cond) {
+            let k = self.intern_const(v)?;
+            let m = self.intern_mask(bits)?;
+            return self.emit(Insn::TestAccept(pack_cmp(i, cmp), k, m, next));
+        }
+        if let Some((slot, cmp, n)) = number_test(self.nodes, cond) {
+            let k = self.intern_const(n)?;
+            let m = self.intern_mask(bits)?;
+            return self.emit(Insn::NumberAccept(pack_cmp(slot as u8, cmp), k, m, next));
+        }
+        if let Some((slot, cmp, n)) = soft_number_test(self.nodes, cond) {
+            let k = self.intern_const(n)?;
+            let m = self.intern_mask(bits)?;
+            return self.emit(Insn::NumCmpAccept(pack_cmp(slot, cmp), k, m, next));
+        }
+        if let Some((slot, set, invert)) = string_set(self.nodes, cond) {
+            let s = self.intern_set(set)?;
+            let m = self.intern_mask(bits)?;
+            return self.emit(Insn::InSetAccept(slot | ((invert as u8) << 7), s, m, next));
+        }
+        if let Some((i, t, v)) = equal_test(self.nodes, cond) {
+            let k = self.intern_const(v)?;
+            let m = self.intern_mask(bits)?;
+            return self.emit(Insn::EqualAccept(pack_equal(i, t), k, m, next));
+        }
+        match cond {
+            Op::Guard(guard_cond, val) => {
+                let pass = self.mask_cond(&self.nodes[*val], bits, next)?;
+                self.branch(&self.nodes[*guard_cond], 0, pass, MISS)
+            }
+            // `all` lowers its final operand as `If(leaf, 1.0, 0.0)`; unwrap to fuse the leaf.
+            Op::If(outer, a, b) if matches!((&self.nodes[*a], &self.nodes[*b]), (Op::Const(y), Op::Const(0.)) if *y != 0.) => {
+                self.mask_cond(&self.nodes[*outer], bits, next)
+            }
+            Op::If(outer, a, b) => {
+                let y = self.mask_cond(&self.nodes[*a], bits, next)?;
+                let n = self.mask_cond(&self.nodes[*b], bits, next)?;
+                self.branch(&self.nodes[*outer], 0, y, n)
+            }
+            _ => {
+                let accept = self.emit(Insn::Accept(bits, next))?;
+                self.branch(cond, 0, accept, next)
+            }
+        }
+    }
+
     // This lowering applies to sums of disjoint filter masks. Scalar arithmetic uses the value emitter.
     fn mask(&mut self, expr: &'a Op, next: Pc) -> Option<Pc> {
         match expr {
@@ -281,6 +469,19 @@ impl<'a> Emitter<'a> {
                 self.mask(&self.nodes[*a], rhs)
             }
             Op::If(c, a, b) => {
+                match (&self.nodes[*a], &self.nodes[*b]) {
+                    (Op::Const(bits), Op::Const(0.)) if *bits != 0. => {
+                        return self.mask_cond(&self.nodes[*c], *bits as u32, next);
+                    }
+                    (Op::Const(0.), Op::Const(bits)) if *bits != 0. => {
+                        if let Some((slot, set, invert)) = string_set(self.nodes, &self.nodes[*c]) {
+                            let s = self.intern_set(set)?;
+                            let m = self.intern_mask(*bits as u32)?;
+                            return self.emit(Insn::InSetAccept(slot | ((!invert as u8) << 7), s, m, next));
+                        }
+                    }
+                    _ => {}
+                }
                 let y = self.mask(&self.nodes[*a], next)?;
                 let n = self.mask(&self.nodes[*b], next)?;
                 self.branch(&self.nodes[*c], 0, y, n)
@@ -290,10 +491,12 @@ impl<'a> Emitter<'a> {
     }
     fn branch(&mut self, expr: &'a Op, d: u8, yes: Pc, no: Pc) -> Option<Pc> {
         if let Op::Truthy { slot, empty } = expr {
-            return self.emit(Insn::Truthy(*slot as u8, *empty, yes, no));
+            let k = self.intern_const(*empty)?;
+            return self.emit(Insn::Truthy(*slot as u8, k, yes, no));
         }
         if let Some((i, c, v)) = load_test(self.nodes, expr) {
-            return self.emit(Insn::Test(i, c, v, yes, no));
+            let k = self.intern_const(v)?;
+            return self.emit(Insn::Test(pack_cmp(i, c), k, yes, no));
         }
         // Step and interpolate guard their input with x == x. A direct
         // load is pure and the guard must still reject NaN.
@@ -307,11 +510,13 @@ impl<'a> Emitter<'a> {
             && let Op::Const(n) = self.nodes[*b]
             && let Some(slot) = self.lookup(&self.nodes[*a], d)
         {
-            return self.emit(Insn::SavedTest(slot, *c, n, yes, no));
+            let k = self.intern_const(n)?;
+            return self.emit(Insn::SavedTest(pack_cmp(slot, *c), k, yes, no));
         }
         // Check the numeric input type at the point where the predicate is executed.
         if let Some((slot, c, n)) = number_test(self.nodes, expr) {
-            return self.emit(Insn::NumberTest(slot as u8, c, n, yes, no));
+            let k = self.intern_const(n)?;
+            return self.emit(Insn::NumberTest(pack_cmp(slot as u8, c), k, yes, no));
         }
         match expr {
             Op::Const(n) => Some(if *n != 0. { yes } else { no }),
@@ -322,17 +527,13 @@ impl<'a> Emitter<'a> {
             Op::If(cond, a, b) => {
                 if let Some((slot, set, invert)) = string_set(self.nodes, expr) {
                     let (y, n) = if invert { (no, yes) } else { (yes, no) };
-                    return self.emit(Insn::InSet(slot, set, y, n));
+                    let s = self.intern_set(set)?;
+                    return self.emit(Insn::InSet(slot, s, y, n));
                 }
                 // Combine a tag check and an equality test with a shared false destination.
-                if let Some((i, CmpOp::Eq, t)) = load_test(self.nodes, &self.nodes[*cond])
-                    && let Some((j, CmpOp::Eq, v)) = load_test(self.nodes, &self.nodes[*a])
-                    && i % 2 == 0
-                    && j == i + 1
-                    && t == t as u8 as f64
-                    && matches!(self.nodes[*b], Op::Const(0.0))
-                {
-                    return self.emit(Insn::Equal(i, t as u8, v, yes, no));
+                if let Some((i, t, v)) = equal_test(self.nodes, expr) {
+                    let k = self.intern_const(v)?;
+                    return self.emit(Insn::Equal(pack_equal(i, t), k, yes, no));
                 }
                 let y = self.branch(&self.nodes[*a], d, yes, no)?;
                 let n = self.branch(&self.nodes[*b], d, yes, no)?;
@@ -359,9 +560,15 @@ impl<'a> Emitter<'a> {
                 self.value(&self.nodes[*value], d, save)
             }
             Op::Local => None, // A bound local was already handled by lookup.
-            Op::Const(n) => self.emit(Insn::Const(*n, next)),
+            Op::Const(n) => {
+                let k = self.intern_const(*n)?;
+                self.emit(Insn::Const(k, next))
+            }
             Op::Load(i, j) => self.emit(Insn::Load((2 * i + j) as u8, next)),
-            Op::Truthy { slot, empty } => self.emit(Insn::Truthy(*slot as u8, *empty, next, next)),
+            Op::Truthy { slot, empty } => {
+                let k = self.intern_const(*empty)?;
+                self.emit(Insn::Truthy(*slot as u8, k, next, next))
+            }
             Op::Lookup(value, table) => {
                 let index = self.lookups.len().try_into().ok()?;
                 self.lookups.push(table.clone());
@@ -392,11 +599,13 @@ impl<'a> Emitter<'a> {
                 // Constants need neither a scratch slot nor a separate load. Keep
                 // operand order even for the implicit initial 0 + x and 1 * x.
                 if let Op::Const(n) = self.nodes[*a] {
-                    let apply = self.emit(Insn::ConstLeft(*op, n, next))?;
+                    let k = self.intern_const(n)?;
+                    let apply = self.emit(Insn::ConstLeft(*op, k, next))?;
                     return self.value(&self.nodes[*b], d, apply);
                 }
                 if let Op::Const(n) = self.nodes[*b] {
-                    let apply = self.emit(Insn::ConstRight(*op, n, next))?;
+                    let k = self.intern_const(n)?;
+                    let apply = self.emit(Insn::ConstRight(*op, k, next))?;
                     return self.value(&self.nodes[*a], d, apply);
                 }
                 if d as usize >= TEMPS {
@@ -445,6 +654,10 @@ impl<'a> Emitter<'a> {
 impl Bytecode {
     pub(super) fn run(&self, frame: &InputFrame) -> Option<f64> {
         let data = frame.as_flattened();
+        let ops = self.tape.as_slice();
+        let consts = self.tape.consts();
+        let sets = self.tape.sets();
+        let masks = self.tape.masks();
         let mut scratch = [0.; TEMPS];
         #[cfg(feature = "internal-filter-profile")]
         crate::filter_profile::update(|p| p.vm_calls += 1);
@@ -457,7 +670,7 @@ impl Bytecode {
                 p.instructions += 1;
                 *p.opcodes.entry(self.tape.as_slice()[pc as usize].name()).or_default() += 1;
                 if matches!(
-                    self.tape.as_slice()[pc as usize],
+                    ops[pc as usize],
                     Insn::Truthy(..)
                         | Insn::NotNan(..)
                         | Insn::SavedTest(..)
@@ -470,7 +683,7 @@ impl Bytecode {
                     p.branches += 1;
                 }
             });
-            pc = match self.tape.as_slice()[pc as usize] {
+            pc = match ops[pc as usize] {
                 Insn::Return => return Some(acc),
                 Insn::Bail => return None,
                 Insn::ReturnMask => return Some(mask as f64),
@@ -478,8 +691,8 @@ impl Bytecode {
                     mask |= bits;
                     next
                 }
-                Insn::Const(n, next) => {
-                    acc = n;
+                Insn::Const(k, next) => {
+                    acc = consts[k as usize];
                     next
                 }
                 Insn::Load(i, next) => {
@@ -487,7 +700,7 @@ impl Bytecode {
                     next
                 }
                 Insn::Truthy(slot, empty, yes, no) => {
-                    let result = super::truthy(frame[slot as usize], empty);
+                    let result = super::truthy(frame[slot as usize], consts[empty as usize]);
                     acc = super::flag(result);
                     if result { yes } else { no }
                 }
@@ -525,23 +738,20 @@ impl Bytecode {
                     acc = scratch[i as usize];
                     next
                 }
-                Insn::SavedTest(i, c, v, y, n) => {
-                    if compare(c, scratch[i as usize], v) {
-                        y
-                    } else {
-                        n
-                    }
+                Insn::SavedTest(packed, k, y, n) => {
+                    let (i, c) = unpack_cmp_fast(packed);
+                    if compare(c, scratch[i as usize], consts[k as usize]) { y } else { n }
                 }
                 Insn::Math(op, i, next) => {
                     acc = op.apply(scratch[i as usize], acc);
                     next
                 }
-                Insn::ConstLeft(op, x, next) => {
-                    acc = op.apply(x, acc);
+                Insn::ConstLeft(op, k, next) => {
+                    acc = op.apply(consts[k as usize], acc);
                     next
                 }
-                Insn::ConstRight(op, x, next) => {
-                    acc = op.apply(acc, x);
+                Insn::ConstRight(op, k, next) => {
+                    acc = op.apply(acc, consts[k as usize]);
                     next
                 }
                 Insn::Lerp(i, next) => {
@@ -549,12 +759,9 @@ impl Bytecode {
                     acc = from + scratch[i as usize + 1] * (acc - from);
                     next
                 }
-                Insn::Test(i, c, v, y, n) => {
-                    if compare(c, data[i as usize], v) {
-                        y
-                    } else {
-                        n
-                    }
+                Insn::Test(packed, k, y, n) => {
+                    let (i, c) = unpack_cmp_fast(packed);
+                    if compare(c, data[i as usize], consts[k as usize]) { y } else { n }
                 }
                 Insn::Lookup(table, next) => {
                     acc = self.lookups[table as usize].get(acc);
@@ -569,25 +776,68 @@ impl Bytecode {
                     mask |= r.masks[r.starts.partition_point(|&x| x <= value)];
                     next
                 }
-                Insn::NumberTest(i, c, v, y, n) => {
+                Insn::NumberTest(packed, k, y, n) => {
+                    let (i, c) = unpack_cmp_fast(packed);
                     let [tag, value] = frame[i as usize];
                     if tag != super::NUM {
                         return None;
                     }
-                    if compare(c, value, v) { y } else { n }
+                    if compare(c, value, consts[k as usize]) { y } else { n }
                 }
-                Insn::InSet(i, set, y, n) => {
+                Insn::InSet(i, s, y, n) => {
                     let [tag, id] = frame[i as usize];
                     // A string slot carries an integer ID assigned during input encoding.
                     let bit = id as i32;
+                    let set = sets[s as usize];
                     if tag == super::STR && (0..64).contains(&bit) && (set >> bit) & 1 != 0 { y } else { n }
                 }
-                Insn::Equal(i, t, v, y, n) => {
-                    if data[i as usize] == t as f64 && data[i as usize + 1] == v {
-                        y
-                    } else {
-                        n
+                Insn::Equal(packed, k, y, n) => {
+                    let (i, t) = unpack_equal(packed);
+                    if data[i as usize] == t as f64 && data[i as usize + 1] == consts[k as usize] { y } else { n }
+                }
+                Insn::TestAccept(packed, k, m, next) => {
+                    let (i, c) = unpack_cmp_fast(packed);
+                    if compare(c, data[i as usize], consts[k as usize]) {
+                        mask |= masks[m as usize];
                     }
+                    next
+                }
+                Insn::NumberAccept(packed, k, m, next) => {
+                    let (i, c) = unpack_cmp_fast(packed);
+                    let [tag, value] = frame[i as usize];
+                    if tag != super::NUM {
+                        return None;
+                    }
+                    if compare(c, value, consts[k as usize]) {
+                        mask |= masks[m as usize];
+                    }
+                    next
+                }
+                Insn::NumCmpAccept(packed, k, m, next) => {
+                    let (i, c) = unpack_cmp_fast(packed);
+                    let [tag, value] = frame[i as usize];
+                    if tag == super::NUM && compare(c, value, consts[k as usize]) {
+                        mask |= masks[m as usize];
+                    }
+                    next
+                }
+                Insn::EqualAccept(packed, k, m, next) => {
+                    let (i, t) = unpack_equal(packed);
+                    if data[i as usize] == t as f64 && data[i as usize + 1] == consts[k as usize] {
+                        mask |= masks[m as usize];
+                    }
+                    next
+                }
+                Insn::InSetAccept(packed, s, m, next) => {
+                    let invert = packed & 0x80 != 0;
+                    let [tag, id] = frame[(packed & 0x7f) as usize];
+                    let bit = id as i32;
+                    let set = sets[s as usize];
+                    let hit = tag == super::STR && (0..64).contains(&bit) && (set >> bit) & 1 != 0;
+                    if hit ^ invert {
+                        mask |= masks[m as usize];
+                    }
+                    next
                 }
                 Insn::Branch(y, n) => {
                     if acc != 0. {
@@ -714,7 +964,7 @@ mod tests {
                 let condition = arena.branch(arena.test(1, STR), chain, arena.lit(flag(default)));
                 let root = arena.branch(condition, arena.lit(8.), arena.lit(0.));
                 let code = build(&arena, root, true).unwrap();
-                assert_eq!(matches!(code.tape.as_slice()[code.start as usize], Insn::InSet(..)), last < 64.);
+                assert_eq!(matches!(code.tape.as_slice()[code.start as usize], Insn::InSetAccept(..)), last < 64.);
                 let mut frame = [[0.; 2]; CAP];
                 for tag in [0., NUM, STR] {
                     for id in [-1., 0., 1., 3., 63., 64., 65.] {
@@ -835,14 +1085,35 @@ mod tests {
     }
 }
 
-// Only the immutable instructions are shared. Jump targets are local to a
-// tape and are checked against each program's own input and lookup tables.
+// Only the immutable instructions and literal pools are shared. Jump targets are
+// local to a tape and are checked against each program's own input and lookup tables.
+#[derive(Debug)]
+struct TapeData {
+    ops: alloc::boxed::Box<[Insn]>,
+    consts: alloc::boxed::Box<[f64]>,
+    sets: alloc::boxed::Box<[u64]>,
+    masks: alloc::boxed::Box<[u32]>,
+}
+
 #[derive(Debug, Clone)]
-pub(crate) struct Tape(Arc<[Insn]>);
+pub(crate) struct Tape(Arc<TapeData>);
 
 impl Tape {
     fn as_slice(&self) -> &[Insn] {
-        &self.0
+        &self.0.ops
+    }
+    fn consts(&self) -> &[f64] {
+        &self.0.consts
+    }
+    fn sets(&self) -> &[u64] {
+        &self.0.sets
+    }
+    fn masks(&self) -> &[u32] {
+        &self.0.masks
+    }
+    #[cfg(test)]
+    fn from_ops(ops: &[Insn]) -> Self {
+        Self(Arc::new(TapeData { ops: ops.into(), consts: [].into(), sets: [].into(), masks: [].into() }))
     }
 }
 
@@ -864,31 +1135,52 @@ mod wire_schema {
         11 => Save(a, b),
         12 => SaveOrdered(a, b),
         13 => Recall(a, b),
-        14 => SavedTest(a, b, c, d, e),
+        14 => SavedTest(a, b, c, d),
         15 => Math(a, b, c),
         16 => ConstLeft(a, b, c),
         17 => ConstRight(a, b, c),
         18 => Lerp(a, b),
         19 => Branch(a, b),
-        20 => Test(a, b, c, d, e),
-        21 => NumberTest(a, b, c, d, e),
+        20 => Test(a, b, c, d),
+        21 => NumberTest(a, b, c, d),
         22 => Ranges(a, b),
         23 => Lookup(a, b),
-        24 => Equal(a, b, c, d, e),
+        24 => Equal(a, b, c, d),
         25 => InSet(a, b, c, d),
+        26 => NumberAccept(a, b, c, d),
+        27 => EqualAccept(a, b, c, d),
+        28 => InSetAccept(a, b, c, d),
+        29 => TestAccept(a, b, c, d),
+        30 => NumCmpAccept(a, b, c, d),
     });
 
     use crate::archive::{Reader, Result, Wire, Writer};
     impl Wire for Tape {
         fn put(&self, w: &mut Writer) -> Result<()> {
-            w.put(&self.0.len())?;
-            for op in self.0.iter() {
+            w.put(&self.0.ops.len())?;
+            for op in self.0.ops.iter() {
                 w.put(op)?;
+            }
+            w.put(&self.0.consts.len())?;
+            for &c in self.0.consts.iter() {
+                w.put(&c.to_bits())?;
+            }
+            w.put(&self.0.sets.len())?;
+            for &s in self.0.sets.iter() {
+                w.put(&s)?;
+            }
+            w.put(&self.0.masks.len())?;
+            for &m in self.0.masks.iter() {
+                w.put(&m)?;
             }
             Ok(())
         }
         fn get(r: &mut Reader<'_>) -> Result<Self> {
-            Ok(Self(r.get::<Vec<Insn>>()?.into()))
+            let ops = r.get::<Vec<Insn>>()?.into();
+            let consts = r.get::<Vec<u64>>()?.into_iter().map(f64::from_bits).collect();
+            let sets = r.get::<Vec<u64>>()?.into();
+            let masks = r.get::<Vec<u32>>()?.into();
+            Ok(Self(Arc::new(TapeData { ops, consts, sets, masks })))
         }
     }
     impl Wire for Bytecode {

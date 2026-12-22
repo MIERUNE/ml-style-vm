@@ -254,13 +254,6 @@ impl Arena {
         }
     }
     #[cfg_attr(target_arch = "wasm32", inline(never))]
-    pub(super) fn conditional(&self, id: NodeId) -> Option<(NodeId, NodeId, NodeId)> {
-        match self.nodes()[id] {
-            Op::If(c, a, b) => Some((c, a, b)),
-            _ => None,
-        }
-    }
-    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn test(&self, i: usize, t: f64) -> NodeId {
         self.cmp(CmpOp::Eq, self.tag(i), self.lit(t))
     }

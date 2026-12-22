@@ -7,10 +7,19 @@ Complements [intl.md](intl.md), [geojson-geometry.md](geojson-geometry.md), [arc
 
 ## 1. Performance
 
-### 1.1 Compact bytecode representation (`Insn` constant pool)
-- **Location**: `src/compiler/bytecode.rs:14-43`.
-- **Observation**: `Insn` embeds `f64` directly in variants (`Const`, `Truthy`, `SavedTest`, `ConstLeft`, `ConstRight`, `Test`, `NumberTest`, `Equal`), inflating every instruction to 24+ bytes even for 1–4 byte opcodes.
-- **Idea**: Move immediate `f64` literals into a side table (`consts: Vec<f64>`) indexed by `u16` so `Insn` shrinks to 8 bytes (or a compact variable-width stream). Expected gains: better I-cache density on large fused filter batches, smaller `Archive` payloads, and smaller WASM footprint.
+### 1.1 Compact bytecode representation (`Insn` constant pool) & fused leaf mask instructions — implemented on `perf/vm-compact-fused-dispatch`
+- **Location**: `src/compiler/bytecode.rs`, `src/compiler/bytecode/verify.rs`, `src/expr/mod.rs`.
+- **Change**:
+  - Moved immediate `f64` literals, `InSet` `u64` bitmasks, and fused `u32` filter masks into deduplicated `TapeData` side tables (`consts`, `sets`, `masks`, indexed by `u16`, preserving `to_bits()` identity), and packed `(slot, CmpOp)` / `(even_index / 2, tag)` into a single `u8`. Enforced `assert!(core::mem::size_of::<Insn>() == 8)` at compile time.
+  - Added fused 8-byte leaf mask instructions (`TestAccept`, `NumberAccept`, `NumCmpAccept`, `EqualAccept`, `InSetAccept`) emitted via recursive `Emitter::mask_cond` unwrapping `all`'s trailing `If(leaf, 1.0, 0.0)`, with `#[cfg_attr(target_arch = "wasm32", inline(never))]` on `Emitter::{intern_const, intern_set, intern_mask, emit}`.
+  - Outlined `Expr::try_each_child` via `&mut dyn FnMut(&Expr) -> Option<()>` (`try_each_child_dyn`, using plain `for` loops) and `Group::compile` via `&dyn Fn(usize) -> bool` to eliminate monomorphization bloat in Wasm.
+- **Measurement vs `origin/main` `926698d` (2026-12-22, macOS arm64, Rust 1.100.1, Node v26.13.0 `--no-liftoff --no-wasm-lazy-compilation`, 20 pairs, 0 A/A warnings)**:
+  - `native` `names/filter/*`: **−28.3% to −36.9% faster** (`return`: `59.42 → 37.59 µs`, `warm`: `57.23 → 37.33 µs`, `switch`: `70.27 → 46.14 µs`, `cold`: `80.74 → 56.07 µs`, `p ≤ 0.0085`)
+  - Wasm `-simd128` `names/filter/*`: **−11.3% to −17.5% faster** (`warm`: `62.27 → 51.23 µs`, `p = 0.00088`)
+  - Wasm `+simd128` `names/filter/*`: **−8.6% to −23.2% median** across all 7 phases (`warm`: 15/20 wins, `back`: 17/20 wins)
+  - Final `tiles.wasm` sizes (`ML_STYLE_BENCH_SAMPLE=1`, `gzip -n -4`) after Wasm codegen trimming:
+    - `-simd128`: raw `1,671,219 → 1,649,771 B` (**−21,448 B / −1.28%**), gzip `588,987 → 585,961 B` (**−3,026 B / −0.51%**)
+    - `+simd128`: raw `1,657,975 → 1,634,683 B` (**−23,292 B / −1.40%**), gzip `583,957 → 581,518 B` (**−2,439 B / −0.42%**)
 
 ### 1.2 Expand VM coverage guided by real-style fallback telemetry
 
@@ -23,10 +32,10 @@ features before extending VM support for dynamic colors or raising the
 [diagnostics proposals](vm-perf-and-tooling.md) for the distinction between
 static plans and runtime fallbacks.
 
-### 1.3 Multi-attribute decision-tree / DAG dispatch for large `FilterPlan` groups
-- **Location**: `src/compiler/fused/`, `src/style/batch/grouped.rs`.
-- **Observation**: `FilterPlan` dispatches on a single property key when enough filters require distinct literal values of one property. Real OpenMapTiles styles frequently partition layers across 2–3 categorical keys (`class` × `subclass` × `geometry-type` / `brunnel`).
-- **Idea**: Lower mutually exclusive multi-key filter groups into a shallow decision tree or bitset-intersection index so each feature performs at most one tag-table lookup per discriminating key.
+### 1.3 Multi-attribute decision-tree / DAG dispatch for large `FilterPlan` groups — depth-2 prototype on `perf/vm-compact-fused-dispatch`
+- **Location**: `src/compiler/fused/plan.rs`.
+- **Change**: Factored `dispatch_subset` out of `dispatch` and added an optional second dispatch level `Group::sub: Option<Box<(String, HashMap<EqualityKey, Group>)>>` for top-level groups with `indices.len() >= 16` when a second key (`sub_key != key`) saves at least 2 predicates (using `vec![false; filters.len()]` to avoid `BTreeSet<usize>` monomorphization). Covered by `tests/matcher.rs::depth_two_dispatch_matches_scalar_evaluation`.
+- **Next step**: Benchmark on real OpenMapTiles tiles (`transportation`, `poi`) and trim gzip Wasm delta.
 
 ### 1.4 Continuous-zoom `FilterPlan` without interval cache thrashing
 

@@ -1,5 +1,5 @@
 //! Check programs at emission and restoration, never in the evaluation loop.
-use super::{Bytecode, Insn, Pc, TEMPS};
+use super::{Bytecode, Insn, Pc, TEMPS, unpack_cmp, unpack_equal};
 use crate::compiler::{CAP, InputField, InputLayout, fused::MAX_FILTERS};
 use alloc::vec::Vec;
 
@@ -58,6 +58,9 @@ impl Bytecode {
             return Err(Invalid::Layout);
         }
         let tape = self.tape.as_slice();
+        let const_len = self.tape.consts().len();
+        let set_len = self.tape.sets().len();
+        let masks = self.tape.masks();
         if self.start as usize >= tape.len()
             || tape.len() > Pc::MAX as usize + 1
             || !matches!(tape, [Insn::Return | Insn::ReturnMask, Insn::Bail, ..])
@@ -98,22 +101,71 @@ impl Bytecode {
                 Accept(b, n) if MASK && bits(b) => next(n)?,
                 Ranges(i, n) if MASK && (i as usize) < self.ranges.len() => next(n)?,
                 Lookup(i, n) if (i as usize) < self.lookups.len() => next(n)?,
-                Unary(_, n) | Const(_, n) | ConstLeft(_, _, n) | ConstRight(_, _, n) => next(n)?,
+                Unary(_, n) => next(n)?,
+                Const(k, n) | ConstLeft(_, k, n) | ConstRight(_, k, n) if (k as usize) < const_len => next(n)?,
                 Branch(a, b) => next(a)? | next(b)?,
                 Load(i, n) if field(i as usize / 2) => next(n)?,
                 CheckedLoad(i, _, n) if field(i as usize) => next(n)?,
-                NotNan(i, a, b) | Test(i, _, _, a, b) if field(i as usize / 2) => next(a)? | next(b)?,
-                Equal(i, _, _, a, b) if i % 2 == 0 && field(i as usize / 2) => next(a)? | next(b)?,
-                Truthy(i, _, a, b) | NumberTest(i, _, _, a, b) | InSet(i, _, a, b) if field(i as usize) => {
+                NotNan(i, a, b) if field(i as usize / 2) => next(a)? | next(b)?,
+                Test(packed, k, a, b)
+                    if (k as usize) < const_len && unpack_cmp(packed).is_some_and(|(i, _)| field(i as usize / 2)) =>
+                {
                     next(a)? | next(b)?
+                }
+                Equal(packed, k, a, b) if (k as usize) < const_len && field(unpack_equal(packed).0 as usize / 2) => {
+                    next(a)? | next(b)?
+                }
+                Truthy(i, k, a, b) if (k as usize) < const_len && field(i as usize) => next(a)? | next(b)?,
+                NumberTest(packed, k, a, b)
+                    if (k as usize) < const_len && unpack_cmp(packed).is_some_and(|(i, _)| field(i as usize)) =>
+                {
+                    next(a)? | next(b)?
+                }
+                InSet(i, s, a, b) if (s as usize) < set_len && field(i as usize) => next(a)? | next(b)?,
+                TestAccept(packed, k, m, n)
+                    if MASK
+                        && (k as usize) < const_len
+                        && masks.get(m as usize).copied().is_some_and(bits)
+                        && unpack_cmp(packed).is_some_and(|(i, _)| field(i as usize / 2)) =>
+                {
+                    next(n)?
+                }
+                NumberAccept(packed, k, m, n) | NumCmpAccept(packed, k, m, n)
+                    if MASK
+                        && (k as usize) < const_len
+                        && masks.get(m as usize).copied().is_some_and(bits)
+                        && unpack_cmp(packed).is_some_and(|(i, _)| field(i as usize)) =>
+                {
+                    next(n)?
+                }
+                EqualAccept(packed, k, m, n)
+                    if MASK
+                        && (k as usize) < const_len
+                        && masks.get(m as usize).copied().is_some_and(bits)
+                        && field(unpack_equal(packed).0 as usize / 2) =>
+                {
+                    next(n)?
+                }
+                InSetAccept(packed, s, m, n)
+                    if MASK
+                        && (s as usize) < set_len
+                        && masks.get(m as usize).copied().is_some_and(bits)
+                        && field((packed & 0x7f) as usize) =>
+                {
+                    next(n)?
                 }
                 Save(i, n) | SaveOrdered(i, n) => next(n)? & !temp(i)?,
                 Recall(i, n) | Math(_, i, n) => next(n)? | temp(i)?,
-                SavedTest(i, _, _, a, b) => next(a)? | next(b)? | temp(i)?,
+                SavedTest(packed, k, a, b) if (k as usize) < const_len => {
+                    let (i, _) = unpack_cmp(packed).ok_or(invalid)?;
+                    next(a)? | next(b)? | temp(i)?
+                }
                 Lerp(i, n) if (i as usize) + 1 < TEMPS => next(n)? | temp(i)? | temp(i + 1)?,
                 // Keep this exhaustive so new instructions must define their invariants.
-                Return | ReturnMask | Bail | Accept(..) | Ranges(..) | Lookup(..) | Load(..) | CheckedLoad(..)
-                | NotNan(..) | Test(..) | Equal(..) | Truthy(..) | NumberTest(..) | InSet(..) | Lerp(..) => {
+                Return | ReturnMask | Bail | Accept(..) | Ranges(..) | Lookup(..) | Const(..) | ConstLeft(..)
+                | ConstRight(..) | Load(..) | CheckedLoad(..) | NotNan(..) | Test(..) | Equal(..) | Truthy(..)
+                | NumberTest(..) | InSet(..) | TestAccept(..) | NumberAccept(..) | NumCmpAccept(..)
+                | EqualAccept(..) | InSetAccept(..) | SavedTest(..) | Lerp(..) => {
                     return Err(invalid);
                 }
             };
@@ -137,7 +189,7 @@ mod tests {
     use crate::compiler::ContextInput;
 
     fn code(ops: &[Insn]) -> Bytecode {
-        Bytecode { tape: Tape(ops.into()), start: (ops.len() - 1) as Pc, ranges: vec![], lookups: vec![] }
+        Bytecode { tape: Tape::from_ops(ops), start: (ops.len() - 1) as Pc, ranges: vec![], lookups: vec![] }
     }
 
     #[test]
@@ -178,11 +230,14 @@ mod tests {
         program.start = 2;
         assert_eq!(program.verify::<false>(&layout, 0), Err(Invalid::Entry));
         for op in [Branch(0, 2), Branch(3, 1), Lookup(0, 0), Save(TEMPS as u8, 0), Lerp(TEMPS as u8 - 1, 0)] {
-            assert_eq!(
-                code(&[Return, Bail, op, Const(1., 2)]).verify::<false>(&layout, 0),
-                Err(Invalid::Instruction(2)),
-                "{op:?}"
-            );
+            let mut program = code(&[Return, Bail, op, Const(0, 2)]);
+            program.tape = Tape(alloc::sync::Arc::new(super::super::TapeData {
+                ops: [Return, Bail, op, Const(0, 2)].into(),
+                consts: [1.].into(),
+                sets: [].into(),
+                masks: [].into(),
+            }));
+            assert_eq!(program.verify::<false>(&layout, 0), Err(Invalid::Instruction(2)), "{op:?}");
         }
     }
 

@@ -69,12 +69,14 @@ pub struct FilterPlan {
     static_bounds: crate::sync::OnceLock<Vec<Option<FilterConstraints>>>,
 }
 
+type Dispatch = (String, HashMap<EqualityKey, Arc<Group>>);
+
 #[derive(Debug)]
 pub(crate) struct Interval {
     filters: Vec<Arc<Expression>>,
     zooms: Range<f64>,
     common: Group,
-    dispatch: Option<(String, HashMap<EqualityKey, Arc<Group>>)>,
+    dispatch: Option<Dispatch>,
     batch_inputs: crate::sync::OnceLock<Option<many::Inputs>>,
 }
 
@@ -82,6 +84,7 @@ pub(crate) struct Interval {
 struct Group {
     indices: Vec<usize>,
     batches: Vec<(Range<usize>, FilterBatch)>,
+    sub: Option<Box<Dispatch>>,
 }
 
 // Only direct steps are specialized. All other zoom reads use the scan's
@@ -114,12 +117,29 @@ impl core::ops::Deref for BoundRef<'_> {
 // Pick the property that rules out the most filters in the worst case.
 // Each filter counts once, even when many values can select it.
 fn dispatch(bounds: &[BoundRef<'_>], filters: &[Arc<Expression>]) -> Option<(String, HashMap<EqualityKey, Group>)> {
+    let all: Vec<usize> = (0..bounds.len()).filter(|&i| !bounds[i].is_impossible()).collect();
+    dispatch_subset(&all, bounds, filters, None)
+}
+
+fn dispatch_subset(
+    indices: &[usize],
+    bounds: &[BoundRef<'_>],
+    filters: &[Arc<Expression>],
+    exclude: Option<&str>,
+) -> Option<(String, HashMap<EqualityKey, Group>)> {
     // Cap extra index entries across all candidate properties. Keep short
     // compilable lists in their original batches.
     let mut remaining = 4096;
     let mut candidates = BTreeMap::<&str, (usize, HashMap<EqualityKey, Group>)>::new();
-    for (i, c) in bounds.iter().enumerate().filter(|(_, c)| !c.is_impossible()) {
+    for &i in indices {
+        let c = &bounds[i];
+        if c.is_impossible() {
+            continue;
+        }
         for (name, values) in c.finite_properties() {
+            if exclude == Some(name) {
+                continue;
+            }
             if values.len() > 1 {
                 if FilterBatch::supports(&filters[i]) || values.len() > remaining {
                     continue;
@@ -382,14 +402,33 @@ impl Interval {
                 for &i in &g.indices {
                     common[i] = false;
                 }
+                // Compile a second dispatch level for large groups that partition
+                // cleanly on another key (e.g. `class` x `subclass` / `brunnel`).
+                if g.indices.len() >= 16
+                    && let Some((sub_key, mut sub_groups)) = dispatch_subset(&g.indices, &bounds, filters, Some(&key))
+                {
+                    let mut moved = vec![false; filters.len()];
+                    for sg in sub_groups.values_mut() {
+                        for &i in &sg.indices {
+                            moved[i] = true;
+                        }
+                        sg.compile(filters, zoom, &|i| {
+                            matches!(bounds[i].property_values(&key), Some([_]))
+                                && matches!(bounds[i].property_values(&sub_key), Some([_]))
+                        });
+                    }
+                    g.indices.retain(|&i| !moved[i]);
+                    g.sub =
+                        Some(Box::new((sub_key, sub_groups.into_iter().map(|(k, sg)| (k, Arc::new(sg))).collect())));
+                }
                 // Compile each filter at most once. Shared candidates keep
                 // their original expressions and run only for matching values.
-                g.compile(filters, zoom, |i| matches!(bounds[i].property_values(&key), Some([_])));
+                g.compile(filters, zoom, &|i| matches!(bounds[i].property_values(&key), Some([_])));
             }
             plan.dispatch = Some((key, groups.into_iter().map(|(k, g)| (k, Arc::new(g))).collect()));
         }
         plan.common.indices.extend((0..filters.len()).filter(|&i| common[i]));
-        plan.common.compile(filters, zoom, |_| true);
+        plan.common.compile(filters, zoom, &|_| true);
         plan
     }
 
@@ -427,7 +466,8 @@ impl Interval {
 }
 
 impl Group {
-    fn compile(&mut self, filters: &[Arc<Expression>], zoom: f64, unique: impl Fn(usize) -> bool) {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn compile(&mut self, filters: &[Arc<Expression>], zoom: f64, unique: &dyn Fn(usize) -> bool) {
         let eligible = |i: &usize| {
             unique(*i)
                 && !filters[*i].dependencies().intersects(Dependencies::HOST_CALLBACKS)
@@ -504,6 +544,12 @@ impl Group {
                 filters[i].evaluate_local(ctx, cache.as_deref_mut().map(|c| ScanCache::slot(&mut c.individual, i))),
                 Value::Bool(true)
             );
+        }
+        if let Some((sub_key, sub_groups)) = self.sub.as_deref()
+            && let Some(value) = properties.get(sub_key).unwrap_or(crate::PropertyRef::Null).equality_key()
+            && let Some(sub_group) = sub_groups.get(&value)
+        {
+            individual += sub_group.run(filters, ctx, properties, out, cache);
         }
         individual
     }
