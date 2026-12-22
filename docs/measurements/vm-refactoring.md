@@ -36,6 +36,50 @@ also ran slower in both orders. These are exploratory measurements of
 individual expressions on a busy host. They warrant a check on an
 independent machine before accepting the change.
 
+## Two regressions on the CI runner
+
+The [first CI run](https://github.com/MIERUNE/ml-style-vm/actions/runs/51095178086)
+compared `fc0a758` with `7eeba6e` using Rust 1.100.1 and Node 26.13.1.
+Two evaluation times increased in all 20 pairs. The table shows the median
+paired change grouped by which binary ran first. Each order has ten pairs.
+
+| Target | Case | Base first | Head first | All pairs | Adjusted p |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Native | `shared/curve` | +5.69% | +5.89% | +5.69% | 0.00028 |
+| Wasm `-simd128` | `shared/step` | +5.52% | +6.72% | +6.45% | 0.00029 |
+
+With object inputs, the same expressions changed by −0.52% and −0.06%.
+With a separate dictionary per feature, they changed by +2.28% and −0.37%.
+The different outcomes by input type do not identify the cause. In the
+shared-input benchmark, `step` reads only the numeric `rank` field, so
+it never calls the string lookup closure.
+
+To check the order split, download the run's `evaluation-samples` artifact.
+In `samples.json` use `nativeNs["default/evaluate/shared/curve/eval"]`
+and `wasmNs["-simd128/shared/step/eval"]`. Compute `100 × (head/base − 1)`
+per pair and take separate medians for even and odd zero-based indices.
+
+On macOS, repeating the evaluation suite with the saved release binaries
+gave +7.02% and −2.31%. Comparing the head binary with itself gave −1.81%
+and +8.96% for the same cases. These wall-clock measurements were too
+variable to resolve the changes observed on CI.
+
+The focused thread CPU check did not reproduce either slowdown on macOS
+arm64. Each column gives the median change for 60 pairs. The control used
+the updated library on both sides.
+
+| Target and case | First order | Reversed | Control | Control reversed |
+| --- | ---: | ---: | ---: | ---: |
+| Native `shared/curve` | −2.22% | −1.29% | −0.12% | −0.08% |
+| Wasm `-simd128` `shared/step` | −2.07% | −2.01% | −0.06% | +0.35% |
+
+To repeat this check, use the CPU procedure below with just `shared/step`
+and `shared/curve`, in that order for the first series. On native, read
+the thread clock in the driver around each call to the library that runs
+65,536 evaluations. This build has a different harness and runs on a
+different architecture from CI. It cannot establish whether the same
+slowdowns will recur on the CI runner.
+
 ## Tile replay
 
 The `tiles` benchmark reported 26 timings for each of native, scalar Wasm
