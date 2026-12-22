@@ -600,6 +600,24 @@ fn array_spec(item_ty: &str, default: J) -> J {
     })
 }
 
+#[test]
+fn resolved_image_slice_at_odd_infinite_power() {
+    let spec = data_spec("resolvedImage", json!(""));
+    let expression = |end: J| json!(["slice", ["to-string", 0], -1, ["^", ["/", -1, 0], end]]);
+    let angle = json!(["acos", ["cos", ["index-of", "   ", ["to-string", "s"], 0]]]);
+    check_expression(&expression(angle), &spec).unwrap();
+    // Require exact agreement on the two sides of the discontinuity.
+    for exponent in [1_f64.next_down(), 1., 1_f64.next_up()] {
+        let expr = expression(json!(exponent));
+        check_expression(&expr, &spec).unwrap();
+        let req = json!({"expression":expr, "spec":spec, "cases":[{}]});
+        let result = wire::evaluate(&req).unwrap();
+        let expected =
+            if exponent == 1. { json!({"t":"null"}) } else { json!({"t":"image","name":"0","available":false}) };
+        assert_eq!(result["results"][0]["ok"], expected);
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig {
         failure_persistence: None,

@@ -36,6 +36,27 @@ PROPTEST_RNG_SEED=20261222 PROPTEST_CASES=256 ML_STYLE_SPEC="$PKG" \
   --example expression_replay -- --include-ignored
 ```
 
+## Image slices near an odd exponent
+
+The CI witness from #129 was a resolved image built from the last character
+of `"0"`. Its slice ended at `(-Infinity) ^ acos(cos(-1))`. The sign of the
+result depends on whether the exponent is exactly 1. At 1 the slice is
+empty and yields null. At either adjacent double it keeps the image name.
+On macOS arm64, Node 26.13.0 and Rust 1.100.1 both returned
+`0.9999999999999999` on the PR and on `90ddf74`.
+
+The replay labels a difference `slice-exponent-rounding` only after observing
+the negative infinite base and equal input to the trigonometric calculation,
+an actual one-ULP difference adjacent to 1, and both engines reproducing both
+original outputs when given the same two explicit exponents. The original
+expression and the three fixed exponents run in the property suite. Reproduce
+with the pinned package in `PKG`.
+
+```sh
+ML_STYLE_SPEC="$PKG" cargo test --locked --features 'internal-testing internal-verify-vm archive' \
+  --test expression_properties --example expression_replay -- slice_
+```
+
 ## Original design
 
 - **Wire schema** (shared with `examples/expression_replay/wire.rs`): distinguishes `NaN`, `-0`, `+Inf`, `-Inf`, `undefined` vs `null`,

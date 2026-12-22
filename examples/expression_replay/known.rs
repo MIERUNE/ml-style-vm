@@ -395,6 +395,56 @@ fn function_cause(report: &J, oracle: &mut Oracle) -> Result<Option<&'static str
     Ok(None)
 }
 
+// A one-ULP difference at an odd integer can flip the sign of (-Infinity)^x.
+// Only attribute a slice discrepancy to rounding if both engines reproduce
+// BOTH outcomes with the same explicit exponents. Never relax image equality.
+fn slice_exponent_rounding(
+    report: &J,
+    index: usize,
+    mut query: impl FnMut(&J) -> Result<J, Box<dyn Error>>,
+) -> Result<bool, Box<dyn Error>> {
+    let req = &report["input"];
+    let expr = &req["expression"];
+    if expr[0] != "slice" || expr[3][0] != "^" || expr[3][2][0] != "acos" {
+        return Ok(false);
+    }
+    let mut probe = req.clone();
+    probe["spec"] = J::Null;
+    probe["expression"] = expr[3][1].clone();
+    if wire::evaluate(&probe)?["results"][index]["ok"]["t"] != "-inf"
+        || query(&probe)?["results"][index]["ok"]["t"] != "-inf"
+    {
+        return Ok(false);
+    }
+    // Require the same argument to acos, or the same input to its nested cos.
+    // This excludes lookup and coercion discrepancies earlier in the expression.
+    let arg = &expr[3][2][1];
+    probe["expression"] = if arg[0] == "cos" { arg[1].clone() } else { arg.clone() };
+    let operand = |response: J| response["results"][index]["ok"]["v"].as_f64();
+    let (Some(a), Some(b)) = (operand(wire::evaluate(&probe)?), operand(query(&probe)?)) else {
+        return Ok(false);
+    };
+    if a.to_bits() != b.to_bits() {
+        return Ok(false);
+    }
+    probe["expression"] = expr[3][2].clone();
+    let (Some(rust), Some(js)) = (operand(wire::evaluate(&probe)?), operand(query(&probe)?)) else {
+        return Ok(false);
+    };
+    // In the range of acos, 1 is the only odd integer.
+    if (rust != 1. && js != 1.) || rust.to_bits().abs_diff(js.to_bits()) != 1 {
+        return Ok(false);
+    }
+    for (exponent, expected) in [(rust, &report["rust"]), (js, &report["js"])] {
+        let mut fixed = req.clone();
+        fixed["expression"][3][2] = json!(exponent);
+        if &wire::evaluate(&fixed)?["results"][index] != expected || &query(&fixed)?["results"][index] != expected {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 pub(super) fn cause(report: &J, oracle: &mut Oracle) -> Result<Option<&'static str>, Box<dyn Error>> {
     let req = &report["input"];
     if req["assertTrue"] == true {
@@ -416,6 +466,9 @@ pub(super) fn cause(report: &J, oracle: &mut Oracle) -> Result<Option<&'static s
         return Ok(Some("match-label"));
     }
     let Some(index) = report["case"].as_u64().map(|i| i as usize) else { return Ok(None) };
+    if report["kind"] == "value" && slice_exponent_rounding(report, index, |probe| oracle.query(probe))? {
+        return Ok(Some("slice-exponent-rounding"));
+    }
     let props = &req["cases"][index]["feature"]["properties"];
     if report["kind"] == "exception"
         && report["js"]["exception"]["name"] == "TypeError"
@@ -473,6 +526,26 @@ pub fn classify(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slice_rounding_requires_adjacent_exponents_and_both_replays() {
+        let input = json!({"expression":["slice","0",-1,["^",["/",-1,0],["acos",["cos",-1]]]],"cases":[{}]});
+        let mut report = json!({"input":input,"rust":{"ok":{"t":"str","v":"0"}},"js":{"ok":{"t":"str","v":""}}});
+        // Model both possible oracle roundings on hosts where Rust and JS agree.
+        let oracle = |angle: f64| {
+            move |req: &J| -> Result<J, Box<dyn Error>> {
+                if req["expression"][0] == "acos" {
+                    return Ok(json!({"results":[{"ok":{"t":"num","v":angle}}]}));
+                }
+                Ok(wire::evaluate(req)?)
+            }
+        };
+        assert!(slice_exponent_rounding(&report, 0, oracle(1.)).unwrap());
+        assert!(!slice_exponent_rounding(&report, 0, oracle(1_f64.next_down())).unwrap());
+        assert!(!slice_exponent_rounding(&report, 0, oracle(1_f64.next_up())).unwrap());
+        report["js"]["ok"]["v"] = json!("unrelated");
+        assert!(!slice_exponent_rounding(&report, 0, oracle(1.)).unwrap());
+    }
 
     #[test]
     fn only_the_rejected_label_counts() {
