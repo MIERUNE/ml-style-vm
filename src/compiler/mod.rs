@@ -204,7 +204,15 @@ impl Program {
         }
         // Literal ramps consume a position. Matched ramps consume an arm
         // index and either the current zoom or a prepared palette.
-        let mut lower = Lowering { arena: &arena, inputs: &mut inputs, state, on_error: None, filter_zoom: None, zoom };
+        let mut lower = Lowering {
+            arena: &arena,
+            inputs: &mut inputs,
+            state,
+            on_error: None,
+            filter_zoom: None,
+            zoom,
+            conditional: false,
+        };
         let (ir, ramp) = match &e.node {
             Node::Interpolate(n) if e.ty == Type::Color && (zoom.is_none() || n.color_ramp().is_some()) => {
                 lower.zoom = None;
@@ -404,6 +412,37 @@ pub(super) fn dispatch_with(
     }
     count(2);
     let p = program?;
+    #[cfg(feature = "internal-verify-vm")]
+    if p.inputs.reads_supported_script()
+        && let Some(host) = ctx.environment.supported_script
+    {
+        let seen = core::cell::RefCell::new(Vec::<(String, bool)>::new());
+        let record = |s: &str| {
+            let ok = host(s);
+            seen.borrow_mut().push((s.to_string(), ok));
+            ok
+        };
+        let mut vm_ctx = ctx.clone();
+        vm_ctx.environment.supported_script = Some(&record);
+        let Some(v) = p.eval_with(&vm_ctx, zoom_input, palette, local, expression.dynamic_defaults.as_deref()) else {
+            count(4);
+            return None;
+        };
+        count(3);
+        let recorded = seen.into_inner();
+        let replay = |s: &str| {
+            recorded
+                .iter()
+                .find(|(k, _)| k == s)
+                .map(|(_, ok)| *ok)
+                .unwrap_or_else(|| panic!("VM and tree queried different script text: {s:?} not in {recorded:?}"))
+        };
+        let mut tree_ctx = ctx.clone();
+        tree_ctx.environment.supported_script = Some(&replay);
+        let orig = expression.eval_tree(&tree_ctx).unwrap();
+        assert!(same_value(&v, &orig), "{v:?} vs {orig:?} {:?}", expression.expr);
+        return Some(v);
+    }
     let Some(v) = p.eval_with(ctx, zoom_input, palette, local, expression.dynamic_defaults.as_deref()) else {
         count(4);
         return None;
