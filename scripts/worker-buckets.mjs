@@ -87,7 +87,7 @@ export function buildDirect(layers, zoom, featureAt, ids, ends, peak, mode) {
     const binders = dashBinders(bucket, layers);
     const check = captureEnds(bucket, ends, binders);
     const atlas = binders.length ? new LineAtlas(1024, 1024) : null;
-    const stream = atlas && (mode === 'stream' || mode === 'reread');
+    const stream = atlas && (mode === 'stream' || mode === 'reread' || mode === 'firstFit' || mode === 'longest');
     const discard = stream && mode === 'reread';
     let loads = 0;
     function load(id, i) {
@@ -100,6 +100,7 @@ export function buildDirect(layers, zoom, featureAt, ids, ends, peak, mode) {
             loads++;
         }
         peak?.load(feature.geometry, fresh, final, !!atlas && !stream);
+        if (fresh && !final) featureAt.retain?.(id, feature);
         return feature;
     }
     // The pinned GL JS builder gathers dependencies in draw order before
