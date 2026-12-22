@@ -60,6 +60,42 @@ fn borrowed_property_rows_remain_correct_at_the_cache_limit() {
 }
 
 #[test]
+fn line_paint_cache_distinguishes_all_seven_attributes() {
+    let doc = Style::parse_lenient(serde_json::json!({"layers":[
+        {"id":"roads","type":"line","paint":{
+            "line-width":["+",["number",["get","a"],0],["number",["get","b"],0],
+                ["number",["get","c"],0],["number",["get","d"],0]],
+            "line-gap-width":["+",["number",["get","e"],0],["number",["get","f"],0],
+                ["number",["get","g"],0]],
+            "line-offset":["number",["get","h"],0]}}
+    ]}));
+    let layer = &doc.layers()[0];
+    let plan = layer.property_plan([Paint::LineWidth, Paint::LineGapWidth]);
+    let mut scan = plan.scan(&Environment::default());
+    let table = Arc::new(TagTable::new(
+        ["a", "b", "c", "d", "e", "f", "g", "h"].map(Into::into).into(),
+        vec![Value::Number(1.)],
+        (0..8).flat_map(|i| [i, 0]).collect(),
+    ));
+    // Warm an all-missing row. A value at dictionary index zero in any
+    // single slot must select a different row, including the final slot.
+    let missing = Feature::new(Properties::tags(table.clone(), 0..0));
+    for _ in 0..4 {
+        scan.evaluate(&missing);
+    }
+    assert!(scan.cache.reused);
+    for i in 0..7 {
+        let f = Feature::new(Properties::tags(table.clone(), 2 * i..2 * i + 2));
+        let row = scan.evaluate(&f);
+        assert_eq!(row[0].as_f64(), Some(if i < 4 { 1. } else { 0. }));
+        assert_eq!(row[1].as_f64(), Some(if i < 4 { 0. } else { 1. }));
+    }
+    assert_eq!(scan.cache.offsets.len(), 8);
+    let wider = layer.property_plan([Paint::LineWidth, Paint::LineGapWidth, Paint::LineOffset]);
+    assert!(!wider.reuse_rows);
+}
+
+#[test]
 fn property_rows_follow_dictionary_changes_and_skip_feature_state() {
     let doc = Style::parse_lenient(serde_json::json!({"layers":[
         {"id":"a","type":"line","paint":{
