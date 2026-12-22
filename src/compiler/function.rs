@@ -17,14 +17,24 @@ impl<const MASK: bool> Function<MASK> {
         let ops = arena.into_nodes();
         let nodes = ops.as_slice();
         let mut budget = MAX_OPS;
-        nodes[ir].budget(nodes, &mut budget)?;
+        let within_budget = nodes[ir].budget(nodes, &mut budget);
+        #[cfg(feature = "internal-filter-profile")]
+        if within_budget.is_none() {
+            diagnostics::reject(diagnostics::Fallback::OperationLimit);
+        }
+        within_budget?;
         // Only differential tests and benchmarks explicitly request the IR interpreter.
         // A failed VM build follows the same fallback as an exceeded budget.
         #[cfg(any(test, feature = "internal-testing"))]
         if !VM_ENABLED.get() {
             return Some(Self { code: Code::Tree(ops, ir), results: tile_inputs::StringResultCache::new(inputs) });
         }
-        let bytecode = bytecode::Bytecode::build(nodes, &nodes[ir], MASK)?;
+        let bytecode = bytecode::Bytecode::build(nodes, &nodes[ir], MASK);
+        #[cfg(feature = "internal-filter-profile")]
+        if bytecode.is_none() {
+            diagnostics::reject(diagnostics::Fallback::Emission);
+        }
+        let bytecode = bytecode?;
         #[cfg(any(debug_assertions, test, feature = "internal-verify-vm"))]
         bytecode.verify::<MASK>(inputs, _mask_len).expect("invalid emitted bytecode");
         let code = Code::Bytecode(bytecode);
@@ -32,7 +42,13 @@ impl<const MASK: bool> Function<MASK> {
     }
     pub(super) fn eval(&self, frame: &InputFrame) -> Option<f64> {
         let cell = self.results.cell(frame);
+        #[cfg(feature = "internal-filter-profile")]
+        if cell.is_some() {
+            crate::filter_profile::update(|p| p.string_lookups += 1);
+        }
         if let Some(&x) = cell.and_then(crate::sync::OnceLock::get) {
+            #[cfg(feature = "internal-filter-profile")]
+            crate::filter_profile::update(|p| p.string_hits += 1);
             return Some(x);
         }
         let x = match &self.code {
@@ -41,6 +57,8 @@ impl<const MASK: bool> Function<MASK> {
             Code::Tree(nodes, ir) => nodes.as_slice()[*ir].run(nodes, frame)?,
         };
         if !x.is_finite() {
+            #[cfg(feature = "internal-filter-profile")]
+            crate::filter_profile::update(|p| p.nonfinite_results += 1);
             return None;
         }
         if let Some(cell) = cell {

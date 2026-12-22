@@ -1,0 +1,77 @@
+experiment,engine,pair,scope,unit,base,trial
+two-key,native,1,poi,us/tile,181.982,89.915
+two-key,native,1,all,us/tile,134.815,104.861
+two-key,native,2,poi,us/tile,59.443,42.453
+two-key,native,2,all,us/tile,105.303,95.017
+two-key,native,3,poi,us/tile,53.556,37.452
+two-key,native,3,all,us/tile,89.540,74.328
+normalized,native,1,poi,us/tile,56.36,57.578
+normalized,native,1,all,us/tile,94.658,93.078
+normalized,native,2,poi,us/tile,55.065,54.424
+normalized,native,2,all,us/tile,96.485,92.856
+normalized,native,3,poi,us/tile,63.154,121.331
+normalized,native,3,all,us/tile,99.845,159.723
+normalized,native,4,poi,us/tile,61.415,65.705
+normalized,native,4,all,us/tile,106.668,112.621
+normalized,native,5,poi,us/tile,57.157,60.462
+normalized,native,5,all,us/tile,97.766,102.128
+normalized,native,6,poi,us/tile,56.446,57.552
+normalized,native,6,all,us/tile,92.59,94.798
+two-key,wasm,1,poi,us/tile,64.058,46.140
+two-key,wasm,1,all,us/tile,116.665,93.241
+two-key,wasm,2,poi,us/tile,55.572,39.392
+two-key,wasm,2,all,us/tile,95.224,79.681
+two-key,wasm,3,poi,us/tile,52.278,35.791
+two-key,wasm,3,all,us/tile,129.246,111.114
+normalized,wasm,1,poi,us/tile,57.293,55.992
+normalized,wasm,1,all,us/tile,103.968,105.925
+normalized,wasm,2,poi,us/tile,52.607,53.34
+normalized,wasm,2,all,us/tile,100.541,97.222
+normalized,wasm,3,poi,us/tile,53.081,50.59
+normalized,wasm,3,all,us/tile,97.881,92.306
+normalized,wasm,4,poi,us/tile,50.498,49.01
+normalized,wasm,4,all,us/tile,94.213,92.591
+normalized,wasm,5,poi,us/tile,52.794,51.205
+normalized,wasm,5,all,us/tile,99.567,95.141
+normalized,wasm,6,poi,us/tile,53.552,54.078
+normalized,wasm,6,all,us/tile,95.315,95.634
+two-key,native,1,render,ms/21 frames,98.246416,93.915421
+two-key,native,2,render,ms/21 frames,90.860169,91.414675
+two-key,native,3,render,ms/21 frames,94.631253,90.955548
+two-key,native,4,render,ms/21 frames,92.226672,91.822918
+two-key,native,5,render,ms/21 frames,94.104413,91.422499
+two-key,native,6,render,ms/21 frames,102.194702,99.961292
+two-key,native,7,render,ms/21 frames,94.814374,94.839997
+two-key,native,8,render,ms/21 frames,93.433338,94.336123
+two-key,native,9,render,ms/21 frames,92.529793,92.408504
+two-key,native,10,render,ms/21 frames,92.450504,91.242833
+two-key,native,11,render,ms/21 frames,90.680543,90.359837
+two-key,native,12,render,ms/21 frames,88.844080,88.327293
+two-key,native,13,render,ms/21 frames,89.035335,88.843670
+two-key,native,14,render,ms/21 frames,88.597791,88.457494
+two-key,native,15,render,ms/21 frames,88.694457,89.275834
+two-key,native,16,render,ms/21 frames,90.002045,89.011164
+two-key,native,17,render,ms/21 frames,88.524126,88.633289
+two-key,native,18,render,ms/21 frames,89.750709,88.957379
+two-key,native,19,render,ms/21 frames,90.439248,88.373414
+two-key,native,20,render,ms/21 frames,90.305505,91.970837
+two-key,wasm,1,render,ms/21 frames,104.899670,105.452792
+two-key,wasm,2,render,ms/21 frames,98.784669,99.082499
+two-key,wasm,3,render,ms/21 frames,101.436416,99.067253
+two-key,wasm,4,render,ms/21 frames,98.013168,99.181460
+two-key,wasm,5,render,ms/21 frames,99.071210,98.678586
+two-key,wasm,6,render,ms/21 frames,98.022334,98.947665
+two-key,wasm,7,render,ms/21 frames,102.531334,97.921123
+two-key,wasm,8,render,ms/21 frames,96.671409,97.671669
+two-key,wasm,9,render,ms/21 frames,97.721547,96.830248
+two-key,wasm,10,render,ms/21 frames,98.989213,99.244126
+two-key,wasm,11,render,ms/21 frames,97.715622,96.659169
+two-key,wasm,12,render,ms/21 frames,96.679874,98.112917
+two-key,wasm,13,render,ms/21 frames,97.092083,97.235579
+two-key,wasm,14,render,ms/21 frames,96.813587,97.959710
+two-key,wasm,15,render,ms/21 frames,97.617961,101.230244
+two-key,wasm,16,render,ms/21 frames,97.665962,97.934920
+two-key,wasm,17,render,ms/21 frames,96.114840,95.809747
+two-key,wasm,18,render,ms/21 frames,97.981999,97.756622
+two-key,wasm,19,render,ms/21 frames,99.695623,98.061284
+two-key,wasm,20,render,ms/21 frames,97.617377,97.874748

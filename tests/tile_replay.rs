@@ -78,10 +78,15 @@ fn warm_scan_avoids_rebuilding_the_plan_and_owning_rows() {
     assert!(first.grouped_misses > 0 && first.grouped_misses < a.len());
     assert!(first.before_dispatch > 0);
     assert!(first.property_binds > 0);
+    assert!(first.tag_hits > 0 && first.tag_hits < first.tag_lookups);
+    assert_eq!(first.instructions, first.opcodes.values().sum::<usize>());
+    assert!(first.opcodes["ReturnMask"] > 0);
+    assert_eq!(first.vm_bails, 0);
     let warm = run(&a);
     assert_eq!((warm.matcher_plans, warm.constraint_analyses, warm.owned_features, warm.property_binds), (0, 0, 0, 0));
     assert_eq!(warm.grouped_hits + warm.tile_hits, a.len());
     assert_eq!(warm.property_hits, a.len());
+    assert_eq!((warm.tag_lookups, warm.vm_calls), (0, 0));
     assert_eq!(run(&b).property_binds, 1);
     assert_eq!(run(&a).property_binds, 1);
     assert_eq!(take().matcher_inputs, 0);

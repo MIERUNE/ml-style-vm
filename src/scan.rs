@@ -23,6 +23,8 @@ impl PreparedExpression<'_> {
         let result = if zoom.to_bits() == self.zoom.to_bits()
             && let Some(program) = &self.program
         {
+            #[cfg(feature = "internal-filter-profile")]
+            crate::filter_profile::update(|p| p.specialized_scalar += 1);
             program.eval_paint(ctx, self.zoom_input, self.palette.as_deref(), &mut local.specialized, defaults)?
         } else {
             self.expression.compiled.as_ref()?.eval_paint(ctx, zoom, None, &mut local.original, defaults)?
@@ -55,6 +57,8 @@ impl PreparedExpression<'_> {
     ) -> Result<Value, RuntimeError> {
         let same_zoom = ctx.environment.globals.zoom.to_bits() == self.zoom.to_bits();
         let result = if same_zoom && let Some(p) = &self.program {
+            #[cfg(feature = "internal-filter-profile")]
+            crate::filter_profile::update(|p| p.specialized_scalar += 1);
             let palette = match (self.palette.as_deref(), spare) {
                 (Some(colors), _) => compiler::Palette::Prepared(colors),
                 (None, Some(slot)) => compiler::Palette::Reuse(slot),

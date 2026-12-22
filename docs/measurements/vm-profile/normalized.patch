@@ -1,0 +1,79 @@
+diff --git a/src/filter_profile.rs b/src/filter_profile.rs
+--- a/src/filter_profile.rs
++++ b/src/filter_profile.rs
+@@ -6,4 +6,6 @@
+ #[derive(Debug, Default)]
+ pub struct Profile {
++    pub pair_lookups: usize,
++    pub pair_hits: usize,
+     pub matcher_inputs: usize,
+     pub matcher_plans: usize,
+diff --git a/src/compiler/tile_inputs.rs b/src/compiler/tile_inputs.rs
+--- a/src/compiler/tile_inputs.rs
++++ b/src/compiler/tile_inputs.rs
+@@ -22,4 +22,5 @@
+ #[derive(Default, Debug)]
+ pub(crate) struct BoundDictionary {
++    pub(super) pairs: Option<Box<[(u64, u64, u32, u32); 32]>>,
+     table: Weak<TagTable>,
+     slots: Vec<u8>,
+diff --git a/src/compiler/fused.rs b/src/compiler/fused.rs
+--- a/src/compiler/fused.rs
++++ b/src/compiler/fused.rs
+@@ -366,13 +366,41 @@
+         geometry: Option<&str>,
+         props: &Properties,
+-        local: Option<&mut BoundDictionary>,
++        mut local: Option<&mut BoundDictionary>,
+     ) -> FilterResult {
+         count(2);
+         let mut frame = [[0.; 2]; CAP];
+-        if self.inputs.fill(local, zoom, geometry, Some(props), &mut frame).is_some()
+-            && let Some(mask) = self.function.eval(&frame)
+-        {
+-            count(3);
+-            return FilterResult(mask as u32);
++        if self.inputs.fill(local.as_deref_mut(), zoom, geometry, Some(props), &mut frame).is_some() {
++            // The worker owns one binding per batch. All inputs, including
++            // geometry and zoom where applicable, are already in the frame.
++            let mut insert = None;
++            if self.inputs.fields.len() == 2
++                && !self.inputs.strings.is_empty()
++                && matches!(props, Properties::Tags(_))
++                && let Some(local) = local
++            {
++                let tags = frame[0][0] as u32 | ((frame[1][0] as u32) << 8);
++                let a = frame[0][1].to_bits();
++                let b = frame[1][1].to_bits();
++                let key = a.rotate_left(17) ^ b.rotate_left(28) ^ u64::from(tags);
++                let i = (key.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 59) as usize;
++                let entry =
++                    &mut local.pairs.get_or_insert_with(|| alloc::boxed::Box::new([(0, 0, 0, FALLBACK); 32]))[i];
++                #[cfg(feature = "internal-filter-profile")]
++                crate::filter_profile::update(|p| p.pair_lookups += 1);
++                if *entry == (a, b, tags, entry.3) && entry.3 != FALLBACK {
++                    #[cfg(feature = "internal-filter-profile")]
++                    crate::filter_profile::update(|p| p.pair_hits += 1);
++                    count(3);
++                    return FilterResult(entry.3);
++                }
++                insert = Some((entry, a, b, tags));
++            }
++            if let Some(mask) = self.function.eval(&frame) {
++                if let Some((entry, a, b, tags)) = insert {
++                    *entry = (a, b, tags, mask as u32);
++                }
++                count(3);
++                return FilterResult(mask as u32);
++            }
+         }
+         count(4);
+diff --git a/benches/tiles.rs b/benches/tiles.rs
+--- a/benches/tiles.rs
++++ b/benches/tiles.rs
+@@ -35,4 +35,5 @@
+             &serde_json::json!({
+                 "phase": name, "matcher_inputs":c.matcher_inputs, "matcher_plans":c.matcher_plans,
++                "pair_lookups":c.pair_lookups, "pair_hits":c.pair_hits,
+                 "constraint_analyses":c.constraint_analyses, "classified_rows":c.classified_rows,
+                 "owned_features":c.owned_features, "grouped_hits":c.grouped_hits,
