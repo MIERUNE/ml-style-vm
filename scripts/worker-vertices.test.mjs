@@ -5,9 +5,61 @@ import {GeometryPeak} from '../benches/support/worker-peak.mjs';
 import {DashRuns, replayAtlas} from '../benches/support/worker-atlas.mjs';
 import {PointCache, replayCache} from '../benches/support/worker-cache.mjs';
 import {measureTransfer} from '../benches/support/worker-transfer.mjs';
-import {measureConcurrent, recordBatch} from '../benches/support/worker-concurrent.mjs';
+import {hybridPacket, measureConcurrent, recordBatch} from '../benches/support/worker-concurrent.mjs';
 
 const live = process.env.ML_GL_JS_ROOT && process.env.ML_STYLE_SPEC;
+
+test('hybrid transfer crops a shared store once and preserves overlaps and gaps', () => {
+    const source = Uint8Array.from({length: 12}, (_, i) => i);
+    const left = source.subarray(2, 5), right = source.subarray(3, 6), tail = source.subarray(7, 8);
+    const dense = Uint8Array.of(10, 20, 30, 40).subarray(0, 3);
+    const views = [tail, dense, left, right];
+    const packet = hybridPacket(views, 50);
+    assert.deepEqual(packet, views);
+    assert.equal(packet[1], dense);
+    // The enclosing span is [2, 8), exactly half the original capacity.
+    assert.equal(packet[0].buffer.byteLength, 6);
+    assert.notEqual(packet[0].buffer, source.buffer);
+    assert.equal(packet[0].buffer, packet[2].buffer);
+    assert.equal(packet[2].buffer, packet[3].buffer);
+    assert.equal(packet[0].byteOffset, 5);
+    packet[2][1] = 99;
+    assert.equal(packet[3][0], 99);
+    assert.equal(source[3], 3);
+    for (const [i, view] of hybridPacket(views, 51).entries()) assert.equal(view, views[i]);
+    assert.equal(hybridPacket([source], 0)[0], source);
+    assert.equal(hybridPacket([left], 100)[0], left);
+    assert.deepEqual(hybridPacket([], 50), []);
+});
+
+test('hybrid acknowledgements restore only moved stores across all six orders', async () => {
+    const script = new URL('data:text/javascript,' + encodeURIComponent(`
+        import {serveTiles} from '${import.meta.resolve('../benches/support/worker-concurrent.mjs')}';
+        serveTiles(input => ({
+            tile: {buffers: [input.subarray(2, 5), input.slice(7), input.subarray(3, 6)]},
+            request: {dependencies: {}, bytes: 0}, wasm: 64,
+        }), tile => tile.buffers, false);
+    `));
+    const input = Uint8Array.from({length: 12}, (_, i) => i);
+    const options = {
+        script, styleFile: 'fixture', tiles: [input], rounds: 6, limit: 1, resolve: () => ({}),
+        reference: () => ({positions: {}, buffers: [input.subarray(2, 5), input.slice(7), input.subarray(3, 6)]}),
+    };
+    const result = await measureConcurrent({...options, sparePercent: 50});
+    assert.equal(result.bytes, 11);
+    assert.equal(result.directBytes, 17);
+    assert.deepEqual(result.hybrid, {sparePercent: 50, stores: 2, copiedStores: 1, copiedBytes: 4, bytes: 9});
+    assert.equal(result.peakBytes.hybridBuffers, 21);
+    assert.equal(result.peakBytes.hybridReceived, 9);
+    assert.equal(result.peakBytes.cloneBuffers, undefined);
+    for (const key of ['transfer', 'direct', 'hybrid']) {
+        assert.equal(result.ms[key + 'Cost'].samples, 6);
+        assert(result.ms[key + 'Cost'].median >= result.ms[key].median);
+    }
+    for (const sparePercent of [-1, 101, 0.1, NaN]) {
+        await assert.rejects(measureConcurrent({...options, sparePercent}), /WORKER_SPARE_PERCENT/);
+    }
+});
 
 test('batch peaks use simultaneous bytes and keep heap changes separate from backing stores', () => {
     const peaks = {};
@@ -20,6 +72,13 @@ test('batch peaks use simultaneous bytes and keep heap changes separate from bac
         waitingUsed: 50, waitingCapacity: 100, waitingRuns: 32, waitingHeapDelta: 10,
         readyUsed: 50, readyCapacity: 100, readyHeapDelta: 10, transferBuffers: 110, cloneBuffers: 150,
     });
+    const mixed = {};
+    const packed = first.map(row => ({...row, hybrid: {bytes: row.used, copiedBytes: row.used}}));
+    const direct = [{...second[0], hybrid: {bytes: 50, copiedBytes: 0}}];
+    recordBatch(mixed, first, packed, false);
+    recordBatch(mixed, second, direct, false);
+    assert.equal(mixed.hybridBuffers, 110);
+    assert.equal(mixed.hybridReceived, 50);
 });
 
 test('concurrent delivery counts shared stores once and includes the final partial batch', async () => {
@@ -56,6 +115,12 @@ test('concurrent delivery counts shared stores once and includes the final parti
         assert.equal(result.ms[key + 'Batch'].samples, 2);
         assert(result.ms[key].p95 >= result.ms[key].median);
     }
+    // The reference owns compact slices. The workers share a store with an
+    // internal gap per nonempty tile, which even a zero threshold preserves.
+    const mixed = await measureConcurrent({...options, sparePercent: 0});
+    assert.deepEqual(mixed.hybrid, {sparePercent: 0, stores: 2, copiedStores: 0, copiedBytes: 0, bytes: 7});
+    assert.equal(mixed.ms.hybridCost.samples, 6);
+    assert.equal(mixed.ms.hybridBatch.samples, 2);
     for (const limit of [0, -1, 0.5, Infinity]) {
         await assert.rejects(measureConcurrent({...options, limit}), /WORKER_IN_FLIGHT/);
     }
@@ -256,7 +321,8 @@ function run(input, mode, style = 'worker-lines', limit = 4) {
     ], {
         input, encoding: 'utf8',
         env: {...process.env, WARMUP: '0', ROUNDS: '1',
-            WORKER_HEAP: mode === '--concurrent' ? '1' : profile, WORKER_IN_FLIGHT: '2',
+            WORKER_HEAP: ['--concurrent', '--hybrid'].includes(mode) ? '1' : profile, WORKER_IN_FLIGHT: '2',
+            WORKER_SPARE_PERCENT: '50',
             WORKER_PEAK: ['--dashes', '--bounded'].includes(mode) ? '1' : profile,
             WORKER_TRANSFER: profile, WORKER_CACHE_POINTS: String(limit)},
     }));
@@ -348,6 +414,15 @@ test('shared MVT inputs preserve dynamic lines, both dash buffers and clipped di
     assert.equal(delivery.peakBytes.waitingRuns, deferred.atlas.peakRunBytes);
     assert.equal(delivery.peakBytes.cloneBuffers - delivery.peakBytes.transferBuffers, delivery.bytes);
     assert(Number.isFinite(delivery.peakBytes.readyHeapDelta));
+    const mixed = run(tile, '--hybrid');
+    assert.equal(mixed.geometryLoads, deferred.geometryLoads.firstFit);
+    assert.equal(mixed.delivery.directBytes, delivery.directBytes);
+    assert.equal(mixed.delivery.bytes, delivery.bytes);
+    const {hybrid, peakBytes} = mixed.delivery;
+    assert(hybrid.copiedStores > 0 && hybrid.copiedStores < hybrid.stores);
+    assert.equal(peakBytes.hybridBuffers, delivery.directBytes + hybrid.copiedBytes);
+    assert.equal(peakBytes.hybridReceived, hybrid.bytes);
+    assert(hybrid.bytes >= delivery.bytes && hybrid.bytes < delivery.directBytes);
     // Seven spans and IDs, two offset tables (6 + 3 entries), eleven tag pairs.
     const copied = 7 * (12 + 8) + (6 + 3) * 4 + 11 * 8;
     assert.equal(cache.retainedInputBytes.reuse.indexBytes.median, 0);
