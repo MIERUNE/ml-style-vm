@@ -36,24 +36,30 @@ PROPTEST_RNG_SEED=20261222 PROPTEST_CASES=256 ML_STYLE_SPEC="$PKG" \
   --example expression_replay -- --include-ignored
 ```
 
-## Image slices near an odd exponent
+## Slice indices near integer angles
 
-The CI witness from #129 was a resolved image built from the last character
-of `"0"`. Its slice ended at `(-Infinity) ^ acos(cos(-1))`. The sign of the
-result depends on whether the exponent is exactly 1. At 1 the slice is
-empty and yields null. At either adjacent double it keeps the image name.
+Two CI witnesses from #129 use `acos(cos(±1))`. The resolved image took
+the last character of `"0"` with an end index of `(-Infinity) ^ acos(cos(-1))`.
+At 1 that power is negative infinity so the slice is empty and yields null.
+Either adjacent double gives positive infinity and keeps the image name.
 On macOS arm64, Node 26.13.0 and Rust 1.100.1 both returned
-`0.9999999999999999` on the PR and on `90ddf74`.
+`0.9999999999999999` on the PR and on `90ddf74` with the default features.
 
-The replay labels a difference `slice-exponent-rounding` only after observing
-the negative infinite base and equal input to the trigonometric calculation,
-an actual one-ULP difference adjacent to 1, and both engines reproducing both
-original outputs when given the same two explicit exponents. The original
-expression and the three fixed exponents run in the property suite. Reproduce
-with the pinned package in `PKG`.
+The second witness sliced `[1,2,3,4]` starting at `acos(cos(n / n))` with
+`n = -2.5`. Truncating the angle gave index 0 in Rust and 1 in JS on Ubuntu.
+
+The replay labels a difference `slice-angle-rounding` only after checking
+equal input to the trigonometric calculation, an observed one-ULP difference
+that crosses the integer boundary (or changes the parity test at 1 with a
+negative infinite base), and both engines reproducing both original outputs
+with explicit angles. Numbers inside arrays must match bit for bit. Tests
+model both host rounding directions and reject an unrelated value change.
+Reproduce with the pinned package in `PKG`.
 
 ```sh
 ML_STYLE_SPEC="$PKG" cargo test --locked --features 'internal-testing internal-verify-vm archive' \
+  --test expression_properties --example expression_replay -- slice_
+ML_STYLE_SPEC="$PKG" cargo test --locked --no-default-features \
   --test expression_properties --example expression_replay -- slice_
 ```
 

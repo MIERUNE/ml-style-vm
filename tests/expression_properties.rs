@@ -601,6 +601,15 @@ fn array_spec(item_ty: &str, default: J) -> J {
 }
 
 #[test]
+fn array_slice_at_integer_angle() {
+    let spec = array_spec("number", json!([]));
+    let angle = json!(["acos", ["cos", ["/", ["get", "n"], ["get", "n"]]]]);
+    for start in [angle, json!(1_f64.next_down()), json!(1.)] {
+        check_expression(&json!(["slice", ["literal", [1, 2, 3, 4]], start]), &spec).unwrap();
+    }
+}
+
+#[test]
 fn resolved_image_slice_at_odd_infinite_power() {
     let spec = data_spec("resolvedImage", json!(""));
     let expression = |end: J| json!(["slice", ["to-string", 0], -1, ["^", ["/", -1, 0], end]]);
