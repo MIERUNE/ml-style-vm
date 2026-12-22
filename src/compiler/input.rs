@@ -175,7 +175,6 @@ impl InputLayout {
             .any(|v| matches!(v, ContextInput::Global { .. } | ContextInput::SupportedScriptGlobal(_)))
     }
 
-    #[cfg(feature = "internal-verify-vm")]
     pub(super) fn reads_supported_script(&self) -> bool {
         self.context_inputs.iter().any(|v| {
             matches!(
@@ -314,14 +313,14 @@ impl InputLayout {
                         InputTransform::Number => [NUM, value.to_js_number()],
                         InputTransform::SupportedScript => match value {
                             crate::PropertyRef::String(s) => [BOOL, flag(script_ok(&s))],
-                            _ => [OTHER, 0.],
+                            _ => return None,
                         },
                         InputTransform::SupportedScriptStringify => match value {
                             crate::PropertyRef::String(s) => [BOOL, flag(script_ok(&s))],
                             v @ (crate::PropertyRef::Null
                             | crate::PropertyRef::Number(_)
                             | crate::PropertyRef::Bool(_)) => [BOOL, flag(script_ok(&v.to_js_string()))],
-                            _ => [OTHER, 0.],
+                            _ => return None,
                         },
                     }
                 }
@@ -340,7 +339,7 @@ impl InputLayout {
                 ContextInput::SupportedScriptLiteral(text) => [BOOL, flag(script_ok(text))],
                 ContextInput::SupportedScriptGlobal(key) => match ctx.environment.globals.lookup_state(key, defaults) {
                     Value::String(s) => [BOOL, flag(script_ok(s))],
-                    _ => [OTHER, 0.],
+                    _ => return None,
                 },
             };
         }

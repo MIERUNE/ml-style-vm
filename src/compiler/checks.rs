@@ -1096,6 +1096,83 @@ fn multi_arm_select_match_deduplicates_shared_arms_and_fallback() {
 }
 
 #[test]
+#[cfg(feature = "internal-testing")]
+fn supported_script_paint_verification_queries_the_host_once_per_sample() {
+    let expr = compile_expression(
+        &json!(["case", ["is-supported-script", ["get", "name"]], 20, 10]),
+        &json!({"type": "number"}),
+        None,
+    )
+    .unwrap();
+    let prepared = expr.prepare_zoom(3.);
+    let f = feature(json!({"name":"label"}));
+    let calls = core::cell::Cell::new(0);
+    let check = |s: &str| {
+        assert_eq!(s, "label");
+        calls.set(calls.get() + 1);
+        calls.get() == 1
+    };
+    let env = crate::Environment::at_zoom(3.).with_supported_script(&check);
+    let ctx = env.context().with_feature(&f);
+    let mut bindings = crate::scan::PreparedBindings::default();
+    for expected in [20., 10.] {
+        let Some(PaintSample::Number(value)) = prepared.paint_sample(&ctx, &mut bindings) else {
+            panic!("expected a compiled paint sample");
+        };
+        assert_eq!(value, expected);
+    }
+    assert_eq!(calls.get(), 2);
+}
+
+#[test]
+fn supported_script_repeated_inputs_keep_occurrences_in_order() {
+    let f = feature(json!({"name": "same"}));
+    let calls = core::cell::Cell::new(0);
+    let check = |s: &str| {
+        assert_eq!(s, "same");
+        calls.set(calls.get() + 1);
+        calls.get() == 1
+    };
+    let env = crate::Environment::default().with_supported_script(&check);
+    let input = json!(["==", ["is-supported-script", ["get", "name"]], ["is-supported-script", ["get", "name"]]]);
+    let expr = compile_expression(&input, &json!({"type":"boolean"}), None).unwrap();
+    let result = expr.try_evaluate(&env.context().with_feature(&f)).unwrap();
+    assert_eq!(calls.get(), 2);
+    assert_eq!(result.as_bool(), Some(false));
+}
+
+#[test]
+fn supported_script_does_not_run_after_an_earlier_error() {
+    let f = feature(json!({}));
+    let calls = core::cell::Cell::new(0);
+    let check = |_: &str| {
+        calls.set(calls.get() + 1);
+        true
+    };
+    let env = crate::Environment::default().with_supported_script(&check);
+    let input = json!(["==", ["boolean", ["get", "missing"]], ["is-supported-script", "never"]]);
+    let expr = compile_expression(&input, &json!({"type":"boolean"}), None).unwrap();
+    assert!(expr.try_evaluate(&env.context().with_feature(&f)).is_err());
+    assert_eq!(calls.get(), 0);
+}
+
+#[test]
+fn supported_script_does_not_repeat_on_a_failed_guard() {
+    let f = feature(json!({}));
+    let calls = core::cell::Cell::new(0);
+    let check = |_: &str| {
+        calls.set(calls.get() + 1);
+        calls.get() == 1
+    };
+    let env = crate::Environment::default().with_supported_script(&check);
+    let input = json!(["case", ["is-supported-script", "once"], ["number", ["get", "missing"]], 10]);
+    let expr = compile_expression(&input, &json!({"type":"number"}), None).unwrap();
+    let result = expr.try_evaluate(&env.context().with_feature(&f));
+    assert_eq!(calls.get(), 1);
+    assert!(result.is_err());
+}
+
+#[test]
 fn supported_script_compiles_unconditional_checks_and_keeps_conditional_callbacks_lazy() {
     let compiled_cases = [
         ("boolean", json!(["is-supported-script", ["get", "name"]]), None),

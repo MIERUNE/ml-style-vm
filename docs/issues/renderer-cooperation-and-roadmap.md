@@ -70,7 +70,19 @@ checks selected values on decoded tiles and does not yet produce typed columns.
 *(Resolved on `main`: `RootProperties::from_style` / `Environment` evaluation, `Layer::global_state_keys` / `feature_state_keys` / `GlobalState::changed_keys`, literal `feature-state` VM compilation, `Layer::property_plan`, `PropertyPlan::dependencies`, `FeatureParts` scans, `Value` typed accessors / `cache_eq` / `structural_eq`, `ClusterProperty`, `Style::parse_owned`, and `TileJson::sparse`/`attribution`. `TiledSource::volatile` remains deferred until a renderer requires local cache control.)*
 
 ### 1.1 Keep `is-supported-script` and dynamic `GlobalState` on the VM fast path
-- **Status**: Dynamic `GlobalState` reads (`ContextInput::Global`) and unconditional `is-supported-script` predicates on literals, properties, `to-string` properties, and `global-state` (`ContextInput::SupportedScript*` / `InputTransform::SupportedScript*`) now compile into bytecode without adding VM opcodes. Conditionally reached `is-supported-script` calls stay on the tree evaluator so stateful host callbacks are never invoked on untaken branches.
+Dynamic `GlobalState` reads and single unconditional `is-supported-script`
+predicates use context inputs in the VM. The predicate accepts literals,
+properties, stringified scalar properties and global strings. It can also
+select constant numeric or color results. The compiler keeps a program on
+the tree if a host call could be skipped, repeated, or followed by a guard
+or another operation that could restart evaluation. Each source occurrence
+must see the host response in evaluation order.
+
+With `internal-verify-vm`, scalar and paint verification replay the single
+observed query when checking the tree. A missing, additional or different
+query fails verification. Exercise callback counts, failed guards, skipped
+branches, paint samples and archive round trips with
+`cargo test --locked --features 'internal-testing internal-verify-vm archive' --lib supported_script`.
 - **Remaining**: Folding runtime `GlobalState` overrides into zoom-specialized `PropertyPlan::scan` / `FilterPlan::scan` programs without invalidating the compiled `Layer`, or lazily invoking `supported_script` inside conditional branches if a workload warrants a dedicated opcode.
 
 ### 1.2 Zoom-interval specialization for `RootProperties` (`projection`, `sky`, `light`)

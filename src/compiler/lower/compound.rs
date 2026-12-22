@@ -77,6 +77,11 @@ impl Lowering<'_> {
                 r
             }
             ("is-supported-script", Boolean) if args.len() == 1 && !self.conditional => {
+                // Context slots are deduplicated. Two occurrences must still
+                // observe two calls, even when they ask about the same text.
+                if self.inputs.reads_supported_script() {
+                    return None;
+                }
                 let raw = unwrapped(&args[0])?;
                 let (stringify, inner) = match &raw.node {
                     Node::Assertion { args: inner, .. } if raw.ty == Type::String && inner.len() == 1 => {
@@ -109,12 +114,8 @@ impl Lowering<'_> {
                         _ => return None,
                     }
                 };
-                let ok = self.arena.test(slot, BOOL);
-                if let Some(v) = on_error {
-                    self.arena.branch(ok, self.arena.data(slot), self.arena.lit(flag(v)))
-                } else {
-                    self.arena.guard(ok, self.arena.data(slot))
-                }
+                // Invalid inputs bail out of fill_context before invoking the host.
+                self.arena.data(slot)
             }
             ("filter-==" | "filter-type-==", Boolean) => {
                 let field = if name == "filter-==" { prop(&args[0])? } else { InputField::Geometry };
