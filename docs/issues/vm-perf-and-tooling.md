@@ -15,32 +15,41 @@ cleared both targets on two tiles. The [129-tile trial](../measurements/poi-trav
 found smaller gains on native, a Wasm improvement and regressions on
 one-key groups. With stable slots and visibility included, the
 [two-key prototype](../measurements/poi-traversal.md#integrated-results)
-reduced total filter time by 9.2% native and 17.8% Wasm. Check actual
-renderer cache misses and temporary memory before changing dispatch.
+reduced total filter time by 9.2% native and 17.8% Wasm.
+
+The [2026-12-22 follow-up](../measurements/vm-profile/README.md) found
+that the shared scan ran on six of 21 frames. The 8 KiB temporary table
+improved isolated filtering, with no measurable gain in the renderer.
+Keep the current dispatch. The normalized two-input cache saved 12% of
+VM calls but just 2.1% of instructions across 129 tiles. Reconsider it
+if a real style frequently repeats inputs to expensive fused programs.
 Liberty still favors investigation of transportation.
 
 ## Proposed scope
 
-- **VM fallback and compilation telemetry**: Provide an inspection/diagnostic
-  report (behind a CLI tool or feature flag) that summarizes, for any style
-  document, which filters and paint/layout expressions compiled to bytecode vs.
-  fell back to the tree evaluator—and the exact reason (unsupported operator,
-  `TEMPS` limit, `Ranges` > 64 cuts, dynamic lookup, etc.). This directs VM
-  coverage work toward the highest-impact real-world patterns.
-- **Tile-dictionary pre-evaluation over `TagTable`**: In MVT tiles, thousands of
+- [x] **VM fallback and compilation telemetry.** With `internal-filter-profile`,
+  `paths --zoom Z` reports initial and prepared backends, camera-only
+  exclusions and the first recorded reason for tree evaluation. The
+  filter and tile benchmarks count executed opcodes, failed guards,
+  nonfinite results, specialized calls and cache reuse. See the
+  [commands and limits](../measurements/vm-profile/README.md#what-the-counters-measure).
+- [ ] **Explain missed optimizations within compiled programs.** A failed
+  `Ranges` attempt can still emit ordinary bytecode. Track these cases
+  separately from tree fallbacks if they account for substantial work.
+- [ ] **Tile-dictionary pre-evaluation over `TagTable`.** In MVT tiles, thousands of
   features often reference a small dictionary of distinct property values. For
   pure single-key predicates or `match` maps over a `TagTable`, evaluate each
   distinct dictionary entry once per tile into a compact bitset or lookup table
   instead of re-evaluating per feature.
-- **Deterministic instruction-count benchmarking in CI**: Wall-clock benchmarks
+- [ ] **Deterministic instruction-count benchmarking in CI.** Wall-clock benchmarks
   on shared CI runners are noisy. Add an instruction-count / cache-simulated
   benchmark lane (e.g., `gungraun` / `iai-callgrind` on Linux) alongside
   `benches/wasm.ts` so small wins and regressions (1–3%) are reliably detected
   per PR.
-- **Cross-repo `ml2drender` integration benchmark script**: Provide a
-  reproducible script that patches `ml-style-vm` into a local `ml2drender`
-  checkout and runs paired WASM benchmarks, closing the feedback loop between
-  evaluator changes and end-to-end rendering latency.
+- [x] **Paired renderer check for the two-key trial.** The
+  [offline native and Wasm probe](../measurements/vm-profile/README.md#reproduce)
+  patches an isolated `ml2drender` export and compares RGBA buffers,
+  resource preparation and drawing. Broader style coverage remains open.
 
 ## Checks before adoption
 

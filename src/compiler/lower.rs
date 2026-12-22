@@ -74,7 +74,12 @@ pub(super) struct Lowering<'a> {
 impl InputLayout {
     pub(super) fn count_node(&mut self) -> Option<()> {
         self.nodes += 1;
-        (self.nodes <= 256).then_some(())
+        if self.nodes > 256 {
+            #[cfg(feature = "internal-filter-profile")]
+            diagnostics::reject(diagnostics::Fallback::NodeLimit);
+            return None;
+        }
+        Some(())
     }
 }
 
@@ -114,7 +119,17 @@ impl Lowering<'_> {
     pub(super) fn constant(&mut self, k: ResultKind, v: &Value) -> Option<NodeId> {
         self.encode_constant(k, v).map(|x| self.arena.lit(x))
     }
+    #[inline(always)]
     pub(super) fn lower(&mut self, e: &Expr, k: ResultKind) -> Option<NodeId> {
+        let value = self.lower_node(e, k);
+        #[cfg(feature = "internal-filter-profile")]
+        if value.is_none() {
+            diagnostics::reject(diagnostics::unsupported(e));
+        }
+        value
+    }
+
+    fn lower_node(&mut self, e: &Expr, k: ResultKind) -> Option<NodeId> {
         // Only the boolean connectives pass this on to their operands.
         let on_error = self.on_error.take();
         self.inputs.count_node()?;

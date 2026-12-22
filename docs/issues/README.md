@@ -11,7 +11,7 @@ experiments and reproduction steps.
 | --- | --- | --- |
 | [Renderer API priorities](renderer-cooperation-and-roadmap.md) | Check drawable row selection, worker transfer costs and frame time with typed paint columns. | [Composite paint](../measurements/composite-endpoints.md) |
 | [GL JS call sites](gl-js-api.md) | Check worker scheduling, layout sharing and symbol handling. | [Layer edits](../measurements/layer-edits/README.md) |
-| [VM performance and tools](vm-perf-and-tooling.md) | Explain fallback causes and test dictionary reuse and dispatch thresholds. | [Filter profile](../measurements/filter-profile.md) |
+| [VM performance and tools](vm-perf-and-tooling.md) | Investigate missed bytecode optimizations and test dictionary reuse and dispatch thresholds. | [VM diagnostics](../measurements/vm-profile/README.md) and [filter profile](../measurements/filter-profile.md) |
 | [Renderer benchmarks](renderer-benchmark.md) | Validate comparable workloads on dense and sparse tiles. | [Decoded inputs](../measurements/renderer.md) and [JS output](../measurements/boundary.md) |
 
 ## Hardening and verification

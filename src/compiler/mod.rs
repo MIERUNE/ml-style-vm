@@ -18,6 +18,8 @@ pub(crate) use bytecode::Tape;
 mod color_match;
 pub(crate) use color_match::{Palette, ScanColors};
 mod cse;
+#[cfg(feature = "internal-filter-profile")]
+pub(crate) mod diagnostics;
 mod function;
 pub mod fused;
 mod input;
@@ -223,6 +225,8 @@ impl Program {
     ) -> Option<Arc<Self>> {
         // Camera expressions are evaluated once per layer, not per feature.
         if inputs.camera_only() {
+            #[cfg(feature = "internal-filter-profile")]
+            diagnostics::reject(diagnostics::Fallback::CameraOnly);
             return None;
         }
         let function = Function::build(arena, ir, &inputs, 0)?;
@@ -252,6 +256,11 @@ impl Program {
     ) -> Option<f64> {
         let props = ctx.properties();
         if let Some(x) = self.function.results.lookup(&self.inputs.binding, local.as_deref(), props) {
+            #[cfg(feature = "internal-filter-profile")]
+            crate::filter_profile::update(|p| {
+                p.string_lookups += 1;
+                p.string_hits += 1;
+            });
             Some(x)
         } else {
             let mut frame = [[0.; 2]; CAP];
@@ -370,6 +379,8 @@ fn dispatch_label(
     ctx: &EvalContext,
 ) -> Option<Value> {
     count(2);
+    #[cfg(feature = "internal-filter-profile")]
+    crate::filter_profile::update(|p| p.label_calls += 1);
     let Some(formatted) = label.evaluate(ctx.properties()?) else {
         count(4);
         return None;
