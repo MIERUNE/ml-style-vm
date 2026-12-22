@@ -1292,3 +1292,223 @@ fn supported_script_compiles_unconditional_checks_and_keeps_conditional_callback
         assert!(!layer.filter().unwrap().evaluate(&env.context().with_feature(&f_bad)).is_truthy());
     }
 }
+
+#[test]
+fn equality_over_case_match_coalesce_and_asserted_string() {
+    let inputs = [
+        // Case mixing literal and get produces Node::Assertion(Type::String) on the get arm.
+        json!(["==", ["case", ["has", "a"], "x", ["has", "b"], ["get", "c"], "y"], "x"]),
+        json!(["!=", ["case", ["has", "a"], "x", ["has", "b"], ["get", "c"], "y"], "y"]),
+        json!(["==", ["match", ["get", "k"], ["p", "q"], "hit", "r", ["get", "c"], "miss"], "hit"]),
+        json!(["!=", ["match", ["get", "k"], "p", "hit", "miss"], "miss"]),
+        json!(["==", ["coalesce", ["get", "c"], ["get", "d"], "z"], "z"]),
+        json!(["!=", ["coalesce", ["get", "c"], ["get", "d"], "z"], "z"]),
+        json!(["==", ["string", ["get", "c"]], "x"]),
+        json!(["!=", ["string", ["get", "c"]], "x"]),
+        json!(["!", ["==", ["string", ["get", "c"]], "x"]]),
+        json!(["all", ["has", "b"], ["==", ["case", ["has", "a"], "x", ["get", "c"]], "x"]]),
+    ];
+    let samples = [
+        json!({}),
+        json!({"a": 1}),
+        json!({"b": true, "c": "x"}),
+        json!({"b": true, "c": "y"}),
+        json!({"b": true, "c": 42}),
+        json!({"b": true, "c": null}),
+        json!({"b": true, "c": [1]}),
+        json!({"k": "p"}),
+        json!({"k": "r", "c": "hit"}),
+        json!({"k": "r", "c": 99}),
+        json!({"k": "other", "d": "z"}),
+        json!({"c": null, "d": "x"}),
+        json!({"c": "z"}),
+    ];
+    let mut filters = Vec::new();
+    for input in &inputs {
+        let [tree, ir, vm] = expressions(input, "boolean");
+        assert!(vm_instructions(&vm).is_some(), "expected VM bytecode for {input}");
+        for data in &samples {
+            for f in [feature(data.clone()), object_feature(data.clone())] {
+                let ctx = EvalContext::new(&f);
+                let expected = tree.try_evaluate(&ctx);
+                for expr in [&ir, &vm] {
+                    assert!(same_result(&expr.try_evaluate(&ctx), &expected), "{input} {data}");
+                }
+            }
+        }
+        filters.push(crate::compile_filter(input, None).unwrap());
+    }
+    let refs: Vec<_> = filters.iter().collect();
+    let batches = fused::FilterBatch::compile(&refs);
+    assert!(!batches.is_empty());
+    for data in &samples {
+        let f = feature(data.clone());
+        let ctx = EvalContext::new(&f);
+        for (range, batch) in &batches {
+            let mask = batch.evaluate(10., GeometryType::Point, &f.properties);
+            for (slot, filter) in batch.slots().zip(&filters[range.clone()]) {
+                assert_eq!(
+                    mask.get(slot),
+                    Some(filter.eval_tree(&ctx).is_ok_and(|v| v.is_truthy())),
+                    "{data} slot {slot:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn large_match_with_dynamic_arms_uses_lookup_dispatch() {
+    let labels_a: Vec<_> = (0..40).map(|i| format!("a{i}")).collect();
+    let labels_b: Vec<_> = (0..40).map(|i| format!("b{i}")).collect();
+    let labels_c: Vec<_> = (0..20).map(|i| format!("c{i}")).collect();
+    // Single dynamic arm with >32 string labels (uses boolean Lookup without Bind).
+    let single = json!(["match", ["get", "kind"], labels_a, ["<=", ["get", "rank"], 5], false]);
+    // Multi-arm dynamic match nested inside another multi-arm dynamic match (exercises nested Op::Bind).
+    let nested = json!([
+        "match",
+        ["get", "kind"],
+        labels_a,
+        [
+            "match",
+            ["get", "sub"],
+            labels_c,
+            ["+", ["number", ["get", "v"], 1], 10],
+            "x",
+            20,
+            ["number", ["get", "v"], 0]
+        ],
+        labels_b,
+        ["*", ["number", ["get", "v"], 2], 3],
+        -1
+    ]);
+    // Boolean multi-arm dynamic match in a filter (exercises Op::Bind in bytecode::Emitter::branch).
+    let filter_multi = json!([
+        "all",
+        ["has", "kind"],
+        [
+            "match",
+            ["get", "kind"],
+            labels_a,
+            ["<=", ["number", ["get", "rank"], 99], 5],
+            labels_b,
+            [">=", ["number", ["get", "rank"], 0], 10],
+            false
+        ]
+    ]);
+    for (input, ty) in [(&single, "boolean"), (&nested, "number"), (&filter_multi, "boolean")] {
+        let [tree, ir, vm] = expressions(input, ty);
+        assert!(vm_instructions(&vm).is_some(), "expected VM bytecode for {input}");
+        let Code::Tree(ops, ..) = &ir.compiled.as_ref().unwrap().function.code else { unreachable!() };
+        assert!(ops.iter().any(|op| matches!(op, Op::Lookup(..))), "expected Op::Lookup for {input}");
+        for data in [
+            json!({}),
+            json!({"kind": "a0", "sub": "c0", "v": 4, "rank": 3}),
+            json!({"kind": "a39", "sub": "x", "v": 4, "rank": 6}),
+            json!({"kind": "a15", "sub": "other", "v": 7, "rank": "bad"}),
+            json!({"kind": "b0", "v": 5, "rank": 10}),
+            json!({"kind": "b39", "rank": 2}),
+            json!({"kind": "other", "rank": 1}),
+            json!({"kind": 123, "rank": 1}),
+        ] {
+            for f in [feature(data.clone()), object_feature(data.clone())] {
+                let ctx = EvalContext::new(&f);
+                let expected = tree.try_evaluate(&ctx);
+                for expr in [&ir, &vm] {
+                    assert!(same_result(&expr.try_evaluate(&ctx), &expected), "{ty} {data}");
+                }
+            }
+        }
+    }
+    let compiled_single = crate::compile_filter(&single, None).unwrap();
+    let compiled_filter = crate::compile_filter(&filter_multi, None).unwrap();
+    let batches = fused::FilterBatch::compile(&[&compiled_single, &compiled_filter]);
+    assert_eq!(batches.len(), 1);
+    let slots: Vec<_> = batches[0].1.slots().collect();
+    for data in [
+        json!({"kind": "a0", "rank": 3}),
+        json!({"kind": "a0", "rank": 9}),
+        json!({"kind": "b12", "rank": 12}),
+        json!({"kind": "b12", "rank": 2}),
+        json!({"kind": "other", "rank": 3}),
+    ] {
+        let f = feature(data.clone());
+        let ctx = EvalContext::new(&f);
+        let mask = batches[0].1.evaluate(10., GeometryType::Point, &f.properties);
+        assert_eq!(mask.get(slots[0]), Some(compiled_single.eval_tree(&ctx).is_ok_and(|v| v.is_truthy())), "{data}");
+        assert_eq!(mask.get(slots[1]), Some(compiled_filter.eval_tree(&ctx).is_ok_and(|v| v.is_truthy())), "{data}");
+    }
+}
+
+#[test]
+fn match_with_case_and_match_inputs_and_coerced_string_eq() {
+    let inputs = [
+        (
+            "number",
+            json!([
+                "match",
+                [
+                    "case",
+                    ["match", ["geometry-type"], "LineString", true, false],
+                    ["match", ["get", "kind"], ["a", "b"], "one", "c", "two", "none"],
+                    "none"
+                ],
+                "one",
+                ["-", 360, ["number", ["get", "angle"], 0]],
+                0
+            ]),
+        ),
+        (
+            "boolean",
+            json!([
+                ">",
+                [
+                    "match",
+                    ["case", ["==", ["get", "k"], "x"], "s1", ["has", "h"], ["get", "s"], "s2"],
+                    ["s1", "s3"],
+                    10,
+                    ["number", ["get", "n"], 0]
+                ],
+                5
+            ]),
+        ),
+        (
+            "number",
+            json!([
+                "match",
+                ["case", ["==", ["get", "k"], "x"], ["get", "a"], ["coalesce", ["get", "b"], ["get", "c"]]],
+                "hit",
+                1,
+                "alt",
+                2,
+                0
+            ]),
+        ),
+        ("boolean", json!(["==", ["to-string", ["get", "n"]], "42"])),
+        ("boolean", json!(["==", ["to-string", ["string", ["match", ["get", "k"], "x", "hit", "miss"]]], "hit"])),
+    ];
+    let samples = [
+        json!({}),
+        json!({"kind": "a", "angle": 90, "k": "x", "a": "hit", "n": 42}),
+        json!({"kind": "c", "angle": 45, "h": 1, "s": "s3", "b": "alt", "n": 3}),
+        json!({"kind": "other", "h": 1, "s": 123, "c": "hit", "n": 8}),
+        json!({"kind": "b", "s": "other", "n": null}),
+        json!({"n": [1, 2]}),
+    ];
+    for (ty, input) in &inputs {
+        let [tree, ir, vm] = expressions(input, ty);
+        assert!(vm_instructions(&vm).is_some(), "expected VM bytecode for {input}");
+        for data in &samples {
+            for geom in [GeometryType::Point, GeometryType::LineString] {
+                for mut f in [feature(data.clone()), object_feature(data.clone())] {
+                    f.geometry_type = Some(geom);
+                    let ctx = EvalContext::new(&f);
+                    let expected = tree.try_evaluate(&ctx);
+                    for expr in [&ir, &vm] {
+                        assert!(same_result(&expr.try_evaluate(&ctx), &expected), "{input} {geom:?} {data}");
+                    }
+                }
+            }
+        }
+    }
+}

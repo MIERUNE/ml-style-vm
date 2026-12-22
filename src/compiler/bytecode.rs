@@ -519,6 +519,12 @@ impl<'a> Emitter<'a> {
             return self.emit(Insn::NumberTest(pack_cmp(slot as u8, c), k, yes, no));
         }
         match expr {
+            Op::Bind { value, local, body } => {
+                *self.saved.get_mut(d as usize)? = Some(&self.nodes[*local]);
+                let body = self.branch(&self.nodes[*body], d + 1, yes, no)?;
+                let save = self.emit(Insn::Save(d, body))?;
+                self.value(&self.nodes[*value], d, save)
+            }
             Op::Const(n) => Some(if *n != 0. { yes } else { no }),
             Op::Guard(cond, val) => {
                 let pass = self.branch(&self.nodes[*val], d, yes, no)?;
