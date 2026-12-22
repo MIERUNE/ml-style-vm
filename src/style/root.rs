@@ -1,7 +1,7 @@
 //! Properties evaluated once per camera position, without a feature.
 use super::{DiagnosticCode, Light, Projection, PropertyName, Sky, Terrain};
 use crate::Object;
-use crate::{Dependencies, Node, PropValue, Spec, Value};
+use crate::{Dependencies, Node, PropertyValue, Spec, Value};
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::string::ToString;
@@ -54,7 +54,7 @@ pub trait RootKey: Section + Copy + Eq + core::fmt::Debug + for<'a> PropertyName
 /// ```
 #[derive(Debug)]
 pub struct RootProperties<K: RootKey> {
-    values: Box<[Option<PropValue>]>,
+    values: Box<[Option<PropertyValue>]>,
     key: PhantomData<K>,
 }
 
@@ -97,7 +97,7 @@ impl<K: RootKey> RootProperties<K> {
     /// Look up a property by key or JSON name, including static defaults.
     /// Omitted ambient light properties have no stored value. Use [Self::evaluate]
     /// to resolve their defaults at the requested zoom.
-    pub fn get<'a>(&self, name: impl PropertyName<'a, K>) -> Option<&PropValue> {
+    pub fn get<'a>(&self, name: impl PropertyName<'a, K>) -> Option<&PropertyValue> {
         let key = match name.resolve() {
             Ok(key) => key,
             Err(name) => K::from_name(name)?,
@@ -197,8 +197,9 @@ impl<K: RootKey> RootProperties<K> {
                 }
             };
             values.push(
-                property
-                    .or_else(|| field.spec.default_json().map(|_| PropValue::from(crate::spec_default(field.spec)))),
+                property.or_else(|| {
+                    field.spec.default_json().map(|_| PropertyValue::from(crate::spec_default(field.spec)))
+                }),
             );
         }
         Some(Self { values: values.into_boxed_slice(), key: PhantomData })
@@ -206,7 +207,7 @@ impl<K: RootKey> RootProperties<K> {
 }
 
 impl Field {
-    fn compile(&self, input: &J, state: &Arc<Object>, path: &str, report: Report<'_>) -> Option<PropValue> {
+    fn compile(&self, input: &J, state: &Arc<Object>, path: &str, report: Report<'_>) -> Option<PropertyValue> {
         use DiagnosticCode::*;
         let spec = self.spec;
         if !crate::is_expression(input)
@@ -240,7 +241,7 @@ impl Field {
             }
             match &expr.expr.node {
                 Node::Literal(v) => v.clone(),
-                _ => return Some(PropValue::from(expr)),
+                _ => return Some(PropertyValue::from(expr)),
             }
         } else {
             // A projection transition can itself be an object. Layer property
@@ -254,7 +255,7 @@ impl Field {
         self.checked_value(value, path, report)
     }
 
-    fn zoom_function(&self, input: &J, path: &str, report: Report<'_>) -> Option<PropValue> {
+    fn zoom_function(&self, input: &J, path: &str, report: Report<'_>) -> Option<PropertyValue> {
         let invalid = |report: Report<'_>| {
             report(
                 DiagnosticCode::PropertyType,
@@ -293,11 +294,11 @@ impl Field {
             self.checked_value(value, &at, report)?;
         }
         crate::LegacyFunction::compile(input, self.spec)
-            .map(|f| PropValue::from_legacy(f.into()))
+            .map(|f| PropertyValue::from_legacy(f.into()))
             .or_else(|| invalid(report))
     }
 
-    fn checked_value(&self, value: Value, path: &str, report: Report<'_>) -> Option<PropValue> {
+    fn checked_value(&self, value: Value, path: &str, report: Report<'_>) -> Option<PropertyValue> {
         use DiagnosticCode::{PropertyRange, PropertyType};
         let spec = self.spec;
         let valid = match (spec.ty, &value) {
@@ -320,7 +321,7 @@ impl Field {
             report(PropertyType, path.into(), format!("Expected a valid {}.", spec.ty));
             return None;
         }
-        Some(PropValue::from(value))
+        Some(PropertyValue::from(value))
     }
 }
 
@@ -347,7 +348,7 @@ mod wire_schema {
             w.put(&self.values)
         }
         fn get(r: &mut Reader<'_>) -> Result<Self> {
-            let values = r.get::<Box<[Option<PropValue>]>>()?;
+            let values = r.get::<Box<[Option<PropertyValue>]>>()?;
             if values.len() != K::FIELDS.len() {
                 return Err(Corrupt);
             }

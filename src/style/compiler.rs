@@ -5,7 +5,7 @@ use super::{
     edits::Touched,
     programs::{Declaration, ExpressionState, Prehashed, Programs, Syntax, compile_properties},
 };
-use crate::{GlobalState, ParseError, PropValue, Value, filter::compile_filter_with_state, hash::HashMap};
+use crate::{GlobalState, ParseError, PropertyValue, Value, filter::compile_filter_with_state, hash::HashMap};
 use alloc::string::String;
 use alloc::string::ToString;
 use alloc::sync::Arc;
@@ -401,7 +401,7 @@ fn compile_layer_as<'a>(
     };
     let has_uncompiled_inputs = missing_reference || errors.filter || errors.layout || errors.paint;
     let needs_geometry = filter.as_ref().is_some_and(|f| f.needs_geometry())
-        || layout.values().chain(paint.values()).any(PropValue::needs_geometry);
+        || layout.values().chain(paint.values()).any(PropertyValue::needs_geometry);
     let compiled = Layer {
         data: Arc::new(super::LayerData {
             id: layer.id.as_str().unwrap_or("").to_string(),

@@ -2,7 +2,7 @@
 use crate::style::{Layer, Layout, Paint};
 use crate::{
     CanonicalTileId, Dependencies as D, Environment, EvalContext, Feature, FeatureParts, PreparedBindings,
-    PreparedExpression, PropValue, Properties, PropertyKeys, TagTable, Type, Value, expr::ScanInput, hash::HashMap,
+    PreparedExpression, Properties, PropertyKeys, PropertyValue, TagTable, Type, Value, expr::ScanInput, hash::HashMap,
 };
 use alloc::{
     string::String,
@@ -36,7 +36,7 @@ impl From<Layout> for Property {
 }
 
 impl Property {
-    pub(super) fn get(self, layer: &Layer) -> Option<&PropValue> {
+    pub(super) fn get(self, layer: &Layer) -> Option<&PropertyValue> {
         match self {
             Self::Paint(k) => layer.data.paint.get(k),
             Self::Layout(k) => layer.data.layout.get(k),
@@ -106,7 +106,7 @@ impl Program {
 /// The plan owns the selection and shares compiled expressions with the source
 /// properties. It can outlive the document. Shared scalar programs run once per feature.
 pub struct PropertyPlan {
-    direct: Vec<PropValue>,
+    direct: Vec<PropertyValue>,
     programs: Vec<Program>,
     outputs: Vec<Output>,
     shared_count: usize,
@@ -145,8 +145,8 @@ impl Layer {
     /// Unlike [`Self::try_property_plan`], unavailable keys evaluate to [`Value::Null`],
     /// so callers do not need a separate scalar fallback path.
     pub fn property_plan<K: Into<Property>>(&self, keys: impl IntoIterator<Item = K>) -> PropertyPlan {
-        let missing = PropValue::from(Value::Null);
-        let props: Vec<&PropValue> = keys.into_iter().map(|k| k.into().get(self).unwrap_or(&missing)).collect();
+        let missing = PropertyValue::from(Value::Null);
+        let props: Vec<&PropertyValue> = keys.into_iter().map(|k| k.into().get(self).unwrap_or(&missing)).collect();
         PropertyPlan::new(props)
     }
 }
@@ -164,7 +164,7 @@ impl PropertyPlan {
         expressions.chain(direct.map(|p| (p.dependencies(), p.property_keys())))
     }
 
-    pub(super) fn matches_output(&self, index: usize, value: &PropValue) -> bool {
+    pub(super) fn matches_output(&self, index: usize, value: &PropertyValue) -> bool {
         use crate::property::PropertyRepr::*;
         match self.outputs[index] {
             Output::Expression(i) => matches!(&value.0, Expr(e) if Arc::ptr_eq(e, &self.programs[i].expr)),
@@ -195,13 +195,13 @@ impl PropertyPlan {
     }
 
     /// Compile a selection from properties that will share one evaluation context.
-    pub fn new<'a>(properties: impl IntoIterator<Item = &'a PropValue>) -> Self {
+    pub fn new<'a>(properties: impl IntoIterator<Item = &'a PropertyValue>) -> Self {
         let mut plan = Self::build(properties);
         plan.reuse_rows = plan.enable_row_reuse();
         plan
     }
 
-    pub(super) fn build<'a>(properties: impl IntoIterator<Item = &'a PropValue>) -> Self {
+    pub(super) fn build<'a>(properties: impl IntoIterator<Item = &'a PropertyValue>) -> Self {
         let mut shared = HashMap::default();
         let mut keys = HashMap::default();
         let mut direct = Vec::new();

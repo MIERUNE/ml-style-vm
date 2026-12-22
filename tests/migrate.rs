@@ -166,7 +166,7 @@ fn migrated_filters_and_functions_match_upstream_style_spec_and_compile_to_vm() 
         let mut style = json!({"layers": [{"id": "l", "type": layer_type, section: {property: case["value"]}}]});
         let report = migrate(&mut style);
         // Composite stops are intentionally skipped by `migrate` (see docs/compatibility.md),
-        // while direct evaluation via `PropValue::evaluate` still matches upstream.
+        // while direct evaluation via `PropertyValue::evaluate` still matches upstream.
         let is_composite = case["value"]["stops"][0][0].is_object();
         if is_composite {
             assert_eq!(report.converted_functions, 0, "{case}");

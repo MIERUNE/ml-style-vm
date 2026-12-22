@@ -24,7 +24,7 @@ pub struct ZoomCurve<'a> {
 ///
 /// Constants and expressions can be supplied via [`From`].
 #[derive(Debug, Clone)]
-pub struct PropValue(pub(crate) PropertyRepr);
+pub struct PropertyValue(pub(crate) PropertyRepr);
 
 #[derive(Debug, Clone)]
 pub(crate) enum PropertyRepr {
@@ -34,25 +34,25 @@ pub(crate) enum PropertyRepr {
     Function(Arc<LegacyFunction>),
 }
 
-impl From<Value> for PropValue {
+impl From<Value> for PropertyValue {
     fn from(value: Value) -> Self {
         Self(PropertyRepr::Constant(value))
     }
 }
 
-impl From<Expression> for PropValue {
+impl From<Expression> for PropertyValue {
     fn from(expr: Expression) -> Self {
         Self::from(Arc::new(expr))
     }
 }
 
-impl From<Arc<Expression>> for PropValue {
+impl From<Arc<Expression>> for PropertyValue {
     fn from(expr: Arc<Expression>) -> Self {
         Self(PropertyRepr::Expr(expr))
     }
 }
 
-impl PropValue {
+impl PropertyValue {
     pub(crate) fn from_legacy(function: Arc<LegacyFunction>) -> Self {
         // Empty camera tables always evaluate to their fallback. Exposing one
         // as a curve would leave size interpolation without a single endpoint.
@@ -216,7 +216,7 @@ impl PropValue {
 }
 
 #[cfg(feature = "archive")]
-wrapper!(PropValue);
+wrapper!(PropertyValue);
 
 #[cfg(feature = "archive")]
 variants!(PropertyRepr {
@@ -231,18 +231,19 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn prop_value_helpers_forward_constant_step_and_ramp_metadata() {
-        let lit = PropValue::from(Value::Number(4.0));
+    fn property_value_helpers_forward_constant_step_and_ramp_metadata() {
+        let lit = PropertyValue::from(Value::Number(4.0));
         assert_eq!(lit.constant_value().and_then(|v| v.as_f64()), Some(4.0));
         assert!(!lit.is_step());
         assert!(lit.color_ramp().is_none());
         assert!(lit.interpolate_labels().is_none());
 
-        let const_expr =
-            PropValue::from(crate::compile_expression(&json!(["+", 1, 2]), &json!({"type": "number"}), None).unwrap());
+        let const_expr = PropertyValue::from(
+            crate::compile_expression(&json!(["+", 1, 2]), &json!({"type": "number"}), None).unwrap(),
+        );
         assert_eq!(const_expr.constant_value().and_then(|v| v.as_f64()), Some(3.0));
 
-        let zoom_expr = PropValue::from(
+        let zoom_expr = PropertyValue::from(
             crate::compile_expression(
                 &json!(["step", ["zoom"], 1, 10, 4]),
                 &json!({"type": "number", "expression": {"interpolated": false, "parameters": ["zoom"]}}),
@@ -253,7 +254,7 @@ mod tests {
         assert!(zoom_expr.constant_value().is_none());
         assert!(zoom_expr.is_step());
 
-        let ramp_expr = PropValue::from(
+        let ramp_expr = PropertyValue::from(
             crate::compile_expression(
                 &json!(["interpolate", ["linear"], ["line-progress"], 0, "red", 1, "blue"]),
                 &json!({"type": "color", "expression": {"interpolated": true, "parameters": ["line-progress"]}}),

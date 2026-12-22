@@ -289,7 +289,7 @@ impl Report {
                     .data
                     .layout
                     .get(key)
-                    .and_then(crate::PropValue::as_expression)
+                    .and_then(crate::PropertyValue::as_expression)
                     .is_some_and(|e| !font_outputs_defined(&e.expr))
             {
                 self.error(Compilation, path(), "All text-font outputs must be literal font lists.");
@@ -327,7 +327,7 @@ impl Report {
                 _ => layer.data.paint.get(key),
             };
             // Inspect the folded node before evaluation substitutes a default.
-            if let Some(expr) = prop.and_then(crate::PropValue::as_expression)
+            if let Some(expr) = prop.and_then(crate::PropertyValue::as_expression)
                 && let Node::Literal(value) = &expr.expr.node
             {
                 let at = || if v[0] == "literal" { format!("{}[1]", path()) } else { path() };

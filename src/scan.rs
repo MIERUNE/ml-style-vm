@@ -112,7 +112,7 @@ pub struct ExpressionScan<'a> {
 
 enum ScanTarget<'a> {
     Expression(&'a Expression, Option<PreparedExpression<'a>>),
-    Direct(&'a PropValue),
+    Direct(&'a PropertyValue),
 }
 
 impl<'a> ExpressionScan<'a> {
@@ -164,7 +164,7 @@ impl<'a> ExpressionScan<'a> {
     }
 }
 
-impl PropValue {
+impl PropertyValue {
     /// Scan a property with the same defaults and errors as individual evaluation.
     pub fn scan(&self) -> ExpressionScan<'_> {
         match self.as_expression() {

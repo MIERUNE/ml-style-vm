@@ -19,7 +19,7 @@ and each case supplies zoom, feature, feature state and images.
 | Mode | Rust | Style Spec JS |
 |---|---|---|
 | `filter` | `compile_filter`, then `Expression::evaluate` | `featureFilter(input, 'filter', globalState).filter(globals, feature)` |
-| `function` | One-layer style from `StyleCompiler::compile`, then `PropValue::try_evaluate` | `validateStyleMin` on the same style, then `normalizePropertyExpression(...).evaluate(...)` |
+| `function` | One-layer style from `StyleCompiler::compile`, then `PropertyValue::try_evaluate` | `validateStyleMin` on the same style, then `normalizePropertyExpression(...).evaluate(...)` |
 | `function-convert` | The same validation, then `compile_property_expression` | The same validation, then `createPropertyExpression(convertFunction(...))` |
 
 Function requests also name `layerType` and `property`, for example
