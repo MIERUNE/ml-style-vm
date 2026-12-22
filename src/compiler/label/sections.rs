@@ -3,7 +3,7 @@
 use super::{CmpOp, Expr, Node, Type, Value, literal_string, property_key};
 use crate::expr::FormatSection;
 use crate::value::{Formatted, FormattedSection};
-use crate::{MAX_BOUND_BYTES, Properties, PropertyRef};
+use crate::{MAX_BOUND_BYTES, Properties};
 use alloc::string::ToString;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -80,15 +80,10 @@ pub(super) fn compile(parts: &[FormatSection]) -> Option<Vec<Section>> {
 }
 
 fn read<'a>(props: &'a Properties, key: &str) -> Option<&'a str> {
-    match props.get(key) {
-        None | Some(PropertyRef::Null) => Some(""),
-        Some(value) => {
-            let s = value.as_str()?;
-            // At most one cached let binding. Defer to the tree for its
-            // original size error and path if this field could exceed it.
-            (s.len() <= MAX_BOUND_BYTES - size_of::<Value>()).then_some(s)
-        }
-    }
+    let s = props.string_or_empty(key)?;
+    // At most one cached let binding. Defer to the tree for its
+    // original size error and path if this field could exceed it.
+    (s.len() <= MAX_BOUND_BYTES - size_of::<Value>()).then_some(s)
 }
 
 #[cfg_attr(target_arch = "wasm32", inline(never))]
