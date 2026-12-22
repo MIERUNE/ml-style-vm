@@ -12,6 +12,34 @@ pub(crate) struct PreparedExpression<'a> {
 }
 
 impl PreparedExpression<'_> {
+    #[cfg(feature = "internal-testing")]
+    pub(crate) fn paint_sample(
+        &self,
+        ctx: &EvalContext,
+        local: &mut PreparedBindings,
+    ) -> Option<compiler::PaintSample> {
+        let zoom = ctx.environment.globals.zoom;
+        let defaults = self.expression.dynamic_defaults.as_deref();
+        let result = if zoom.to_bits() == self.zoom.to_bits()
+            && let Some(program) = &self.program
+        {
+            program.eval_paint(ctx, self.zoom_input, self.palette.as_deref(), &mut local.specialized, defaults)?
+        } else {
+            self.expression.compiled.as_ref()?.eval_paint(ctx, zoom, None, &mut local.original, defaults)?
+        };
+        #[cfg(feature = "internal-verify-vm")]
+        {
+            let tree = self.expression.eval_tree(ctx).unwrap();
+            match result {
+                compiler::PaintSample::Number(n) => assert_eq!(tree.as_f64().map(f64::to_bits), Some(n.to_bits())),
+                compiler::PaintSample::Color(c) => {
+                    assert_eq!(tree.as_color().unwrap().premultiplied_rgba().map(f64::to_bits), c.map(f64::to_bits));
+                }
+            }
+        }
+        Some(result)
+    }
+
     #[cfg(test)]
     /// Evaluate with the supplied context, preserving runtime errors. Other
     /// zooms and unsupported expressions use the original program.

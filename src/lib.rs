@@ -125,7 +125,7 @@ pub mod internal_testing {
     };
     #[cfg(feature = "internal-testing")]
     pub use crate::style::batch::property::columns::{
-        PaintColumn, PaintComponent, write_paint_columns, write_paint_rows,
+        PaintColumn, PaintComponent, PaintMode, write_paint_columns, write_paint_rows,
     };
 }
 mod compound;
