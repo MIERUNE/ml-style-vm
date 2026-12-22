@@ -28,8 +28,15 @@ unshared VM numbers and colors that need no cache entry. Against packing
 tiles took 18.4–19.5% less time on native arm64 and 11.7–12.4% less with
 Wasm SIMD and synchronous JS delivery. Every output bit matched. Renderers
 that compute opacity or line geometry in f64 can preserve that precision
-with borrowed bucket rows. Keep the prototype behind `internal-testing` while
-checking end-to-end drawing, worker transfer and internal copy costs.
+with borrowed bucket rows.
+
+In a [21-frame Chicago line replay](../measurements/typed-paint-frames/README.md),
+f64 columns preserved every paint value and pixel. Direct output reduced
+median paired frame sequence time by 0.08–1.06% against streaming rows.
+Against columns populated through `Value`, the change ranged from −0.16%
+to +0.06%. Keep the prototype behind `internal-testing`. Measure a style
+with several data-driven layers and account for copies and worker transfer
+before exposing an API.
 
 [Reusing a paint scan across buckets](../measurements/composite-endpoints.md#reusing-a-paint-scan-across-buckets)
 reduced native composite paint time by 1.84–2.17% across the two Americana
