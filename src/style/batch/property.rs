@@ -339,7 +339,8 @@ struct State {
     color: Option<Arc<crate::color::Color>>,
 }
 
-const ROW_KEYS: usize = 6;
+// Line opacity, width and color can depend on seven distinct attributes together.
+const ROW_KEYS: usize = 7;
 const MAX_ROWS: usize = 64;
 type RowKey = [u32; ROW_KEYS];
 
