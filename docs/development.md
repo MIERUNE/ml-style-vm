@@ -13,6 +13,17 @@ behavior you want to verify.
 | Inspect CI results | [Code coverage](#code-coverage) and [benchmark comparisons](benchmarks.md#pull-request-comparisons) |
 | Prepare a release | [Public API compatibility](#public-api-compatibility) and [releasing](releasing.md) |
 
+## Documentation checks
+
+Run `node --test scripts/docs.test.mjs` from the repository root after staging
+new files. CI checks relative inline links and heading fragments in the README,
+changelog and Markdown under `docs/` against the files tracked by Git.
+It skips external URLs and examples in code spans and fenced blocks.
+
+Every guide needs a path from the repository README. Link each issue note
+and measurement directly from its [issue index](issues/README.md) or
+[measurement index](measurements/README.md), including nested guides.
+
 ## Architecture decisions
 
 - [ADR 0001. Keep the bytecode VM and remove the Cranelift JIT](adr/0001-bytecode-vm.md)
