@@ -1,0 +1,113 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 474" width="960" height="474" role="img" aria-labelledby="t d">
+  <title id="t">Compile, once per style</title>
+  <desc id="d">The width rule goes through four steps. It is read as JSON, checked as a tree where every part has a type, simplified so that class is slot 0, width is slot 1 and the word primary is number 0, and written as five bytecode instructions. The check step reports mistakes such as dividing a color by two, and replaces three times four with twelve.</desc>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 16px; fill: #1f2937; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 15px; }
+    .h { font-size: 18px; font-weight: 700; }
+    .b { font-weight: 700; }
+    .s { font-size: 14.5px; }
+    .mid { text-anchor: middle; }
+    .mute { fill: #64748b; }
+    .rule { fill: #4338ca; }
+    .no { fill: #b42318; }
+    .w { fill: #ffffff; }
+    .wm { fill: #cbd5e1; }
+    .paper { fill: #ffffff; stroke: #d0d7de; }
+    .c-rule { fill: #eef0ff; stroke: #a5b0fa; stroke-width: 1.5; }
+    .c-data { fill: #e6f7f4; stroke: #7cc9bd; stroke-width: 1.5; }
+    .c-vm { fill: #1e293b; }
+    .c-vm2 { fill: #334155; }
+    .c-plain { fill: #f6f8fa; stroke: #d0d7de; stroke-width: 1.5; }
+    .line { fill: none; stroke: #64748b; stroke-width: 2.5; }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#64748b"/></marker>
+  </defs>
+  <rect class="paper" x="0.5" y="0.5" width="959" height="473" rx="14"/>
+  <rect class="c-plain" x="24" y="20" width="210" height="318" rx="14"/>
+  <circle cx="50" cy="46" r="13" fill="#4338ca"/>
+  <text x="50" y="51.5" class="mid b w">1</text>
+  <text x="72" y="52" class="h">Read</text>
+  <text x="40" y="92" class="mono">["case",</text>
+  <text x="56" y="117" class="mono">["==",</text>
+  <text x="72" y="142" class="mono">["get", "class"],</text>
+  <text x="72" y="167" class="mono">"primary"],</text>
+  <text x="56" y="192" class="mono">["/",</text>
+  <text x="72" y="217" class="mono">["get", "width"],</text>
+  <text x="72" y="242" class="mono">2],</text>
+  <text x="56" y="267" class="mono">1]</text>
+  <text x="129" y="322" class="s mute mid">the rule as JSON</text>
+  <rect class="c-plain" x="258" y="20" width="210" height="318" rx="14"/>
+  <circle cx="284" cy="46" r="13" fill="#4338ca"/>
+  <text x="284" y="51.5" class="mid b w">2</text>
+  <text x="306" y="52" class="h">Check</text>
+  <path class="line" d="M363 142V160M300 172V160H434V172M371 160V172"/>
+  <rect class="c-rule" x="331" y="82" width="64" height="30" rx="15"/>
+  <text x="363" y="102" class="mono mid">case</text>
+  <text x="363" y="129" class="s mute mid">number</text>
+  <rect class="c-rule" x="272" y="176" width="56" height="30" rx="15"/>
+  <text x="300" y="196" class="mono mid">==</text>
+  <text x="300" y="223" class="s mute mid">yes or no</text>
+  <rect class="c-rule" x="346" y="176" width="50" height="30" rx="15"/>
+  <text x="371" y="196" class="mono mid">/</text>
+  <text x="371" y="223" class="s mute mid">number</text>
+  <rect class="c-rule" x="413" y="176" width="42" height="30" rx="15"/>
+  <text x="434" y="196" class="mono mid">1</text>
+  <text x="434" y="223" class="s mute mid">number</text>
+  <text x="363" y="262" class="s mid">Every part has a type.</text>
+  <text x="363" y="282" class="s mid">Do the types fit together?</text>
+  <text x="363" y="322" class="s mute mid">a tree with types</text>
+  <rect class="c-plain" x="492" y="20" width="210" height="318" rx="14"/>
+  <circle cx="518" cy="46" r="13" fill="#4338ca"/>
+  <text x="518" y="51.5" class="mid b w">3</text>
+  <text x="540" y="52" class="h">Simplify</text>
+  <text x="508" y="102" class="mono">class</text>
+  <path class="line" d="M594 97H614" marker-end="url(#arrow)"/>
+  <rect class="c-data" x="620" y="80" width="68" height="34" rx="8"/>
+  <text x="654" y="102" class="mono mid">slot 0</text>
+  <text x="508" y="146" class="mono">width</text>
+  <path class="line" d="M594 141H614" marker-end="url(#arrow)"/>
+  <rect class="c-data" x="620" y="124" width="68" height="34" rx="8"/>
+  <text x="654" y="146" class="mono mid">slot 1</text>
+  <text x="508" y="190" class="mono">"primary"</text>
+  <path class="line" d="M594 185H614" marker-end="url(#arrow)"/>
+  <rect class="c-rule" x="620" y="168" width="68" height="34" rx="8"/>
+  <text x="654" y="190" class="mono mid">#0</text>
+  <text x="597" y="238" class="s mid">Names become positions.</text>
+  <text x="597" y="258" class="s mid">Words become numbers.</text>
+  <text x="597" y="322" class="s mute mid">steps that use only numbers</text>
+  <rect class="c-vm" x="726" y="20" width="210" height="318" rx="14"/>
+  <circle cx="752" cy="46" r="13" fill="#4338ca"/>
+  <text x="752" y="51.5" class="mid b w">4</text>
+  <text x="774" y="52" class="h w">Write</text>
+  <rect class="c-vm2" x="738" y="76" width="186" height="36" rx="8"/>
+  <text x="756" y="99" class="b wm mid">1</text>
+  <text x="774" y="99" class="w">Slot 0 holds #0?</text>
+  <rect class="c-vm2" x="738" y="120" width="186" height="36" rx="8"/>
+  <text x="756" y="143" class="b wm mid">2</text>
+  <text x="774" y="143" class="w">Load slot 1</text>
+  <rect class="c-vm2" x="738" y="164" width="186" height="36" rx="8"/>
+  <text x="756" y="187" class="b wm mid">3</text>
+  <text x="774" y="187" class="w">Divide by 2</text>
+  <rect class="c-vm2" x="738" y="208" width="186" height="36" rx="8"/>
+  <text x="756" y="231" class="b wm mid">4</text>
+  <text x="774" y="231" class="w">Load 1</text>
+  <rect class="c-vm2" x="738" y="252" width="186" height="36" rx="8"/>
+  <text x="756" y="275" class="b wm mid">5</text>
+  <text x="774" y="275" class="w">Done</text>
+  <text x="831" y="322" class="s wm mid">bytecode</text>
+  <path class="line" d="M234 179H254" marker-end="url(#arrow)"/>
+  <path class="line" d="M468 179H488" marker-end="url(#arrow)"/>
+  <path class="line" d="M702 179H722" marker-end="url(#arrow)"/>
+  <rect class="c-plain" x="24" y="358" width="444" height="96" rx="12"/>
+  <text x="44" y="386" class="b no">A mistake is reported in step 2</text>
+  <text x="44" y="413" class="mono">["/", ["to-color", "red"], 2]</text>
+  <text x="44" y="438" class="s no">Expected number but found color instead.</text>
+  <rect class="c-plain" x="492" y="358" width="444" height="96" rx="12"/>
+  <text x="512" y="386" class="b rule">Fixed math is done in step 2</text>
+  <text x="512" y="413" class="mono">["*", 3, 4]</text>
+  <path class="line" d="M620 408H650" marker-end="url(#arrow)"/>
+  <text x="660" y="413" class="mono b">12</text>
+  <text x="512" y="438" class="s">No feature has to multiply it again.</text>
+</svg>
