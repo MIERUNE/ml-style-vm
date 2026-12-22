@@ -2,6 +2,7 @@ use super::validation::{Diagnostic, DiagnosticCode, Severity};
 use super::{
     CompiledLayers, Layer, LayerRefs, LayerType, Layout, Paint,
     compatibility::LayerInput,
+    edits::Touched,
     programs::{Declaration, ExpressionState, Prehashed, Programs, Syntax, compile_properties},
 };
 use crate::{GlobalState, ParseError, PropValue, Value, filter::compile_filter_with_state, hash::HashMap};
@@ -15,11 +16,12 @@ impl Layer {
     /// Create a layer for the given source with all properties supplied by the built-in defaults.
     pub(super) fn with_defaults(id: &str, ty: LayerType, source: &str) -> Layer {
         let state = Arc::default();
-        let mut layer = compile_layer_as(
+        let (mut layer, _) = compile_layer_as(
             None,
             ExpressionState::Shared(&state),
             LayerInput::new(&J::Null, None),
             ty,
+            None,
             &mut Programs::default(),
             &mut |_, _| {},
         );
@@ -76,17 +78,9 @@ impl<'a> LayerCompiler<'a> {
         }
     }
 
-    pub(super) fn compile_for_editor(&self) -> (CompiledLayers, Vec<u8>) {
-        let mut uncompiled = vec![0u8; self.layers.len()];
-        let layers = self.compile_reporting(&mut |index, path, _| {
-            uncompiled[index] |= if path.starts_with("paint") {
-                UNCOMPILED_PAINT
-            } else if path.starts_with("filter") {
-                UNCOMPILED_FILTER
-            } else {
-                UNCOMPILED_LAYOUT
-            };
-        });
+    pub(super) fn compile_for_editor(&self) -> (CompiledLayers, Vec<Uncompiled>) {
+        let mut uncompiled = Vec::with_capacity(self.layers.len());
+        let layers = self.compile_layers(None, &mut |_, _, _| {}, |_, _, _, _, errors| uncompiled.push(errors));
         (CompiledLayers(layers), uncompiled)
     }
 
@@ -101,83 +95,32 @@ impl<'a> LayerCompiler<'a> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn compile_edit<'b>(
         &self,
         raw: &'b J,
         old: &Layer,
-        recompile_filter: bool,
-        recompile_layout: bool,
-        recompile_paint: bool,
-        mut uncompiled: u8,
+        touched: &Touched,
+        uncompiled: Uncompiled,
         programs: &mut Programs<'b>,
         report: Report<'_>,
-    ) -> (Layer, u8) {
-        let input = LayerInput::new(raw, None);
-        let ty = old.data.ty.clone();
-        let state = self.expression_state();
-        let filter = if recompile_filter {
-            uncompiled &= !UNCOMPILED_FILTER;
-            compile_filter(input.filter, state, &ty, programs, &mut |path, message| {
-                uncompiled |= UNCOMPILED_FILTER;
-                report(path, message);
-            })
-        } else {
-            old.data.filter.clone()
-        };
-        let layout = if recompile_layout {
-            uncompiled &= !UNCOMPILED_LAYOUT;
-            compile_properties::<Layout>(
-                None,
-                state,
-                input.layout.unwrap_or(&J::Null),
-                &ty,
-                programs,
-                &mut |path, message| {
-                    uncompiled |= UNCOMPILED_LAYOUT;
-                    report(path, message);
-                },
-            )
-        } else {
-            old.data.layout.clone_map()
-        };
-        let paint = if recompile_paint {
-            uncompiled &= !UNCOMPILED_PAINT;
-            compile_properties::<Paint>(None, state, input.paint, &ty, programs, &mut |path, message| {
-                uncompiled |= UNCOMPILED_PAINT;
-                report(path, message);
-            })
-        } else {
-            old.data.paint.clone_map()
-        };
-        let needs_geometry = filter.as_ref().is_some_and(|f| f.needs_geometry())
-            || layout.values().chain(paint.values()).any(PropValue::needs_geometry);
-        let has_uncompiled_inputs = ty.index().is_none() || uncompiled != 0;
-        let layer = Layer {
-            data: Arc::new(super::LayerData {
-                id: old.data.id.clone(),
-                ty,
-                source: old.data.source.clone(),
-                source_layer: old.data.source_layer.clone(),
-                min_zoom: input.minzoom.and_then(J::as_f64).unwrap_or(f64::NEG_INFINITY),
-                max_zoom: input.maxzoom.and_then(J::as_f64).unwrap_or(f64::INFINITY),
-                filter,
-                layout,
-                paint,
-                needs_geometry,
-                has_uncompiled_inputs,
-            }),
-            layout_group_index: 0,
-            layout_zoom_group_index: 0,
-        };
-        (layer, uncompiled)
+    ) -> (Layer, Uncompiled) {
+        let previous = Previous { old, touched, uncompiled };
+        compile_layer_as(
+            None,
+            self.expression_state(),
+            LayerInput::new(raw, None),
+            old.data.ty.clone(),
+            Some(previous),
+            programs,
+            report,
+        )
     }
 
     /// Return compiled layers in their original order, omitting entries without a layer type.
     /// [`Layer::layout_group_index`] and [`Layer::layout_zoom_group_index`] index the returned collection after omissions.
     /// Consume the collection in order to preserve these indices.
     pub fn compile(&self) -> CompiledLayers {
-        CompiledLayers(self.compile_reporting(&mut |_, _, _| {}))
+        CompiledLayers(self.compile_layers(None, &mut |_, _, _| {}, |_, _, _, _, _| {}))
     }
 
     /// Keep the original programs and prepare additional paint expressions for
@@ -187,7 +130,7 @@ impl<'a> LayerCompiler<'a> {
     #[cfg(test)]
     pub fn compile_filtered(&self) -> Vec<super::FilteredLayer> {
         let mut plans = super::filtered::Specializations::default();
-        let layers = self.compile_layers(None, &mut |_, _, _| {}, |_, i, layer, paint| {
+        let layers = self.compile_layers(None, &mut |_, _, _| {}, |_, i, layer, paint, _| {
             if self.spec.is_none() {
                 plans.collect(i, layer, paint);
             }
@@ -226,7 +169,7 @@ impl<'a> LayerCompiler<'a> {
                     message,
                 });
             },
-            |source, _, _, _| record_source(source),
+            |source, _, _, _, _| record_source(source),
         );
         (CompiledLayers(layers), diagnostics)
     }
@@ -237,15 +180,11 @@ impl<'a> LayerCompiler<'a> {
         self.compile_with_diagnostics().1
     }
 
-    fn compile_reporting(&self, report: &mut dyn FnMut(usize, String, String)) -> Vec<Layer> {
-        self.compile_layers(None, report, |_, _, _, _| {})
-    }
-
     fn compile_layers(
         &self,
         reuse: Option<super::incremental::Reuse<'a>>,
         report: &mut dyn FnMut(usize, String, String),
-        mut finish: impl FnMut(usize, usize, &Layer, &J),
+        mut finish: impl FnMut(usize, usize, &Layer, &J, Uncompiled),
     ) -> Vec<Layer> {
         let mut layers = Vec::with_capacity(self.layers.len());
         let mut groups = LayoutGroups::default();
@@ -259,19 +198,24 @@ impl<'a> LayerCompiler<'a> {
                 continue;
             };
             let ty = LayerType::parse(name);
-            let mut report = |path, message| report(index, path, message);
-            let state = self.expression_state();
-            let mut layer = if let Some(data) = programs.reuse.as_mut().and_then(|r| r.layer(definition, parent)) {
-                Layer { data, layout_group_index: 0, layout_zoom_group_index: 0 }
+            let mut report = |target: Target, error: ParseError| {
+                report(index, format!("{target}{}", error.path), error.message);
+            };
+            let (mut layer, errors) = if let Some(data) =
+                programs.reuse.as_mut().and_then(|r| r.layer(definition, parent))
+            {
+                // Incremental compilation retains only complete layers.
+                (Layer { data, layout_group_index: 0, layout_zoom_group_index: 0 }, Uncompiled::default())
             } else {
-                let layer = compile_layer_as(self.spec, state, input, ty, &mut programs, &mut report);
+                let compiled =
+                    compile_layer_as(self.spec, self.expression_state(), input, ty, None, &mut programs, &mut report);
                 if let Some(reuse) = &mut programs.reuse {
-                    reuse.remember(definition, parent, &layer);
+                    reuse.remember(definition, parent, &compiled.0);
                 }
-                layer
+                compiled
             };
             groups.assign(layers.len(), input, &mut layer);
-            finish(index, layers.len(), &layer, input.paint);
+            finish(index, layers.len(), &layer, input.paint, errors);
             layers.push(layer);
         }
         layers
@@ -311,8 +255,39 @@ impl<'a> LayoutGroups<'a> {
     }
 }
 
-/// Receives the location within the layer and the message of each problem compiling it.
-pub(super) type Report<'r> = &'r mut dyn FnMut(String, String);
+// Keep the declaration separate from the expression-relative error path so
+// partial compilation can select diagnostics before formatting them.
+#[derive(Clone, Copy)]
+pub(super) enum Target<'a> {
+    Filter,
+    Layout(&'a str),
+    Paint(&'a str),
+}
+
+impl core::fmt::Display for Target<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Filter => f.write_str("filter"),
+            Self::Layout(name) => write!(f, "layout[{name:?}]"),
+            Self::Paint(name) => write!(f, "paint[{name:?}]"),
+        }
+    }
+}
+
+type Report<'r> = &'r mut dyn FnMut(Target<'_>, ParseError);
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct Uncompiled {
+    filter: bool,
+    layout: bool,
+    paint: bool,
+}
+
+struct Previous<'a> {
+    old: &'a Layer,
+    touched: &'a Touched,
+    uncompiled: Uncompiled,
+}
 
 #[derive(Eq)]
 struct LayoutKey<'a, const N: usize>([Option<&'a J>; N]);
@@ -345,10 +320,6 @@ pub(super) fn accepts_filter(ty: &LayerType, filter: &crate::Expression) -> bool
     *ty == LayerType::Symbol || !filter.dependencies().intersects(crate::Dependencies::CAMERA_FILTER_INPUTS)
 }
 
-pub(super) const UNCOMPILED_PAINT: u8 = 1;
-pub(super) const UNCOMPILED_FILTER: u8 = 2;
-pub(super) const UNCOMPILED_LAYOUT: u8 = 4;
-
 fn compile_filter<'a>(
     filter: Option<&'a J>,
     state: ExpressionState<'_>,
@@ -367,7 +338,7 @@ fn compile_filter<'a>(
             })
             .map_err(|errors| {
                 for error in errors {
-                    report(format!("filter{}", error.path), error.message);
+                    report(Target::Filter, error);
                 }
             })
             .ok()
@@ -380,26 +351,58 @@ fn compile_layer_as<'a>(
     state: ExpressionState<'_>,
     layer: LayerInput<'a>,
     ty: LayerType,
+    previous: Option<Previous<'_>>,
     programs: &mut Programs<'a>,
     report: Report<'_>,
-) -> Layer {
-    let mut has_uncompiled_inputs = match spec {
+) -> (Layer, Uncompiled) {
+    let missing_reference = match spec {
         None => ty.index().is_none(),
         Some(spec) => [("layout", layer.layout), ("paint", Some(layer.paint))].iter().any(|(kind, given)| {
             given.is_some_and(|v| v.as_object().is_some_and(|o| !o.is_empty()))
                 && !spec[format!("{kind}_{}", ty.name())].is_object()
         }),
     };
-    let report = &mut |path, message| {
-        has_uncompiled_inputs = true;
-        report(path, message);
+    // Reuse the program and its failure status together. A rebuilt section
+    // reports all failures, including those on untouched declarations.
+    let mut errors = Uncompiled::default();
+    let filter = if let Some(prev) = previous.as_ref().filter(|p| !p.touched.filter) {
+        errors.filter = prev.uncompiled.filter;
+        prev.old.data.filter.clone()
+    } else {
+        compile_filter(layer.filter, state, &ty, programs, &mut |target, error| {
+            errors.filter = true;
+            report(target, error);
+        })
     };
-    let filter = compile_filter(layer.filter, state, &ty, programs, report);
-    let layout = compile_properties::<Layout>(spec, state, layer.layout.unwrap_or(&J::Null), &ty, programs, report);
-    let paint = compile_properties::<Paint>(spec, state, layer.paint, &ty, programs, report);
+    let layout = if let Some(prev) = previous.as_ref().filter(|p| p.touched.layout.is_empty()) {
+        errors.layout = prev.uncompiled.layout;
+        prev.old.data.layout.clone_map()
+    } else {
+        compile_properties::<Layout>(
+            spec,
+            state,
+            layer.layout.unwrap_or(&J::Null),
+            &ty,
+            programs,
+            &mut |name, error| {
+                errors.layout = true;
+                report(Target::Layout(name), error);
+            },
+        )
+    };
+    let paint = if let Some(prev) = previous.as_ref().filter(|p| p.touched.paint.is_empty()) {
+        errors.paint = prev.uncompiled.paint;
+        prev.old.data.paint.clone_map()
+    } else {
+        compile_properties::<Paint>(spec, state, layer.paint, &ty, programs, &mut |name, error| {
+            errors.paint = true;
+            report(Target::Paint(name), error);
+        })
+    };
+    let has_uncompiled_inputs = missing_reference || errors.filter || errors.layout || errors.paint;
     let needs_geometry = filter.as_ref().is_some_and(|f| f.needs_geometry())
         || layout.values().chain(paint.values()).any(PropValue::needs_geometry);
-    Layer {
+    let compiled = Layer {
         data: Arc::new(super::LayerData {
             id: layer.id.as_str().unwrap_or("").to_string(),
             ty,
@@ -415,7 +418,8 @@ fn compile_layer_as<'a>(
         }),
         layout_group_index: 0,
         layout_zoom_group_index: 0,
-    }
+    };
+    (compiled, errors)
 }
 
 #[cfg(test)]

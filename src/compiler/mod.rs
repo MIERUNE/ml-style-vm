@@ -158,7 +158,7 @@ pub(super) struct Program {
     inputs: InputLayout,
     kind: ResultKind,
     ramp: Option<color_match::Ramp>,
-    function: Function<0>,
+    function: Function,
 }
 impl core::fmt::Debug for Program {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -225,7 +225,7 @@ impl Program {
         if inputs.camera_only() {
             return None;
         }
-        let function = Function::build(arena, ir, [], &inputs, 0)?;
+        let function = Function::build(arena, ir, &inputs, 0)?;
         count(1);
         Some(Arc::new(Self { inputs, kind, ramp, function }))
     }
@@ -235,7 +235,7 @@ impl Program {
     }
     pub(super) fn evaluate_color(&self, ctx: &EvalContext, defaults: Option<&Object>) -> Option<crate::color::Color> {
         let ramp = self.ramp.as_ref()?;
-        if ctx.properties().is_none() && !self.inputs.uses_globals {
+        if ctx.input.is_none() && !self.inputs.uses_globals {
             return None;
         }
         let zoom = ctx.environment.globals.zoom;
@@ -257,7 +257,7 @@ impl Program {
             let mut frame = [[0.; 2]; CAP];
             self.inputs.fill(local, zoom_input, ctx.geometry_type().map(GeometryType::as_str), props, &mut frame)?;
             self.inputs.fill_context(ctx, defaults, &mut frame)?;
-            self.function.eval(&frame, &mut [])
+            self.function.eval(&frame)
         }
     }
 
@@ -353,7 +353,7 @@ pub(super) fn dispatch_with(
     palette: Palette<'_>,
     local: Option<&mut tile_inputs::BoundDictionary>,
 ) -> Option<Value> {
-    if ctx.properties().is_none() && !program?.inputs.uses_globals {
+    if ctx.input.is_none() && !program?.inputs.uses_globals {
         return None;
     }
     count(2);

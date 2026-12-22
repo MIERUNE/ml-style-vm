@@ -1,6 +1,18 @@
 # MapLibre compatibility
 
-The [Style Specification v8](../reference/v8.json) defines property types and expression semantics. For cases it leaves open, we use the [Style Spec implementation and fixtures](https://github.com/maplibre/maplibre-style-spec/tree/825d7121b0540ab97ce2161d3b459b8a6c1bf7fb). We check rendering conventions against MapLibre GL JS 6.15.0. Native SDK behavior can differ and is outside the 0.1 compatibility target.
+The [Style Specification v8](../reference/v8.json) defines property types and
+expression semantics. For cases it leaves open, we use the
+[Style Spec implementation and fixtures](https://github.com/maplibre/maplibre-style-spec/tree/825d7121b0540ab97ce2161d3b459b8a6c1bf7fb).
+Native SDK behavior can differ and is outside the 0.1 compatibility target.
+
+## Reference versions
+
+| Question | Source |
+| --- | --- |
+| Which Style Spec JS version supplies the current reference and evaluation fixtures? | [Package version and upstream revision](../reference/style-spec.json) |
+| Where do inheritance and renderer fallback rules come from? | [Rule sources](../reference/compatibility.json) record Style Spec 26.4.4 and GL JS 6.15.0 for these decisions. |
+| Which filters use legacy syntax? | The [syntax fixture](development.md#filter-syntax) keeps its own Style Spec 26.4.4 and GL JS revisions. |
+| Which GL JS styles exercise the evaluator? | The [upstream workflow](../.github/workflows/upstream-oracle.yml) pins a separate render and query corpus. See [what the comparison checks](development.md#upstream-comparisons). |
 
 ## Missing values and explicit nulls
 
@@ -16,6 +28,39 @@ JavaScript can also represent an explicit `id: undefined`, which Rust's
 For label templates, `resolve_tokens` replaces an absent property with
 an empty string and an explicit null with the text `null`.
 Expression conversion still follows the expression language's string conversion rules.
+
+## Property names and match labels
+
+Feature properties, explicit objects and feature state contain only the
+keys supplied by the caller. Names such as `__proto__`, `constructor`,
+`toString` and `hasOwnProperty` are valid data. For an absent key, `has`
+returns false and `get` and `feature-state` return null. For a property set
+to null, `has` returns true. A `match` label with any of these names selects
+its branch like any other string. Repeating the same label, even in a
+different group, is a parse error.
+
+Style Spec JS 27.6.0 finds these names on `Object.prototype` when reading a
+property (`["get", "__proto__"]` is `{}`, `["has", "toString"]` and the
+legacy `["has", "__proto__"]` are true on every feature) and when checking
+for duplicate `match` labels, so a single `"__proto__"` label fails with
+`Branch labels must be unique.` We treat this as an upstream bug and do not
+reproduce it. Until it is fixed, a style shared across engines can avoid the
+difference by choosing names outside JavaScript's object prototype.
+
+## Color arrays and alpha
+
+`to-color` reads `[r, g, b, a]` as straight RGB channels in the range
+0–255 and alpha in the range 0–1. Omitting alpha gives 1. The VM multiplies
+RGB by alpha once for compositing. `to-rgba` returns the straight channels,
+preserving the original RGB even when alpha is zero.
+
+For example, `["to-rgba", ["to-color", ["literal", [64, 32, 16, 0.5]]]]`
+returns `[64, 32, 16, 0.5]` in the VM. Style Spec JS 27.6.0 treats the array
+as premultiplied and returns `[128, 64, 32, 0.5]`. For a portable expression
+with separate channels, use `["rgba", 64, 32, 16, 0.5]`.
+
+The [replay measurements](measurements/expression-replay/compatibility.md)
+and [Rust compatibility tests](../tests/compatibility.rs) cover both decisions.
 
 ## Source URLs
 
@@ -53,6 +98,15 @@ legacy stops evaluate to `Value::String`. A `format` expression produces
 `Value::Formatted` and preserves the section options. A bare null in the
 first position of `format` is a parse error. Later nulls and expressions
 that return null can still produce empty sections.
+
+## GeoJSON geometry
+
+`Feature::with_geojson_geometry` projects coordinates into the tile without
+clipping, simplifying, wrapping longitude or changing ring winding.
+GL JS tiles GeoJSON before evaluating `within` and `distance`. A line that
+crosses a tile edge, for example, can have a different nearest point after
+clipping. To reproduce a renderer's geometry, pass its tiled coordinates,
+extent and canonical tile ID to [`Feature::with_tile_geometry`](usage.md#supply-tile-coordinates).
 
 ## GeoJSON source filters
 

@@ -1,8 +1,7 @@
 //! Per-scan reuse across tile dictionaries. Store only scalar paint and owned
 //! key bytes so a cache entry never keeps an entire tile or shared string alive.
-use super::*;
-use crate::TagValue;
-use alloc::boxed::Box;
+use crate::{TagTable, TagValue, Value};
+use alloc::{boxed::Box, vec::Vec};
 use core::mem::size_of_val;
 
 pub(super) struct Rows {

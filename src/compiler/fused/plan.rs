@@ -8,7 +8,7 @@ mod many;
 use super::{BoundDictionary, FILTERS, FilterBatch, enabled};
 use crate::analysis::EqualityKey;
 use crate::hash::HashMap;
-use crate::{CanonicalTileId, Environment, Feature, GeometryType};
+use crate::{CanonicalTileId, Environment, Feature, GeometryType, Properties};
 use crate::{Dependencies, EvalContext, Expr, Expression, FilterConstraints, Value};
 use alloc::{collections::BTreeMap, sync::Arc};
 use core::ops::Range;
@@ -369,7 +369,7 @@ impl Interval {
     fn evaluate_local(&self, ctx: &EvalContext, out: &mut [bool], mut cache: Option<&mut ScanCache>) -> usize {
         assert_eq!(out.len(), self.filters.len());
         let z = ctx.environment.globals.zoom;
-        let Some(feature) = ctx.feature.filter(|_| z.is_finite() && self.zooms.contains(&z)) else {
+        let Some(properties) = ctx.properties().filter(|_| z.is_finite() && self.zooms.contains(&z)) else {
             for (i, (f, dst)) in self.filters.iter().zip(out).enumerate() {
                 *dst = matches!(
                     f.evaluate_local(ctx, cache.as_deref_mut().map(|c| ScanCache::slot(&mut c.individual, i))),
@@ -383,12 +383,12 @@ impl Interval {
         }
         #[cfg(feature = "internal-filter-profile")]
         crate::filter_profile::update(|p| p.before_dispatch += self.filters.len());
-        let mut individual = self.common.run(&self.filters, ctx, feature, out, cache.as_deref_mut());
+        let mut individual = self.common.run(&self.filters, ctx, properties, out, cache.as_deref_mut());
         if let Some((key, groups)) = &self.dispatch
-            && let Some(value) = feature.properties.get(key).unwrap_or(crate::PropertyRef::Null).equality_key()
+            && let Some(value) = properties.get(key).unwrap_or(crate::PropertyRef::Null).equality_key()
             && let Some(group) = groups.get(&value)
         {
-            individual += group.run(&self.filters, ctx, feature, out, cache);
+            individual += group.run(&self.filters, ctx, properties, out, cache);
         }
         out.len() - individual
     }
@@ -429,7 +429,7 @@ impl Group {
         &self,
         filters: &[Arc<Expression>],
         ctx: &EvalContext,
-        feature: &crate::Feature,
+        properties: &Properties,
         out: &mut [bool],
         mut cache: Option<&mut ScanCache>,
     ) -> usize {
@@ -443,8 +443,8 @@ impl Group {
             let local = cache.as_deref_mut().map(|c| ScanCache::slot(&mut c.batches, self.indices[range.start]));
             let mask = batch.run(
                 ctx.environment.globals.zoom,
-                feature.geometry_type.map(GeometryType::as_str),
-                &feature.properties,
+                ctx.geometry_type().map(GeometryType::as_str),
+                properties,
                 local,
             );
             if mask.0 == super::FALLBACK {

@@ -13,9 +13,15 @@ Complements [intl.md](intl.md), [geojson-geometry.md](geojson-geometry.md), [arc
 - **Idea**: Move immediate `f64` literals into a side table (`consts: Vec<f64>`) indexed by `u16` so `Insn` shrinks to 8 bytes (or a compact variable-width stream). Expected gains: better I-cache density on large fused filter batches, smaller `Archive` payloads, and smaller WASM footprint.
 
 ### 1.2 Expand VM coverage guided by real-style fallback telemetry
-- **Location**: `src/compiler/lower.rs:68-73`, `src/compiler/input.rs:8`.
-- **Observation**: Expressions exceeding 256 IR nodes, `CAP = 16` input slots, or producing dynamic non-literal colors (`rgb`/`rgba`/dynamic color `interpolate`) fall back to the tree evaluator.
-- **Idea**: Measure fallback rates on real styles (Americana, Liberty, Bright, GSI, swisstopo) first (see §4.3), then target the top remaining fallbacks — e.g. dynamic color interpolation in VM and higher/adaptive slot caps for large fused groups (`text-field` label fast paths landed in PRs #66 and #80).
+
+The [fallback census](../measurements/vm-fallback-census.md) led to fixes
+for migrated filters and multi-arm matches. Label optimizations landed in
+PRs #66 and #80. Measure how often remaining interpreted sites run on actual
+features before extending VM support for dynamic colors or raising the
+[256-node limit](../../src/compiler/lower.rs) or
+[16-slot input limit](../../src/compiler/input.rs). See the
+[diagnostics proposals](vm-perf-and-tooling.md) for the distinction between
+static plans and runtime fallbacks.
 
 ### 1.3 Multi-attribute decision-tree / DAG dispatch for large `FilterPlan` groups
 - **Location**: `src/compiler/fused/`, `src/style/batch/grouped.rs`.
@@ -43,11 +49,15 @@ preserving program-local slot assignments. Value encodings remain local.
 ## 2. Hardening and untrusted-input safety
 
 ### 2.1 Untrusted archive verification and dedicated fuzzing
-- **Location**: `src/archive/mod.rs`, `src/archive/codec.rs`.
-- **Observation**: `archive` currently states *"Only load trusted archives"* and relies on CRC32 + a 64 MiB decoding budget. Sharing precompiled style archives across Workers KV / IndexedDB / CDNs increases exposure to malformed bytes.
-- **Idea**:
-  - ~~Verify structural invariants on `Archive::restore` before returning live objects~~ — Landed in PR #39 (`src/compiler/bytecode/verify.rs`), and the 3-arg `index-of` archive bug was fixed in PR #40 (`38462ac`).
-  - Remaining: enforce explicit upper bounds on decoded table/vector counts and add a dedicated `fuzz/archive.rs` libFuzzer target feeding arbitrary (and checksum-repaired) bytes to `Archive::from_bytes` + `restore` + `evaluate`.
+
+The [decoder](../../src/archive/codec.rs) checks counts against remaining
+bytes and the 64 MiB allocation budget, and bounds the expansion of shared
+values. PR #39 added bytecode verification during restoration. PR #40 fixed
+restoration of three-argument `index-of` expressions. CI runs the
+[archive fuzzer](../../fuzz/archive.rs) on raw and checksum-repaired inputs.
+See [local replay](../development.md#seeds-and-targets) and the
+[remaining resource and testing work](archive-and-dos-hardening.md).
+Archives still require a trusted source.
 
 ### 2.2 Evaluation step budgets and spatial vertex caps
 - **Location**: `src/expr/`, `src/geometry/`.
@@ -96,8 +106,14 @@ preserving program-local slot assignments. Value encodings remain local.
 ## 4. Supporting infrastructure
 
 ### 4.1 Live differential fuzzer against `@maplibre/maplibre-gl-style-spec`
-- **Observation**: `fuzz/style.rs` currently compares `ml-style-vm`'s internal paths against its own tree evaluator, while upstream compatibility checks (`tests/compatibility/*.json`) are static snapshots.
-- **Idea**: Build a persistent Node.js oracle running `@maplibre/maplibre-gl-style-spec` alongside `ml-style-vm` (native CLI or WASM), driven by a grammar-based generator covering expressions, filters, legacy functions, `validateStyleMin`, and `resolveTokens`. This directly catches spec edge cases (such as `["format", null]`, `vertical-align: ""`, `number-format` validation) automatically.
+
+Partially implemented. [Expression replay](../measurements/expression-replay/README.md)
+uses one Node process per comparison and reduces failing requests. The
+[upstream tests](../development.md#upstream-comparisons) also compare generated
+filters and existing GL JS styles. Generating complete styles and reducing
+document-level differences remain open. Track confirmed discrepancies in
+[VM equivalence](formal-vm-equivalence.md). The first confirmed upstream bug
+is the [property name and `match` label lookup](../compatibility.md#property-names-and-match-labels).
 
 ### 4.2 Structure-aware fuzzing
 
@@ -111,7 +127,10 @@ Varying whole style documents and `TagTable` layouts and structure-aware
 archive mutation remain open.
 
 ### 4.3 Real-style VM fallback & coverage dashboard
-- **Idea**: Add a `ml-style` / bench script mode that aggregates `Expression::explain()` across the real-style corpus (Americana, Liberty, Bright, GSI, swisstopo), reporting `% Constant / Compiled / Interpreted` per layer type and the exact rejection reason (node cap, slot cap, unsupported op), tracked across PRs to prioritize compiler work quantitatively.
+
+The [paths example](../benchmarks.md#inspect-a-styles-execution-paths)
+already counts execution paths for a style. Tracking changes across PRs and
+reporting the exact reason each expression missed compilation remain open.
 
 ### 4.4 Nightly Miri and mutation testing (`cargo-mutants`)
 - **Idea**: Schedule nightly CI jobs running Miri on `no_std`/`std` unit tests (covering `unsafe`, `Arc`, `spin`, `archive`) and `cargo-mutants` scoped to high-risk modules (`src/constraints/`, `src/compiler/`, `src/filter.rs`, `src/archive/`) to expose subtle test gaps.

@@ -1,7 +1,11 @@
 //! Atomic edits to a fixed set of style layers.
 use super::{
     CompiledLayers, Diagnostic, DiagnosticCode, Layer, LayerCompiler, Severity, StyleCompiler,
-    compatibility::LayerInput, compiler::LayoutGroups, incremental::Reuse, programs::Programs, validation,
+    compatibility::LayerInput,
+    compiler::{LayoutGroups, Target, Uncompiled},
+    incremental::Reuse,
+    programs::{Programs, Syntax},
+    validation,
 };
 use crate::{Errors, hash::HashMap};
 use alloc::collections::{BTreeMap, BTreeSet, btree_map::Entry};
@@ -65,6 +69,24 @@ pub struct LayerChanges {
     /// The edited layers and peers in their old or new layout groups. Refresh group-dependent
     /// caches for these indices. A hash collision may include additional peers.
     pub affected: Vec<usize>,
+    /// Edited layers whose filter declaration changed.
+    pub filter_edited: Vec<usize>,
+    /// Edited layers whose layout declarations changed.
+    pub layout_edited: Vec<usize>,
+    /// Edited layers whose paint declarations changed.
+    pub paint_edited: Vec<usize>,
+    /// Edited layers whose zoom range changed.
+    pub zoom_edited: Vec<usize>,
+}
+
+impl LayerChanges {
+    /// Whether `index` had only paint changes (no filter, layout or zoom range edits).
+    pub fn is_paint_only(&self, index: usize) -> bool {
+        self.paint_edited.binary_search(&index).is_ok()
+            && self.filter_edited.binary_search(&index).is_err()
+            && self.layout_edited.binary_search(&index).is_err()
+            && self.zoom_edited.binary_search(&index).is_err()
+    }
 }
 
 struct Context {
@@ -87,11 +109,21 @@ fn at(i: usize, field: &str, message: impl Into<String>) -> Errors<Diagnostic> {
 }
 
 #[derive(Default)]
-struct Touched {
-    filter: bool,
-    layout: BTreeSet<String>,
-    paint: BTreeSet<String>,
+pub(super) struct Touched {
+    pub(super) filter: bool,
+    pub(super) layout: BTreeSet<String>,
+    pub(super) paint: BTreeSet<String>,
     zoom: bool,
+}
+
+impl Touched {
+    fn contains(&self, target: Target<'_>) -> bool {
+        match target {
+            Target::Filter => self.filter,
+            Target::Layout(name) => self.layout.contains(name),
+            Target::Paint(name) => self.paint.contains(name),
+        }
+    }
 }
 
 const STORED_FIELDS: [&str; 9] =
@@ -146,10 +178,16 @@ impl Definition {
 pub struct LayerEditor {
     context: Arc<Context>,
     definitions: Vec<Definition>,
-    uncompiled: Vec<u8>,
+    uncompiled: Vec<Uncompiled>,
     members: HashMap<u64, Vec<usize>>,
     layers: CompiledLayers,
     cache: Option<Arc<StyleCompiler>>,
+}
+
+struct Prepared {
+    ids: HashMap<String, usize>,
+    definitions: Vec<Definition>,
+    members: HashMap<u64, Vec<usize>>,
 }
 
 impl LayerEditor {
@@ -158,10 +196,25 @@ impl LayerEditor {
     /// fields are frozen before editing, so a parent and its children can change independently.
     /// Use [`super::validate`] for whole-document validation.
     pub fn new(style: &J) -> Result<Self, Errors<Diagnostic>> {
+        let compiler = LayerCompiler::new(style);
+        let prepared = Self::prepare_definitions(style, &compiler)?;
+        Ok(Self::finish(compiler, prepared))
+    }
+
+    pub(super) fn compile_lenient(style: &J, compiler: LayerCompiler<'_>) -> (CompiledLayers, Option<Self>) {
+        match Self::prepare_definitions(style, &compiler) {
+            Ok(prepared) => {
+                let editor = Self::finish(compiler, prepared);
+                (editor.layers().clone(), Some(editor))
+            }
+            Err(_) => (compiler.compile(), None),
+        }
+    }
+
+    fn prepare_definitions(style: &J, compiler: &LayerCompiler<'_>) -> Result<Prepared, Errors<Diagnostic>> {
         let Some(raw) = style["layers"].as_array() else {
             return Err(vec![error(DiagnosticCode::Structure, "layers", "Expected an array of layers.")].into());
         };
-        let compiler = LayerCompiler::new(style);
         let mut ids = HashMap::default();
         let mut definitions = Vec::with_capacity(raw.len());
         let mut members: HashMap<u64, Vec<usize>> = HashMap::default();
@@ -208,14 +261,29 @@ impl LayerEditor {
             members.entry(def.fingerprint).or_default().push(i);
             definitions.push(def);
         }
-        let (layers, uncompiled) = compiler.compile_for_editor();
-        let context = Arc::new(Context { ids, compiler: compiler.into_edit_context() });
-        Ok(Self { context, definitions, uncompiled, members, layers, cache: None })
+        Ok(Prepared { ids, definitions, members })
     }
 
-    /// Current programs and group indices. Rebuild derived filter groups after a change.
+    fn finish(compiler: LayerCompiler<'_>, prepared: Prepared) -> Self {
+        let (layers, uncompiled) = compiler.compile_for_editor();
+        let context = Arc::new(Context { ids: prepared.ids, compiler: compiler.into_edit_context() });
+        Self { context, definitions: prepared.definitions, uncompiled, members: prepared.members, layers, cache: None }
+    }
+
+    /// Current programs and group indices. Rebuild derived filter groups after a change
+    /// with [`CompiledLayers::filter_groups_for_layers`].
     pub fn layers(&self) -> &CompiledLayers {
         &self.layers
+    }
+
+    /// Index of the layer with the given ID in [`Self::layers`].
+    pub fn layer_index(&self, id: &str) -> Option<usize> {
+        self.context.ids.get(id).copied()
+    }
+
+    /// Borrow the compiled layer with the given ID.
+    pub fn layer(&self, id: &str) -> Option<&Layer> {
+        self.layers.get(self.layer_index(id)?)
     }
 
     /// Apply operations in input order, validating and compiling each final declaration once.
@@ -227,6 +295,7 @@ impl LayerEditor {
         edits: impl IntoIterator<Item = LayerEdit<'a>>,
     ) -> Result<LayerChanges, Errors<Diagnostic>> {
         let mut pending = BTreeMap::new();
+        let mut originals: HashMap<usize, J> = HashMap::default();
         let mut touched: HashMap<usize, Touched> = HashMap::default();
         for edit in edits {
             let id = match &edit {
@@ -240,7 +309,11 @@ impl LayerEditor {
             };
             let raw = match pending.entry(i) {
                 Entry::Occupied(entry) => entry.into_mut(),
-                Entry::Vacant(entry) => entry.insert(self.definitions[i].decode(i)?),
+                Entry::Vacant(entry) => {
+                    let decoded = self.definitions[i].decode(i)?;
+                    originals.insert(i, decoded.clone());
+                    entry.insert(decoded)
+                }
             };
             let mark = touched.entry(i).or_default();
             match &edit {
@@ -257,9 +330,28 @@ impl LayerEditor {
         }
 
         let mut updates = BTreeMap::new();
+        let mut filter_edited = Vec::new();
+        let mut layout_edited = Vec::new();
+        let mut paint_edited = Vec::new();
+        let mut zoom_edited = Vec::new();
         for (&i, raw) in &pending {
             let def = Definition::new(i, raw)?;
             if def.json != self.definitions[i].json {
+                let orig = &originals[&i];
+                if raw.get("filter").map(Syntax) != orig.get("filter").map(Syntax) {
+                    filter_edited.push(i);
+                }
+                if raw.get("layout").map(Syntax) != orig.get("layout").map(Syntax) {
+                    layout_edited.push(i);
+                }
+                if raw.get("paint").map(Syntax) != orig.get("paint").map(Syntax) {
+                    paint_edited.push(i);
+                }
+                if raw.get("minzoom").map(Syntax) != orig.get("minzoom").map(Syntax)
+                    || raw.get("maxzoom").map(Syntax) != orig.get("maxzoom").map(Syntax)
+                {
+                    zoom_edited.push(i);
+                }
                 updates.insert(i, def);
             }
         }
@@ -272,10 +364,9 @@ impl LayerEditor {
         // Paint-only edits do not affect layout or zoom groups.
         let mut visited = crate::hash::HashSet::default();
         for (&i, def) in &updates {
-            let mark = &touched[&i];
-            if !mark.filter
-                && mark.layout.is_empty()
-                && !mark.zoom
+            if filter_edited.binary_search(&i).is_err()
+                && layout_edited.binary_search(&i).is_err()
+                && zoom_edited.binary_search(&i).is_err()
                 && self.definitions[i].fingerprint == def.fingerprint
             {
                 continue;
@@ -305,25 +396,24 @@ impl LayerEditor {
             let old = &self.layers[i];
             let mut layer = if updates.contains_key(&i) {
                 let mark = &touched[&i];
-                let (layer, bits) = self.context.compiler.compile_edit(
+                let (layer, failures) = self.context.compiler.compile_edit(
                     raw,
                     old,
-                    mark.filter,
-                    !mark.layout.is_empty(),
-                    !mark.paint.is_empty(),
+                    mark,
                     self.uncompiled[i],
                     &mut programs,
-                    &mut |path, msg| {
-                        let reported = (mark.filter && path.starts_with("filter"))
-                            || mark.layout.iter().any(|k| path.starts_with(&format!("layout[{k:?}]")))
-                            || mark.paint.iter().any(|k| path.starts_with(&format!("paint[{k:?}]")));
-                        if reported {
-                            errors.push(error(DiagnosticCode::Compilation, format!("layers[{i}].{path}"), msg));
+                    &mut |target, problem| {
+                        if mark.contains(target) {
+                            errors.push(error(
+                                DiagnosticCode::Compilation,
+                                format!("layers[{i}].{target}{}", problem.path),
+                                problem.message,
+                            ));
                         }
                     },
                 );
-                validation::check_edit(i, raw, &layer, mark.filter, &mark.layout, &mark.paint, &mut errors);
-                next_uncompiled.push((i, bits));
+                validation::check_edit(i, raw, &layer, mark, &mut errors);
+                next_uncompiled.push((i, failures));
                 layer
             } else {
                 old.clone()
@@ -342,13 +432,19 @@ impl LayerEditor {
             return Err(errors.into());
         }
         drop(programs);
-        let changes =
-            LayerChanges { edited: updates.keys().copied().collect(), affected: pending.keys().copied().collect() };
+        let changes = LayerChanges {
+            edited: updates.keys().copied().collect(),
+            affected: pending.keys().copied().collect(),
+            filter_edited,
+            layout_edited,
+            paint_edited,
+            zoom_edited,
+        };
         if next_cache.cached_expressions() > 0 {
             self.cache = Some(Arc::new(next_cache));
         }
-        for (i, bits) in next_uncompiled {
-            self.uncompiled[i] = bits;
+        for (i, failures) in next_uncompiled {
+            self.uncompiled[i] = failures;
         }
         for (i, def) in updates {
             if self.definitions[i].fingerprint != def.fingerprint {
@@ -382,21 +478,25 @@ impl LayerEdit<'_> {
                 obj[key] = value;
             }
         }
+        let set_property = |raw: &mut J, section: &str, property: &str, value: J| {
+            if !raw[section].is_null() && !raw[section].is_object() {
+                return Err(at(i, section, "Expected a property object."));
+            }
+            let clearing = value.is_null();
+            if !clearing || raw.get(section).is_some() {
+                set(&mut raw[section], property, value);
+                if clearing && raw[section].as_object().is_some_and(|m| m.is_empty()) {
+                    raw.as_object_mut().unwrap().shift_remove(section);
+                }
+            }
+            Ok(())
+        };
         match self {
             Self::Layout { property, value, .. } => {
                 if layer.layout_properties().get(property).is_none() {
                     return Err(at(i, "layout", format!("Unknown layout property {property:?}.")));
                 }
-                if !raw["layout"].is_null() && !raw["layout"].is_object() {
-                    return Err(at(i, "layout", "Expected a property object."));
-                }
-                if !value.is_null() || raw.get("layout").is_some() {
-                    let clearing = value.is_null();
-                    set(&mut raw["layout"], property, value);
-                    if clearing && raw["layout"].as_object().is_some_and(|m| m.is_empty()) {
-                        raw.as_object_mut().unwrap().shift_remove("layout");
-                    }
-                }
+                set_property(raw, "layout", property, value)?;
             }
             Self::Paint { property, value, .. } => {
                 if layer.paint_properties().get(property).is_none()
@@ -404,16 +504,7 @@ impl LayerEdit<'_> {
                 {
                     return Err(at(i, "paint", format!("Unknown paint property {property:?}.")));
                 }
-                if !raw["paint"].is_null() && !raw["paint"].is_object() {
-                    return Err(at(i, "paint", "Expected a property object."));
-                }
-                if !value.is_null() || raw.get("paint").is_some() {
-                    let clearing = value.is_null();
-                    set(&mut raw["paint"], property, value);
-                    if clearing && raw["paint"].as_object().is_some_and(|m| m.is_empty()) {
-                        raw.as_object_mut().unwrap().shift_remove("paint");
-                    }
-                }
+                set_property(raw, "paint", property, value)?;
             }
             Self::Filter { filter, .. } => set(raw, "filter", filter),
             Self::ZoomRange { min, max, .. } => {

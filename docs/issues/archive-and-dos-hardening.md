@@ -7,14 +7,14 @@ bounds expression nesting depth (`MAX_JSON_DEPTH = 128`), built strings
 (`64 KiB`), `split` parts (`65,536`), and active `let` bindings (`16 MiB`),
 validates restored bytecode invariants (`src/compiler/bytecode/verify.rs`), and
 provides libFuzzer targets for expressions, styles and archives (`fuzz/expression.rs`,
-`fuzz/style.rs`, `fuzz/archive.rs`). In `src/archive/`, the wire decoder (`src/archive/codec.rs`)
+`fuzz/style.rs`, [`fuzz/archive.rs`](../../fuzz/archive.rs)). The [wire decoder](../../src/archive/codec.rs)
 already enforces a 64 MiB accounting budget (`LIMIT`), `DEPTH = 192` decoder
-frames with transitive DAG height tracking (`Reader::index`, lines 171–179),
+frames with transitive DAG height tracking (`Reader::index`),
 cumulative per-record expanded-weight tracking (`MAX_WEIGHT = 262_144`,
 rejecting exponential `Tag::Array`, `Tag::Object`, and `Tag::Binding` DAGs
 measured in [archive-dag-dos.md](../measurements/archive-dag-dos.md)),
 per-vector count checks against remaining input bytes and `budget`
-(`Reader::count`, lines 184–191) with `Vec::with_capacity(n.min(4096))`,
+(`Reader::count`) with `Vec::with_capacity(n.min(4096))`,
 canonical LEB128 scalars, sorted `PropertyKeys`, and duplicate map-key
 rejection. Several robustness gaps remain when handling untrusted styles,
 cached archives, or multi-threaded hosts.

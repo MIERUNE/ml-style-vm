@@ -164,10 +164,9 @@ fn bulk_rejects_stateful_outputs_before_visiting() {
     let layers = CompiledLayers::compile(&style).0;
     let plan = LayerPlan::new(&layers, [Paint::LineWidth]).unwrap();
     let mut scan = plan.scan(&Environment::default());
-    assert_eq!(
-        scan.evaluate_many(&[Feature::default()], |_, _, _| panic!()),
-        Err(LayerScanError::FeatureStateRequired)
-    );
+    let err = scan.evaluate_many(&[Feature::default()], |_, _, _| panic!()).unwrap_err();
+    assert_eq!(err, LayerScanError::FeatureStateRequired);
+    assert!(err.to_string().contains("evaluate_with_state"));
 }
 
 #[test]
@@ -304,6 +303,8 @@ fn sample_inputs_are_not_layer_outputs() {
         let err = LayerPlan::new(&layers, [key]).err().unwrap();
         assert_eq!(err.kind, LayerPlanErrorKind::SampleInput);
         assert_eq!(err.layer_id, "gradient");
+        let message = err.to_string();
+        assert!(message.contains("gradient") && message.contains(ml_style_vm::style::Key::name(key)));
     }
 }
 
@@ -320,7 +321,9 @@ fn spatial_scan_preflights_the_whole_batch_and_prefers_feature_tiles() {
     let geom = vec![vec![[4096., 4096.]]];
     let features =
         [point.clone().with_tile_geometry(geom.clone(), 8192u32.try_into().unwrap(), world), point.with_geometry(geom)];
-    assert_eq!(scan.evaluate_many(&features, |_, _, _| panic!()), Err(LayerScanError::MissingTile));
+    let err = scan.evaluate_many(&features, |_, _, _| panic!()).unwrap_err();
+    assert_eq!(err, LayerScanError::MissingTile);
+    assert!(err.to_string().contains("set_tile"));
     for (tile, expected) in [(world, vec![0, 1]), (CanonicalTileId { z: 1, x: 0, y: 0 }, vec![0])] {
         scan.set_tile(tile);
         let mut hits = vec![];

@@ -14,7 +14,7 @@ pub(in crate::compiler) enum Invalid {
 }
 
 impl Bytecode {
-    pub(in crate::compiler) fn verify<const N: usize, const MASK: bool>(
+    pub(in crate::compiler) fn verify<const MASK: bool>(
         &self,
         layout: &InputLayout,
         mask_len: usize,
@@ -44,17 +44,17 @@ impl Bytecode {
         if !sorted || ordered == layout.order_strings.is_empty() {
             return Err(Invalid::Layout);
         }
-        self.verify_tape::<N, MASK>(mask_len, |slot| {
+        self.verify_tape::<MASK>(mask_len, |slot| {
             slot < layout.fields.len() || (CAP - layout.context_inputs.len()..CAP).contains(&slot)
         })
     }
 
-    pub(super) fn verify_tape<const N: usize, const MASK: bool>(
+    pub(super) fn verify_tape<const MASK: bool>(
         &self,
         mask_len: usize,
         field: impl Fn(usize) -> bool,
     ) -> Result<(), Invalid> {
-        if MASK != (mask_len > 0) || mask_len > MAX_FILTERS || (MASK && N != 0) {
+        if MASK != (mask_len > 0) || mask_len > MAX_FILTERS {
             return Err(Invalid::Layout);
         }
         let tape = self.tape.as_slice();
@@ -95,7 +95,6 @@ impl Bytecode {
                 Return if !MASK && pc == 0 => 0,
                 ReturnMask if MASK && pc == 0 => 0,
                 Bail if pc == 1 => 0,
-                Store(i, n) if (i as usize) < N => next(n)?,
                 Accept(b, n) if MASK && bits(b) => next(n)?,
                 Ranges(i, n) if MASK && (i as usize) < self.ranges.len() => next(n)?,
                 Lookup(i, n) if (i as usize) < self.lookups.len() => next(n)?,
@@ -113,9 +112,10 @@ impl Bytecode {
                 SavedTest(i, _, _, a, b) => next(a)? | next(b)? | temp(i)?,
                 Lerp(i, n) if (i as usize) + 1 < TEMPS => next(n)? | temp(i)? | temp(i + 1)?,
                 // Keep this exhaustive so new instructions must define their invariants.
-                Return | ReturnMask | Bail | Store(..) | Accept(..) | Ranges(..) | Lookup(..) | Load(..)
-                | CheckedLoad(..) | NotNan(..) | Test(..) | Equal(..) | Truthy(..) | NumberTest(..) | InSet(..)
-                | Lerp(..) => return Err(invalid),
+                Return | ReturnMask | Bail | Accept(..) | Ranges(..) | Lookup(..) | Load(..) | CheckedLoad(..)
+                | NotNan(..) | Test(..) | Equal(..) | Truthy(..) | NumberTest(..) | InSet(..) | Lerp(..) => {
+                    return Err(invalid);
+                }
             };
             required.push(need);
         }
@@ -147,7 +147,7 @@ mod tests {
         let arena = Arena::default();
         let root = arena.data(0);
         // Deliberately omit the field referenced by the IR.
-        let _ = Function::<0>::build(arena, root, [], &InputLayout::default(), 0);
+        let _ = Function::<false>::build(arena, root, &InputLayout::default(), 0);
     }
 
     #[cfg(feature = "archive")]
@@ -176,12 +176,10 @@ mod tests {
         let layout = InputLayout::default();
         let mut program = code(&[Return, Bail]);
         program.start = 2;
-        assert_eq!(program.verify::<0, false>(&layout, 0), Err(Invalid::Entry));
-        for op in
-            [Branch(0, 2), Branch(3, 1), Lookup(0, 0), Store(0, 0), Save(TEMPS as u8, 0), Lerp(TEMPS as u8 - 1, 0)]
-        {
+        assert_eq!(program.verify::<false>(&layout, 0), Err(Invalid::Entry));
+        for op in [Branch(0, 2), Branch(3, 1), Lookup(0, 0), Save(TEMPS as u8, 0), Lerp(TEMPS as u8 - 1, 0)] {
             assert_eq!(
-                code(&[Return, Bail, op, Const(1., 2)]).verify::<0, false>(&layout, 0),
+                code(&[Return, Bail, op, Const(1., 2)]).verify::<false>(&layout, 0),
                 Err(Invalid::Instruction(2)),
                 "{op:?}"
             );
@@ -190,7 +188,7 @@ mod tests {
 
     #[test]
     fn every_path_must_save_before_reading() {
-        let check = |ops: &[Insn]| code(ops).verify::<0, false>(&InputLayout::default(), 0);
+        let check = |ops: &[Insn]| code(ops).verify::<false>(&InputLayout::default(), 0);
         assert_eq!(check(&[Return, Bail, Recall(0, 0), Save(0, 2), Branch(3, 2)]), Err(Invalid::Uninitialized(1)));
         assert_eq!(check(&[Return, Bail, Recall(0, 0), Save(0, 2), SaveOrdered(0, 2), Branch(3, 4)]), Ok(()));
         assert_eq!(check(&[Return, Bail, Lerp(0, 0), Save(0, 2)]), Err(Invalid::Uninitialized(2)));
@@ -198,7 +196,7 @@ mod tests {
 
     #[test]
     fn requires_complete_field_metadata() {
-        let check = |layout: &InputLayout| code(&[Return, Bail]).verify::<0, false>(layout, 0);
+        let check = |layout: &InputLayout| code(&[Return, Bail]).verify::<false>(layout, 0);
         let mut layout = InputLayout::default();
         layout.field(InputField::Property("class".into())).unwrap();
         let zoom = layout.field(InputField::Zoom).unwrap() as u8;
@@ -216,7 +214,7 @@ mod tests {
 
     #[test]
     fn requires_sorted_order_strings_matching_order_fields() {
-        let check = |layout: &InputLayout| code(&[Return, Bail]).verify::<0, false>(layout, 0);
+        let check = |layout: &InputLayout| code(&[Return, Bail]).verify::<false>(layout, 0);
         let mut layout = InputLayout::default();
         // Order literals without a `PropertyOrder` field are rejected.
         layout.order_strings = vec!["a".into()];
@@ -244,7 +242,7 @@ mod tests {
                 MatchLookup { keys: LookupKeys::Numbers(labels.into()), outputs: vec![10., 20.].into(), fallback: -1. }
                     .into(),
             );
-            program.verify::<0, false>(&InputLayout::default(), 0)
+            program.verify::<false>(&InputLayout::default(), 0)
         };
         assert_eq!(check(&[(-1., 1), (0., 0), (2., 1)]), Ok(()));
         assert_eq!(check(&[(2., 0), (1., 1)]), Err(Invalid::Lookup));
@@ -260,7 +258,7 @@ mod tests {
         let mut layout = InputLayout::default();
         layout.field(InputField::Zoom).unwrap();
         layout.context_inputs.push(ContextInput::Id);
-        let check = |i| code(&[Return, Bail, Load(i, 0)]).verify::<0, false>(&layout, 0);
+        let check = |i| code(&[Return, Bail, Load(i, 0)]).verify::<false>(&layout, 0);
         assert_eq!(check(1), Ok(()));
         assert_eq!(check(2), Err(Invalid::Instruction(2)));
         assert_eq!(check((2 * CAP - 1) as u8), Ok(()));
@@ -271,21 +269,21 @@ mod tests {
         let mut layout = InputLayout::default();
         layout.field(InputField::Zoom).unwrap();
         let accept = code(&[ReturnMask, Bail, Accept(2, 0)]);
-        assert_eq!(accept.verify::<0, true>(&layout, 1), Err(Invalid::Instruction(2)));
-        assert_eq!(accept.verify::<0, true>(&layout, MAX_FILTERS), Ok(()));
-        assert_eq!(accept.verify::<0, true>(&layout, MAX_FILTERS + 1), Err(Invalid::Layout));
+        assert_eq!(accept.verify::<true>(&layout, 1), Err(Invalid::Instruction(2)));
+        assert_eq!(accept.verify::<true>(&layout, MAX_FILTERS), Ok(()));
+        assert_eq!(accept.verify::<true>(&layout, MAX_FILTERS + 1), Err(Invalid::Layout));
         let mut program = code(&[ReturnMask, Bail, Ranges(0, 0)]);
         program.ranges.push(RangeTable {
             slot: 0,
             starts: vec![f64::NEG_INFINITY, 0., f64::INFINITY],
             masks: vec![0, 1, 2, 0],
         });
-        assert_eq!(program.verify::<0, true>(&layout, 2), Ok(()));
-        assert_eq!(program.verify::<0, true>(&layout, 1), Err(Invalid::Range));
-        assert_eq!(program.verify::<0, true>(&InputLayout::default(), 2), Err(Invalid::Range));
+        assert_eq!(program.verify::<true>(&layout, 2), Ok(()));
+        assert_eq!(program.verify::<true>(&layout, 1), Err(Invalid::Range));
+        assert_eq!(program.verify::<true>(&InputLayout::default(), 2), Err(Invalid::Range));
         for cut in [0., -1., f64::NAN] {
             program.ranges[0].starts[2] = cut;
-            assert_eq!(program.verify::<0, true>(&layout, 2), Err(Invalid::Range));
+            assert_eq!(program.verify::<true>(&layout, 2), Err(Invalid::Range));
         }
     }
 }
