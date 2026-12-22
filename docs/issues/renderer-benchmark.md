@@ -42,6 +42,10 @@ The [concurrent tile replay](../measurements/worker-concurrent.md)
 builds up to eight tiles at once and compares three ways to send the
 same buffers. Transferring original stores avoids packing but passes
 their spare capacity to the receiver.
+The [hybrid transfer experiment](../measurements/worker-hybrid.md)
+copies only stores that shrink by at least half. Across 129 line tiles
+this cut total receiver capacity from 441 MB to 215 MB while copying
+80 MB. The lifetime of those buffers in a browser remains open.
 
 The [cold filter replay](../measurements/cold-bind/README.md) measures
 initial binding and warm matching separately on a 21-view Americana path.

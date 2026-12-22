@@ -9,7 +9,8 @@ import {PointCache, replayCache} from './support/worker-cache.mjs';
 import {DashRuns, dashRequest, replayAtlas} from './support/worker-atlas.mjs';
 import {decodeTile, derefLayers, load, requireGL, workerModule} from '../scripts/worker-gl-js.mjs';
 
-const concurrent = process.argv[2] === '--concurrent';
+const hybrid = process.argv[2] === '--hybrid';
+const concurrent = hybrid || process.argv[2] === '--concurrent';
 const sender = concurrent && workerData?.task === 'build-tile';
 const experiment = concurrent ? 5 : ['--pipeline', '--cache', '--dashes', '--bounded', '--atlas'].indexOf(process.argv[2]) + 1;
 const sharedAtlas = experiment === 5;
@@ -26,7 +27,7 @@ if (profileTransfer) assert(experiment === 2, 'WORKER_TRANSFER requires --cache'
 if (profilePeak) assert(global.gc, 'WORKER_PEAK=1 requires node --expose-gc');
 if (profileHeap) assert(global.gc, 'WORKER_HEAP=1 requires node --expose-gc');
 const [styleFile, ...files] = process.argv.slice(experiment ? 3 : 2);
-assert(sender || files.length, 'Usage: node benches/worker-vertices.mjs [--pipeline|--cache|--dashes|--bounded|--atlas|--concurrent] STYLE.json Z14.mvt ...');
+assert(sender || files.length, 'Usage: node benches/worker-vertices.mjs [--pipeline|--cache|--dashes|--bounded|--atlas|--concurrent|--hybrid] STYLE.json Z14.mvt ...');
 const {VectorTileFeature} = requireGL('@mapbox/vector-tile');
 const {PbfReader} = requireGL('pbf');
 const warmup = Number(process.env.WARMUP ?? 4);
@@ -491,8 +492,11 @@ if (concurrent) {
     } else {
         const atlas = createSharedAtlas(), referenceAtlas = createSharedAtlas();
         const limit = Number(process.env.WORKER_IN_FLIGHT ?? 4);
+        const threshold = process.env.WORKER_SPARE_PERCENT ?? '50';
+        if (hybrid) assert(threshold.trim(), 'Invalid WORKER_SPARE_PERCENT');
         const delivery = await measureConcurrent({
             script: new URL(import.meta.url), binary, styleFile, tiles, limit, rounds, profileHeap,
+            sparePercent: hybrid ? Number(threshold) : undefined,
             resolve: dependencies => atlasPositions(dependencies, atlas),
             reference(index) {
                 const tile = {index, buckets: new Map(), buffers: [], positions: {}, atlas: referenceAtlas,

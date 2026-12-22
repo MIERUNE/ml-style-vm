@@ -6,10 +6,55 @@ import {bufferSizes} from './worker-atlas.mjs';
 
 const elapsed = (start, end = hrtime.bigint()) => Number(end - start) / 1e6;
 const stores = views => [...new Set(views.map(view => view.buffer))];
-const methods = ['clone', 'transfer', 'direct'];
 
-// One tile per worker. Keep the source views for repeated trials. Direct
-// transfers get the original stores back in the untimed acknowledgement.
+// A transfer detaches an entire ArrayBuffer, including sibling views.
+// Keep their relative offsets and overlaps by cropping only the two ends.
+function spans(views, sparePercent) {
+    const groups = new Map();
+    for (const {buffer, byteOffset, byteLength} of views) {
+        const end = byteOffset + byteLength;
+        const group = groups.get(buffer);
+        if (group) {
+            group.start = Math.min(group.start, byteOffset);
+            group.end = Math.max(group.end, end);
+        } else {
+            groups.set(buffer, {start: byteOffset, end});
+        }
+    }
+    for (const [buffer, group] of groups) {
+        const saved = buffer.byteLength - (group.end - group.start);
+        group.pack = saved > 0 && saved * 100 >= sparePercent * buffer.byteLength;
+    }
+    return groups;
+}
+
+export function hybridPacket(views, sparePercent) {
+    const groups = spans(views, sparePercent);
+    return views.map(view => {
+        const group = groups.get(view.buffer);
+        if (!group.pack) return view;
+        group.copy ??= view.buffer.slice(group.start, group.end);
+        return new Uint8Array(group.copy, view.byteOffset - group.start, view.byteLength);
+    });
+}
+
+// Predict capacity from the sender's original views. The reference may
+// store identical bytes at different offsets or in separate buffers.
+function hybridSize(views, sparePercent) {
+    const groups = spans(views, sparePercent);
+    let bytes = 0, copiedBytes = 0, copiedStores = 0;
+    for (const [buffer, {start, end, pack}] of groups) {
+        bytes += pack ? end - start : buffer.byteLength;
+        if (pack) {
+            copiedBytes += end - start;
+            copiedStores++;
+        }
+    }
+    return {bytes, copiedBytes, copiedStores, stores: groups.size};
+}
+
+// One tile per worker. Get any original stores back in the untimed
+// acknowledgement so every trial starts from the same source buffers.
 export function serveTiles(build, paint, profileHeap) {
     const heap = () => {
         if (!profileHeap) return 0;
@@ -29,14 +74,18 @@ export function serveTiles(build, paint, profileHeap) {
                 ...bufferSizes(tile.buffers), heap: heap() - base});
             break;
         }
-        case 'paint':
+        case 'paint': {
             views = paint(tile, msg.positions);
             tile = null;
-            parentPort.postMessage({...bufferSizes(views), heap: heap() - base});
+            const ready = {...bufferSizes(views), heap: heap() - base};
+            if (msg.sparePercent !== undefined) ready.hybrid = hybridSize(views, msg.sparePercent);
+            parentPort.postMessage(ready);
             break;
+        }
         case 'prepare': {
             const start = hrtime.bigint();
-            packet = msg.method === 'direct' ? views : views.map(view => view.slice());
+            if (msg.method === 'hybrid') packet = hybridPacket(views, msg.sparePercent);
+            else packet = msg.method === 'direct' ? views : views.map(view => view.slice());
             list = msg.method === 'clone' ? [] : stores(packet);
             parentPort.postMessage(elapsed(start));
             break;
@@ -46,9 +95,13 @@ export function serveTiles(build, paint, profileHeap) {
             break;
         case 'ack':
             assert(packet.every(view => view.buffer.detached === (msg.method !== 'clone')), 'Unexpected buffer ownership');
-            if (msg.method === 'direct') {
+            if (msg.back) {
                 assert(msg.back.every(view => !view.buffer.detached));
-                views = msg.back;
+                for (const [i, view] of views.entries()) {
+                    const moved = view === packet[i];
+                    assert.equal(view.buffer.detached, moved, 'Split transfer of a shared store');
+                    if (moved) views[i] = msg.back[i];
+                }
             }
             packet = list = null;
             if (msg.last) views = null;
@@ -74,7 +127,13 @@ export function recordBatch(peaks, waiting, ready, profileHeap) {
     // A transfer moves the packed copy. A clone leaves a second copy
     // in the sender until the entire batch has arrived.
     record('transferBuffers', capacity + bytes);
-    record('cloneBuffers', capacity + 2 * bytes);
+    if (ready[0].hybrid) {
+        const hybrid = ready.map(row => row.hybrid);
+        record('hybridBuffers', capacity + sum(hybrid, 'copiedBytes'));
+        record('hybridReceived', sum(hybrid, 'bytes'));
+    } else {
+        record('cloneBuffers', capacity + 2 * bytes);
+    }
     if (profileHeap) {
         record('waitingHeapDelta', sum(waiting, 'heap'));
         record('readyHeapDelta', sum(ready, 'heap'));
@@ -88,9 +147,12 @@ function summary(values) {
     return {samples: n, median: (values[(n - 1) >> 1] + values[n >> 1]) / 2, p95: values[Math.ceil(n * 0.95) - 1]};
 }
 
-export async function measureConcurrent({script, binary, styleFile, tiles, limit, rounds, profileHeap, resolve, reference}) {
+export async function measureConcurrent({script, binary, styleFile, tiles, limit, rounds, profileHeap, resolve, reference, sparePercent}) {
     assert(Number.isSafeInteger(limit) && limit > 0, 'Invalid WORKER_IN_FLIGHT');
     assert(tiles.length && Number.isSafeInteger(rounds) && rounds > 0);
+    const hybrid = sparePercent === undefined ? undefined : {sparePercent, bytes: 0, copiedBytes: 0, copiedStores: 0, stores: 0};
+    if (hybrid) assert(Number.isInteger(sparePercent) && sparePercent >= 0 && sparePercent <= 100, 'Invalid WORKER_SPARE_PERCENT');
+    const methods = [hybrid ? 'hybrid' : 'clone', 'transfer', 'direct'];
     const width = Math.min(limit, tiles.length);
     const pool = [];
     const peakBytes = {};
@@ -99,6 +161,7 @@ export async function measureConcurrent({script, binary, styleFile, tiles, limit
         samples[method] = [];
         samples[method + 'Prep'] = [];
         samples[method + 'Batch'] = [];
+        if (hybrid) samples[method + 'Cost'] = [];
     }
     let buffers = 0, bytes = 0, directBytes = 0, requests = 0;
     try {
@@ -118,9 +181,9 @@ export async function measureConcurrent({script, binary, styleFile, tiles, limit
             const expected = lanes.map((_, i) => reference(offset + i));
             const start = () => all((lane, i) =>
                 lane.ask({op: 'build', index: offset + i, input: tiles[offset + i]}));
-            const paint = positions => all((lane, i) => lane.ask({op: 'paint', positions: positions[i]}));
+            const paint = positions => all((lane, i) => lane.ask({op: 'paint', positions: positions[i], sparePercent}));
             async function deliver(method, last, ready, warmup = false) {
-                const prep = await all(lane => lane.ask({op: 'prepare', method}));
+                const prep = await all(lane => lane.ask({op: 'prepare', method, sparePercent}));
                 const received = await all(async lane => {
                     const msg = await lane.ask({op: 'send'});
                     return {msg, end: hrtime.bigint()};
@@ -133,20 +196,25 @@ export async function measureConcurrent({script, binary, styleFile, tiles, limit
                     assert.equal(msg.packet.length, original.length);
                     const {used, capacity} = bufferSizes(msg.packet);
                     assert.equal(used, ready[i].used);
-                    assert.equal(capacity, method === 'direct' ? ready[i].capacity : used);
+                    const target = method === 'hybrid' ? ready[i].hybrid.bytes : method === 'direct' ? ready[i].capacity : used;
+                    assert.equal(capacity, target, 'Receiver backing capacity');
                     for (const [j, view] of original.entries()) {
                         assert.equal(Buffer.compare(msg.packet[j], view), 0, 'Tile buffer ' + j);
                     }
                     if (msg.start < first) first = msg.start;
                     if (end > lastArrival) lastArrival = end;
-                    if (!warmup) samples[method].push(elapsed(msg.start, end));
+                    if (!warmup) {
+                        const delivery = elapsed(msg.start, end);
+                        samples[method].push(delivery);
+                        if (hybrid) samples[method + 'Cost'].push(prep[i] + delivery);
+                    }
                 }
                 if (!warmup) {
                     samples[method + 'Prep'].push(...prep);
                     if (lanes.length === width) samples[method + 'Batch'].push(elapsed(first, lastArrival));
                 }
                 await all((lane, i) => lane.ask({op: 'ack', method, last,
-                    back: method === 'direct' ? received[i].msg.packet : undefined}));
+                    back: method === 'direct' || method === 'hybrid' ? received[i].msg.packet : undefined}));
             }
             if (!offset) {
                 await start();
@@ -167,6 +235,9 @@ export async function measureConcurrent({script, binary, styleFile, tiles, limit
             const ready = await paint(positions);
             bytes += recordBatch(peakBytes, waiting, ready, profileHeap);
             for (const [i, tile] of expected.entries()) {
+                if (hybrid) {
+                    for (const [key, value] of Object.entries(ready[i].hybrid)) hybrid[key] += value;
+                }
                 buffers += tile.buffers.length;
                 directBytes += ready[i].capacity;
                 lanes[i].wasm = waiting[i].wasm;
@@ -182,7 +253,8 @@ export async function measureConcurrent({script, binary, styleFile, tiles, limit
         }
         peakBytes.wasm = pool.reduce((total, lane) => total + lane.wasm, 0);
         const ms = Object.fromEntries(Object.entries(samples).map(([name, values]) => [name, summary(values)]));
-        return {workers: width, batches: Math.ceil(tiles.length / width), rounds, requests, buffers, bytes, directBytes, peakBytes, ms};
+        return {workers: width, batches: Math.ceil(tiles.length / width), rounds, requests, buffers, bytes, directBytes,
+            ...(hybrid && {hybrid}), peakBytes, ms};
     } finally {
         await Promise.all(pool.map(async ({worker, messages}) => {
             try { await messages.return(); } finally { await worker.terminate(); }

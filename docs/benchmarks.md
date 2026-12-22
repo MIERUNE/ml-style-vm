@@ -431,3 +431,10 @@ cloning packed buffers, transferring packed buffers and transferring the
 original backing stores. It reports preparation and delivery separately.
 Six rounds cover all delivery orders. Add `WORKER_HEAP=1` and
 `node --expose-gc` for heap snapshots outside the timed intervals.
+
+Use [`--hybrid`](measurements/worker-hybrid.md) with the same inputs to
+compare selective packing, fully packed transfer and direct transfer.
+`WORKER_SPARE_PERCENT` sets the minimum percentage of a backing store
+that packing must save (integer 0–100, default 50). Shared views keep
+their relative offsets. The report counts copied bytes, receiver capacity
+and the combined preparation and delivery time for each trial.
