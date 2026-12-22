@@ -455,28 +455,28 @@ pub(super) fn with_reference<T>(
     else {
         return Some((run(ctx)?, expression.eval_tree(ctx).unwrap()));
     };
-    let observed = core::cell::RefCell::new(None);
+    let observed = std::sync::Mutex::new(None);
     let record = |s: &str| {
-        assert!(observed.borrow().is_none(), "duplicate VM script query");
+        assert!(observed.lock().unwrap().is_none(), "duplicate VM script query");
         let ok = host(s);
-        observed.replace(Some((s.to_string(), ok)));
+        *observed.lock().unwrap() = Some((s.to_string(), ok));
         ok
     };
     let mut vm_ctx = ctx.clone();
     vm_ctx.environment.supported_script = Some(&record);
     let Some(v) = run(&vm_ctx) else {
-        assert!(observed.borrow().is_none(), "VM bailed out after a script query");
+        assert!(observed.lock().unwrap().is_none(), "VM bailed out after a script query");
         return None;
     };
     let replay = |s: &str| {
-        let (text, ok) = observed.take().expect("missing VM script query");
+        let (text, ok) = observed.lock().unwrap().take().expect("missing VM script query");
         assert_eq!(text, s, "VM and tree queried different script text");
         ok
     };
     let mut tree_ctx = ctx.clone();
     tree_ctx.environment.supported_script = Some(&replay);
     let orig = expression.eval_tree(&tree_ctx).unwrap();
-    assert!(observed.borrow().is_none(), "extra VM script query");
+    assert!(observed.lock().unwrap().is_none(), "extra VM script query");
     Some((v, orig))
 }
 

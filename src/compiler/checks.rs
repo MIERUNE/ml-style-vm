@@ -1111,11 +1111,10 @@ fn supported_script_paint_verification_queries_the_host_once_per_sample() {
     .unwrap();
     let prepared = expr.prepare_zoom(3.);
     let f = feature(json!({"name":"label"}));
-    let calls = core::cell::Cell::new(0);
+    let calls = core::sync::atomic::AtomicUsize::new(0);
     let check = |s: &str| {
         assert_eq!(s, "label");
-        calls.set(calls.get() + 1);
-        calls.get() == 1
+        calls.fetch_add(1, core::sync::atomic::Ordering::Relaxed) == 0
     };
     let env = crate::Environment::at_zoom(3.).with_supported_script(&check);
     let ctx = env.context().with_feature(&f);
@@ -1126,54 +1125,50 @@ fn supported_script_paint_verification_queries_the_host_once_per_sample() {
         };
         assert_eq!(value, expected);
     }
-    assert_eq!(calls.get(), 2);
+    assert_eq!(calls.load(core::sync::atomic::Ordering::Relaxed), 2);
 }
 
 #[test]
 fn supported_script_repeated_inputs_keep_occurrences_in_order() {
     let f = feature(json!({"name": "same"}));
-    let calls = core::cell::Cell::new(0);
+    let calls = core::sync::atomic::AtomicUsize::new(0);
     let check = |s: &str| {
         assert_eq!(s, "same");
-        calls.set(calls.get() + 1);
-        calls.get() == 1
+        calls.fetch_add(1, core::sync::atomic::Ordering::Relaxed) == 0
     };
     let env = crate::Environment::default().with_supported_script(&check);
     let input = json!(["==", ["is-supported-script", ["get", "name"]], ["is-supported-script", ["get", "name"]]]);
     let expr = compile_expression(&input, &json!({"type":"boolean"}), None).unwrap();
     let result = expr.try_evaluate(&env.context().with_feature(&f)).unwrap();
-    assert_eq!(calls.get(), 2);
+    assert_eq!(calls.load(core::sync::atomic::Ordering::Relaxed), 2);
     assert_eq!(result.as_bool(), Some(false));
 }
 
 #[test]
 fn supported_script_does_not_run_after_an_earlier_error() {
     let f = feature(json!({}));
-    let calls = core::cell::Cell::new(0);
+    let calls = core::sync::atomic::AtomicUsize::new(0);
     let check = |_: &str| {
-        calls.set(calls.get() + 1);
+        calls.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         true
     };
     let env = crate::Environment::default().with_supported_script(&check);
     let input = json!(["==", ["boolean", ["get", "missing"]], ["is-supported-script", "never"]]);
     let expr = compile_expression(&input, &json!({"type":"boolean"}), None).unwrap();
     assert!(expr.try_evaluate(&env.context().with_feature(&f)).is_err());
-    assert_eq!(calls.get(), 0);
+    assert_eq!(calls.load(core::sync::atomic::Ordering::Relaxed), 0);
 }
 
 #[test]
 fn supported_script_does_not_repeat_on_a_failed_guard() {
     let f = feature(json!({}));
-    let calls = core::cell::Cell::new(0);
-    let check = |_: &str| {
-        calls.set(calls.get() + 1);
-        calls.get() == 1
-    };
+    let calls = core::sync::atomic::AtomicUsize::new(0);
+    let check = |_: &str| calls.fetch_add(1, core::sync::atomic::Ordering::Relaxed) == 0;
     let env = crate::Environment::default().with_supported_script(&check);
     let input = json!(["case", ["is-supported-script", "once"], ["number", ["get", "missing"]], 10]);
     let expr = compile_expression(&input, &json!({"type":"number"}), None).unwrap();
     let result = expr.try_evaluate(&env.context().with_feature(&f));
-    assert_eq!(calls.get(), 1);
+    assert_eq!(calls.load(core::sync::atomic::Ordering::Relaxed), 1);
     assert!(result.is_err());
 }
 
@@ -1215,9 +1210,11 @@ fn supported_script_compiles_unconditional_checks_and_keeps_conditional_callback
         ] {
             for f in [feature(data.clone()), object_feature(data.clone())] {
                 for gs in [None, Some(&globals_ok), Some(&globals_bad), Some(&globals_num)] {
-                    for check in
-                        [None, Some(&allow_cjk as &dyn Fn(&str) -> bool), Some(&reject_all as &dyn Fn(&str) -> bool)]
-                    {
+                    for check in [
+                        None,
+                        Some(&allow_cjk as &(dyn Fn(&str) -> bool + Sync)),
+                        Some(&reject_all as &(dyn Fn(&str) -> bool + Sync)),
+                    ] {
                         let mut env = crate::Environment::default();
                         if let Some(g) = gs {
                             env = env.with_global_state(g.clone());
@@ -1247,9 +1244,9 @@ fn supported_script_compiles_unconditional_checks_and_keeps_conditional_callback
 
     // Conditionally reached `is-supported-script` stays on the tree so host callbacks
     // are never invoked on untaken branches.
-    let calls = core::cell::Cell::new(0usize);
+    let calls = core::sync::atomic::AtomicUsize::new(0);
     let strict = |s: &str| {
-        calls.set(calls.get() + 1);
+        calls.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         assert_ne!(s, "never");
         true
     };
@@ -1263,7 +1260,11 @@ fn supported_script_compiles_unconditional_checks_and_keeps_conditional_callback
         let env = crate::Environment::default().with_supported_script(&strict);
         let ctx = env.context().with_feature(&f);
         assert_eq!(expr.evaluate(&ctx).as_bool(), Some(false));
-        assert_eq!(calls.get(), 0, "callback must not run on skipped branch for {input}");
+        assert_eq!(
+            calls.load(core::sync::atomic::Ordering::Relaxed),
+            0,
+            "callback must not run on skipped branch for {input}"
+        );
     }
 
     #[cfg(feature = "archive")]
