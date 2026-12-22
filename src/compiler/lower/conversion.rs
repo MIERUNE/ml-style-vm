@@ -28,7 +28,7 @@ impl Lowering<'_> {
                 if args.len() <= 64 && matches!((&e.ty, k), (Type::Number, Number) | (Type::Boolean, Boolean)) =>
             {
                 let (last, first) = args.split_last()?;
-                let mut r = self.lower(last, k)?;
+                let mut r = if first.is_empty() { self.lower(last, k)? } else { self.lower_conditional(last, k)? };
                 for a in first.iter().rev() {
                     let (ty, value) = self.read(get(a)?)?;
                     r = self.arena.branch(self.arena.cmp(CmpOp::Eq, ty, self.arena.lit(check_kind(k)?)), value, r);

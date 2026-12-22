@@ -1,5 +1,5 @@
 use super::{Layout, Paint, compatibility, programs::SharedDefaults};
-use crate::PropValue;
+use crate::PropertyValue;
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::string::ToString;
@@ -88,11 +88,11 @@ pub struct PropertyMap<K: Key> {
     /// By slot ([`Storage::slot`]): the position in `written` of the value, or [`DEFAULT`].
     index: Box<[u8]>,
     /// The values the layer has of its own, with how it writes them.
-    written: Vec<(PropValue, Option<Declared>)>,
+    written: Vec<(PropertyValue, Option<Declared>)>,
     /// By slot: the defaults, shared by the layers of the type in one compilation.
     defaults: SharedDefaults,
     /// Custom reference properties without a generated slot.
-    extra: Vec<(String, PropValue, Option<Declared>)>,
+    extra: Vec<(String, PropertyValue, Option<Declared>)>,
     key: PhantomData<K>,
 }
 
@@ -127,14 +127,14 @@ impl<K: Key> PropertyMap<K> {
         }
     }
 
-    pub(super) fn insert(&mut self, name: &str, value: PropValue, how: Option<Declared>) {
+    pub(super) fn insert(&mut self, name: &str, value: PropertyValue, how: Option<Declared>) {
         match K::from_name(name).filter(|k| self.has_slot(*k)) {
             Some(k) => self.write(k.slot(), value, how),
             None => self.extra.push((name.to_string(), value, how)),
         }
     }
 
-    pub(super) fn write(&mut self, slot: usize, value: PropValue, how: Option<Declared>) {
+    pub(super) fn write(&mut self, slot: usize, value: PropertyValue, how: Option<Declared>) {
         if self.index.is_empty() {
             self.index = vec![DEFAULT; K::slots(self.ty.expect("typed slot")).len()].into_boxed_slice();
         }
@@ -147,7 +147,7 @@ impl<K: Key> PropertyMap<K> {
         }
     }
 
-    fn slot(&self, slot: usize) -> Option<(&PropValue, Option<Declared>)> {
+    fn slot(&self, slot: usize) -> Option<(&PropertyValue, Option<Declared>)> {
         match self.index.get(slot).copied().unwrap_or(DEFAULT) {
             DEFAULT => self.defaults.get(slot)?.as_ref().map(|v| (v, None)),
             i => self.written.get(usize::from(i)).map(|(v, how)| (v, *how)),
@@ -158,21 +158,21 @@ impl<K: Key> PropertyMap<K> {
         self.ty.is_some_and(|ty| key.types() >> ty & 1 != 0)
     }
 
-    fn entry<'n>(&self, name: impl PropertyName<'n, K>) -> Option<(&PropValue, Option<Declared>)> {
+    fn entry<'n>(&self, name: impl PropertyName<'n, K>) -> Option<(&PropertyValue, Option<Declared>)> {
         match name.resolve() {
             Ok(key) => self.by_key(key),
             Err(name) => self.by_name(name),
         }
     }
 
-    fn by_key(&self, key: K) -> Option<(&PropValue, Option<Declared>)> {
+    fn by_key(&self, key: K) -> Option<(&PropertyValue, Option<Declared>)> {
         if !self.has_slot(key) {
             return None;
         }
         self.slot(key.slot())
     }
 
-    fn by_name(&self, name: &str) -> Option<(&PropValue, Option<Declared>)> {
+    fn by_name(&self, name: &str) -> Option<(&PropertyValue, Option<Declared>)> {
         match K::from_name(name).filter(|k| self.has_slot(*k)) {
             Some(key) => self.by_key(key),
             None => self.extra.iter().find(|e| e.0 == name).map(|e| (&e.1, e.2)),
@@ -180,7 +180,7 @@ impl<K: Key> PropertyMap<K> {
     }
 
     /// Look up a compiled value or its default. Unknown names return `None`.
-    pub fn get<'n>(&self, name: impl PropertyName<'n, K>) -> Option<&PropValue> {
+    pub fn get<'n>(&self, name: impl PropertyName<'n, K>) -> Option<&PropertyValue> {
         self.entry(name).map(|e| e.0)
     }
 
@@ -195,7 +195,7 @@ impl<K: Key> PropertyMap<K> {
     }
 
     /// Iterate over compiled property values in storage order.
-    pub fn values(&self) -> impl Iterator<Item = &PropValue> {
+    pub fn values(&self) -> impl Iterator<Item = &PropertyValue> {
         (0..self.index.len().max(self.defaults.len()))
             .filter_map(|i| self.slot(i))
             .map(|e| e.0)
@@ -203,7 +203,7 @@ impl<K: Key> PropertyMap<K> {
     }
 
     // Include shared defaults and custom properties, just like values().
-    pub(crate) fn named_values(&self) -> impl Iterator<Item = (&str, &PropValue)> {
+    pub(crate) fn named_values(&self) -> impl Iterator<Item = (&str, &PropertyValue)> {
         let keys = self.ty.map_or(&[][..], K::slots);
         let typed = keys.iter().enumerate().filter_map(|(i, k)| Some((k.as_ref()?.name(), self.slot(i)?.0)));
         typed.chain(self.extra.iter().map(|e| (e.0.as_str(), &e.1)))
@@ -257,9 +257,9 @@ impl PropertyMap<Layout> {
 }
 
 impl<'n, K: Key, N: PropertyName<'n, K>> Index<N> for PropertyMap<K> {
-    type Output = PropValue;
+    type Output = PropertyValue;
 
-    fn index(&self, name: N) -> &PropValue {
+    fn index(&self, name: N) -> &PropertyValue {
         match name.resolve() {
             Ok(key) => self.by_key(key).unwrap_or_else(|| missing(key.name())).0,
             Err(name) => self.by_name(name).unwrap_or_else(|| missing(name)).0,

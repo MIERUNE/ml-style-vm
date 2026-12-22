@@ -23,9 +23,9 @@ fn verify(plan: &FilterPlan, filters: &[Arc<Expression>], ctx: &mut EvalContext)
 
 #[test]
 fn script_support_receives_each_features_text_in_direct_and_planned_filters() {
-    let asked = std::cell::RefCell::new(Vec::new());
+    let asked = std::sync::Mutex::new(Vec::new());
     let ascii = |text: &str| {
-        asked.borrow_mut().push(text.to_owned());
+        asked.lock().unwrap().push(text.to_owned());
         text.is_ascii()
     };
     let filters = [Arc::new(filter(json!(["is-supported-script", ["get", "name"]])))];
@@ -38,7 +38,7 @@ fn script_support_receives_each_features_text_in_direct_and_planned_filters() {
         plan.evaluate(&ctx, &mut out);
         assert_eq!(out, [expected]);
     }
-    assert_eq!(*asked.borrow(), ["Tokyo", "Tokyo", "東京", "東京"]);
+    assert_eq!(*asked.lock().unwrap(), ["Tokyo", "Tokyo", "東京", "東京"]);
 }
 
 #[test]
@@ -565,7 +565,8 @@ fn feature_state_survives_the_combined_builder() {
     let ctx = EvalContext::default().with_feature_with_state(&f, &state);
     assert!(matches!(read.evaluate(&ctx), Value::Bool(true)));
     assert!(matches!(get.evaluate(&ctx), Value::Number(n) if n == 1.));
-    // The documented pitfall: selecting a feature afterwards clears the state.
-    let cleared = EvalContext::default().with_feature_state(&state).with_feature(&f);
+    // Selecting another feature clears the previous feature's state.
+    let mut cleared = ctx.clone();
+    cleared.set_feature(&f);
     assert!(!matches!(read.evaluate(&cleared), Value::Bool(true)));
 }

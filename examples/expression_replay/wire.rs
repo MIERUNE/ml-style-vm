@@ -6,7 +6,7 @@
 //!   and evaluated with the filter's default `false` for runtime errors;
 //! - `"function"`: a property value (usually a legacy function) for
 //!   `layerType` and `property` (`paint.<name>` or `layout.<name>`), loaded in a
-//!   one-layer style and evaluated with `PropValue::try_evaluate`;
+//!   one-layer style and evaluated with `PropertyValue::try_evaluate`;
 //! - `"function-convert"`: the same value compiled with `compile_property_expression`.
 use ml_style_vm::{
     EvalContext, Expression, Feature, GeometryType, GlobalState, Object, Properties, Value,
@@ -112,7 +112,7 @@ fn parse_error(errors: &ml_style_vm::ParseErrors) -> J {
 enum Program {
     Expression(Expression),
     Filter(Expression),
-    Property(ml_style_vm::PropValue),
+    Property(ml_style_vm::PropertyValue),
 }
 
 impl Program {
@@ -153,7 +153,7 @@ fn reference_spec(layer_type: &str, section: &str, name: &str) -> Result<J, &'st
 /// load-time rejection, like GL JS validating a style before use. Any other error is a
 /// protocol error. Otherwise read the compiled value. `StyleCompiler::compile` returns the
 /// same fallback style as `Style::parse_lenient` together with the validation diagnostics.
-fn load_property(req: &J, input: &J) -> Result<Result<ml_style_vm::PropValue, J>, String> {
+fn load_property(req: &J, input: &J) -> Result<Result<ml_style_vm::PropertyValue, J>, String> {
     let (layer_type, section, name) = property_path(req)?;
     reference_spec(layer_type, section, name)?;
     // `line-gradient` requires a GeoJSON source with line metrics.
@@ -251,7 +251,7 @@ pub fn evaluate(req: &J) -> Result<J, String> {
             .transpose()
             .map_err(|_| "Expected image names")?
             .unwrap_or_default();
-        let ctx = EvalContext::at_zoom(z).with_feature(&feature).with_feature_state(&fs).with_available_images(&images);
+        let ctx = EvalContext::at_zoom(z).with_feature_with_state(&feature, &fs).with_available_images(&images);
         results.push(program.evaluate(&ctx));
     }
     Ok(json!({"status":"ok","results":results}))

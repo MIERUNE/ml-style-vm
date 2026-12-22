@@ -28,6 +28,8 @@ processing a style.
 
 [ADR 0001](adr/0001-bytecode-vm.md) records why native and WebAssembly builds
 share a bytecode VM. [ADR 0002](adr/0002-reactive-state-and-control-api.md)
-proposes how the VM and renderer could apply declarative map updates from
-React and Svelte 5. The [issue index](issues/README.md) tracks the remaining
+describes how a renderer can reuse compiled styles across declarative updates
+and check equivalence with a fresh compile. [ADR 0003](adr/0003-gl-js-compatible-defaults-and-quality-options.md)
+keeps the renderer GL JS-compatible by default and adds measured quality
+improvements as opt-in options. The [issue index](issues/README.md) tracks the remaining
 design questions and links to the evidence behind them.

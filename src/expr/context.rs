@@ -84,9 +84,9 @@ pub struct Environment<'a> {
     /// Image names used when no lookup callback is supplied.
     pub available_images: Option<&'a [String]>,
     /// Query an existing sprite dictionary. Takes precedence over `available_images`.
-    pub image_lookup: Option<&'a dyn Fn(&str) -> bool>,
+    pub image_lookup: Option<&'a (dyn Fn(&str) -> bool + Sync)>,
     /// Host text shaping support for `is-supported-script`. Defaults to accepting all text.
-    pub supported_script: Option<&'a dyn Fn(&str) -> bool>,
+    pub supported_script: Option<&'a (dyn Fn(&str) -> bool + Sync)>,
 }
 
 impl<'a> Environment<'a> {
@@ -159,14 +159,16 @@ impl<'a> Environment<'a> {
     /// Query an existing sprite dictionary. Takes precedence over the available images.
     /// Each image availability check calls the lookup, including repeated
     /// checks of the same name during a batch. Skipped branches make no calls.
-    pub fn with_image_lookup(mut self, lookup: &'a dyn Fn(&str) -> bool) -> Self {
+    /// The lookup must be `Sync` so the environment can be shared across threads.
+    pub fn with_image_lookup(mut self, lookup: &'a (dyn Fn(&str) -> bool + Sync)) -> Self {
         self.image_lookup = Some(lookup);
         self
     }
 
     /// Ask the host whether it can render the entire input string legibly.
     /// Without a callback, `is-supported-script` returns true.
-    pub fn with_supported_script(mut self, check: &'a dyn Fn(&str) -> bool) -> Self {
+    /// The callback must be `Sync` so the environment can be shared across threads.
+    pub fn with_supported_script(mut self, check: &'a (dyn Fn(&str) -> bool + Sync)) -> Self {
         self.supported_script = Some(check);
         self
     }
@@ -349,12 +351,6 @@ impl<'a> EvalContext<'a> {
         self
     }
 
-    /// Attach state to the selected feature.
-    pub fn with_feature_state(mut self, state: &'a Object) -> Self {
-        self.set_feature_state(state);
-        self
-    }
-
     pub(super) fn spatial_input(&self) -> Option<(&[Vec<[f64; 2]>], CanonicalTileId)> {
         let feature = self.feature()?;
         Some((feature.geometry()?, feature.geometry_tile().or(self.canonical)?))
@@ -386,14 +382,14 @@ impl<'a> EvalContext<'a> {
     /// Query an existing sprite dictionary. Takes precedence over the available images.
     /// Each image availability check calls the lookup, including repeated
     /// checks of the same name during a batch. Skipped branches make no calls.
-    pub fn with_image_lookup(mut self, lookup: &'a dyn Fn(&str) -> bool) -> Self {
+    pub fn with_image_lookup(mut self, lookup: &'a (dyn Fn(&str) -> bool + Sync)) -> Self {
         self.environment.image_lookup = Some(lookup);
         self
     }
 
     /// Ask the host whether it can render the entire input string legibly.
     /// Without a callback, `is-supported-script` returns true.
-    pub fn with_supported_script(mut self, check: &'a dyn Fn(&str) -> bool) -> Self {
+    pub fn with_supported_script(mut self, check: &'a (dyn Fn(&str) -> bool + Sync)) -> Self {
         self.environment.supported_script = Some(check);
         self
     }
@@ -434,7 +430,7 @@ fn switching_to_filter_input_clears_the_previous_feature_and_state() {
     let feature = Feature::default().with_id(Value::Number(7.)).with_geometry_type(GeometryType::Point);
     let state = Object::default();
     let props = Properties::default();
-    let mut ctx = EvalContext::new(&feature).with_feature_state(&state);
+    let mut ctx = EvalContext::default().with_feature_with_state(&feature, &state);
     assert_eq!(ctx.feature_id().and_then(PropertyRef::as_f64), Some(7.));
     ctx.set_input(ScanInput::Filter(&props, GeometryType::LineString));
     assert!(ctx.feature().is_none() && ctx.feature_state().is_none() && ctx.feature_id().is_none());
@@ -458,7 +454,7 @@ mod tests {
         let feature = Feature::default().with_id(Value::Number(5.)).with_geometry_type(GeometryType::Polygon);
         let props = Properties::default();
         let state = Object::default();
-        let mut ctx = EvalContext::new(&feature).with_feature_state(&state);
+        let mut ctx = EvalContext::default().with_feature_with_state(&feature, &state);
         ctx.set_feature_parts(FeatureParts {
             properties: &props,
             id: Some(PropertyRef::Number(9.)),
@@ -506,7 +502,8 @@ mod tests {
             geometry_type: Some(GeometryType::LineString),
             id: Some(PropertyRef::Number(42.0)),
         };
-        let ctx = EvalContext::at_zoom(10.0).with_feature_parts(parts).with_feature_state(&state);
+        let mut ctx = EvalContext::at_zoom(10.0).with_feature_parts(parts);
+        ctx.set_feature_state(&state);
         assert_eq!(scan.evaluate(&ctx).as_str(), Some("road:LineString:42:true"));
     }
 }

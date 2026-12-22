@@ -89,7 +89,7 @@ fn effective_color(value: Value) -> Option<Color> {
 
 #[test]
 fn color_output_observes_bindings_defaults_and_feature_selection() {
-    use ml_style_vm::{Feature, GlobalState, PropValue, Properties};
+    use ml_style_vm::{Feature, GlobalState, Properties, PropertyValue};
     let bound = GlobalState::from_values(&json!({"offset": 0.25})).unwrap();
     let spec = json!({"type":"color", "default":"#014589"});
     let table = [
@@ -107,7 +107,7 @@ fn color_output_observes_bindings_defaults_and_feature_selection() {
     ];
     for input in table {
         let e = compile_expression(&input, &spec, Some(&bound)).unwrap();
-        let prop = PropValue::from(e);
+        let prop = PropertyValue::from(e);
         for data in [json!({"x":0.75,"kind":"road"}), json!({"x":"bad"}), json!({})] {
             let Value::Object(obj) = Value::from_json(&data) else { unreachable!() };
             let f = Feature::new(Properties::Object(obj));
@@ -120,7 +120,7 @@ fn color_output_observes_bindings_defaults_and_feature_selection() {
         }
     }
     let ctx = EvalContext::default();
-    assert_eq!(PropValue::from(Value::Number(3.)).evaluate_color(&ctx), None);
+    assert_eq!(PropertyValue::from(Value::Number(3.)).evaluate_color(&ctx), None);
     let red = Color::parse("red").unwrap();
-    assert_eq!(PropValue::from(Value::Color(red.into())).evaluate_color(&ctx), Some(red));
+    assert_eq!(PropertyValue::from(Value::Color(red.into())).evaluate_color(&ctx), Some(red));
 }

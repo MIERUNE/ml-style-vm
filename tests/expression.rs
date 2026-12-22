@@ -301,7 +301,7 @@ fn fixture_programs_agree_when_inputs_change() {
     let plain = ex::EvalContext::at_zoom(8.).with_feature(&tagged);
     for (id, fixture) in fixtures.as_object().unwrap() {
         let (Ok(expr), _) = compile_fixture(fixture) else { continue };
-        let property = ex::PropValue::from(expr);
+        let property = ex::PropertyValue::from(expr);
         let expr = property.as_expression().unwrap();
         let mut scan = expr.scan();
         let mut fixed_scan = property.scan();
@@ -317,8 +317,7 @@ fn fixture_programs_agree_when_inputs_change() {
                 // Revisit identical tags at the prepared zoom after changing only
                 // context inputs. A cache keyed solely by the tags would miss this.
                 let other = ex::EvalContext::at_zoom(8.)
-                    .with_feature(&tagged)
-                    .with_feature_state(&changed)
+                    .with_feature_with_state(&tagged, &changed)
                     .with_image_lookup(&|_| true);
                 for ctx in [&original, &altered, &plain, &other, &plain, &original] {
                     let raw = expr.try_evaluate(ctx).map(|v| v.to_json());

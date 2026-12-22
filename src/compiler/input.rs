@@ -36,6 +36,8 @@ pub(super) enum InputTransform {
     Length,
     Stringify,
     Number,
+    SupportedScript,
+    SupportedScriptStringify,
 }
 
 // Slots filled from EvalContext at the end of the frame. Batches that receive
@@ -48,6 +50,9 @@ pub(super) enum ContextInput {
     Global { key: Arc<str>, compare_with: Option<Arc<str>> },
     // A literal `feature-state` key, read from the context's state object.
     State { key: Arc<str> },
+    // Host script support check on a literal string or dynamic global-state string.
+    SupportedScriptLiteral(Arc<str>),
+    SupportedScriptGlobal(Arc<str>),
 }
 
 #[derive(Default, Debug)]
@@ -165,7 +170,33 @@ impl InputLayout {
     }
 
     pub(super) fn reads_dynamic_globals(&self) -> bool {
-        self.context_inputs.iter().any(|v| matches!(v, ContextInput::Global { .. }))
+        self.context_inputs
+            .iter()
+            .any(|v| matches!(v, ContextInput::Global { .. } | ContextInput::SupportedScriptGlobal(_)))
+    }
+
+    pub(super) fn reads_supported_script(&self) -> bool {
+        self.context_inputs.iter().any(|v| {
+            matches!(
+                v,
+                ContextInput::SupportedScriptLiteral(_)
+                    | ContextInput::SupportedScriptGlobal(_)
+                    | ContextInput::Property {
+                        transform: InputTransform::SupportedScript | InputTransform::SupportedScriptStringify,
+                        ..
+                    }
+            )
+        })
+    }
+
+    pub(super) fn supported_script_literal(&mut self, text: Arc<str>) -> Option<usize> {
+        self.uses_globals = true;
+        self.context(ContextInput::SupportedScriptLiteral(text))
+    }
+
+    pub(super) fn supported_script_global(&mut self, key: &str) -> Option<usize> {
+        self.uses_globals = true;
+        self.context(ContextInput::SupportedScriptGlobal(key.into()))
     }
 
     pub(super) fn state(&mut self, key: &str) -> Option<usize> {
@@ -258,6 +289,7 @@ impl InputLayout {
         }
         let property =
             |key: &str| ctx.properties().and_then(|p| property_value(p, key)).unwrap_or(crate::PropertyRef::Null);
+        let script_ok = |s: &str| ctx.environment.supported_script.is_none_or(|check| check(s));
         for (dst, input) in frame.iter_mut().rev().zip(&self.context_inputs) {
             *dst = match input {
                 ContextInput::Id => {
@@ -279,6 +311,17 @@ impl InputLayout {
                             [STR, id]
                         }
                         InputTransform::Number => [NUM, value.to_js_number()],
+                        InputTransform::SupportedScript => match value {
+                            crate::PropertyRef::String(s) => [BOOL, flag(script_ok(&s))],
+                            _ => return None,
+                        },
+                        InputTransform::SupportedScriptStringify => match value {
+                            crate::PropertyRef::String(s) => [BOOL, flag(script_ok(&s))],
+                            v @ (crate::PropertyRef::Null
+                            | crate::PropertyRef::Number(_)
+                            | crate::PropertyRef::Bool(_)) => [BOOL, flag(script_ok(&v.to_js_string()))],
+                            _ => return None,
+                        },
                     }
                 }
                 ContextInput::State { key } => {
@@ -293,6 +336,11 @@ impl InputLayout {
                         encode(value.into(), |s| self.string_id(s))?
                     }
                 }
+                ContextInput::SupportedScriptLiteral(text) => [BOOL, flag(script_ok(text))],
+                ContextInput::SupportedScriptGlobal(key) => match ctx.environment.globals.lookup_state(key, defaults) {
+                    Value::String(s) => [BOOL, flag(script_ok(s))],
+                    _ => return None,
+                },
             };
         }
         Some(())
@@ -434,6 +482,8 @@ variants!(InputTransform {
     0 => Length,
     1 => Stringify,
     2 => Number,
+    3 => SupportedScript,
+    4 => SupportedScriptStringify,
 });
 
 #[cfg(feature = "archive")]
@@ -442,6 +492,8 @@ variants!(ContextInput {
     1 => Property{key, transform},
     2 => Global{key, compare_with},
     3 => State{key},
+    4 => SupportedScriptLiteral(a),
+    5 => SupportedScriptGlobal(a),
 });
 
 #[cfg(feature = "archive")]

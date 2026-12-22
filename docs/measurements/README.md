@@ -29,6 +29,7 @@ numbers across runs. The [open issues](../issues/README.md) track follow-up work
 | [Worker vertex buffers](worker-vertices.md) | MVT decoding, filter groups, GL JS geometry and paint delivery with fresh and retained scans |
 | [Shared MVT decoding](worker-pipeline.md) | Selected source layers, one geometry load per distinct row and time to deliver the same line and fill buffers |
 | [Dynamic lines and cache lifetime](worker-cache.md) | GL JS line layouts, clipped distances, both dash buffers and the JS heap retained by tile inputs |
+| [Line paint row cache](line-paint-cache/README.md) | Seven-attribute selections, paint row reuse, full frame timings and two-key controls |
 | [MVT bytes to JS arrays](boundary.md) | Decoding, evaluation and delivery of typed output to JavaScript |
 | [Composite endpoints](composite-endpoints.md) | Typed paint columns, paired zooms, JS delivery and scan reuse across tile buckets |
 | [Feature state](state-update.md) | Cost of updating paint after a state change |
@@ -40,6 +41,7 @@ numbers across runs. The [open issues](../issues/README.md) track follow-up work
 | Record | What it measures |
 | --- | --- |
 | [Real-tile filter profile](filter-profile.md) | Initial binding, repeated scans, dispatch and VM work by source layer |
+| [Cold filter binding](cold-bind/README.md) | String membership tables, first-use binding at z14 and z15, warm matching and Wasm size |
 | [Zoom intervals and dictionary reuse](zoom-bind/README.md) | Scan setup and the distribution of dictionary widths |
 | [Retained per-layer matches](filter-entry-points.md) | `Matcher`, `FilterGroup` and `LayerPlan::filters_only` collecting indices per layer |
 | [Filter batch budget](filter-batch-factor-budget.md) | How shared predicates and compiler limits affect batch splitting |

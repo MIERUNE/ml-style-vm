@@ -18,28 +18,37 @@ impl PreparedExpression<'_> {
         ctx: &EvalContext,
         local: &mut PreparedBindings,
     ) -> Option<compiler::PaintSample> {
-        let zoom = ctx.environment.globals.zoom;
-        let defaults = self.expression.dynamic_defaults.as_deref();
-        let result = if zoom.to_bits() == self.zoom.to_bits()
-            && let Some(program) = &self.program
+        #[cfg(not(feature = "internal-verify-vm"))]
         {
-            #[cfg(feature = "internal-filter-profile")]
-            crate::filter_profile::update(|p| p.specialized_scalar += 1);
-            program.eval_paint(ctx, self.zoom_input, self.palette.as_deref(), &mut local.specialized, defaults)?
-        } else {
-            self.expression.compiled.as_ref()?.eval_paint(ctx, zoom, None, &mut local.original, defaults)?
-        };
+            self.paint_sample_raw(ctx, local)
+        }
         #[cfg(feature = "internal-verify-vm")]
         {
-            let tree = self.expression.eval_tree(ctx).unwrap();
+            let (result, tree) =
+                compiler::with_reference(self.expression, ctx, |vm_ctx| self.paint_sample_raw(vm_ctx, local))?;
             match result {
                 compiler::PaintSample::Number(n) => assert_eq!(tree.as_f64().map(f64::to_bits), Some(n.to_bits())),
                 compiler::PaintSample::Color(c) => {
                     assert_eq!(tree.as_color().unwrap().premultiplied_rgba().map(f64::to_bits), c.map(f64::to_bits));
                 }
             }
+            Some(result)
         }
-        Some(result)
+    }
+
+    #[cfg(feature = "internal-testing")]
+    fn paint_sample_raw(&self, ctx: &EvalContext, local: &mut PreparedBindings) -> Option<compiler::PaintSample> {
+        let zoom = ctx.environment.globals.zoom;
+        let defaults = self.expression.dynamic_defaults.as_deref();
+        if zoom.to_bits() == self.zoom.to_bits()
+            && let Some(program) = &self.program
+        {
+            #[cfg(feature = "internal-filter-profile")]
+            crate::filter_profile::update(|p| p.specialized_scalar += 1);
+            program.eval_paint(ctx, self.zoom_input, self.palette.as_deref(), &mut local.specialized, defaults)
+        } else {
+            self.expression.compiled.as_ref()?.eval_paint(ctx, zoom, None, &mut local.original, defaults)
+        }
     }
 
     #[cfg(test)]
@@ -112,7 +121,7 @@ pub struct ExpressionScan<'a> {
 
 enum ScanTarget<'a> {
     Expression(&'a Expression, Option<PreparedExpression<'a>>),
-    Direct(&'a PropValue),
+    Direct(&'a PropertyValue),
 }
 
 impl<'a> ExpressionScan<'a> {
@@ -164,7 +173,7 @@ impl<'a> ExpressionScan<'a> {
     }
 }
 
-impl PropValue {
+impl PropertyValue {
     /// Scan a property with the same defaults and errors as individual evaluation.
     pub fn scan(&self) -> ExpressionScan<'_> {
         match self.as_expression() {

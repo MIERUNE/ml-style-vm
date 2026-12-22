@@ -1,13 +1,20 @@
-/// Formatting parameters accepted by `number-format`. Currency takes
-/// precedence over the unit.
 use crate::math;
 use alloc::string::String;
 use alloc::string::ToString;
 use alloc::vec::Vec;
+
+/// Formatting parameters accepted by `number-format`. Currency takes
+/// precedence over the unit.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[non_exhaustive]
 pub struct NumberFormatOptions<'a> {
+    /// ISO 4217 currency code.
     pub currency: Option<&'a str>,
+    /// Sanctioned unit identifier, ignored when a currency is set.
     pub unit: Option<&'a str>,
+    /// Minimum number of fraction digits.
     pub min_fraction_digits: Option<f64>,
+    /// Maximum number of fraction digits.
     pub max_fraction_digits: Option<f64>,
 }
 

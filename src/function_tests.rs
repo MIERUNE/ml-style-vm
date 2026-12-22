@@ -101,14 +101,14 @@ fn padding_blends_all_sides_and_unequal_typed_arrays_keep_the_lower_stop() {
 
 #[test]
 fn property_accessors_borrow_programs_and_distinguish_literals_from_constant_expressions() {
-    use crate::{PropValue, compile_expression};
+    use crate::{PropertyValue, compile_expression};
     use std::sync::Arc;
     let spec = json!({"type":"number"});
     let expr = Arc::new(compile_expression(&json!(["+", 1, 2]), &spec, None).unwrap());
     let legacy = Arc::new(LegacyFunction::new(&json!({"stops":[[0,3],[10,5]]}), &spec).unwrap());
-    let computed = PropValue::from(expr.clone());
-    let stops = PropValue::from_legacy(legacy.clone());
-    let literal = PropValue::from(Value::Number(3.));
+    let computed = PropertyValue::from(expr.clone());
+    let stops = PropertyValue::from_legacy(legacy.clone());
+    let literal = PropertyValue::from(Value::Number(3.));
 
     assert!(computed.is_constant() && computed.as_literal().is_none());
     assert!(std::ptr::eq(computed.as_expression().unwrap(), expr.as_ref()));

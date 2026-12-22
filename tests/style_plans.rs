@@ -1,5 +1,5 @@
 use ml_style_vm::{
-    EvalContext, Feature, Globals, Object, PropValue, Properties, TagTable, Value, plan::LayerPlan, style::*,
+    EvalContext, Feature, Globals, Object, Properties, PropertyValue, TagTable, Value, plan::LayerPlan, style::*,
 };
 use serde_json::{Value as J, json};
 use std::sync::Arc;
@@ -44,7 +44,7 @@ fn plan_error_identifies_the_first_missing_output_in_input_order() {
     assert!(error.to_string().contains("line-cap"));
 }
 
-fn same(a: &PropValue, b: &PropValue) -> bool {
+fn same(a: &PropertyValue, b: &PropertyValue) -> bool {
     matches!((a.as_expression(),b.as_expression()),(Some(x),Some(y)) if std::ptr::eq(x,y))
 }
 #[test]
@@ -310,13 +310,13 @@ fn shared_filters_query_images_for_each_layer() {
         {"id":"b","type":"line","source":"s","filter":filter}
     ]}))
     .unwrap();
-    let calls = std::cell::Cell::new(0);
+    let calls = std::sync::atomic::AtomicUsize::new(0);
     let lookup = |name: &str| {
         if name != "first" {
             return true;
         }
-        calls.set(calls.get() + 1);
-        calls.get() % 2 == 1
+        calls.store(calls.load(std::sync::atomic::Ordering::Relaxed) + 1, std::sync::atomic::Ordering::Relaxed);
+        calls.load(std::sync::atomic::Ordering::Relaxed) % 2 == 1
     };
     let feature = Feature::default();
     let ctx = EvalContext::new(&feature).with_image_lookup(&lookup);
@@ -326,12 +326,12 @@ fn shared_filters_query_images_for_each_layer() {
         .evaluate(&feature, |layer, _| accepted.push(doc.layers()[layer].id().to_owned()))
         .unwrap();
     assert_eq!(accepted, ["a"]);
-    assert_eq!(calls.get(), 2);
-    calls.set(0);
+    assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 2);
+    calls.store(0, std::sync::atomic::Ordering::Relaxed);
     let mut events = vec![];
     plan.scan(ctx.environment())
         .evaluate_many(&[Feature::default(), Feature::default()], |i, layer, _| {
-            events.push((i, layer, calls.get()));
+            events.push((i, layer, calls.load(std::sync::atomic::Ordering::Relaxed)));
         })
         .unwrap();
     assert_eq!(events, [(0, 0, 2), (1, 0, 4)]);
@@ -428,23 +428,23 @@ fn script_support_observes_each_layer_and_visits_in_feature_order() {
         Style::parse(json!({"version":8,"sources":{"s":{"type":"geojson","data":"roads.json"}},"layers":layers}))
             .unwrap();
     let plan = LayerPlan::new(style.layers(), [Paint::LineWidth]).unwrap();
-    let log = std::cell::RefCell::new(Vec::new());
+    let log = std::sync::Mutex::new(Vec::new());
     let check = |s: &str| {
-        log.borrow_mut().push(s.to_owned());
+        log.lock().unwrap().push(s.to_owned());
         true
     };
     let env = ml_style_vm::Environment::at_zoom(12.).with_supported_script(&check);
     let features = [Feature::default(), Feature::default()];
     let mut single = plan.scan(&env);
     for f in &features {
-        single.evaluate(f, |_, _| log.borrow_mut().push("visit".into())).unwrap();
+        single.evaluate(f, |_, _| log.lock().unwrap().push("visit".into())).unwrap();
     }
-    let expected = log.take();
+    let expected = std::mem::take(&mut *log.lock().unwrap());
     for kind in ["filter", "paint", "visit"] {
         assert_eq!(expected.iter().filter(|s| s.as_str() == kind).count(), 4);
     }
-    plan.scan(&env).evaluate_many(&features, |_, _, _| log.borrow_mut().push("visit".into())).unwrap();
-    assert_eq!(log.take(), expected);
+    plan.scan(&env).evaluate_many(&features, |_, _, _| log.lock().unwrap().push("visit".into())).unwrap();
+    assert_eq!(std::mem::take(&mut *log.lock().unwrap()), expected);
 }
 
 #[test]

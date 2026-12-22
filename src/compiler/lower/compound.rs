@@ -67,7 +67,7 @@ impl Lowering<'_> {
                     // An operand that evaluates to `value` short-circuits to `value`
                     // unless it is the last one. The others continue to later operands.
                     self.on_error = on_error.filter(|&value| value != all || j + 1 == args.len());
-                    let t = self.lower(arg, Boolean)?;
+                    let t = if j == 0 { self.lower(arg, Boolean)? } else { self.lower_conditional(arg, Boolean)? };
                     r = if all {
                         self.arena.branch(t, r, self.arena.lit(0.))
                     } else {
@@ -75,6 +75,47 @@ impl Lowering<'_> {
                     };
                 }
                 r
+            }
+            ("is-supported-script", Boolean) if args.len() == 1 && !self.conditional => {
+                // Context slots are deduplicated. Two occurrences must still
+                // observe two calls, even when they ask about the same text.
+                if self.inputs.reads_supported_script() {
+                    return None;
+                }
+                let raw = unwrapped(&args[0])?;
+                let (stringify, inner) = match &raw.node {
+                    Node::Assertion { args: inner, .. } if raw.ty == Type::String && inner.len() == 1 => {
+                        (false, unwrapped(&inner[0])?)
+                    }
+                    Node::Coercion { args: inner, .. } if raw.ty == Type::String && inner.len() == 1 => {
+                        (true, unwrapped(&inner[0])?)
+                    }
+                    _ => (false, raw),
+                };
+                let slot = if let Some(v) = fixed(inner, self.state.map(Arc::as_ref)) {
+                    if let Value::String(s) = v {
+                        self.inputs.supported_script_literal(s.clone())?
+                    } else if stringify && matches!(v, Value::Null | Value::Number(_) | Value::Bool(_)) {
+                        self.inputs.supported_script_literal(v.to_js_string().into())?
+                    } else {
+                        return None;
+                    }
+                } else {
+                    match get(inner)? {
+                        InputSource::Field(InputField::Property(key)) => self.inputs.transform(
+                            key,
+                            if stringify {
+                                InputTransform::SupportedScriptStringify
+                            } else {
+                                InputTransform::SupportedScript
+                            },
+                        )?,
+                        InputSource::Global(key) if !stringify => self.inputs.supported_script_global(key)?,
+                        _ => return None,
+                    }
+                };
+                // Invalid inputs bail out of fill_context before invoking the host.
+                self.arena.data(slot)
             }
             ("filter-==" | "filter-type-==", Boolean) => {
                 let field = if name == "filter-==" { prop(&args[0])? } else { InputField::Geometry };

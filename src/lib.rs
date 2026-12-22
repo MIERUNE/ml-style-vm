@@ -195,7 +195,7 @@ pub use expr::{
 };
 pub use filter::compile_filter;
 pub use parse::ParseError;
-pub use property::PropValue;
+pub use property::PropertyValue;
 pub use value::{Object, Value};
 
 use alloc::string::{String, ToString};

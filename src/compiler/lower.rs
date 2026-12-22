@@ -69,6 +69,9 @@ pub(super) struct Lowering<'a> {
     pub(super) filter_zoom: Option<f64>,
     // Only set for programs guarded by an exact zoom check.
     pub(super) zoom: Option<f64>,
+    // True inside any branch that may be skipped at runtime, so eager
+    // host callbacks (such as `is-supported-script`) do not run speculatively.
+    pub(super) conditional: bool,
 }
 
 impl InputLayout {
@@ -118,6 +121,13 @@ impl Lowering<'_> {
     }
     pub(super) fn constant(&mut self, k: ResultKind, v: &Value) -> Option<NodeId> {
         self.encode_constant(k, v).map(|x| self.arena.lit(x))
+    }
+    pub(super) fn lower_conditional(&mut self, e: &Expr, k: ResultKind) -> Option<NodeId> {
+        let prev = self.conditional;
+        self.conditional = true;
+        let out = self.lower(e, k);
+        self.conditional = prev;
+        out
     }
     #[inline(always)]
     pub(super) fn lower(&mut self, e: &Expr, k: ResultKind) -> Option<NodeId> {

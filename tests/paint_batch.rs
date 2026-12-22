@@ -1,6 +1,6 @@
 use ml_style_vm::GeometryType;
 use ml_style_vm::{
-    Environment, EvalContext, Feature, FeatureParts, PropValue, Properties, PropertyRef, TagTable, Value,
+    Environment, EvalContext, Feature, FeatureParts, Properties, PropertyRef, PropertyValue, TagTable, Value,
     compile_expression,
     style::{Paint, Style},
 };
@@ -40,7 +40,7 @@ fn scans_handle_interleaved_dictionaries_missing_null_type_errors_and_duplicate_
             let f = tagged(t, start, end);
             for (scan, z) in [(&mut first, 1.5), (&mut second, 2.5)] {
                 let ctx = EvalContext::at_zoom(z).with_feature(&f);
-                let parts = FeatureParts { properties: &f.properties, geometry_type: f.geometry_type, id: None };
+                let parts = FeatureParts::new(&f.properties).with_geometry_type(f.geometry_type);
                 let borrowed = scan.evaluate_parts(parts).to_vec();
                 for (value, key) in borrowed.iter().zip(keys) {
                     assert_eq!(value.to_json(), doc.layers()[0].paint(key).evaluate(&ctx).to_json());
@@ -111,7 +111,7 @@ fn numeric_scan_preserves_defaults_zoom_signed_zero_and_other_inputs() {
         json!(["get","v",["literal",{"v":42}]]),
     ] {
         let e = compile_expression(&input, &json!({"type":"number","default":13}), None).unwrap();
-        let p = PropValue::from(e);
+        let p = PropertyValue::from(e);
         let mut scan = p.scan();
         for (i, v) in
             [json!(0.), json!(-0.), json!(3), json!(3), json!("3"), json!(null), json!(3)].into_iter().enumerate()
@@ -134,7 +134,7 @@ fn numeric_scan_preserves_defaults_zoom_signed_zero_and_other_inputs() {
 fn numeric_scan_handles_many_values_and_revisited_zooms() {
     let expr =
         compile_expression(&json!(["*", ["zoom"], ["number", ["get", "v"]]]), &json!({"type":"number"}), None).unwrap();
-    let p = PropValue::from(expr);
+    let p = PropertyValue::from(expr);
     let mut scan = p.scan();
     let state = ml_style_vm::GlobalState::default();
     for zoom in [14.5, 16.25, 14.5] {
@@ -186,7 +186,7 @@ fn numeric_zoom_intervals_preserve_bindings_boundaries_and_errors() {
         ]),
         json!(["interpolate", ["linear"], ["zoom"], 0, ["/", 1, ["get", "v"]], 4, 0, 10, 1]),
     ] {
-        let p = PropValue::from(compile_expression(&input, &json!({"type":"number","default":13}), None).unwrap());
+        let p = PropertyValue::from(compile_expression(&input, &json!({"type":"number","default":13}), None).unwrap());
         let mut scan = p.scan();
         let state = ml_style_vm::GlobalState::default();
         for z in [0., 0.1, 1.5, 3.999, 4., 4.25, 9.9, 10., 11., 3., f64::NAN] {
@@ -220,7 +220,7 @@ fn additional_zoom_reads_prevent_endpoint_reuse() {
         ]),
         json!(["interpolate", ["linear"], ["zoom"], 0, ["number", ["get", "v"]], 10, ["zoom"]]),
     ] {
-        let p = PropValue::from(compile_expression(&input, &json!({"type":"number"}), None).unwrap());
+        let p = PropertyValue::from(compile_expression(&input, &json!({"type":"number"}), None).unwrap());
         let mut scan = p.scan();
         let state = ml_style_vm::GlobalState::default();
         let f = Feature::new(Properties::Object(object(json!({"v":7}))));
@@ -253,18 +253,15 @@ fn borrowed_rows_preserve_id_type_and_state_across_identical_tags() {
     let props = Properties::tags(table.into(), 0..2);
     let state = object(json!({"selected":true}));
     let mut scan = plan.scan(&Environment::at_zoom(8.));
-    let parts = FeatureParts {
-        properties: &props,
-        geometry_type: Some(GeometryType::LineString),
-        id: Some(PropertyRef::Number(42.)),
-    };
+    let parts =
+        FeatureParts::new(&props).with_geometry_type(GeometryType::LineString).with_id(PropertyRef::Number(42.));
     let numbers = |row: &[Value]| row.iter().map(|v| v.as_f64().unwrap()).collect::<Vec<_>>();
     assert_eq!(numbers(scan.evaluate_parts_with_state(parts, state.as_ref())), [2., 7., 0.8]);
     let name = String::from("42");
-    let text = FeatureParts { id: Some(name.as_str().into()), geometry_type: None, ..parts };
+    let text = parts.with_id(PropertyRef::from(name.as_str())).with_geometry_type(None);
     assert_eq!(numbers(scan.evaluate_parts(text)), [1., 0., 0.1]);
     assert_eq!(numbers(scan.evaluate(None)), [3., 0., 0.1]);
-    assert_eq!(numbers(scan.evaluate_parts(FeatureParts { id: None, ..parts })), [3., 7., 0.1]);
+    assert_eq!(numbers(scan.evaluate_parts(parts.with_id(None))), [3., 7., 0.1]);
     assert_eq!(numbers(scan.evaluate_parts(parts)), [2., 7., 0.1]);
 }
 
@@ -284,7 +281,7 @@ fn property_plan_substitutes_null_for_unavailable_keys() {
 #[test]
 fn property_scan_and_environment_forward_distance_from_camera() {
     let filter = ml_style_vm::compile_filter(&json!(["<", ["distance-from-camera"], 2.0]), None).unwrap();
-    let prop = PropValue::from(filter);
+    let prop = PropertyValue::from(filter);
     let plan = ml_style_vm::plan::PropertyPlan::new([&prop]);
     assert!(plan.dependencies().contains(ml_style_vm::analysis::Dependencies::DISTANCE_FROM_CAMERA));
     let env = Environment::at_zoom(10.).with_distance_from_camera(1.5);

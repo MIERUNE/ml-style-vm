@@ -77,9 +77,20 @@ compares the resulting line and fill buffers byte for byte.
 *(Resolved on `main`: `RootProperties::from_style` / `Environment` evaluation, `Layer::global_state_keys` / `feature_state_keys` / `GlobalState::changed_keys`, literal `feature-state` VM compilation, `Layer::property_plan`, `PropertyPlan::dependencies`, `FeatureParts` scans, `Value` typed accessors / `cache_eq` / `structural_eq`, `ClusterProperty`, `Style::parse_owned`, and `TileJson::sparse`/`attribution`. `TiledSource::volatile` remains deferred until a renderer requires local cache control.)*
 
 ### 1.1 Keep `is-supported-script` and dynamic `GlobalState` on the VM fast path
-- **Proposal**:
-  - Allow `GlobalState` overrides to fold into zoom-specialized `PropertyPlan::scan` / `FilterPlan::scan` programs without invalidating the compiled `Layer`.
-  - Allow `is-supported-script` predicates in compiled bytecode to query a lightweight memoizable callback or precomputed bitmask per script class, rather than forcing tree-evaluator fallback on every label expression that guards Arabic/RTL shaping.
+Dynamic `GlobalState` reads and single unconditional `is-supported-script`
+predicates use context inputs in the VM. The predicate accepts literals,
+properties, stringified scalar properties and global strings. It can also
+select constant numeric or color results. The compiler keeps a program on
+the tree if a host call could be skipped, repeated, or followed by a guard
+or another operation that could restart evaluation. Each source occurrence
+must see the host response in evaluation order.
+
+With `internal-verify-vm`, scalar and paint verification replay the single
+observed query when checking the tree. A missing, additional or different
+query fails verification. Exercise callback counts, failed guards, skipped
+branches, paint samples and archive round trips with
+`cargo test --locked --features 'internal-testing internal-verify-vm archive' --lib supported_script`.
+- **Remaining**: Folding runtime `GlobalState` overrides into zoom-specialized `PropertyPlan::scan` / `FilterPlan::scan` programs without invalidating the compiled `Layer`, or lazily invoking `supported_script` inside conditional branches if a workload warrants a dedicated opcode.
 
 ### 1.2 Zoom-interval specialization for `RootProperties` (`projection`, `sky`, `light`)
 - **Context**: Per MapLibre Style Spec, `"projection": { "type": "globe" }` desugars to `["interpolate", ["linear"], ["zoom"], 11, "vertical-perspective", 12, "mercator"]`. Renderers need to know whether a given zoom lies in a constant Mercator regime (`z >= 12`), a constant vertical-perspective regime (`z <= 11`), or the transition band (`11 < z < 12`) to select fast paths and simplify bucket cache keys.

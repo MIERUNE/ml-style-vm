@@ -24,6 +24,16 @@ coordinate load per distinct source row. The [line and cache experiment](../meas
 adds feature-dependent line layouts, cross-faded dash arrays, clip metadata
 and a measurement of the JS input retained at tile completion.
 
+The [cold filter replay](../measurements/cold-bind/README.md) measures
+initial binding and warm matching separately on a 21-view Americana path.
+Check the cost of string membership tables on styles with fewer repeated
+predicates and sparse string IDs.
+
+The [line paint replay](../measurements/line-paint-cache/README.md)
+checks repeated property combinations across zoom and tile boundaries.
+Measure retained memory for wider rows and check reuse after tile eviction
+on a longer traversal.
+
 - Compare independently generated geometry and bucket contents with GL JS.
   Extend the attribute check to other layer types and cross-faded patterns.
   Check fractional minimum zooms and promoted IDs, and include a complete

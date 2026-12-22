@@ -140,7 +140,10 @@ impl Lowering<'_> {
         items: &[Value],
         kind: ResultKind,
     ) -> Option<NodeId> {
-        if !(16..=MAX_INLINE_ITEMS).contains(&items.len())
+        // Membership expands into a type check and a comparison per item.
+        // Switch to the bounded ID table earlier than for index-of.
+        if !(8..=MAX_INLINE_ITEMS).contains(&items.len())
+            || (kind != Boolean && items.len() < 16)
             || self.inputs.strings.len() + items.len() > MAX_STRING_IDS
             || !items.iter().all(|v| matches!(v, Value::String(_)))
         {
@@ -188,7 +191,7 @@ impl Lowering<'_> {
             // Even a single unavailable image can turn into its requested name.
             Node::Coalesce(args) if k != Image && args.len() <= 64 => {
                 let (last, first) = args.split_last()?;
-                let mut r = self.lower(last, k)?;
+                let mut r = if first.is_empty() { self.lower(last, k)? } else { self.lower_conditional(last, k)? };
                 for a in first.iter().rev() {
                     let (ty, value) = self.read(get(a)?)?;
                     let is_null = self.arena.cmp(CmpOp::Le, ty, self.arena.lit(NULL));
@@ -201,9 +204,10 @@ impl Lowering<'_> {
                 r
             }
             Node::Case { branches, otherwise } => {
-                let mut r = self.lower(otherwise, k)?;
-                for (c, v) in branches.iter().rev() {
-                    r = self.arena.branch(self.lower(c, Boolean)?, self.lower(v, k)?, r)
+                let mut r = self.lower_conditional(otherwise, k)?;
+                for (j, (c, v)) in branches.iter().enumerate().rev() {
+                    let cond = if j == 0 { self.lower(c, Boolean)? } else { self.lower_conditional(c, Boolean)? };
+                    r = self.arena.branch(cond, self.lower_conditional(v, k)?, r);
                 }
                 r
             }
@@ -217,8 +221,8 @@ impl Lowering<'_> {
                     && literal(otherwise).is_some()
                     && outputs.iter().all(|v| literal(v).is_some());
                 if cases.len() <= MAX_INLINE_ITEMS && !use_lookup {
-                    let fallback = self.lower(otherwise, k)?;
-                    let outputs = outputs.iter().map(|v| self.lower(v, k)).collect::<Option<Vec<_>>>()?;
+                    let fallback = self.lower_conditional(otherwise, k)?;
+                    let outputs = outputs.iter().map(|v| self.lower_conditional(v, k)).collect::<Option<Vec<_>>>()?;
                     return Some(self.select_match((ty, value), cases, &outputs, fallback));
                 }
                 if matches!(cases, Cases::Strings(labels) if labels.len() > MAX_STRING_IDS) {

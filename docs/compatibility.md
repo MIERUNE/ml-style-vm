@@ -138,8 +138,8 @@ Consider a symbol size that goes from 1 at zoom 0 to 10 at zoom 2 for the same f
 
 | Operation | Result | Reason |
 | --- | --- | --- |
-| Load with `Style::parse` and call `PropValue::evaluate` | 4.0 | Direct evaluation uses the declared base, giving the upper stop a weight of 1/3. |
-| Read `PropValue::curve` and blend endpoint sizes | 5.5 | GL JS uses a linear weight of 1/2 for symbol sizing. |
+| Load with `Style::parse` and call `PropertyValue::evaluate` | 4.0 | Direct evaluation uses the declared base, giving the upper stop a weight of 1/3. |
+| Read `PropertyValue::curve` and blend endpoint sizes | 5.5 | GL JS uses a linear weight of 1/2 for symbol sizing. |
 | Call `compile_property_expression` and evaluate the result | 5.5 | Conversion uses linear zoom interpolation for interpolatable properties. |
 
 Array outputs that cannot blend keep the lower zoom stop. Style Spec JS
@@ -172,7 +172,7 @@ lists the reported cases.
 
 ## Duplicate stops in legacy functions
 
-For `line-width: {"stops":[[1,2],[1,4],[5,8]]}` at zoom 2, `Style::parse` followed by `PropValue::evaluate` returns 5.0. The curve rises from 4 to 8 after zoom 1. As in MapLibre, `compile_property_expression` keeps the first output at zoom 1 and interpolates from 2 to 8, yielding 3.5. The explicit `convert_function` API reports the conflict at `stops[1][0]`, and `style::migrate` leaves the function unchanged.
+For `line-width: {"stops":[[1,2],[1,4],[5,8]]}` at zoom 2, `Style::parse` followed by `PropertyValue::evaluate` returns 5.0. The curve rises from 4 to 8 after zoom 1. As in MapLibre, `compile_property_expression` keeps the first output at zoom 1 and interpolates from 2 to 8, yielding 3.5. The explicit `convert_function` API reports the conflict at `stops[1][0]`, and `style::migrate` leaves the function unchanged.
 
 ## Line gradients
 
