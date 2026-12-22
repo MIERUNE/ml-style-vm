@@ -146,6 +146,8 @@ impl InputLayout {
             return Some(i);
         }
         if self.fields.len() + self.context_inputs.len() >= CAP {
+            #[cfg(feature = "internal-filter-profile")]
+            diagnostics::reject(diagnostics::Fallback::InputLimit);
             return None;
         }
         let slot = self.fields.len() as u8;
@@ -184,6 +186,8 @@ impl InputLayout {
             return Some(CAP - 1 - i);
         }
         if self.fields.len() + self.context_inputs.len() >= CAP {
+            #[cfg(feature = "internal-filter-profile")]
+            diagnostics::reject(diagnostics::Fallback::InputLimit);
             return None;
         }
         self.context_inputs.push(input);
