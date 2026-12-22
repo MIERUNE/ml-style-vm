@@ -44,6 +44,39 @@ enum Insn {
     InSet(u8, u64, Pc, Pc),
 }
 
+#[cfg(feature = "internal-filter-profile")]
+impl Insn {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Return => "Return",
+            Self::ReturnMask => "ReturnMask",
+            Self::Accept(..) => "Accept",
+            Self::Bail => "Bail",
+            Self::Const(..) => "Const",
+            Self::Load(..) => "Load",
+            Self::Truthy(..) => "Truthy",
+            Self::CheckedLoad(..) => "CheckedLoad",
+            Self::NotNan(..) => "NotNan",
+            Self::Unary(..) => "Unary",
+            Self::Save(..) => "Save",
+            Self::SaveOrdered(..) => "SaveOrdered",
+            Self::Recall(..) => "Recall",
+            Self::SavedTest(..) => "SavedTest",
+            Self::Math(..) => "Math",
+            Self::ConstLeft(..) => "ConstLeft",
+            Self::ConstRight(..) => "ConstRight",
+            Self::Lerp(..) => "Lerp",
+            Self::Branch(..) => "Branch",
+            Self::Test(..) => "Test",
+            Self::NumberTest(..) => "NumberTest",
+            Self::Ranges(..) => "Ranges",
+            Self::Lookup(..) => "Lookup",
+            Self::Equal(..) => "Equal",
+            Self::InSet(..) => "InSet",
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(super) struct Bytecode {
     tape: Tape,
@@ -342,6 +375,8 @@ impl<'a> Emitter<'a> {
             Op::Lerp { from, factor, to } => {
                 // Evaluate the lower endpoint once, inside the selected interval.
                 if d as usize + 1 >= TEMPS {
+                    #[cfg(feature = "internal-filter-profile")]
+                    super::diagnostics::reject(super::diagnostics::Fallback::TemporaryLimit);
                     return None;
                 }
                 self.saved[d as usize] = Some(&self.nodes[*from]);
@@ -365,6 +400,8 @@ impl<'a> Emitter<'a> {
                     return self.value(&self.nodes[*a], d, apply);
                 }
                 if d as usize >= TEMPS {
+                    #[cfg(feature = "internal-filter-profile")]
+                    super::diagnostics::reject(super::diagnostics::Fallback::TemporaryLimit);
                     return None;
                 }
                 self.saved[d as usize] = Some(&self.nodes[*a]);
@@ -418,6 +455,7 @@ impl Bytecode {
             #[cfg(feature = "internal-filter-profile")]
             crate::filter_profile::update(|p| {
                 p.instructions += 1;
+                *p.opcodes.entry(self.tape.as_slice()[pc as usize].name()).or_default() += 1;
                 if matches!(
                     self.tape.as_slice()[pc as usize],
                     Insn::Truthy(..)

@@ -257,8 +257,10 @@ jobs:
           - os: ubuntu-24.04
             features: archive
           # Cargo accepts space-separated features. Cache keys cannot contain commas.
+          # Also compare expressions and filters with Style Spec JS, as the nightly oracle does.
           - os: ubuntu-24.04
             features: internal-testing internal-verify-vm archive
+            oracle: true
           - os: ubuntu-24.04-arm
             features: internal-testing internal-verify-vm
           - os: macos-15
@@ -278,13 +280,45 @@ jobs:
             ~/.cargo/registry/cache
             target
           key: test-${{ matrix.os }}-${{ matrix.features }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}
+      - if: matrix.oracle
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - name: Read pinned Style Spec version
+        if: matrix.oracle
+        id: pin
+        run: |
+          version=$(node -p "require('./reference/style-spec.json').version")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Cache Style Spec oracle package
+        if: matrix.oracle
+        id: oracle-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ml-style-vm/style-spec-oracle
+          key: style-spec-oracle-v1-${{ steps.pin.outputs.version }}
+      - name: Install Style Spec oracle package
+        if: matrix.oracle && steps.oracle-cache.outputs.cache-hit != 'true'
+        env:
+          VERSION: ${{ steps.pin.outputs.version }}
+        run: |
+          mkdir -p "$HOME/.cache/ml-style-vm/style-spec-oracle"
+          npm install --prefix "$HOME/.cache/ml-style-vm/style-spec-oracle" \
+            --ignore-scripts --no-save --package-lock=false \
+            "@maplibre/maplibre-gl-style-spec@$VERSION"
       - name: Test
         shell: bash
         run: |
           if [[ -n "$MATRIX_PROPTEST_CASES" ]]; then
             export PROPTEST_CASES="$MATRIX_PROPTEST_CASES"
           fi
+          if [[ -n "$MATRIX_ORACLE" ]]; then
+            export ML_STYLE_SPEC="$HOME/.cache/ml-style-vm/style-spec-oracle/node_modules/@maplibre/maplibre-gl-style-spec"
+          fi
           cargo test --locked ${MATRIX_FEATURES:+--features "$MATRIX_FEATURES"}
         env:
           MATRIX_FEATURES: ${{ matrix.features }}
           MATRIX_PROPTEST_CASES: ${{ matrix.proptest_cases }}
+          MATRIX_ORACLE: ${{ matrix.oracle }}

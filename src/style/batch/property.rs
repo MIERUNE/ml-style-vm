@@ -83,7 +83,11 @@ impl Program {
                 .clone(),
             Memo::Tag(slot) if bound => {
                 let key = tags[slot];
+                #[cfg(feature = "internal-filter-profile")]
+                crate::filter_profile::update(|p| p.tag_lookups += 1);
                 if let Some(value) = state.dictionary.get(&key) {
+                    #[cfg(feature = "internal-filter-profile")]
+                    crate::filter_profile::update(|p| p.tag_hits += 1);
                     value.clone()
                 } else {
                     let value = eval(state);
