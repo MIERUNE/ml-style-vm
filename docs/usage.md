@@ -562,12 +562,13 @@ available and the editor is `None`. Later edits affect the editor's
 revision. Look up a layer with `editor.layer(id)` or `editor.layer_index(id)`.
 
 For one edit, call `set_paint_property`, `set_layout_property`, `set_filter` or
-`set_layer_zoom_range`. The property setters take a typed key or its JSON name.
+`set_layer_zoom_range`. The property setters and `LayerEdit` constructors take
+a typed key or its JSON name. Pass literals directly and use `json!` for expressions.
 Each call returns the same `LayerChanges` as a one-item batch. Use `apply_edits`
 to validate and commit several changes together.
 
 ```rust
-use ml_style_vm::style::{LayerEdit, LayerEditor, Paint};
+use ml_style_vm::style::{LayerEdit, LayerEditor, Layout, Paint};
 use serde_json::json;
 
 let style = json!({"layers": [
@@ -575,13 +576,13 @@ let style = json!({"layers": [
     {"id":"labels", "type":"symbol", "source":"s"}
 ]});
 let mut editor = LayerEditor::new(&style)?;
-let paint = editor.set_paint_property("roads", Paint::LineWidth, json!(3))?;
+let paint = editor.set_paint_property("roads", Paint::LineWidth, 3)?;
 assert!(paint.is_paint_only(0));
 
 let changes = editor.apply_edits([
-    LayerEdit::Filter { id: "roads", filter: json!(["==", "class", "primary"]) },
-    LayerEdit::ZoomRange { id: "roads", min: Some(8.), max: None },
-    LayerEdit::Layout { id: "labels", property: "visibility", value: json!("none") },
+    LayerEdit::filter("roads", json!(["==", "class", "primary"])),
+    LayerEdit::zoom_range("roads", Some(8.), None),
+    LayerEdit::layout("labels", Layout::Visibility, "none"),
 ])?;
 assert_eq!(changes.edited, [0, 1]);
 assert_eq!(editor.layers()[0].min_zoom(), 8.);
@@ -591,6 +592,7 @@ assert_eq!(editor.layers()[0].min_zoom(), 8.);
 Operations run in input order. The last assignment to a field wins. Use JSON
 null to clear a filter, layout or paint declaration and `None` to clear a zoom bound
 (unlike MapLibre GL JS `setLayerZoomRange`, where `null` leaves the bound unchanged).
+Check that floating-point inputs are finite, since `serde_json` converts non-finite numbers to null.
 The editor checks targets and bounds while staging edits, then validates only the
 touched layout properties, paint properties and filter of each changed layer. A rejected batch leaves
 the previous revision usable. A batch with no changes returns empty lists.

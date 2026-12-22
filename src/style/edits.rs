@@ -19,6 +19,10 @@ use serde_json::Value as J;
 mod tests;
 
 /// One operation in a [`LayerEditor::apply_edits`] batch.
+///
+/// Prefer the constructors ([`LayerEdit::paint`], [`LayerEdit::layout`], [`LayerEdit::filter`],
+/// [`LayerEdit::zoom_range`]) when passing typed [`Paint`]/[`Layout`] keys or plain Rust literals
+/// without wrapping them in `serde_json::json!`.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum LayerEdit<'a> {
@@ -61,14 +65,56 @@ pub enum LayerEdit<'a> {
     },
 }
 
+fn resolve_property<'a, K: Key>(property: impl PropertyName<'a, K>) -> &'a str {
+    match property.resolve() {
+        Ok(key) => key.name(),
+        Err(raw) => raw,
+    }
+}
+
+impl<'a> LayerEdit<'a> {
+    /// Set a paint property using a typed [`Paint`] key or JSON property name and any JSON-convertible value.
+    ///
+    /// ```
+    /// use ml_style_vm::style::{LayerEdit, Paint};
+    /// use serde_json::json;
+    ///
+    /// let _ = LayerEdit::paint("roads", Paint::LineColor, "red");
+    /// let _ = LayerEdit::paint("roads", "line-width", 3.0);
+    /// let _ = LayerEdit::paint("roads", Paint::LineWidth, json!(["interpolate", ["linear"], ["zoom"], 10, 1, 16, 8]));
+    /// ```
+    pub fn paint(id: &'a str, property: impl PropertyName<'a, Paint>, value: impl Into<J>) -> Self {
+        Self::Paint { id, property: resolve_property(property), value: value.into() }
+    }
+
+    /// Set a layout property using a typed [`Layout`] key or JSON property name and any JSON-convertible value.
+    pub fn layout(id: &'a str, property: impl PropertyName<'a, Layout>, value: impl Into<J>) -> Self {
+        Self::Layout { id, property: resolve_property(property), value: value.into() }
+    }
+
+    /// Replace a layer filter. Pass `serde_json::Value::Null` to remove the filter.
+    pub fn filter(id: &'a str, filter: impl Into<J>) -> Self {
+        Self::Filter { id, filter: filter.into() }
+    }
+
+    /// Replace both zoom bounds. `None` removes that bound.
+    pub fn zoom_range(id: &'a str, min: Option<f64>, max: Option<f64>) -> Self {
+        Self::ZoomRange { id, min, max }
+    }
+}
+
 /// Indices into [`LayerEditor::layers`] in original drawing order, without duplicates.
 #[derive(Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct LayerChanges {
     /// Declarations that changed and were recompiled.
     pub edited: Vec<usize>,
-    /// The edited layers and peers whose layout or zoom group may have changed.
-    /// Paint-only changes add no peers. A hash collision may include additional peers.
+    /// Edited layers and any peers whose layout or zoom group may have changed.
+    ///
+    /// Layout, filter and zoom edits include peers in the old and new layout groups.
+    /// A hash collision can add extra peers. A paint-only edit adds no peers on its own,
+    /// but a renderer may still need to rebuild shared geometry or attributes if the
+    /// edited paint now depends on feature data.
     pub affected: Vec<usize>,
     /// Edited layers whose filter declaration changed.
     pub filter_edited: Vec<usize>,
@@ -99,13 +145,6 @@ struct Context {
 struct Definition {
     json: Arc<str>,
     fingerprint: u64,
-}
-
-fn property_name<'a, K: Key>(property: impl PropertyName<'a, K>) -> &'a str {
-    match property.resolve() {
-        Ok(key) => key.name(),
-        Err(name) => name,
-    }
 }
 
 fn error(code: DiagnosticCode, path: impl Into<String>, message: impl Into<String>) -> Diagnostic {
@@ -294,29 +333,36 @@ impl LayerEditor {
         self.layers.get(self.layer_index(id)?)
     }
 
-    /// Set a paint property by typed key or JSON name. JSON null removes the declaration.
+    /// Alias for [`Self::layer_index`].
+    pub fn index_of(&self, id: &str) -> Option<usize> {
+        self.layer_index(id)
+    }
+
+    /// Set a single paint property using a typed [`Paint`] key or JSON property name.
+    /// Pass `serde_json::Value::Null` to restore the default.
     pub fn set_paint_property<'a>(
         &mut self,
-        id: &str,
+        id: &'a str,
         property: impl PropertyName<'a, Paint>,
-        value: J,
+        value: impl Into<J>,
     ) -> Result<LayerChanges, Errors<Diagnostic>> {
-        self.apply_edits([LayerEdit::Paint { id, property: property_name(property), value }])
+        self.apply_edits([LayerEdit::paint(id, property, value)])
     }
 
-    /// Set a layout property by typed key or JSON name. JSON null removes the declaration.
+    /// Set a single layout property using a typed [`Layout`] key or JSON property name.
+    /// Pass `serde_json::Value::Null` to restore the default.
     pub fn set_layout_property<'a>(
         &mut self,
-        id: &str,
+        id: &'a str,
         property: impl PropertyName<'a, Layout>,
-        value: J,
+        value: impl Into<J>,
     ) -> Result<LayerChanges, Errors<Diagnostic>> {
-        self.apply_edits([LayerEdit::Layout { id, property: property_name(property), value }])
+        self.apply_edits([LayerEdit::layout(id, property, value)])
     }
 
-    /// Replace a layer's filter. JSON null removes the filter.
-    pub fn set_filter(&mut self, id: &str, filter: J) -> Result<LayerChanges, Errors<Diagnostic>> {
-        self.apply_edits([LayerEdit::Filter { id, filter }])
+    /// Replace a single layer filter. Pass `serde_json::Value::Null` to remove it.
+    pub fn set_filter(&mut self, id: &str, filter: impl Into<J>) -> Result<LayerChanges, Errors<Diagnostic>> {
+        self.apply_edits([LayerEdit::filter(id, filter)])
     }
 
     /// Replace both zoom bounds. `None` removes the corresponding bound (see [`LayerEdit::ZoomRange`]).
@@ -326,7 +372,7 @@ impl LayerEditor {
         min: Option<f64>,
         max: Option<f64>,
     ) -> Result<LayerChanges, Errors<Diagnostic>> {
-        self.apply_edits([LayerEdit::ZoomRange { id, min, max }])
+        self.apply_edits([LayerEdit::zoom_range(id, min, max)])
     }
 
     /// Apply operations in input order, validating and compiling each final declaration once.
