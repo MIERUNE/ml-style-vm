@@ -592,6 +592,28 @@ mod tests {
     }
 
     #[test]
+    fn slice_rounding_in_formatted_text_end_index() {
+        // The formatted expression from #147 differs by a single space at the end bound.
+        let input = json!({
+            "expression":["format",["slice","   ",["/",1,["get","n"]],["acos",["cos",["/",["get","n"],["get","n"]]]]],{},"",{}],
+            "spec":{"type":"formatted","default":"","property-type":"data-driven",
+                "expression":{"interpolated":false,"parameters":["zoom","feature","feature-state"]}},
+            "cases":[{"feature":{"properties":{"n":-2.5}}}]
+        });
+        let result = |end: f64| {
+            let mut fixed = input.clone();
+            fixed["expression"][1][3] = json!(end);
+            wire::evaluate(&fixed).unwrap()["results"][0].take()
+        };
+        let left = result(1_f64.next_down());
+        let right = result(1.);
+        assert_eq!(left["ok"]["sections"][0]["text"], "");
+        assert_eq!(right["ok"]["sections"][0]["text"], " ");
+        let report = json!({"input":input, "rust":left, "js":right});
+        assert!(slice_angle_rounding(&report, 0, engine(1_f64.next_down()), engine(1.)).unwrap());
+    }
+
+    #[test]
     fn slice_rounding_requires_adjacent_exponents_and_both_replays() {
         let input = json!({"expression":["slice","0",-1,["^",["/",-1,0],["acos",["cos",-1]]]],"cases":[{}]});
         let mut report = json!({"input":input,"rust":{"ok":{"t":"str","v":"0"}},"js":{"ok":{"t":"str","v":""}}});

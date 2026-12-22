@@ -41,7 +41,8 @@ this crate's hashers.
 Use the two pinned styles from the [layer edit measurement](../layer-edits/styles.sha256).
 
 ```sh
-(cd "$ASSETS" && shasum -a 256 -c "$PWD/docs/measurements/layer-edits/styles.sha256")
+checksums="$PWD/docs/measurements/layer-edits/styles.sha256"
+(cd "$ASSETS" && shasum -a 256 -c "$checksums")
 work=$(mktemp -d)
 git archive HEAD | tar -xf - -C "$work"
 cp docs/measurements/structural-edits/structural_probe.rs "$work/examples/"
