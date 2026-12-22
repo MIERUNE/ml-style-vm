@@ -2,13 +2,16 @@
 // Run from the repository root with ML_GL_JS_ROOT and ML_STYLE_SPEC.
 import {strict as assert} from 'node:assert';
 import {readFileSync} from 'node:fs';
+import {workerData} from 'node:worker_threads';
 import {buildBenchmark} from './support/build.ts';
 import {GeometryPeak} from './support/worker-peak.mjs';
 import {PointCache, replayCache} from './support/worker-cache.mjs';
-import {DashRuns, replayAtlas} from './support/worker-atlas.mjs';
+import {DashRuns, dashRequest, replayAtlas} from './support/worker-atlas.mjs';
 import {decodeTile, derefLayers, load, requireGL, workerModule} from '../scripts/worker-gl-js.mjs';
 
-const experiment = ['--pipeline', '--cache', '--dashes', '--bounded', '--atlas'].indexOf(process.argv[2]) + 1;
+const concurrent = process.argv[2] === '--concurrent';
+const sender = concurrent && workerData?.task === 'build-tile';
+const experiment = concurrent ? 5 : ['--pipeline', '--cache', '--dashes', '--bounded', '--atlas'].indexOf(process.argv[2]) + 1;
 const sharedAtlas = experiment === 5;
 const bounded = experiment === 4 || sharedAtlas;
 const budget = process.env.WORKER_CACHE_POINTS ?? '2048';
@@ -17,20 +20,21 @@ if (bounded) assert(budget.trim() && Number.isSafeInteger(pointBudget) && pointB
 const profileHeap = process.env.WORKER_HEAP === '1';
 const profilePeak = process.env.WORKER_PEAK === '1';
 const profileTransfer = process.env.WORKER_TRANSFER === '1';
-if (sharedAtlas) assert(!profileHeap && !profilePeak && !profileTransfer, '--atlas is a separate verification pass');
+if (sharedAtlas) assert((concurrent || !profileHeap) && !profilePeak && !profileTransfer, 'Unsupported atlas diagnostics');
 if (profilePeak) assert(experiment >= 2, 'WORKER_PEAK requires --cache, --dashes or --bounded');
 if (profileTransfer) assert(experiment === 2, 'WORKER_TRANSFER requires --cache');
 if (profilePeak) assert(global.gc, 'WORKER_PEAK=1 requires node --expose-gc');
 if (profileHeap) assert(global.gc, 'WORKER_HEAP=1 requires node --expose-gc');
 const [styleFile, ...files] = process.argv.slice(experiment ? 3 : 2);
-assert(files.length, 'Usage: node benches/worker-vertices.mjs [--pipeline|--cache|--dashes|--bounded|--atlas] STYLE.json Z14.mvt ...');
+assert(sender || files.length, 'Usage: node benches/worker-vertices.mjs [--pipeline|--cache|--dashes|--bounded|--atlas|--concurrent] STYLE.json Z14.mvt ...');
 const {VectorTileFeature} = requireGL('@mapbox/vector-tile');
 const {PbfReader} = requireGL('pbf');
 const warmup = Number(process.env.WARMUP ?? 4);
-const rounds = Number(process.env.ROUNDS ?? 11);
+const rounds = Number(process.env.ROUNDS ?? (concurrent ? 6 : 11));
 assert(Number.isInteger(warmup) && warmup >= 0 && Number.isInteger(rounds) && rounds > 0);
 const source = 'openmaptiles', zoom = 14;
-const {build, buildDirect, createSharedAtlas, EvaluationParameters, StyleLayerIndex, properties} = await workerModule({buckets: true});
+const {build, buildDirect, createSharedAtlas, atlasPositions, EvaluationParameters, StyleLayerIndex, properties} =
+    await workerModule({buckets: true});
 const style = load(styleFile);
 assert(style.sources[source]?.type === 'vector' && !style.state && !style.sources[source].promoteId);
 const layers = derefLayers(style.layers).filter(l =>
@@ -76,7 +80,7 @@ const styleBytes = Buffer.from(JSON.stringify({...style, layers}));
 let atlasTile;
 const input = i => i ? tiles[atlasTile?.index ?? i - 1] : styleBytes;
 const defer = sharedAtlas ? binders => new DashRuns(binders) : undefined;
-const binary = buildBenchmark('worker_vertices', '+simd128', 'internal-testing');
+const binary = sender ? workerData.binary : await WebAssembly.compile(buildBenchmark('worker_vertices', '+simd128', 'internal-testing'));
 const text = new TextDecoder();
 const memory = () => instance.exports.memory.buffer;
 const bytes = a => new Uint8Array(a.arrayBuffer, 0, a.length * a.bytesPerElement);
@@ -244,7 +248,7 @@ function verifyCache(stats) {
     peakCachedRows[active] = Math.max(peakCachedRows[active], pointCache.peakRows);
 }
 
-const {instance} = await WebAssembly.instantiate(binary, {worker: {
+const instance = await WebAssembly.instantiate(binary, {worker: {
     input_len: i => input(i).length,
     read(i, ptr, len) { new Uint8Array(memory(), ptr, len).set(input(i)); },
     now: () => performance.now(),
@@ -264,6 +268,9 @@ const {instance} = await WebAssembly.instantiate(binary, {worker: {
         return true;
     },
     verify() {
+        // Only the parent runs the independent GL JS oracle. Its buffers
+        // stay out of the builder workers' heap and capacity measurements.
+        if (sender) return;
         checking = true;
         if (atlasTile?.index) return;
         counts = {buckets: 0, ranges: 0, vertices: 0, layoutBytes: 0, columns: 0, paintBytes: 0, clips: 0, dashBytes: 0};
@@ -347,6 +354,10 @@ const {instance} = await WebAssembly.instantiate(binary, {worker: {
             build(family, zoom, Array.from(ids, pbf ? features : j => features[j]), ends);
         const {bucket, loads: built} = result;
         output.push(bucket);
+        if (sender) {
+            atlasTile.buffers.push(...layout(bucket));
+            if (result.runs) atlasTile.buckets.set(id, {result});
+        }
         if (payload) {
             payload.push(...layout(bucket));
             for (const layer of family) {
@@ -446,15 +457,62 @@ function finishVerification() {
     checking = false;
 }
 
-if (sharedAtlas) {
+function buildTile(tile, variant) {
+    atlasTile = tile;
+    instance.exports.run(1, 0, 0, 5, variant);
+    assert.equal(active, variants[variant]);
+    atlasTile = undefined;
+}
+
+function paintTile(tile, positions) {
+    for (const [id, {result, ref}] of tile.buckets) {
+        result.runs.paint(positions);
+        const family = families.get(id);
+        if (ref) checkDashes(family, result.bucket, ref.bucket);
+        for (const layer of family) {
+            const binder = dashBinder(result.bucket, layer);
+            for (const key of dashKeys) if (binder?.[key]) tile.buffers.push(bytes(binder[key]));
+        }
+    }
+    return tile.buffers.filter(view => view.byteLength);
+}
+
+if (concurrent) {
+    const {measureConcurrent, serveTiles} = await import('./support/worker-concurrent.mjs');
+    const variant = variants.indexOf('firstFit');
+    if (sender) {
+        serveTiles(input => {
+            tiles[0] = input;
+            const tile = {index: 0, buckets: new Map(), buffers: []};
+            buildTile(tile, variant);
+            tiles.length = 0;
+            return {tile, request: dashRequest(tile, families), wasm: memory().byteLength};
+        }, paintTile, profileHeap);
+    } else {
+        const atlas = createSharedAtlas(), referenceAtlas = createSharedAtlas();
+        const limit = Number(process.env.WORKER_IN_FLIGHT ?? 4);
+        const delivery = await measureConcurrent({
+            script: new URL(import.meta.url), binary, styleFile, tiles, limit, rounds, profileHeap,
+            resolve: dependencies => atlasPositions(dependencies, atlas),
+            reference(index) {
+                const tile = {index, buckets: new Map(), buffers: [], positions: {}, atlas: referenceAtlas,
+                    pendingRows: 0, pendingPoints: 0};
+                buildTile(tile, variant);
+                return {positions: tile.positions, buffers: paintTile(tile, tile.positions)};
+            },
+        });
+        finishVerification();
+        assert.equal(atlas.nextRow, referenceAtlas.nextRow);
+        checkBytes(atlas.data, referenceAtlas.data, 'Concurrent atlas pixels');
+        assert.equal(delivery.bytes, baseline.layoutBytes + baseline.paintBytes + baseline.dashBytes);
+        console.log(JSON.stringify({tiles: tiles.length, ...baseline, pointBudget, mode: active,
+            geometryLoads: geometryLoads[active], pointLoads: pointLoads[active], delivery}));
+    }
+} else if (sharedAtlas) {
     let atlas;
-    for (const [variant, mode] of variants.entries()) {
-        const result = await replayAtlas(createSharedAtlas(), families, tiles.length, tile => {
-            atlasTile = tile;
-            instance.exports.run(1, 0, 0, experiment, variant);
-            assert.equal(active, mode);
-            atlasTile = undefined;
-        }, checkDashes);
+    for (const variant of variants.keys()) {
+        const result = await replayAtlas(createSharedAtlas(), families, tiles.length,
+            tile => buildTile(tile, variant), checkDashes);
         finishVerification();
         if (atlas) assert.deepEqual(result, atlas);
         atlas = result;
