@@ -4,12 +4,20 @@ Proposed on 2026-12-22, revised on 2026-12-23
 
 ## Prototype scope
 
-The first implementation covers moves within a fixed set of layers, including
-mixed moves and property edits. The VM returns `previous_indices` in final
-order, with an empty vector for the identity permutation. The renderer uses
-stable slots for layer caches and the lowest stable member slot for each bucket
-group. These slots are valid for the current handle and fixed membership.
-No generation scheme for removal and re-insertion has been implemented.
+The prototype adds, removes and moves non-ref layers in the same transaction
+as property and state edits. A host can also register and unregister simple
+inline GeoJSON sources. The VM receives only the source ID, type and
+`lineMetrics`. The renderer checks and indexes the actual payload and handles
+a string `promoteId` and boolean `generateId`. New URL sources, clustering,
+other options and changes to existing source options use the full path.
+
+Each surviving layer has a predecessor in the editor. Insertions and
+same-name replacements start a new generation. The renderer allocates
+monotonic IDs for layers and layout groups within the handle. A surviving
+member with unchanged filter and layout can transfer a group's ID. The
+renderer compares required inputs and frees retired buckets, transitions
+and source state. Its ID maps contain only live groups. New vector consumers
+can widen the attributes required by the decoder and force a tile reload.
 
 The renderer also handles `UpdateSourceData` for existing inline GeoJSON
 sources with unchanged options. It stages replacement indexes before
@@ -22,8 +30,8 @@ URL changes and changes to source options still use a complete style.
 The [VM probe](../measurements/structural-edits/README.md) checks both move
 directions against a fresh compile. The [session probe](../measurements/structural-edits/session.md)
 measures patch sizes. The prototype now accepts simple default declarations
-and their removal in the same batch. Layer and source membership changes
-remain proposals.
+and their removal in the same batch. The session falls back when entering
+or leaving scoped mode changes the encoding of reserved base names.
 
 ## Context
 
@@ -84,15 +92,14 @@ would turn it into a removal. Legacy public edits retain their null semantics.
 
 ### VM operations
 
-Extend `LayerEdit` with operations on declarations. The following
-signatures illustrate the data the editor needs.
+The prototype adds these declaration operations to `LayerEdit`.
 
 ```rust
 LayerEdit::AddLayer { layer: J, before: Option<&str> }
 LayerEdit::RemoveLayer { id: &str }
 LayerEdit::MoveLayer { id: &str, before: Option<&str> }
-LayerEdit::AddSource { id: &str, source: SourceDeclaration }
-LayerEdit::RemoveSource { id: &str }
+LayerEdit::AddGeoJsonSource { id: &str, line_metrics: bool }
+LayerEdit::RemoveGeoJsonSource { id: &str }
 LayerEdit::SetStateDefault { key: &str, value: J }
 LayerEdit::RemoveStateDeclaration { key: &str }
 ```
@@ -152,19 +159,13 @@ placement and picking even when geometry survives.
 
 ### Source data and validation
 
-Move the per-layer part of `check_with_cache` into one function used by
-both full validation and the editor. That function covers source
-compatibility, `source-layer`, zoom bounds, properties and filter state.
-The editor runs it on added layers. Moved layers keep their diagnostics,
-because no layer check depends on position. Check existing consumers
-when a source declaration changes. `RemoveSource` fails while a remaining
-layer requires the removed source and no replacement exists.
-
-`SourceDeclaration` carries the source options and a validated description
-of any required payload. Preserve checks on the presence and kind of
-GeoJSON `data` without storing its contents. A missing or invalid payload
-cannot silently become an empty collection. Validate inactive overlay
-declarations and retain the session's missing-source diagnostics.
+The full validator and the editor share checks for source compatibility,
+`source-layer`, zoom bounds, properties and filter state. The editor checks
+each inserted declaration against the final sources. It rejects a removal
+that would leave a layer without its source. The host validates inline
+GeoJSON before registering its metadata, including when no layer is
+currently active. The session separately validates suspended declarations
+and preserves its missing-source diagnostics.
 
 For a change confined to existing GeoJSON `data`, the renderer stages
 `UpdateSourceData`. Retain the source configuration and reuse compiled
@@ -216,19 +217,20 @@ still use complete replacement.
 
 ## Consequences
 
-- Prototype a single move through the session, both bindings and renderer
-  before expanding the VM operations. Compare a direct reorder and an
-  overlay anchor move. Then cover data replacement and a complete overlay
-  mount and unmount with a source and scoped default.
-- A differential test applies random sequences of the new operations to
+- The prototype covers moves, data replacement and a complete overlay
+  mount and unmount with a source and scoped default. The session keeps
+  the accepted order and live additions for expiry. Removing an added
+  layer drops its accumulated writes. Replacing an original name replays a
+  remove/add pair so no previous declaration leaks into the new generation.
+- Expand the synthetic differential tests to random sequences on
   Liberty, Americana and synthetic styles with shared layouts. After each
   accepted batch it compares layers and group indices with
   `LayerCompiler::compile` on the final document. It also compares the
   diagnostics of added layers with `validate`. After each rejected batch it
   compares with the last accepted revision.
-- Target under 50 µs of VM thread CPU to add or remove one overlay layer
-  and source on Americana. Extend the structural probe to time the new
-  operations directly. Keep this separate from session and rendering costs.
+- The [membership probe](../measurements/structural-edits/README.md#overlay-membership-2026-12-23)
+  measures the 50 µs VM thread CPU target on Americana. Session and rendering
+  measurements are separate.
 - With a warm renderer, require zero full replacements for supported edits,
   zero unchanged GeoJSON bytes for a move, and zero unrelated bucket rebuilds
   on an independent overlay insertion. Measure bytes across the binding,

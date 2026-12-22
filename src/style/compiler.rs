@@ -100,6 +100,16 @@ impl<'a> LayerCompiler<'a> {
         }
     }
 
+    pub(super) fn compile_insert<'b>(
+        &self,
+        raw: &'b J,
+        programs: &mut Programs<'b>,
+        report: Report<'_>,
+    ) -> (Layer, Uncompiled) {
+        let ty = LayerType::parse(raw["type"].as_str().expect("checked on insertion"));
+        compile_layer_as(None, self.expression_state(), LayerInput::new(raw, None), ty, None, programs, report)
+    }
+
     pub(super) fn compile_edit<'b>(
         &self,
         raw: &'b J,

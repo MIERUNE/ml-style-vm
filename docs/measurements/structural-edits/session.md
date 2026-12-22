@@ -91,6 +91,23 @@ during submission. This probe measures wire sizes with no reader of
 `size`. The [VM measurement](README.md) and the renderer's
 `docs/measurements/map-session/README.md` use a visible property reader.
 
+## Overlay membership, 2026-12-23
+
+The `small` cases put the 1 MiB label in an unchanged base source and
+mount a point with an empty label. The other pair puts it in the overlay
+itself. All four cases include the same scoped default and anchor.
+
+| Change | Original validateOverlay | Original setStyle | Prototype editLayers |
+| --- | ---: | ---: | ---: |
+| Small mount | 224 | 1,077,062 | 526 |
+| Small unmount | — | 1,076,711 | 216 |
+| Mount with a 1 MiB label | 224 | 1,076,885 | 1,049,102 |
+| Unmount with a 1 MiB label | — | 27,959 | 216 |
+
+Each revision in the prototype made a single edit call. Adding a source
+transfers its own payload once. No existing source data crosses the binding
+for these membership changes. These are serialized JSON byte counts.
+
 ## Reproduction
 
 From the VM repository, set `RENDERER` to a local ml2drender repository
