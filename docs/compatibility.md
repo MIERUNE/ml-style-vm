@@ -142,6 +142,13 @@ Consider a symbol size that goes from 1 at zoom 0 to 10 at zoom 2 for the same f
 | Read `PropValue::curve` and blend endpoint sizes | 5.5 | GL JS uses a linear weight of 1/2 for symbol sizing. |
 | Call `compile_property_expression` and evaluate the result | 5.5 | Conversion uses linear zoom interpolation for interpolatable properties. |
 
+Array outputs that cannot blend keep the lower zoom stop. Style Spec JS
+blends every composite output, so `text-font` between `["A"]` and `["B"]`
+gives `["ANaN"]`, and an upper `line-dasharray` stop with fewer items gives a
+trailing NaN. ml-style-vm returns the lower stop instead, as the converted
+`step` expression does. Number arrays whose upper stop is at least as long
+blend over the lower stop's items, as in Style Spec JS.
+
 These distinctions follow `createFunction` and `convertFunction` in `@maplibre/maplibre-gl-style-spec` 26.4.4. Use direct evaluation to preserve the original function. The [usage guide](usage.md#zoom-curves-and-legacy-functions) describes migration behavior.
 
 ## Legacy function validation
@@ -152,6 +159,10 @@ minimum of 0. It rejects `colorSpace` on properties other than colors and
 color arrays. It applies a property's minimum to each array element, so
 `line-dasharray` stops such as `[-1]` fail. Style Spec JS checks only the
 element type. These checks apply to identity functions too.
+
+An identity `icon-image` that reads `""`, `null` or an array that prints as
+an empty string gives no image, as in Style Spec JS. The function `default`
+applies only when the property is missing.
 
 `compile_filter` lowers malformed legacy comparisons without validating them.
 A missing value counts as `null`, so `["none", ["==", "a"]]` compiles. Style

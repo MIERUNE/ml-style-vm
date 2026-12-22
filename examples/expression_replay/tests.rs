@@ -332,10 +332,11 @@ fn legacy_controls_replay_with_their_known_causes() {
         // Fixed: `$id` ordering against null and identity array strings.
         None,
         None,
-        // Unclassified: an ml-style-vm difference and shared defects listed in the measurements.
-        Some(("value", None)),
-        Some(("value", None)),
-        Some(("value", None)),
+        // Fixed: identity images ignore the default for an empty name. Composite arrays keep
+        // the lower stop where Style Spec JS returns NaN.
+        None,
+        Some(("value", Some("composite-array-step"))),
+        Some(("value", Some("composite-array-step"))),
         // Fixed: identity functions validate `base`.
         None,
     ];
