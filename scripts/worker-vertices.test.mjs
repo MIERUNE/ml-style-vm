@@ -2,10 +2,165 @@ import {strict as assert} from 'node:assert';
 import {execFileSync} from 'node:child_process';
 import {test} from 'node:test';
 import {GeometryPeak} from '../benches/support/worker-peak.mjs';
+import {DashRuns, replayAtlas} from '../benches/support/worker-atlas.mjs';
 import {PointCache, replayCache} from '../benches/support/worker-cache.mjs';
 import {measureTransfer} from '../benches/support/worker-transfer.mjs';
+import {hybridPacket, measureConcurrent, recordBatch} from '../benches/support/worker-concurrent.mjs';
 
 const live = process.env.ML_GL_JS_ROOT && process.env.ML_STYLE_SPEC;
+
+test('hybrid transfer crops a shared store once and preserves overlaps and gaps', () => {
+    const source = Uint8Array.from({length: 12}, (_, i) => i);
+    const left = source.subarray(2, 5), right = source.subarray(3, 6), tail = source.subarray(7, 8);
+    const dense = Uint8Array.of(10, 20, 30, 40).subarray(0, 3);
+    const views = [tail, dense, left, right];
+    const packet = hybridPacket(views, 50);
+    assert.deepEqual(packet, views);
+    assert.equal(packet[1], dense);
+    // The enclosing span is [2, 8), exactly half the original capacity.
+    assert.equal(packet[0].buffer.byteLength, 6);
+    assert.notEqual(packet[0].buffer, source.buffer);
+    assert.equal(packet[0].buffer, packet[2].buffer);
+    assert.equal(packet[2].buffer, packet[3].buffer);
+    assert.equal(packet[0].byteOffset, 5);
+    packet[2][1] = 99;
+    assert.equal(packet[3][0], 99);
+    assert.equal(source[3], 3);
+    for (const [i, view] of hybridPacket(views, 51).entries()) assert.equal(view, views[i]);
+    assert.equal(hybridPacket([source], 0)[0], source);
+    assert.equal(hybridPacket([left], 100)[0], left);
+    assert.deepEqual(hybridPacket([], 50), []);
+});
+
+test('hybrid acknowledgements restore only moved stores across all six orders', async () => {
+    const script = new URL('data:text/javascript,' + encodeURIComponent(`
+        import {serveTiles} from '${import.meta.resolve('../benches/support/worker-concurrent.mjs')}';
+        serveTiles(input => ({
+            tile: {buffers: [input.subarray(2, 5), input.slice(7), input.subarray(3, 6)]},
+            request: {dependencies: {}, bytes: 0}, wasm: 64,
+        }), tile => tile.buffers, false);
+    `));
+    const input = Uint8Array.from({length: 12}, (_, i) => i);
+    const options = {
+        script, styleFile: 'fixture', tiles: [input], rounds: 6, limit: 1, resolve: () => ({}),
+        reference: () => ({positions: {}, buffers: [input.subarray(2, 5), input.slice(7), input.subarray(3, 6)]}),
+    };
+    const result = await measureConcurrent({...options, sparePercent: 50});
+    assert.equal(result.bytes, 11);
+    assert.equal(result.directBytes, 17);
+    assert.deepEqual(result.hybrid, {sparePercent: 50, stores: 2, copiedStores: 1, copiedBytes: 4, bytes: 9});
+    assert.equal(result.peakBytes.hybridBuffers, 21);
+    assert.equal(result.peakBytes.hybridReceived, 9);
+    assert.equal(result.peakBytes.cloneBuffers, undefined);
+    for (const key of ['transfer', 'direct', 'hybrid']) {
+        assert.equal(result.ms[key + 'Cost'].samples, 6);
+        assert(result.ms[key + 'Cost'].median >= result.ms[key].median);
+    }
+    for (const sparePercent of [-1, 101, 0.1, NaN]) {
+        await assert.rejects(measureConcurrent({...options, sparePercent}), /WORKER_SPARE_PERCENT/);
+    }
+});
+
+test('batch peaks use simultaneous bytes and keep heap changes separate from backing stores', () => {
+    const peaks = {};
+    const row = (used, capacity, heap) => ({used, capacity, heap, runBytes: 16});
+    const first = [row(4, 40, -5), row(6, 60, 15)];
+    const second = [row(50, 50, 8)];
+    assert.equal(recordBatch(peaks, first, first, true), 10);
+    assert.equal(recordBatch(peaks, second, second, true), 50);
+    assert.deepEqual(peaks, {
+        waitingUsed: 50, waitingCapacity: 100, waitingRuns: 32, waitingHeapDelta: 10,
+        readyUsed: 50, readyCapacity: 100, readyHeapDelta: 10, transferBuffers: 110, cloneBuffers: 150,
+    });
+    const mixed = {};
+    const packed = first.map(row => ({...row, hybrid: {bytes: row.used, copiedBytes: row.used}}));
+    const direct = [{...second[0], hybrid: {bytes: 50, copiedBytes: 0}}];
+    recordBatch(mixed, first, packed, false);
+    recordBatch(mixed, second, direct, false);
+    assert.equal(mixed.hybridBuffers, 110);
+    assert.equal(mixed.hybridReceived, 50);
+});
+
+test('concurrent delivery counts shared stores once and includes the final partial batch', async () => {
+    // Two views share one backing store. The empty tile must still reply.
+    const script = new URL('data:text/javascript,' + encodeURIComponent(`
+        import {serveTiles} from '${import.meta.resolve('../benches/support/worker-concurrent.mjs')}';
+        serveTiles(input => ({
+            tile: {buffers: input.length ? [input.subarray(0, 1), input.subarray(2)] : []},
+            request: {dependencies: {}, bytes: 0}, wasm: 64,
+        }), tile => tile.buffers, false);
+    `));
+    const tiles = [Uint8Array.of(3, 0, 4), Uint8Array.of(7, 0, 8, 9), new Uint8Array()];
+    const options = {
+        script, tiles, styleFile: 'fixture', rounds: 2, limit: 2, resolve: () => ({}),
+        reference(i) {
+            const view = tiles[i];
+            return {positions: {}, buffers: view.length ? [view.slice(0, 1), view.slice(2)] : []};
+        },
+    };
+    const result = await measureConcurrent(options);
+    assert.equal(result.workers, 2);
+    assert.equal(result.batches, 2);
+    assert.equal(result.requests, 0);
+    assert.equal(result.buffers, 4);
+    assert.equal(result.bytes, 5);
+    assert.equal(result.directBytes, 7);
+    assert.deepEqual(result.peakBytes, {
+        waitingUsed: 5, waitingCapacity: 7, waitingRuns: 0, readyUsed: 5, readyCapacity: 7,
+        transferBuffers: 12, cloneBuffers: 17, wasm: 128,
+    });
+    for (const key of ['clone', 'transfer', 'direct']) {
+        assert.equal(result.ms[key + 'Prep'].samples, 6);
+        assert.equal(result.ms[key].samples, 6);
+        assert.equal(result.ms[key + 'Batch'].samples, 2);
+        assert(result.ms[key].p95 >= result.ms[key].median);
+    }
+    // The reference owns compact slices. The workers share a store with an
+    // internal gap per nonempty tile, which even a zero threshold preserves.
+    const mixed = await measureConcurrent({...options, sparePercent: 0});
+    assert.deepEqual(mixed.hybrid, {sparePercent: 0, stores: 2, copiedStores: 0, copiedBytes: 0, bytes: 7});
+    assert.equal(mixed.ms.hybridCost.samples, 6);
+    assert.equal(mixed.ms.hybridBatch.samples, 2);
+    for (const limit of [0, -1, 0.5, Infinity]) {
+        await assert.rejects(measureConcurrent({...options, limit}), /WORKER_IN_FLIGHT/);
+    }
+    await assert.rejects(measureConcurrent({...options, reference: i => {
+        const result = options.reference(i);
+        if (!i) result.buffers.reverse();
+        return result;
+    }}), /Tile buffer/);
+});
+
+test('deferred dashes coalesce adjacent ranges independently for each binder', () => {
+    const calls = [];
+    const binders = ['a', 'b'].map(layerId => ({
+        layerId, zoomInPaintVertexArray: [], zoomOutPaintVertexArray: [],
+        populatePaintArray(end, feature, {dashPositions}) {
+            const {min, mid, max} = feature.dashes[layerId];
+            calls.push([layerId, end, dashPositions[min], dashPositions[mid], dashPositions[max]]);
+        },
+    }));
+    const runs = new DashRuns(binders);
+    const pattern = (min, mid, max) => ({min, mid, max});
+    const one = pattern('a', 'b', 'c'), two = pattern('a', 'b', 'd');
+    runs.append(3, {a: one, b: two});
+    runs.append(3, {a: two, b: one}); // No vertices. The atlas still receives the dependency.
+    runs.append(9, {a: one, b: one});
+    runs.append(13, {a: two, b: one});
+    runs.append(15, {a: one, b: one});
+    runs.seal();
+    one.mid = 'changed';
+    assert.equal(runs.ranges, 8);
+    assert.equal(runs.bytes, 5 * 16);
+    assert.deepEqual(calls, []);
+    assert.throws(() => runs.paint({a: 1, b: 2, c: 3}), /Missing dash position d/);
+    assert.deepEqual(calls, []);
+    runs.paint({a: 1, b: 2, c: 3, d: 4});
+    assert.deepEqual(calls, [
+        ['a', 9, 1, 2, 3], ['a', 13, 1, 2, 4], ['a', 15, 1, 2, 3],
+        ['b', 3, 1, 2, 4], ['b', 15, 1, 2, 3],
+    ]);
+});
 
 test('one point budget covers all layers and admits longer multipart rows atomically', () => {
     const cache = new PointCache(10, true);
@@ -133,6 +288,32 @@ test('Worker delivers every buffer in order and handles sparse tiles', async () 
 const skip = !live && 'Set ML_GL_JS_ROOT and ML_STYLE_SPEC to run the Wasm worker fixture';
 const line = (id, tags, geometry) => ({id, type: 2, tags, geometry});
 
+test('atlas requests follow GL JS family order and reuse positions across sparse tiles', {skip}, async () => {
+    const {workerModule} = await import('./worker-gl-js.mjs');
+    const {createSharedAtlas} = await workerModule({buckets: true});
+    const atlas = createSharedAtlas();
+    const families = new Map([['left', 1], ['right', 2]]);
+    const replies = [];
+    const stats = await replayAtlas(atlas, families, 3, tile => {
+        if (tile.index === 1) return;
+        const left = tile.index ? [3, 1] : [1, 3];
+        const right = [2, 2];
+        tile.positions.left = atlas.getDash(left, false);
+        tile.positions.right = atlas.getDash(right, false);
+        // The VM can visit the families in the opposite order. The first
+        // tile's right entry must survive when the left pattern changes.
+        for (const [id, dasharray] of [['right', right], ['left', left]]) {
+            const runs = {ranges: 0, bytes: 0, paint: positions => replies.push(positions[id].y)};
+            const dashDependencies = {[id]: {dasharray, round: false}};
+            tile.buckets.set(id, {result: {runs, dashDependencies}, ref: {}});
+        }
+    }, () => {});
+    assert.deepEqual(replies, [1, 0, 1, 2]);
+    assert.equal(stats.requests, 2);
+    assert.equal(stats.requestedKeys, 4);
+    assert.equal(stats.patterns, 3);
+});
+
 function run(input, mode, style = 'worker-lines', limit = 4) {
     const profile = mode === '--cache' ? '1' : '0';
     return JSON.parse(execFileSync(process.execPath, [
@@ -140,7 +321,9 @@ function run(input, mode, style = 'worker-lines', limit = 4) {
     ], {
         input, encoding: 'utf8',
         env: {...process.env, WARMUP: '0', ROUNDS: '1',
-            WORKER_HEAP: profile, WORKER_PEAK: ['--dashes', '--bounded'].includes(mode) ? '1' : profile,
+            WORKER_HEAP: ['--concurrent', '--hybrid'].includes(mode) ? '1' : profile, WORKER_IN_FLIGHT: '2',
+            WORKER_SPARE_PERCENT: '50',
+            WORKER_PEAK: ['--dashes', '--bounded'].includes(mode) ? '1' : profile,
             WORKER_TRANSFER: profile, WORKER_CACHE_POINTS: String(limit)},
     }));
 }
@@ -209,12 +392,43 @@ test('shared MVT inputs preserve dynamic lines, both dash buffers and clipped di
     assert.deepEqual(zero.geometryLoads, {stream: 6, firstFit: 10, longest: 10});
     const full = run(tile, '--bounded', 'worker-lines', 13);
     assert.deepEqual(full.pointLoads, {stream: 18, firstFit: 18, longest: 18});
+    const deferred = run(tile, '--atlas');
+    assert.deepEqual(deferred.geometryLoads, bounded.geometryLoads);
+    assert.deepEqual(deferred.pointLoads, bounded.pointLoads);
+    assert.deepEqual(deferred.peakCachedPoints, bounded.peakCachedPoints);
+    assert.equal(deferred.peakLivePoints.longest, 7);
+    assert.equal(deferred.atlas.requests, 1);
+    assert.equal(deferred.atlas.patterns, deferred.atlas.requestedKeys);
+    assert.equal(deferred.atlas.peakReferenceRows, 8);
+    assert.equal(deferred.atlas.peakReferencePoints, 26);
+    assert.equal(deferred.atlas.peakOutputBytes, 1792 + 192);
+    assert(deferred.atlas.peakBackingBytes >= deferred.atlas.peakOutputBytes);
+    assert.equal(deferred.atlas.runBytes, deferred.atlas.runs * 16);
+    const concurrent = run(tile, '--concurrent');
+    const {delivery} = concurrent;
+    assert.equal(delivery.workers, 1);
+    assert.equal(delivery.bytes, 5056);
+    assert.equal(delivery.requests, 1);
+    assert.equal(concurrent.geometryLoads, deferred.geometryLoads.firstFit);
+    assert.equal(delivery.peakBytes.waitingCapacity, deferred.atlas.peakBackingBytes);
+    assert.equal(delivery.peakBytes.waitingRuns, deferred.atlas.peakRunBytes);
+    assert.equal(delivery.peakBytes.cloneBuffers - delivery.peakBytes.transferBuffers, delivery.bytes);
+    assert(Number.isFinite(delivery.peakBytes.readyHeapDelta));
+    const mixed = run(tile, '--hybrid');
+    assert.equal(mixed.geometryLoads, deferred.geometryLoads.firstFit);
+    assert.equal(mixed.delivery.directBytes, delivery.directBytes);
+    assert.equal(mixed.delivery.bytes, delivery.bytes);
+    const {hybrid, peakBytes} = mixed.delivery;
+    assert(hybrid.copiedStores > 0 && hybrid.copiedStores < hybrid.stores);
+    assert.equal(peakBytes.hybridBuffers, delivery.directBytes + hybrid.copiedBytes);
+    assert.equal(peakBytes.hybridReceived, hybrid.bytes);
+    assert(hybrid.bytes >= delivery.bytes && hybrid.bytes < delivery.directBytes);
     // Seven spans and IDs, two offset tables (6 + 3 entries), eleven tag pairs.
     const copied = 7 * (12 + 8) + (6 + 3) * 4 + 11 * 8;
     assert.equal(cache.retainedInputBytes.reuse.indexBytes.median, 0);
     assert.equal(cache.retainedInputBytes.direct.indexBytes.median, copied);
     assert.equal(cache.retainedInputBytes.lastUse.indexBytes.median, copied);
-    for (const result of [pipeline, cache, dashes, bounded, zero, full, run(tile)]) {
+    for (const result of [pipeline, cache, dashes, bounded, zero, full, deferred, run(tile)]) {
         assert.equal(result.buckets, 3);
         assert.equal(result.ranges, 10);
         assert.equal(result.clips, 1);
@@ -250,4 +464,24 @@ test('streamed dashes preserve atlas order across empty ranges and share later s
     assert.deepEqual(bounded.geometryLoads, {stream: 3, firstFit: 7, longest: 7});
     assert.equal(bounded.dashBytes, mixed.dashBytes);
     assert.equal(bounded.vertices, mixed.vertices);
+    const deferred = run(tile, '--atlas', 'worker-dash-order', 0);
+    assert.deepEqual(deferred.geometryLoads, {stream: 3, firstFit: 9, longest: 9});
+    assert.equal(deferred.atlas.patterns, 3);
+    assert.equal(deferred.atlas.ranges, 4);
+    assert.equal(deferred.atlas.runs, 2);
+    assert.equal(deferred.dashBytes, mixed.dashBytes);
+});
+
+test('a tile without dashed features never requests atlas positions', {skip}, async () => {
+    const {requireGL} = await import('./worker-gl-js.mjs');
+    const {fromGeojsonVt} = requireGL('@maplibre/vt-pbf');
+    const tile = fromGeojsonVt({
+        waterway: {features: [line(1, {}, [[[0, 0], [5, 5]]])]},
+    }, {extent: 4096, version: 2});
+    const result = run(tile, '--atlas');
+    assert.equal(result.buckets, 1);
+    assert.equal(result.dashBytes, 0);
+    assert.equal(result.atlas.requests, 0);
+    assert.equal(result.atlas.runBytes, 0);
+    assert.equal(result.atlas.atlasRows, 0);
 });

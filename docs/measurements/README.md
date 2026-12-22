@@ -35,6 +35,9 @@ cost of evaluating and consuming line attributes during a pan and zoom.
 | [Geometry peaks and worker transfer](worker-transfer.md) | Live projected points including pending dashes, sampled JS heap and one-way delivery of tile buffers |
 | [Streaming dashed lines](worker-dashes.md) | Incremental atlas placement, row reuse, live coordinates and the time cost of rereading MVT rows |
 | [Bounded geometry caches](worker-bounded.md) | Per-tile point limits, first-fit and longest-first reuse, repeated coordinate loads and sampled JS heap |
+| [Shared dash atlas](worker-atlas.md) | Asynchronous dash placement, deferred paint ranges and buffer capacity while a tile waits for positions |
+| [Concurrent tile delivery](worker-concurrent.md) | Simultaneous buffer peaks, worker heap and Wasm memory, packing time and delivery with up to eight workers |
+| [Hybrid tile transfer](worker-hybrid.md) | How the packing threshold affects bytes copied, receiver capacity and delivery cost |
 | [Line paint row cache](line-paint-cache/README.md) | Seven-attribute selections, paint row reuse, full frame timings and two-key controls |
 | [MVT bytes to JS arrays](boundary.md) | Decoding, evaluation and delivery of typed output to JavaScript |
 | [Composite endpoints](composite-endpoints.md) | Typed paint columns, paired zooms, JS delivery and scan reuse across tile buckets |
