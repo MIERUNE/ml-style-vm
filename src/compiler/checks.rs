@@ -963,7 +963,7 @@ fn primitive_type_tests_agree_with_the_tree_for_every_subset() {
     let ty = json!(["typeof", ["get", "x"]]);
     let check = |input: Json| {
         let [tree, ir, vm] = expressions(&input, "boolean");
-        assert!(vm_instructions(&vm).is_some(), "{input}");
+        let instructions = vm_instructions(&vm).expect("primitive type test must compile");
         for data in [
             json!({}),
             json!({"x":null}),
@@ -983,17 +983,21 @@ fn primitive_type_tests_agree_with_the_tree_for_every_subset() {
                 }
             }
         }
+        instructions
     };
+    let mut sizes = Vec::new();
     for mask in 0..1 << names.len() {
         let selected: Vec<_> = names.iter().enumerate().filter(|(i, _)| mask & (1 << i) != 0).map(|(_, n)| n).collect();
-        check(json!(["in", ty, ["literal", selected]]));
+        sizes.push(check(json!(["in", ty, ["literal", selected]])));
     }
     check(json!(["in", ty, ["literal", ["boolean", 1, "null", "boolean"]]]));
-    for name in names {
-        for op in ["==", "!="] {
-            check(json!([op, ty, name]));
-            check(json!([op, name, ty]));
-        }
+    for (i, name) in names.into_iter().enumerate() {
+        // A singleton membership test needs no branch around the comparison.
+        let size = sizes[1 << i];
+        assert_eq!(check(json!(["==", ty, name])), size, "{name}");
+        assert_eq!(check(json!(["==", name, ty])), size, "{name}");
+        check(json!(["!=", ty, name]));
+        check(json!(["!=", name, ty]));
     }
 }
 

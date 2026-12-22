@@ -7,28 +7,31 @@ fn type_of(e: &Expr) -> Option<InputSource<'_>> {
         _ => None,
     }
 }
-
-// Only a single-argument assertion fails immediately on a type mismatch.
-fn asserted(e: &Expr, expected: Type) -> Option<InputSource<'_>> {
+// A single-argument string assertion of an input, which fails with an
+// error unless the input is a string. Comparisons against a string literal
+// assert their other operand implicitly.
+fn asserted_string(e: &Expr) -> Option<InputSource<'_>> {
     match &e.node {
-        Node::Assertion { args, .. } if e.ty == expected && args.len() == 1 => get(&args[0]),
+        Node::Assertion { args, .. } if e.ty == Type::String && args.len() == 1 => get(&args[0]),
+        _ => None,
+    }
+}
+// A single-argument number assertion of an input, which fails with an
+// error unless the input is a number.
+fn asserted_number(e: &Expr) -> Option<InputSource<'_>> {
+    match &e.node {
+        Node::Assertion { args, .. } if e.ty == Type::Number && args.len() == 1 => get(&args[0]),
         _ => None,
     }
 }
 
 impl Lowering<'_> {
-    pub(super) fn in_literal_array(&mut self, needle: &Expr, items: &[Value]) -> Option<NodeId> {
-        if let Some(field) = type_of(needle) {
-            return self.typeof_in(field, items);
-        }
-        let (ty, x) = self.read(get(needle)?)?;
-        let result = self.membership(ty, x, items)?;
-        // An object or array needle is an error even for an empty list.
-        Some(self.arena.guard(self.arena.cmp(CmpOp::Le, ty, self.arena.lit(STR)), result))
+    pub(super) fn typeof_in(&mut self, needle: &Expr, items: &[Value]) -> Option<NodeId> {
+        self.type_test(type_of(needle)?, items)
     }
 
     // Equality against a type name is membership in a singleton set.
-    fn typeof_in(&mut self, field: InputSource<'_>, items: &[Value]) -> Option<NodeId> {
+    fn type_test(&mut self, field: InputSource<'_>, items: &[Value]) -> Option<NodeId> {
         let (mut null, mut num, mut boolean, mut string) = (false, false, false, false);
         for item in items {
             let Value::String(name) = item else { continue };
@@ -106,7 +109,7 @@ impl Lowering<'_> {
         // failed type check need not leave the compiled code.
         if let Some(value) = on_error {
             for (a, b, swap) in [(lhs, rhs, false), (rhs, lhs, true)] {
-                if let (Some(f), Some(Value::Number(n))) = (asserted(a, Type::Number), fixed(b, bound)) {
+                if let (Some(f), Some(Value::Number(n))) = (asserted_number(a), fixed(b, bound)) {
                     let (ty, x) = self.read(f)?;
                     let (x, y) = if swap { (self.arena.lit(*n), x) } else { (x, self.arena.lit(*n)) };
                     return Some(self.arena.branch(
@@ -119,28 +122,34 @@ impl Lowering<'_> {
         }
         if !op.is_order() {
             for (a, b) in [(lhs, rhs), (rhs, lhs)] {
-                let eq = match (get(a), fixed(b, bound)) {
-                    (None, Some(name @ Value::String(_))) => {
-                        let Some(field) = type_of(a) else { continue };
-                        self.typeof_in(field, core::slice::from_ref(name))?
-                    }
-                    (Some(field), Some(v)) => {
-                        let (ty, value) = self.read(field)?;
-                        self.equal_value(ty, value, v)?
-                    }
-                    (Some(InputSource::Field(InputField::Property(key))), None) => {
-                        let Some(InputSource::Global(global)) = get(b) else { continue };
-                        self.arena.data(self.inputs.global(global, Some(key))?)
-                    }
-                    _ => continue,
+                if let (Some(field), Some(name @ Value::String(_))) = (type_of(a), fixed(b, bound)) {
+                    let eq = self.type_test(field, core::slice::from_ref(name))?;
+                    return Some(if op == CmpOp::Eq { eq } else { self.arena.cmp(CmpOp::Eq, eq, self.arena.lit(0.)) });
+                }
+            }
+            for (a, b) in [(lhs, rhs), (rhs, lhs)] {
+                let Some(field) = get(a) else { continue };
+                let eq = if let Some(v) = fixed(b, bound) {
+                    let (ty, value) = self.read(field)?;
+                    self.equal_value(ty, value, v)?
+                } else if let (InputSource::Field(InputField::Property(key)), Some(InputSource::Global(global))) =
+                    (field, get(b))
+                {
+                    self.arena.data(self.inputs.global(global, Some(key))?)
+                } else {
+                    continue;
                 };
                 return Some(if op == CmpOp::Eq { eq } else { self.arena.cmp(CmpOp::Eq, eq, self.arena.lit(0.)) });
             }
-        } else {
-            // String literals can implicitly assert the other operand's type.
+        }
+        // Ordering a property against a string fails unless the value is a string.
+        // Where an error decides the predicate, produce `value` directly; otherwise
+        // guard on the string tag so non-strings bail to the tree evaluator with
+        // the exact error (and `FilterBatch::supports` still sees compiled bytecode).
+        if op.is_order() {
             for (a, b, swap) in [(lhs, rhs, false), (rhs, lhs, true)] {
                 if let (Some(InputSource::Field(InputField::Property(key))), Some(Value::String(s))) =
-                    (asserted(a, Type::String).or_else(|| get(a)), fixed(b, bound))
+                    (asserted_string(a).or_else(|| get(a)), fixed(b, bound))
                 {
                     return self.string_order(if swap { mirrored(op) } else { op }, key, s, on_error.map(flag));
                 }
