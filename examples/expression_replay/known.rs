@@ -401,6 +401,7 @@ fn function_cause(report: &J, oracle: &mut Oracle) -> Result<Option<&'static str
 fn slice_exponent_rounding(
     report: &J,
     index: usize,
+    mut evaluate: impl FnMut(&J) -> Result<J, Box<dyn Error>>,
     mut query: impl FnMut(&J) -> Result<J, Box<dyn Error>>,
 ) -> Result<bool, Box<dyn Error>> {
     let req = &report["input"];
@@ -411,8 +412,7 @@ fn slice_exponent_rounding(
     let mut probe = req.clone();
     probe["spec"] = J::Null;
     probe["expression"] = expr[3][1].clone();
-    if wire::evaluate(&probe)?["results"][index]["ok"]["t"] != "-inf"
-        || query(&probe)?["results"][index]["ok"]["t"] != "-inf"
+    if evaluate(&probe)?["results"][index]["ok"]["t"] != "-inf" || query(&probe)?["results"][index]["ok"]["t"] != "-inf"
     {
         return Ok(false);
     }
@@ -421,14 +421,14 @@ fn slice_exponent_rounding(
     let arg = &expr[3][2][1];
     probe["expression"] = if arg[0] == "cos" { arg[1].clone() } else { arg.clone() };
     let operand = |response: J| response["results"][index]["ok"]["v"].as_f64();
-    let (Some(a), Some(b)) = (operand(wire::evaluate(&probe)?), operand(query(&probe)?)) else {
+    let (Some(a), Some(b)) = (operand(evaluate(&probe)?), operand(query(&probe)?)) else {
         return Ok(false);
     };
     if a.to_bits() != b.to_bits() {
         return Ok(false);
     }
     probe["expression"] = expr[3][2].clone();
-    let (Some(rust), Some(js)) = (operand(wire::evaluate(&probe)?), operand(query(&probe)?)) else {
+    let (Some(rust), Some(js)) = (operand(evaluate(&probe)?), operand(query(&probe)?)) else {
         return Ok(false);
     };
     // In the range of acos, 1 is the only odd integer.
@@ -438,7 +438,7 @@ fn slice_exponent_rounding(
     for (exponent, expected) in [(rust, &report["rust"]), (js, &report["js"])] {
         let mut fixed = req.clone();
         fixed["expression"][3][2] = json!(exponent);
-        if &wire::evaluate(&fixed)?["results"][index] != expected || &query(&fixed)?["results"][index] != expected {
+        if &evaluate(&fixed)?["results"][index] != expected || &query(&fixed)?["results"][index] != expected {
             return Ok(false);
         }
     }
@@ -466,7 +466,9 @@ pub(super) fn cause(report: &J, oracle: &mut Oracle) -> Result<Option<&'static s
         return Ok(Some("match-label"));
     }
     let Some(index) = report["case"].as_u64().map(|i| i as usize) else { return Ok(None) };
-    if report["kind"] == "value" && slice_exponent_rounding(report, index, |probe| oracle.query(probe))? {
+    if report["kind"] == "value"
+        && slice_exponent_rounding(report, index, |probe| Ok(wire::evaluate(probe)?), |probe| oracle.query(probe))?
+    {
         return Ok(Some("slice-exponent-rounding"));
     }
     let props = &req["cases"][index]["feature"]["properties"];
@@ -531,8 +533,9 @@ mod tests {
     fn slice_rounding_requires_adjacent_exponents_and_both_replays() {
         let input = json!({"expression":["slice","0",-1,["^",["/",-1,0],["acos",["cos",-1]]]],"cases":[{}]});
         let mut report = json!({"input":input,"rust":{"ok":{"t":"str","v":"0"}},"js":{"ok":{"t":"str","v":""}}});
-        // Model both possible oracle roundings on hosts where Rust and JS agree.
-        let oracle = |angle: f64| {
+        // Both engines may round in either direction depending on the host math library.
+        // Control just the angle probe and run the real VM for both forced replays.
+        let engine = |angle: f64| {
             move |req: &J| -> Result<J, Box<dyn Error>> {
                 if req["expression"][0] == "acos" {
                     return Ok(json!({"results":[{"ok":{"t":"num","v":angle}}]}));
@@ -540,11 +543,15 @@ mod tests {
                 Ok(wire::evaluate(req)?)
             }
         };
-        assert!(slice_exponent_rounding(&report, 0, oracle(1.)).unwrap());
-        assert!(!slice_exponent_rounding(&report, 0, oracle(1_f64.next_down())).unwrap());
-        assert!(!slice_exponent_rounding(&report, 0, oracle(1_f64.next_up())).unwrap());
+        assert!(slice_exponent_rounding(&report, 0, engine(1_f64.next_down()), engine(1.)).unwrap());
+        assert!(!slice_exponent_rounding(&report, 0, engine(1_f64.next_down()), engine(1_f64.next_down())).unwrap());
+        assert!(!slice_exponent_rounding(&report, 0, engine(1_f64.next_down()), engine(1_f64.next_up())).unwrap());
+        let mut reversed = report.clone();
+        reversed["rust"] = report["js"].clone();
+        reversed["js"] = report["rust"].clone();
+        assert!(slice_exponent_rounding(&reversed, 0, engine(1.), engine(1_f64.next_down())).unwrap());
         report["js"]["ok"]["v"] = json!("unrelated");
-        assert!(!slice_exponent_rounding(&report, 0, oracle(1.)).unwrap());
+        assert!(!slice_exponent_rounding(&report, 0, engine(1_f64.next_down()), engine(1.)).unwrap());
     }
 
     #[test]
