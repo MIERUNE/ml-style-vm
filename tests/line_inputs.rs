@@ -40,7 +40,7 @@ fn line_batches_do_not_reuse_values_at_another_zoom() {
     assert!(matches!(width.curve().stops, Cow::Borrowed([0., 10.])));
     let table = Arc::new(TagTable::new(vec!["w".into()], vec![Value::Number(2.)], vec![0, 0]));
     let feature = Feature::new(Properties::tags(table, 0..2));
-    let program = layer.prepare_properties([Paint::LineWidth]).unwrap();
+    let program = layer.try_property_plan([Paint::LineWidth]).unwrap();
     let mut batch = width.scan();
     for zoom in [3., 7., 3., 7., 3.] {
         let ctx = EvalContext::at_zoom(zoom).with_feature(&feature);
@@ -64,7 +64,7 @@ fn property_and_expression_evaluation_observe_image_changes() {
     let feature = Feature::new(Properties::Object(props));
     let blur = layer.paint(Paint::LineBlur);
     let mut numbers = blur.scan();
-    let plan = layer.prepare_properties([Paint::LineBlur]).unwrap();
+    let plan = layer.try_property_plan([Paint::LineBlur]).unwrap();
     for available in [false, true, false] {
         let lookup = |name: &str| name == "default" || available;
         let ctx = EvalContext::at_zoom(4.).with_feature(&feature).with_image_lookup(&lookup);

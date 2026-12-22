@@ -13,6 +13,38 @@ use crate::{Dependencies, EvalContext, Expr, Expression, FilterConstraints, Valu
 use alloc::{collections::BTreeMap, sync::Arc};
 use core::ops::Range;
 
+/// Work a filter evaluation saved, for profiling. It does not count matches: read the output for those.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct FilterStats {
+    /// Filter decisions for a single feature made without evaluating the filter.
+    pub decided_without_evaluation: usize,
+    /// Rows copied from an identical feature earlier in the same `evaluate_many` call.
+    pub copied_rows: usize,
+}
+
+impl FilterStats {
+    fn decided(n: usize) -> Self {
+        Self { decided_without_evaluation: n, ..Self::default() }
+    }
+
+    fn copied(n: usize) -> Self {
+        Self { copied_rows: n, ..Self::default() }
+    }
+}
+
+/// The context at the environment's filter zoom, as filter scans use it.
+fn at_filter_zoom<'c, 'a>(ctx: &'c EvalContext<'a>) -> alloc::borrow::Cow<'c, EvalContext<'a>> {
+    match ctx.environment.filter_zoom {
+        Some(zoom) if zoom.to_bits() != ctx.environment.globals.zoom.to_bits() => {
+            let mut ctx = ctx.clone();
+            ctx.environment.globals.zoom = zoom;
+            alloc::borrow::Cow::Owned(ctx)
+        }
+        _ => alloc::borrow::Cow::Borrowed(ctx),
+    }
+}
+
 /// A reusable set of filters in input order. Build once per source layer. The plan shares ownership of the expressions and
 /// can outlive the document.
 /// The caller selects layers by display zoom separately.
@@ -147,7 +179,7 @@ impl<'a> FilterScan<'a> {
     }
 
     /// Evaluate one feature in filter order, as in [FilterPlan::evaluate].
-    pub fn evaluate(&mut self, feature: &Feature, out: &mut [bool]) -> usize {
+    pub fn evaluate(&mut self, feature: &Feature, out: &mut [bool]) -> FilterStats {
         self.evaluate_with_state(feature, None, out)
     }
 
@@ -157,20 +189,19 @@ impl<'a> FilterScan<'a> {
         feature: &'f Feature,
         state: impl Into<Option<&'f crate::Object>>,
         out: &mut [bool],
-    ) -> usize {
+    ) -> FilterStats {
         let mut ctx = self.context().with_feature(feature);
         ctx.set_feature_state(state.into());
-        self.worker.evaluate(&ctx, out)
+        FilterStats::decided(self.worker.evaluate(&ctx, out))
     }
 
     /// Evaluate features without feature state, as in [FilterPlan::evaluate_many].
-    /// Returns the number of rows copied within this call.
     ///
     /// # Panics
     /// Panics unless the output has one boolean per feature and filter.
-    pub fn evaluate_many(&mut self, features: &[Feature], out: &mut [bool]) -> usize {
+    pub fn evaluate_many(&mut self, features: &[Feature], out: &mut [bool]) -> FilterStats {
         let ctx = self.context();
-        self.worker.evaluate_many(&ctx, features, out)
+        FilterStats::copied(self.worker.evaluate_many(&ctx, features, out))
     }
 }
 
@@ -290,13 +321,14 @@ impl FilterPlan {
         FilterWorker::shared(self.at(zoom))
     }
 
-    /// Evaluate once at the context zoom. Reuse a scan for repeated calls.
-    /// Returns the number of decisions made without individual evaluation.
+    /// Evaluate once at the environment's filter zoom ([Environment::with_filter_zoom]),
+    /// or its display zoom if unset, as [Self::scan] does. Reuse a scan for repeated calls.
     ///
     /// # Panics
     /// Panics unless the output has one entry per filter.
-    pub fn evaluate(&self, ctx: &EvalContext, out: &mut [bool]) -> usize {
-        self.at(ctx.environment.globals.zoom).evaluate_local(ctx, out, None)
+    pub fn evaluate(&self, ctx: &EvalContext, out: &mut [bool]) -> FilterStats {
+        let ctx = at_filter_zoom(ctx);
+        FilterStats::decided(self.at(ctx.environment.globals.zoom).evaluate_local(&ctx, out, None))
     }
 }
 

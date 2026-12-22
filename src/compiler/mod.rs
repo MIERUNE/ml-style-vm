@@ -261,6 +261,35 @@ impl Program {
         }
     }
 
+    #[cfg(feature = "internal-testing")]
+    pub(crate) fn eval_paint(
+        &self,
+        ctx: &EvalContext,
+        zoom_input: f64,
+        palette: Option<&[Arc<crate::color::Color>]>,
+        local: &mut tile_inputs::BoundDictionary,
+        defaults: Option<&Object>,
+    ) -> Option<PaintSample> {
+        if ctx.input.is_none() && !self.inputs.uses_globals {
+            return None;
+        }
+        count(2);
+        let sample = self.eval_scalar(ctx, zoom_input, Some(local), defaults).and_then(|x| match self.kind {
+            Number if !x.is_nan() => Some(PaintSample::Number(x)),
+            Choice => {
+                let rgba = match (palette, &self.ramp) {
+                    (Some(colors), _) => colors.get(x as usize)?.premultiplied_rgba(),
+                    (_, Some(ramp)) => ramp.sample(zoom_input, x)?.premultiplied_rgba(),
+                    _ => self.inputs.literals.get(x as usize)?.as_color()?.premultiplied_rgba(),
+                };
+                Some(PaintSample::Color(rgba))
+            }
+            _ => None,
+        });
+        count(if sample.is_some() { 3 } else { 4 });
+        sample
+    }
+
     fn eval_with(
         &self,
         ctx: &EvalContext,
@@ -296,6 +325,12 @@ impl Program {
             },
         })
     }
+}
+
+#[cfg(feature = "internal-testing")]
+pub(crate) enum PaintSample {
+    Number(f64),
+    Color([f64; 4]),
 }
 
 #[cfg(any(test, feature = "internal-verify-vm"))]

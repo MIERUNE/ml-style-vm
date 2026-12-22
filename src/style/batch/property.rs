@@ -10,11 +10,13 @@ use alloc::{
     vec::Vec,
 };
 
+#[cfg(feature = "internal-testing")]
+pub(crate) mod columns;
 #[cfg(test)]
 mod tests;
 
 /// A requested output. Use an array of these to mix layout and paint keys.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Property {
     /// A layout property.
@@ -62,6 +64,40 @@ struct Program {
     shared: Option<usize>,
 }
 
+impl Program {
+    #[inline]
+    fn value(
+        &self,
+        prepared: &PreparedExpression<'_>,
+        state: &mut State,
+        ctx: &EvalContext<'_>,
+        bound: bool,
+        tags: &[Option<u32>],
+    ) -> Value {
+        let eval =
+            |state: &mut State| prepared.evaluate_with_defaults(ctx, Some(&mut state.bindings), Some(&mut state.color));
+        match self.memo {
+            Memo::Camera => state
+                .camera
+                .get_or_insert_with(|| prepared.evaluate_with_defaults(ctx, Some(&mut state.bindings), None))
+                .clone(),
+            Memo::Tag(slot) if bound => {
+                let key = tags[slot];
+                if let Some(value) = state.dictionary.get(&key) {
+                    value.clone()
+                } else {
+                    let value = eval(state);
+                    if state.dictionary.len() < 64 {
+                        state.dictionary.insert(key, value.clone());
+                    }
+                    value
+                }
+            }
+            _ => eval(state),
+        }
+    }
+}
+
 /// An ordered selection of properties, possibly drawn from multiple layers.
 /// The plan owns the selection and shares compiled expressions with the source
 /// properties. It can outlive the document. Shared scalar programs run once per feature.
@@ -78,18 +114,32 @@ pub struct PropertyPlan {
 impl Layer {
     /// Prepare a reusable plan for the requested properties in caller order.
     ///
-    /// Returns `None` if any requested key is unavailable for this layer
-    /// (for example a property from another layer type or an incomplete custom reference).
-    /// Call [`Self::property_plan`] to always produce a plan, substituting `Value::Null`
-    /// for unavailable keys.
-    pub fn prepare_properties<K: Into<Property>>(&self, keys: impl IntoIterator<Item = K>) -> Option<PropertyPlan> {
-        keys.into_iter().map(|k| k.into().get(self)).collect::<Option<Vec<_>>>().map(PropertyPlan::new)
+    /// Fails on the first key this layer cannot provide, for example a property of another
+    /// layer type or an incomplete custom reference. Call [`Self::property_plan`] to evaluate
+    /// such keys to [`Value::Null`] instead.
+    pub fn try_property_plan<K: Into<Property>>(
+        &self,
+        keys: impl IntoIterator<Item = K>,
+    ) -> Result<PropertyPlan, super::LayerPlanError> {
+        let props = keys
+            .into_iter()
+            .map(|k| {
+                let key = k.into();
+                key.get(self).ok_or_else(|| super::LayerPlanError {
+                    kind: super::LayerPlanErrorKind::Unavailable,
+                    layer_index: 0,
+                    layer_id: self.id().into(),
+                    property: key,
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(PropertyPlan::new(props))
     }
 
     /// Prepare a reusable plan for the requested properties in caller order.
     ///
-    /// Unlike [`Self::prepare_properties`], unavailable keys evaluate to [`Value::Null`]
-    /// instead of returning `None`, so callers do not need a separate scalar fallback path.
+    /// Unlike [`Self::try_property_plan`], unavailable keys evaluate to [`Value::Null`],
+    /// so callers do not need a separate scalar fallback path.
     pub fn property_plan<K: Into<Property>>(&self, keys: impl IntoIterator<Item = K>) -> PropertyPlan {
         let missing = PropValue::from(Value::Null);
         let props: Vec<&PropValue> = keys.into_iter().map(|k| k.into().get(self).unwrap_or(&missing)).collect();
@@ -513,30 +563,7 @@ impl PropertyRows<'_> {
             {
                 state.color = Some(old);
             }
-            let eval = |state: &mut State| {
-                self.programs[i].evaluate_with_defaults(ctx, Some(&mut state.bindings), Some(&mut state.color))
-            };
-            let value = match program.memo {
-                Memo::Camera => state
-                    .camera
-                    .get_or_insert_with(|| {
-                        self.programs[i].evaluate_with_defaults(ctx, Some(&mut state.bindings), None)
-                    })
-                    .clone(),
-                Memo::Tag(slot) if bound => {
-                    let key = self.tags[slot];
-                    if let Some(value) = state.dictionary.get(&key) {
-                        value.clone()
-                    } else {
-                        let value = eval(state);
-                        if state.dictionary.len() < 64 {
-                            state.dictionary.insert(key, value.clone());
-                        }
-                        value
-                    }
-                }
-                _ => eval(state),
-            };
+            let value = program.value(&self.programs[i], state, ctx, bound, &self.tags);
             if let Some(slot) = program.shared {
                 self.touched.push(slot);
                 self.shared[slot] = Some(value.clone());

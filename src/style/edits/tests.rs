@@ -406,6 +406,38 @@ fn paint_edit_updates_needs_geometry_and_uncompiled_inputs() {
 }
 
 #[test]
+fn single_edits_accept_typed_keys_and_json_names_and_preserve_the_revision_on_error() {
+    let mut doc = sample();
+    let mut editor = LayerEditor::new(&doc).unwrap();
+    let paint = editor.set_paint_property("a", Paint::LineWidth, json!(5)).unwrap();
+    assert!(paint.is_paint_only(1));
+    assert_eq!(paint.affected, [1]);
+    assert_eq!(editor.set_paint_property("a", "line-width", json!(5)).unwrap(), LayerChanges::default());
+    assert_eq!(editor.set_layout_property("a", Layout::Visibility, json!("none")).unwrap().layout_edited, [1]);
+    assert_eq!(editor.set_filter("a", json!(false)).unwrap().filter_edited, [1]);
+    assert_eq!(editor.set_layer_zoom_range("a", Some(2.), Some(8.)).unwrap().zoom_edited, [1]);
+
+    doc["layers"][1]["paint"] = json!({"line-width":5});
+    doc["layers"][1]["layout"] = json!({"visibility":"none"});
+    doc["layers"][1]["filter"] = json!(false);
+    doc["layers"][1]["minzoom"] = json!(2.);
+    doc["layers"][1]["maxzoom"] = json!(8.);
+    assert!(editor.set_paint_property("a", Paint::FillColor, json!("red")).is_err());
+    assert!(editor.set_layout_property("a", "visibility", json!("invalid")).is_err());
+    assert!(editor.set_filter("missing", J::Null).is_err());
+    assert!(editor.set_layer_zoom_range("a", Some(-1.), None).is_err());
+    compare(&editor, &doc);
+
+    editor.set_paint_property("a", "line-width", J::Null).unwrap();
+    editor.set_layout_property("a", "visibility", J::Null).unwrap();
+    editor.set_filter("a", J::Null).unwrap();
+    editor.set_layer_zoom_range("a", None, None).unwrap();
+    let mut cleared = sample();
+    cleared["layers"][1].as_object_mut().unwrap().shift_remove("filter");
+    compare(&editor, &cleared);
+}
+
+#[test]
 fn changes_report_edit_categories_and_lookup_helpers() {
     let mut editor = LayerEditor::new(&sample()).unwrap();
     assert_eq!(editor.layer_index("a"), Some(1));
@@ -508,4 +540,49 @@ fn filter_groups_for_layers_rebuilds_only_touched_source_layers() {
     let m_full = full_a.evaluate_many(&env, core::slice::from_ref(&road), |p| (p, crate::GeometryType::LineString));
     assert_eq!(m_partial.features(group_a.slot()), m_full.features(full_a.slot()));
     assert_eq!(m_partial.features(group_a.slot()), [0]);
+}
+
+#[test]
+fn typed_keys_literal_values_and_layer_lookup_ergonomics() {
+    use super::{Layout, Paint};
+    let doc = json!({"layers":[
+        {"id":"roads","type":"line","source":"s","paint":{"line-color":"black","line-width":1}},
+        {"id":"roads-casing","type":"line","source":"s","paint":{"line-color":"gray","line-width":2}}
+    ]});
+    let mut editor = LayerEditor::new(&doc).unwrap();
+    assert_eq!(editor.index_of("roads"), Some(0));
+    assert_eq!(editor.index_of("roads-casing"), Some(1));
+    assert_eq!(editor.index_of("missing"), None);
+    assert_eq!(editor.layer("roads").map(|l| l.id()), Some("roads"));
+    assert!(editor.layer("missing").is_none());
+
+    // Paint-only edit on a shared layout group does not include the unedited peer in `affected`.
+    assert_eq!(
+        editor.layer("roads").unwrap().layout_group_index(),
+        editor.layer("roads-casing").unwrap().layout_group_index()
+    );
+    let changes = editor.set_paint_property("roads", Paint::LineColor, "red").unwrap();
+    assert_eq!(changes.edited, [0]);
+    assert_eq!(changes.affected, [0]);
+
+    editor.set_paint_property("roads", "line-width", 3.0).unwrap();
+    editor
+        .set_paint_property("roads", Paint::LineWidth, json!(["interpolate", ["linear"], ["zoom"], 10, 1, 16, 8]))
+        .unwrap();
+    let batch = editor
+        .apply_edits([
+            LayerEdit::layout("roads", Layout::Visibility, "none"),
+            LayerEdit::filter("roads", json!(["==", ["get", "class"], "primary"])),
+            LayerEdit::zoom_range("roads", Some(8.0), None),
+        ])
+        .unwrap();
+    // Filter/layout/zoom edits report both old/new layout-group peers in `affected`.
+    assert_eq!(batch.edited, [0]);
+    assert_eq!(batch.affected, [0, 1]);
+    assert_eq!(editor.layer("roads").unwrap().min_zoom(), 8.0);
+
+    editor.set_layout_property("roads", Layout::Visibility, J::Null).unwrap();
+    editor.set_filter("roads", J::Null).unwrap();
+    editor.set_layer_zoom_range("roads", None, None).unwrap();
+    assert_eq!(editor.layer("roads").unwrap().min_zoom(), f64::NEG_INFINITY);
 }

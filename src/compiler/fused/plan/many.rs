@@ -176,7 +176,7 @@ impl FilterPlan {
     /// The feature and its state in `ctx` are ignored. For per-feature state, use
     /// [`Self::scan`] with [`super::FilterScan::evaluate_with_state`].
     /// Results are in feature order, with one row in filter order per feature.
-    /// Returns the number of rows copied from an identical input in this call.
+    /// Filters see the environment's filter zoom, as in [`Self::evaluate`].
     ///
     /// Reuse is confined to a contiguous run sharing one MVT dictionary.
     /// Object properties, unsupported filters and high-cardinality inputs
@@ -197,8 +197,9 @@ impl FilterPlan {
     ///
     /// # Panics
     /// Panics unless `out.len() == features.len() * number_of_filters`.
-    pub fn evaluate_many(&self, ctx: &EvalContext, features: &[Feature], out: &mut [bool]) -> usize {
-        self.worker(ctx.environment.globals.zoom).evaluate_many(ctx, features, out)
+    pub fn evaluate_many(&self, ctx: &EvalContext, features: &[Feature], out: &mut [bool]) -> super::FilterStats {
+        let ctx = super::at_filter_zoom(ctx);
+        super::FilterStats::copied(self.worker(ctx.environment.globals.zoom).evaluate_many(&ctx, features, out))
     }
 }
 

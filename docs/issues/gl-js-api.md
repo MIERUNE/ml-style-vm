@@ -15,14 +15,26 @@ attribute decoding, composite endpoints and typed output on three fixtures.
 Americana exceeds 3× and Liberty stays below 2×. Worker integration, layout
 sharing, rich text fidelity and feature-state updates remain open.
 
-## Layer edits, 2026-12-21
+## Layer and state edits, 2026-12-22
 
 `LayerEditor::apply_edits` accepts layout, paint, filter and zoom changes for multiple
 layers in a single revision. It reports the layers it recompiled and peers in
 their old and new layout groups (paint-only edits leave layout groups unchanged).
+The four single-edit setters use the same validation and change reporting.
+Hosts can update one override with `GlobalState::with_value` or `without_key`
+and replace the snapshot with `EvalContext::set_global_state`. Pair each feature
+with its state using `with_feature_with_state` or `set_feature_with_state`.
 The renderer still owns resource requests, bucket invalidation, transition timing
 and frame boundaries. Changes to layer order remain outside this API.
 See the [native measurements](../measurements/layer-edits/README.md).
+
+## Differential checks, 2026-12-22
+
+The [corpus test](../measurements/strict-corpus-oracle.md#layout-groups-property-scans-and-symbols)
+checks ordered layer groups against Style Spec JS, mixed property scans against
+JS values, and text and icon templates against GL JS's substitution helper.
+Worker visibility and source indexing, shaping and placement still require
+renderer-level comparisons.
 
 ## Calls and coverage
 
@@ -30,7 +42,7 @@ See the [native measurements](../measurements/layer-edits/README.md).
 |---|---|---|---|
 | Main update, style/style.ts 787–811 and style/style_layer.ts 335–368 | Update transitions on changed paint layers. Recalculate layout and transitioning paint for every layer in order before the visibility test on this update path. | Environment, PropValue dependencies and scope, PropertyPlan | Keep transition time, previous values, visibility and scheduling in the host. Avoid repeating environment-only work per feature. |
 | Edits, style/style.ts 357–446, 1383–1408, 1468–1480 | Filter changes update the layer. Paint edits may require relayout. Changed global keys affect source reloads, individual paint values and visibility separately. | StyleCompiler retains the prior revision. EvalContext supplies global state. | Track affected keys and host resources. Expression reuse alone does not tell a host which buckets to rebuild. |
-| Worker indexing, style/style_layer_index.ts 35–70 | Compile the filter for each updated worker layer. Group by layout, then source and source-layer. | CompiledLayers::filter_groups, layout_group_index and layout_zoom_group_index | Compare actual family membership by layer ID. Equal filter JSON alone does not define a family. |
+| Worker indexing, style/style_layer_index.ts 35–70 | Compile the filter for each updated worker layer. Group by layout, then source and source-layer. | CompiledLayers::filter_groups, layout_group_index and layout_zoom_group_index | Compare worker families after visibility and source partitioning. The corpus check covers grouping by layout and zoom. |
 | Tile parse, source/worker_tile.ts 85–127, 193–218 | Read each present source-layer once, including promoted IDs. Test family head visibility with floored minzoom. Recalculate family before populate and again for pending builders before build. | TagTable, Environment::with_filter_zoom, Layer::is_hidden | Host supplies overscaled tile zoom separately from display zoom. Test fractional minzoom since Layer::is_hidden uses the literal bound. |
 | Line and fill, data/bucket/line_bucket_builder.ts 136–155, 235 and fill_bucket_builder.ts 51–60, 174 | One head filter per candidate per family. Evaluate optional sort keys after acceptance. Geometry can load after filtering. Paint population follows geometry production. | MatcherScan::evaluate_many returns ordered indices. LayerPlan::filters_only handles full features when IDs or spatial inputs are needed. | Retain feature indices through sorting. Geometry decoding and vertex ranges belong to the host. |
 | Symbols, data/bucket/symbol_bucket_builder.ts 107–161 and symbol_bucket.ts 490–514 | Skip when text and icon are absent. Use getTileFilter per family, resolve enabled text and icons per accepted feature. Populate paint at the end of each contiguous run of quads sharing a formatted section. | PropertyPlan, resolves_tokens and resolve_tokens | Keep image availability, section overrides, shaping and placement explicit. A matched feature can yield zero or many paint runs. |

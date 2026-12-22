@@ -20,9 +20,9 @@ use std::{
 
 const USAGE: &str = "expression_replay [--compare [--new-only]] [--generate COUNT [--generator typed|basic]] [--seed N]\n\
     Reads one JSON request per line. --compare uses ML_STYLE_SPEC and emits replayable differences.\n\
+    --new-only skips confirmed differences and checks subsequent cases.\n\
     --generate emits requests unless --compare is also set.\n\
-    --generator selects the extended typed or untyped (basic) strategies.\n\
-    --new-only reports and fails on differences without a confirmed known cause.";
+    --generator selects the extended typed or untyped (basic) strategies.";
 
 #[derive(Clone, Copy)]
 enum Generator {
@@ -39,8 +39,8 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
     let mut seed = 42_u64;
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--compare" => compare = true,
             "--new-only" => new_only = true,
+            "--compare" => compare = true,
             "--generate" => count = Some(args.next().ok_or(USAGE)?.parse()?),
             "--generator" => {
                 generator = Some(match args.next().as_deref() {
@@ -75,7 +75,7 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
         return serve(io::stdin().lock(), &mut out).map(|()| ExitCode::SUCCESS);
     }
     let (mut requests, mut matched, mut rejected, mut differences) = (0, 0, 0, 0);
-    let mut known = BTreeMap::<String, usize>::new();
+    let mut groups = BTreeMap::<String, usize>::new();
     let mut process = |req: J| -> Result<(), Box<dyn Error>> {
         let input = req.get("input").unwrap_or(&req);
         requests += 1;
@@ -85,9 +85,9 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
                 Comparison::BothRejected => rejected += 1,
                 Comparison::Difference(d) => {
                     differences += 1;
-                    let mut report = classify(worker, input, d, new_only)?;
+                    let mut report = known::classify(worker, input, d, new_only)?;
                     if let Some(cause) = report["known"].as_str() {
-                        *known.entry(cause.to_owned()).or_default() += 1;
+                        *groups.entry(cause.to_owned()).or_default() += 1;
                         if new_only {
                             return Ok(());
                         }
@@ -128,46 +128,17 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
             process(req)?;
         }
     }
+    let new = differences - groups.values().sum::<usize>();
     if compare {
-        let new = differences - known.values().sum::<usize>();
         eprintln!("requests={requests} matched={matched} both_rejected={rejected} differences={differences} new={new}");
-        for (cause, n) in &known {
-            eprintln!("known {cause}={n}");
+        for (name, count) in groups {
+            eprintln!("known {name}={count}");
         }
         if requests == 0 {
             return Err("No input requests".into());
         }
     }
-    let failures = if new_only { differences - known.values().sum::<usize>() } else { differences };
-    Ok(ExitCode::from(u8::from(failures != 0)))
-}
-
-/// Reduce a difference and label it with a confirmed known cause. With `new_only`, a known
-/// cause in one case must not hide a new difference in a later case of the same request.
-fn classify(
-    worker: &mut Oracle,
-    input: &J,
-    mut difference: diff::Difference,
-    new_only: bool,
-) -> Result<J, Box<dyn Error>> {
-    let mut pending = std::borrow::Cow::Borrowed(input);
-    loop {
-        let case = difference.case;
-        let mut report = diff::shrink(&pending, difference, |r| worker.check(r))?;
-        let Some(cause) = known::cause(&report, worker)? else { return Ok(report) };
-        report["known"] = json!(cause);
-        if new_only
-            && let Some(i) = case
-            && i + 1 < pending["cases"].as_array().map_or(0, Vec::len)
-        {
-            pending.to_mut()["cases"].as_array_mut().unwrap().drain(..=i);
-            if let Comparison::Difference(next) = worker.check(&pending)? {
-                difference = next;
-                continue;
-            }
-        }
-        return Ok(report);
-    }
+    Ok(ExitCode::from(u8::from(if new_only { new != 0 } else { differences != 0 })))
 }
 
 fn serve(reader: impl BufRead, mut out: impl Write) -> Result<(), Box<dyn Error>> {
