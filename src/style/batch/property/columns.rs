@@ -92,60 +92,105 @@ pub fn write_paint_rows<'a, const N: usize, T: PaintComponent>(
     mode: PaintMode,
     columns: &mut [PaintColumn<'_, N, T>],
 ) {
-    assert!(matches!(N, 1 | 2) && env.globals.zoom.is_finite());
-    assert_eq!(columns.len(), plan.output_count());
-    assert!(columns.iter().all(|column| column.len() == rows.len()));
     if rows.len() == 0 || columns.is_empty() {
+        assert!(matches!(N, 1 | 2) && env.globals.zoom.is_finite());
+        validate(plan, rows.len(), columns);
         return;
     }
-    let z = env.globals.zoom;
-    let mut endpoints: [_; N] = core::array::from_fn(|i| plan.scan_with_width(z + i as f64, 0));
-    let mut ctx = env.context();
-    ctx.canonical = tile;
-    let mut cache = RowCache::default();
-    for (row, (feature, state)) in rows.enumerate() {
-        ctx.set_feature(feature);
-        ctx.set_feature_state(state);
+    PaintScan::new(plan, env).write(tile, rows, mode, columns);
+}
 
-        // Property slots are plan-wide. The prepared bytecode bindings and
-        // cached results are zoom-specific, so keep those separate.
-        let (first, others) = endpoints.split_first_mut().unwrap();
-        let previous = first.table.as_ptr();
-        let bound = first.bind(Some(&feature.properties));
-        let changed = previous != first.table.as_ptr();
-        // The output buffers already own the complete pair. Index earlier
-        // rows with the same eligibility and bounded keys as PropertyScan.
-        if bound
-            && plan.reuse_rows
-            && let Some(key) = cache.key(changed, &first.tags)
-        {
-            if let Some(&source) = cache.offsets.get(&key) {
-                cache.reused = true;
-                for column in &mut *columns {
-                    column.reuse(row, source);
-                }
-                continue;
-            }
-            if cache.offsets.len() < MAX_ROWS {
-                cache.offsets.insert(key, row);
-            }
+fn validate<const N: usize, T: PaintComponent>(plan: &PropertyPlan, len: usize, columns: &[PaintColumn<'_, N, T>]) {
+    assert_eq!(columns.len(), plan.output_count());
+    assert!(columns.iter().all(|column| column.len() == len));
+}
+
+/// Prepared paint programs for multiple buckets at one display zoom.
+///
+/// N is 1 for source paint or 2 for a composite pair at z and z + 1.
+/// The scan borrows the plan and environment. Each write borrows its own
+/// features, state, and destination buffers only for the duration of the call.
+pub struct PaintScan<'a, const N: usize> {
+    env: &'a Environment<'a>,
+    endpoints: [PropertyRows<'a>; N],
+    cache: RowCache,
+}
+
+impl<'a, const N: usize> PaintScan<'a, N> {
+    /// Prepare the endpoints once for the supplied plan and environment.
+    pub fn new(plan: &'a PropertyPlan, env: &'a Environment<'a>) -> Self {
+        let z = env.globals.zoom;
+        assert!(matches!(N, 1 | 2) && z.is_finite());
+        let endpoints = core::array::from_fn(|i| plan.scan_with_width(z + i as f64, 0));
+        Self { env, endpoints, cache: RowCache::default() }
+    }
+
+    /// Write a bucket in selection order with its own fallback tile for spatial expressions.
+    /// Every output column must have as many rows as the iterator.
+    pub fn write<'f, T: PaintComponent>(
+        &mut self,
+        tile: Option<CanonicalTileId>,
+        rows: impl ExactSizeIterator<Item = (&'f Feature, Option<&'f Object>)>,
+        mode: PaintMode,
+        columns: &mut [PaintColumn<'_, N, T>],
+    ) {
+        let plan = self.endpoints[0].plan;
+        validate(plan, rows.len(), columns);
+        if rows.len() == 0 || columns.is_empty() {
+            return;
         }
-        for other in others {
-            for i in other.touched.drain(..) {
-                other.shared[i] = None;
-            }
-            if bound {
-                if changed {
-                    for program in &mut other.states {
-                        program.dictionary.clear();
+        let z = self.env.globals.zoom;
+        let mut ctx = self.env.context();
+        ctx.canonical = tile;
+        let endpoints = &mut self.endpoints;
+        let cache = &mut self.cache;
+        // Offsets refer to the current caller's buffers, even when two writes
+        // happen to share the same tag table. Keep only the allocated storage.
+        cache.clear();
+        for (row, (feature, state)) in rows.enumerate() {
+            ctx.set_feature(feature);
+            ctx.set_feature_state(state);
+
+            // Property slots are plan-wide. The prepared bytecode bindings and
+            // cached results are zoom-specific, so keep those separate.
+            let (first, others) = endpoints.split_first_mut().unwrap();
+            let previous = first.table.as_ptr();
+            let bound = first.bind(Some(&feature.properties));
+            let changed = previous != first.table.as_ptr();
+            // The output buffers already own the complete pair. Index earlier
+            // rows with the same eligibility and bounded keys as PropertyScan.
+            if bound
+                && plan.reuse_rows
+                && let Some(key) = cache.key(changed, &first.tags)
+            {
+                if let Some(&source) = cache.offsets.get(&key) {
+                    cache.reused = true;
+                    for column in &mut *columns {
+                        column.reuse(row, source);
                     }
+                    continue;
                 }
-                other.tags.copy_from_slice(&first.tags);
+                if cache.offsets.len() < MAX_ROWS {
+                    cache.offsets.insert(key, row);
+                }
             }
-        }
-        for (end, rows) in endpoints.iter_mut().enumerate() {
-            ctx.set_zoom(z + end as f64);
-            rows.write_columns(&ctx, bound, row, end, mode, columns);
+            for other in others {
+                for i in other.touched.drain(..) {
+                    other.shared[i] = None;
+                }
+                if bound {
+                    if changed {
+                        for program in &mut other.states {
+                            program.dictionary.clear();
+                        }
+                    }
+                    other.tags.copy_from_slice(&first.tags);
+                }
+            }
+            for (end, rows) in endpoints.iter_mut().enumerate() {
+                ctx.set_zoom(z + end as f64);
+                rows.write_columns(&ctx, bound, row, end, mode, columns);
+            }
         }
     }
 }

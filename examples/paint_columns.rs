@@ -1,8 +1,12 @@
 //! Native and Wasm comparison of matched number and color paint outputs.
-//! Run with --release --features internal-testing --example paint_columns -- STYLE.json TILE.mvt
+//! Pass STYLE.json TILE.mvt for the packing comparison, or multiple z14 tiles
+//! to measure scan reuse across a layer's buckets.
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "../tests/support/allocations.rs"]
 mod allocations;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "paint_columns/buckets.rs"]
+mod buckets;
 #[path = "../benches/support/mvt.rs"]
 mod mvt;
 #[cfg(target_arch = "wasm32")]
@@ -35,13 +39,15 @@ impl<const N: usize> Buffer<N> {
 }
 
 struct Selection<'a, const N: usize> {
+    #[cfg(not(target_arch = "wasm32"))]
+    layer_id: &'a str,
     plan: PropertyPlan,
     features: &'a [Feature],
     ids: Vec<usize>,
     buffers: Vec<Buffer<N>>,
 }
 
-fn select<'a, const N: usize>(style: &Style, tile: &'a mvt::Input) -> Vec<Selection<'a, N>> {
+fn select<'a, const N: usize>(style: &'a Style, tile: &'a mvt::Input) -> Vec<Selection<'a, N>> {
     let env = Environment::at_zoom(tile.zoom);
     let ctx = env.context();
     let mut work = Vec::new();
@@ -82,7 +88,14 @@ fn select<'a, const N: usize>(style: &Style, tile: &'a mvt::Input) -> Vec<Select
                 buffers.push(buffer);
             }
             if !props.is_empty() {
-                work.push(Selection { plan: PropertyPlan::new(props), features, ids: ids.to_vec(), buffers });
+                work.push(Selection {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    layer_id: layer.id(),
+                    plan: PropertyPlan::new(props),
+                    features,
+                    ids: ids.to_vec(),
+                    buffers,
+                });
             }
         }
     }
@@ -227,9 +240,15 @@ fn main() {}
 #[cfg(not(target_arch = "wasm32"))]
 fn main() {
     let args: Vec<_> = std::env::args().collect();
-    assert_eq!(args.len(), 3, "expected STYLE.json TILE.mvt");
+    assert!(args.len() >= 3, "expected STYLE.json TILE.mvt [TILE.mvt ...]");
     let style = Style::parse_lenient(serde_json::from_slice(&fs::read(&args[1]).unwrap()).unwrap());
-    let tile = mvt::Input::decode(&fs::read(&args[2]).unwrap(), "openmaptiles".into(), 14.);
-    compare::<1>(&style, &tile);
-    compare::<2>(&style, &tile);
+    let tiles: Vec<_> =
+        args[2..].iter().map(|path| mvt::Input::decode(&fs::read(path).unwrap(), "openmaptiles".into(), 14.)).collect();
+    if let [tile] = tiles.as_slice() {
+        compare::<1>(&style, tile);
+        compare::<2>(&style, tile);
+    } else {
+        buckets::compare::<1>(&style, &tiles);
+        buckets::compare::<2>(&style, &tiles);
+    }
 }
