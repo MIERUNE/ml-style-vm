@@ -8,14 +8,14 @@ mod mvt;
 #[cfg(target_arch = "wasm32")]
 mod wasm {
     use super::mvt;
-    use ml_style_vm::{EvalContext, Feature, Value, internal_testing::Matcher, plan::PropertyPlan, style::Style};
+    use ml_style_vm::{EvalContext, Value, internal_testing::Matcher, plan::PropertyPlan, style::Style};
     use serde_json::{Value as J, json};
     use std::hint::black_box;
 
     #[link(wasm_import_module = "bench")]
     unsafe extern "C" {
         fn read(ptr: *mut u8, len: usize);
-        fn verify(ptr: *const u8, len: usize);
+        fn verify(tile: usize, ptr: *const u8, len: usize);
         fn now() -> f64;
         fn javascript();
         fn sample(filter: f64, total: f64);
@@ -23,24 +23,40 @@ mod wasm {
 
     struct Group<'a> {
         name: &'a str,
-        features: &'a [Feature],
         layers: Vec<&'a ml_style_vm::style::Layer>,
         plans: Vec<(PropertyPlan, PropertyPlan)>,
     }
 
-    fn pass<const CHECK: bool>(groups: &[Group], zoom: f64) -> (f64, f64) {
-        let ctx = EvalContext::at_zoom(zoom);
-        let env = ctx.environment();
-        // A repeated fixture must not reuse the previous tile's Matcher cache.
+    fn pass<const CHECK: bool>(groups: &[Group], tiles: &[mvt::Input]) -> (f64, f64) {
+        // Share matcher caches across tiles, never across repetitions of the same traversal.
         let matchers: Vec<_> = groups.iter().map(|g| Matcher::new(g.layers.iter().copied()).unwrap()).collect();
+        let mut filter = 0.;
+        let mut total = 0.;
+        for (index, tile) in tiles.iter().enumerate() {
+            let (f, t) = evaluate_tile::<CHECK>(groups, &matchers, index, tile);
+            filter += f;
+            total += t;
+        }
+        (filter, total)
+    }
+
+    fn evaluate_tile<const CHECK: bool>(
+        groups: &[Group],
+        matchers: &[Matcher],
+        index: usize,
+        tile: &mvt::Input,
+    ) -> (f64, f64) {
+        let ctx = EvalContext::at_zoom(tile.zoom);
+        let env = ctx.environment();
+        let active: Vec<_> =
+            groups.iter().zip(matchers).filter_map(|(g, m)| Some((g, m, tile.layers.get(g.name)?))).collect();
         let start = unsafe { now() };
-        let matches: Vec<_> = groups
+        let matches: Vec<_> = active
             .iter()
-            .zip(&matchers)
-            .map(|(g, m)| m.scan(env).evaluate_many(g.features, |f| (&f.properties, f.geometry_type.unwrap())))
+            .map(|(_, m, features)| m.scan(env).evaluate_many(features, |f| (&f.properties, f.geometry_type.unwrap())))
             .collect();
         let split = unsafe { now() };
-        for (g, m) in groups.iter().zip(&matches) {
+        for ((g, _, features), m) in active.iter().zip(&matches) {
             let mut rows = vec![];
             for (i, (fixed, dynamic)) in g.plans.iter().enumerate() {
                 let ids = m.features(i);
@@ -53,7 +69,7 @@ mod wasm {
                 if dynamic.output_count() > 0 && !ids.is_empty() {
                     let mut scan = dynamic.scan(env);
                     for &id in ids {
-                        let values = black_box(scan.evaluate(&g.features[id]));
+                        let values = black_box(scan.evaluate(&features[id]));
                         if CHECK {
                             results.push(values.iter().map(Value::to_json).collect::<Vec<_>>());
                         }
@@ -64,8 +80,7 @@ mod wasm {
                 }
             }
             if CHECK {
-                let features = g
-                    .features
+                let features = features
                     .iter()
                     .map(|f| {
                         json!({
@@ -76,7 +91,7 @@ mod wasm {
                     })
                     .collect::<Vec<_>>();
                 let data = serde_json::to_vec(&(g.name, features, rows)).unwrap();
-                unsafe { verify(data.as_ptr(), data.len()) };
+                unsafe { verify(index, data.as_ptr(), data.len()) };
             }
         }
         drop(matches);
@@ -89,15 +104,24 @@ mod wasm {
         // SAFETY: the host fills exactly len bytes synchronously.
         unsafe { read(bytes.as_mut_ptr(), len) };
         let input: J = serde_json::from_slice(&bytes[..offset]).unwrap();
-        let tile = mvt::Input::decode(
-            &bytes[offset..],
-            input["source"].as_str().unwrap().into(),
-            input["zoom"].as_f64().unwrap(),
-        );
+        let mut remaining = &bytes[offset..];
+        let mut tiles = vec![];
+        for size in input["tileSizes"].as_array().unwrap() {
+            let (raw, rest) = remaining.split_at(size.as_u64().unwrap().try_into().unwrap());
+            tiles.push(mvt::Input::decode(
+                raw,
+                input["source"].as_str().unwrap().into(),
+                input["zoom"].as_f64().unwrap(),
+            ));
+            remaining = rest;
+        }
+        assert!(remaining.is_empty());
+        drop(bytes);
         let style = Style::parse_lenient(input["style"].clone());
         let mut groups = vec![];
         for spec in input["groups"].as_array().unwrap() {
-            let Some(features) = tile.layers.get(spec["name"].as_str().unwrap()) else { continue };
+            let name = spec["name"].as_str().unwrap();
+            let Some(tile) = tiles.iter().find(|t| t.layers.contains_key(name)) else { continue };
             let entries = spec["layers"].as_array().unwrap();
             let layers: Vec<_> =
                 entries.iter().map(|e| style.layers().iter().find(|l| l.id() == e["id"]).unwrap()).collect();
@@ -117,14 +141,14 @@ mod wasm {
                     (plan("fixed"), plan("dynamic"))
                 })
                 .collect();
-            groups.push(Group { name: spec["name"].as_str().unwrap(), features, layers, plans });
+            groups.push(Group { name, layers, plans });
         }
-        pass::<true>(&groups, tile.zoom);
+        pass::<true>(&groups, &tiles);
         for i in -warmup..rounds {
             if i % 2 == 0 {
                 unsafe { javascript() }
             };
-            let (filter, total) = pass::<false>(&groups, tile.zoom);
+            let (filter, total) = pass::<false>(&groups, &tiles);
             if i % 2 != 0 {
                 unsafe { javascript() }
             };
