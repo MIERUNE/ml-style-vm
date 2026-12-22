@@ -173,6 +173,7 @@ impl Lowering<'_> {
         for (label, arm) in labels {
             let id = strings[..existing].iter().position(|s| **s == **label).unwrap_or(strings.len());
             if id >= MAX_STRING_IDS {
+                strings.truncate(existing);
                 return None;
             }
             if id == strings.len() {
@@ -186,58 +187,223 @@ impl Lowering<'_> {
         Some(by_id.into_boxed_slice())
     }
 
-    pub(super) fn selection(&mut self, e: &Expr, k: ResultKind) -> Option<NodeId> {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn lookup_table(&mut self, cases: &Cases, outputs: Vec<f64>, fallback: f64) -> Option<MatchLookup> {
+        let (keys, outputs) = match cases {
+            Cases::Numbers(labels) => (LookupKeys::Numbers(labels.clone()), outputs.into_boxed_slice()),
+            Cases::Strings(labels) => {
+                if labels.len() > MAX_STRING_IDS {
+                    return None;
+                }
+                (LookupKeys::StringIds, self.string_outputs(labels, &outputs, fallback)?)
+            }
+        };
+        Some(MatchLookup { keys, outputs, fallback })
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(in crate::compiler) fn dispatch_match(
+        &mut self,
+        (ty, value): (NodeId, NodeId),
+        cases: &Cases,
+        outputs: &[NodeId],
+        fallback: NodeId,
+    ) -> Option<NodeId> {
+        if cases.len() >= 8
+            && let Some(fb) = self.arena.constant(fallback)
+            && let Some(vals) = outputs.iter().map(|&id| self.arena.constant(id)).collect::<Option<Vec<_>>>()
+            && let Some(table) = self.lookup_table(cases, vals, fb)
+        {
+            return Some(self.lookup(ty, value, table));
+        }
+        if cases.len() >= 16 {
+            if outputs.len() == 1
+                && let Some(table) = self.lookup_table(cases, alloc::vec![1.], 0.)
+            {
+                let hit = self.lookup(ty, value, table);
+                return Some(self.arena.branch(hit, outputs[0], fallback));
+            }
+            if outputs.len() <= 16 {
+                let indices: Vec<f64> = (0..outputs.len()).map(|j| j as f64).collect();
+                if let Some(table) = self.lookup_table(cases, indices, outputs.len() as f64) {
+                    let arm = self.lookup(ty, value, table);
+                    let local = self.arena.push(Op::Local);
+                    let mut body = fallback;
+                    for (j, &out) in outputs.iter().enumerate().rev() {
+                        body = self.arena.branch(self.arena.cmp(CmpOp::Eq, local, self.arena.lit(j as f64)), out, body);
+                    }
+                    return Some(self.arena.push(Op::Bind { value: arm, local, body }));
+                }
+            }
+        }
+        if cases.len() <= MAX_INLINE_ITEMS {
+            return Some(self.select_match((ty, value), cases, outputs, fallback));
+        }
+        None
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(in crate::compiler) fn dispatch_arm_index(
+        &mut self,
+        arm: NodeId,
+        outputs: &[NodeId],
+        fallback: NodeId,
+    ) -> Option<NodeId> {
+        if let Some(idx) = self.arena.constant(arm) {
+            return Some(outputs.get(idx as usize).copied().unwrap_or(fallback));
+        }
+        if outputs.len() == 1 {
+            return Some(self.arena.branch(self.arena.cmp(CmpOp::Eq, arm, self.arena.lit(0.)), outputs[0], fallback));
+        }
+        if outputs.len() > 16 {
+            return None;
+        }
+        let local = self.arena.push(Op::Local);
+        let mut body = fallback;
+        for (j, &out) in outputs.iter().enumerate().rev() {
+            body = self.arena.branch(self.arena.cmp(CmpOp::Eq, local, self.arena.lit(j as f64)), out, body);
+        }
+        Some(self.arena.push(Op::Bind { value: arm, local, body }))
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(in crate::compiler) fn match_arm(&mut self, input: &Expr, cases: &Cases, arm_count: usize) -> Option<NodeId> {
+        self.inputs.count_node()?;
+        let input = unwrapped(input)?;
+        let bound = self.state.map(Arc::as_ref);
+        if let Some(v) = fixed(input, bound) {
+            let selected = match (cases, v) {
+                (Cases::Numbers(_), Value::Number(n)) => cases.number(*n),
+                (Cases::Strings(_), Value::String(s)) => cases.string(s),
+                _ => None,
+            };
+            return Some(self.arena.lit(selected.unwrap_or(arm_count) as f64));
+        }
+        match &input.node {
+            Node::Case { branches, otherwise } if branches.len() <= 16 => {
+                let prev = self.conditional;
+                self.conditional = true;
+                let mut r = self.match_arm(otherwise, cases, arm_count);
+                for (j, (c, arm)) in branches.iter().enumerate().rev() {
+                    let Some(rest) = r else { break };
+                    let cond = if j == 0 {
+                        self.conditional = prev;
+                        let out = self.lower(c, Boolean);
+                        self.conditional = true;
+                        out
+                    } else {
+                        self.lower(c, Boolean)
+                    };
+                    let idx = cond.and_then(|cond| Some((cond, self.match_arm(arm, cases, arm_count)?)));
+                    r = idx.map(|(cond, idx)| self.arena.branch(cond, idx, rest));
+                }
+                self.conditional = prev;
+                r
+            }
+            Node::Match { input: inner, cases: inner_cases, outputs, otherwise } if outputs.len() <= 32 => {
+                let prev = self.conditional;
+                self.conditional = true;
+                let fb = self.match_arm(otherwise, cases, arm_count);
+                let mapped = fb.and_then(|fb| {
+                    let vals =
+                        outputs.iter().map(|out| self.match_arm(out, cases, arm_count)).collect::<Option<Vec<_>>>()?;
+                    Some((fb, vals))
+                });
+                self.conditional = prev;
+                let (fb, mapped) = mapped?;
+                if let Some(sel) = self.match_input(inner, inner_cases) {
+                    self.dispatch_match(sel, inner_cases, &mapped, fb)
+                } else {
+                    let inner_arm = self.match_arm(inner, inner_cases, outputs.len())?;
+                    self.dispatch_arm_index(inner_arm, &mapped, fb)
+                }
+            }
+            _ => {
+                let sel = self.match_input(input, cases)?;
+                let arm_ids: Vec<NodeId> = (0..arm_count).map(|j| self.arena.lit(j as f64)).collect();
+                let fb = self.arena.lit(arm_count as f64);
+                self.dispatch_match(sel, cases, &arm_ids, fb)
+            }
+        }
+    }
+
+    pub(super) fn selection(&mut self, e: &Expr, k: ResultKind, on_error: Option<bool>) -> Option<NodeId> {
         Some(match &e.node {
             // Even a single unavailable image can turn into its requested name.
             Node::Coalesce(args) if k != Image && args.len() <= 64 => {
                 let (last, first) = args.split_last()?;
+                self.on_error = on_error;
                 let mut r = if first.is_empty() { self.lower(last, k)? } else { self.lower_conditional(last, k)? };
                 for a in first.iter().rev() {
                     let (ty, value) = self.read(get(a)?)?;
                     let is_null = self.arena.cmp(CmpOp::Le, ty, self.arena.lit(NULL));
-                    r = self.arena.branch(
-                        is_null,
-                        r,
-                        self.arena.guard(self.arena.cmp(CmpOp::Eq, ty, self.arena.lit(check_kind(k)?)), value),
-                    );
+                    let present = match on_error {
+                        Some(val) => self.arena.branch(
+                            self.arena.cmp(CmpOp::Eq, ty, self.arena.lit(check_kind(k)?)),
+                            value,
+                            self.arena.lit(flag(val)),
+                        ),
+                        None => self.arena.guard(self.arena.cmp(CmpOp::Eq, ty, self.arena.lit(check_kind(k)?)), value),
+                    };
+                    r = self.arena.branch(is_null, r, present);
                 }
                 r
             }
             Node::Case { branches, otherwise } => {
+                self.on_error = on_error;
                 let mut r = self.lower_conditional(otherwise, k)?;
                 for (j, (c, v)) in branches.iter().enumerate().rev() {
                     let cond = if j == 0 { self.lower(c, Boolean)? } else { self.lower_conditional(c, Boolean)? };
-                    r = self.arena.branch(cond, self.lower_conditional(v, k)?, r);
+                    self.on_error = on_error;
+                    let val = self.lower_conditional(v, k)?;
+                    r = self.arena.branch(cond, val, r);
                 }
                 r
             }
             Node::Match { input, cases, outputs, otherwise } => {
-                let (ty, value) = self.match_input(input, cases)?;
-                // Numeric lookups reuse the parser's sorted labels. Only
-                // string lookups need space in the program's dense ID table.
-                let use_lookup = cases.len() >= 8
-                    && (matches!(cases, Cases::Numbers(_))
-                        || self.inputs.strings.len() + cases.len() <= MAX_STRING_IDS)
-                    && literal(otherwise).is_some()
-                    && outputs.iter().all(|v| literal(v).is_some());
-                if cases.len() <= MAX_INLINE_ITEMS && !use_lookup {
+                if let Some((ty, value)) = self.match_input(input, cases) {
+                    // Numeric lookups reuse the parser's sorted labels. Only
+                    // string lookups need space in the program's dense ID table.
+                    if matches!(cases, Cases::Strings(labels) if labels.len() > MAX_STRING_IDS) {
+                        return None;
+                    }
+                    if cases.len() >= 8
+                        && literal(otherwise).is_some()
+                        && outputs.iter().all(|v| literal(v).is_some())
+                        && let Some(fb) = self.encode_constant(k, literal(otherwise)?)
+                        && let Some(vals) = outputs
+                            .iter()
+                            .map(|output| self.encode_constant(k, literal(output)?))
+                            .collect::<Option<Vec<_>>>()
+                        && let Some(table) = self.lookup_table(cases, vals, fb)
+                    {
+                        return Some(self.lookup(ty, value, table));
+                    }
+                    if cases.len() > MAX_INLINE_ITEMS && outputs.len() > 16 {
+                        return None;
+                    }
+                    self.on_error = on_error;
                     let fallback = self.lower_conditional(otherwise, k)?;
-                    let outputs = outputs.iter().map(|v| self.lower_conditional(v, k)).collect::<Option<Vec<_>>>()?;
-                    return Some(self.select_match((ty, value), cases, &outputs, fallback));
+                    let mut lowered = Vec::with_capacity(outputs.len());
+                    for v in outputs {
+                        self.on_error = on_error;
+                        lowered.push(self.lower_conditional(v, k)?);
+                    }
+                    self.dispatch_match((ty, value), cases, &lowered, fallback)?
+                } else {
+                    if outputs.len() > 16 {
+                        return None;
+                    }
+                    let arm = self.match_arm(input, cases, outputs.len())?;
+                    self.on_error = on_error;
+                    let fallback = self.lower_conditional(otherwise, k)?;
+                    let mut lowered = Vec::with_capacity(outputs.len());
+                    for v in outputs {
+                        self.on_error = on_error;
+                        lowered.push(self.lower_conditional(v, k)?);
+                    }
+                    self.dispatch_arm_index(arm, &lowered, fallback)?
                 }
-                if matches!(cases, Cases::Strings(labels) if labels.len() > MAX_STRING_IDS) {
-                    return None;
-                }
-                let fallback = self.encode_constant(k, literal(otherwise)?)?;
-                let outputs = outputs
-                    .iter()
-                    .map(|output| self.encode_constant(k, literal(output)?))
-                    .collect::<Option<Box<[_]>>>()?;
-                let (keys, outputs) = match cases {
-                    Cases::Numbers(labels) => (LookupKeys::Numbers(labels.clone()), outputs),
-                    Cases::Strings(labels) => (LookupKeys::StringIds, self.string_outputs(labels, &outputs, fallback)?),
-                };
-                self.lookup(ty, value, MatchLookup { keys, outputs, fallback })
             }
             _ => return None,
         })

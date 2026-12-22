@@ -133,6 +133,20 @@ impl Lowering<'_> {
             }
         }
         if !op.is_order() {
+            if let (Some(lv), Some(rv)) = (fixed(lhs, bound), fixed(rhs, bound)) {
+                let eq = match (lv, rv) {
+                    (Value::Null, Value::Null) => true,
+                    (Value::Bool(x), Value::Bool(y)) => x == y,
+                    (Value::Number(x), Value::Number(y)) => x == y,
+                    (Value::String(x), Value::String(y)) => x == y,
+                    (
+                        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_),
+                        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_),
+                    ) => false,
+                    _ => return None,
+                };
+                return Some(self.arena.lit(flag(eq == (op == CmpOp::Eq))));
+            }
             // typeof never names these four types for any other tag.
             for (a, b) in [(lhs, rhs), (rhs, lhs)] {
                 if let (Some(f), Some(Value::String(name))) = (type_of(a), fixed(b, bound)) {
@@ -148,6 +162,40 @@ impl Lowering<'_> {
                 }
             }
             for (a, b) in [(lhs, rhs), (rhs, lhs)] {
+                if let (Some(field), Some(Value::String(s))) = (asserted_string(a), fixed(b, bound)) {
+                    let (ty, value) = self.read(field)?;
+                    let is_str = self.arena.cmp(CmpOp::Eq, ty, self.arena.lit(STR));
+                    let id = self.inputs.string(s);
+                    let cmp = self.arena.cmp(op, value, self.arena.lit(id));
+                    return Some(match on_error {
+                        Some(val) => self.arena.branch(is_str, cmp, self.arena.lit(flag(val))),
+                        None => self.arena.guard(is_str, cmp),
+                    });
+                }
+                if a.ty == Type::String
+                    && let Node::Assertion { args, .. } = &a.node
+                    && let [inner] = args.as_slice()
+                    && inner.ty == Type::String
+                    && fixed(b, bound).is_some()
+                {
+                    return self.comparison(op, inner, b, on_error);
+                }
+                if a.ty == Type::String
+                    && let Node::Coercion { args, .. } = &a.node
+                    && let [inner] = args.as_slice()
+                    && let Some(Value::String(s)) = fixed(b, bound)
+                {
+                    if inner.ty == Type::String {
+                        return self.comparison(op, inner, b, on_error);
+                    }
+                    if let Some(InputSource::Field(InputField::Property(key))) = get(inner) {
+                        let slot = self.inputs.transform(key, InputTransform::Stringify)?;
+                        let id = self.inputs.string(s);
+                        return Some(self.arena.cmp(op, self.arena.data(slot), self.arena.lit(id)));
+                    }
+                }
+            }
+            for (a, b) in [(lhs, rhs), (rhs, lhs)] {
                 let Some(field) = get(a) else { continue };
                 let eq = if let Some(v) = fixed(b, bound) {
                     let (ty, value) = self.read(field)?;
@@ -160,6 +208,70 @@ impl Lowering<'_> {
                     continue;
                 };
                 return Some(if op == CmpOp::Eq { eq } else { self.arena.cmp(CmpOp::Eq, eq, self.arena.lit(0.)) });
+            }
+            // Push equality against a fixed literal into small `case` / `match` / `coalesce` expressions.
+            for (a, b) in [(lhs, rhs), (rhs, lhs)] {
+                let Some(v) = fixed(b, bound) else { continue };
+                match &a.node {
+                    Node::Case { branches, otherwise } if branches.len() <= 16 => {
+                        let prev = self.conditional;
+                        self.conditional = true;
+                        let mut acc = self.comparison(op, otherwise, b, on_error);
+                        for (j, (cond, arm)) in branches.iter().enumerate().rev() {
+                            let Some(rest) = acc else { break };
+                            let c = if j == 0 {
+                                self.conditional = prev;
+                                let out = self.lower(cond, Boolean);
+                                self.conditional = true;
+                                out
+                            } else {
+                                self.lower(cond, Boolean)
+                            };
+                            acc = c
+                                .and_then(|c| Some(self.arena.branch(c, self.comparison(op, arm, b, on_error)?, rest)));
+                        }
+                        self.conditional = prev;
+                        return acc;
+                    }
+                    Node::Match { input, cases, outputs, otherwise } if outputs.len() <= 16 => {
+                        let prev = self.conditional;
+                        self.conditional = true;
+                        let lowered = self.comparison(op, otherwise, b, on_error).and_then(|fb| {
+                            let arms = outputs
+                                .iter()
+                                .map(|arm| self.comparison(op, arm, b, on_error))
+                                .collect::<Option<Vec<_>>>()?;
+                            Some((fb, arms))
+                        });
+                        self.conditional = prev;
+                        let (fallback, arms) = lowered?;
+                        if let Some(sel) = self.match_input(input, cases) {
+                            return self.dispatch_match(sel, cases, &arms, fallback);
+                        }
+                        let arm = self.match_arm(input, cases, outputs.len())?;
+                        return self.dispatch_arm_index(arm, &arms, fallback);
+                    }
+                    Node::Coalesce(args) if args.len() <= 8 => {
+                        let (last, rest) = args.split_last()?;
+                        let prev = self.conditional;
+                        if !rest.is_empty() {
+                            self.conditional = true;
+                        }
+                        let last_cmp = self.comparison(op, last, b, on_error);
+                        self.conditional = prev;
+                        let mut acc = last_cmp?;
+                        for arg in rest.iter().rev() {
+                            let field = get(arg)?;
+                            let (ty, val) = self.read(field)?;
+                            let eq = self.equal_value(ty, val, v)?;
+                            let hit =
+                                if op == CmpOp::Eq { eq } else { self.arena.cmp(CmpOp::Eq, eq, self.arena.lit(0.)) };
+                            acc = self.arena.branch(self.arena.cmp(CmpOp::Gt, ty, self.arena.lit(NULL)), hit, acc);
+                        }
+                        return Some(acc);
+                    }
+                    _ => {}
+                }
             }
         }
         // Ordering a property against a string fails unless the value is a string.
