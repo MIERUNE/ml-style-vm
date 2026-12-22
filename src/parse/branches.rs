@@ -107,7 +107,8 @@ fn sort_labels<K: Ord>(keys: &mut Vec<(K, u32)>, sort: impl FnOnce(&mut Vec<(K, 
     Ok(())
 }
 
-#[cfg_attr(target_arch = "wasm32", inline(never))]
+// Keep label collection and sorting out of the recursive parser on all targets.
+#[inline(never)]
 fn match_cases(arms: &[[J; 2]]) -> Result<(Type, Cases), (usize, String)> {
     let mut numbers = Vec::new();
     let mut strings = Vec::new();
