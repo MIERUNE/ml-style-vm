@@ -73,10 +73,9 @@ Archives still require a trusted source.
 - **Observation**: Memory limits exist (`MAX_JSON_DEPTH`, `MAX_BUILT_STRING`, `MAX_SPLIT_PARTS`, `MAX_BOUND_BYTES`), but CPU time has no explicit bound for adversarial inputs (e.g. deeply nested `case`/`match`/`let`, huge `in` arrays, or multi-thousand-vertex GeoJSON polygons in `within`/`distance`).
 - **Idea**: Add optional compile/eval budgets (max spatial polygon vertices, max `in` list size, or optional evaluation fuel) for multi-tenant server/worker hosts.
 
-### 2.3 Stack-safe JSON ingestion entry point
-- **Location**: `docs/usage.md:683`.
-- **Observation**: Deeply nested `serde_json::Value` trees can overflow the stack during preprocessing or `Drop` before `compile_expression` checks `MAX_JSON_DEPTH`.
-- **Idea**: Provide `Style::parse_str(&str)` / `compile_expression_str(&str, ...)` (or a depth-bounded deserializer wrapper) that enforces `MAX_JSON_DEPTH` while parsing JSON text so callers never materialize unbounded `serde_json::Value` trees.
+### 2.3 Stack-safe JSON ingestion entry point — implemented
+- **Location**: `src/compile.rs`, `src/filter.rs`, `src/style/mod.rs`, `tests/limits.rs`.
+- **Change**: Added `Style::parse_str`, `Style::parse_lenient_str`, `Style::parse_lenient_with_editor_str`, `compile_expression_str`, `compile_property_expression_str`, `compile_filter_str`, and `compile_filter_expression_str`. Each runs an iterative O(1)-stack JSON nesting pre-scan enforcing `MAX_JSON_TEXT_DEPTH = 127` (matching `serde_json`'s default recursion bound and respecting UTF-8 string escapes) before calling `serde_json::from_str`, preventing deserialization and `Drop` stack overflows on untrusted JSON text (tested on a 256 KiB stack with 100,000-level adversarial inputs).
 
 ### 2.4 Optional hash-DoS-resistant map seeding
 - **Location**: `src/hash.rs:13`, `docs/usage.md:676`.

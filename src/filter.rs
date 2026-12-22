@@ -7,6 +7,17 @@ use alloc::vec::Vec;
 use core::{cmp::Ordering, mem::discriminant};
 use serde_json::Value as Json;
 
+/// Compile a layer's `filter` from JSON text using the MapLibre Style Spec's `isExpressionFilter`
+/// rules, with a stack-safe nesting check (at most 127 nested containers) before invoking `serde_json`.
+///
+/// Pass a [`GlobalState`] to bind a snapshot or `None` to read the evaluation context.
+pub fn compile_filter_str(json: &str, global_state: Option<&GlobalState>) -> Result<Expression, crate::ParseErrors> {
+    let input = crate::compile::parse_json_str(json, crate::compile::MAX_JSON_TEXT_DEPTH).map_err(|message| {
+        crate::ParseErrors::from(vec![ParseError { path: alloc::string::String::new(), message }])
+    })?;
+    compile_filter(&input, global_state)
+}
+
 /// Compile a layer's `filter` using the MapLibre Style Spec's `isExpressionFilter` rules.
 /// The entire filter is interpreted as either legacy property comparisons
 /// or an expression. Use [crate::compile_filter_expression] to force expression

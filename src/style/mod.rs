@@ -432,6 +432,46 @@ impl Style {
         (Self::assemble_owned(style, compiled), editor)
     }
 
+    /// Parse JSON text with a stack-safe nesting check (at most 127 nested containers) and
+    /// compile leniently like [`Self::parse_lenient`]. Returns an error only if the input is
+    /// malformed JSON or exceeds the nesting limit.
+    pub fn parse_lenient_str(json: &str) -> Result<Style, crate::Errors<Diagnostic>> {
+        let value = Self::parse_json_document(json)?;
+        Ok(Self::parse_lenient(value))
+    }
+
+    /// Parse JSON text with a stack-safe nesting check (at most 127 nested containers) and
+    /// compile leniently with an optional [`LayerEditor`] like [`Self::parse_lenient_with_editor`].
+    /// Returns an error only if the input is malformed JSON or exceeds the nesting limit.
+    pub fn parse_lenient_with_editor_str(
+        json: &str,
+    ) -> Result<(Style, Option<LayerEditor>), crate::Errors<Diagnostic>> {
+        let value = Self::parse_json_document(json)?;
+        Ok(Self::parse_lenient_with_editor(value))
+    }
+
+    /// Parse JSON text with a stack-safe nesting check (at most 127 nested containers), then
+    /// validate and compile like [`Self::parse`].
+    ///
+    /// Prefer this over `serde_json::from_str` followed by [`Self::parse`] when ingesting
+    /// untrusted style JSON in low-stack environments such as `wasm32`.
+    pub fn parse_str(json: &str) -> Result<Style, crate::Errors<Diagnostic>> {
+        let value = Self::parse_json_document(json)?;
+        Self::parse(value)
+    }
+
+    fn parse_json_document(json: &str) -> Result<J, crate::Errors<Diagnostic>> {
+        crate::compile::parse_json_str(json, crate::compile::MAX_JSON_TEXT_DEPTH).map_err(|message| {
+            vec![Diagnostic {
+                severity: Severity::Error,
+                code: DiagnosticCode::Structure,
+                path: String::new(),
+                message,
+            }]
+            .into()
+        })
+    }
+
     /// Validate and compile a complete style using the same checks as [`validate`].
     /// On error, return all diagnostics, including warnings. Warnings alone are accepted.
     ///

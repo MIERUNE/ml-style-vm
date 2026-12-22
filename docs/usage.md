@@ -936,7 +936,16 @@ Changing the feature requires rebuilding cached archives. The feature leaves
 
 The compiler accepts up to 128 nested JSON arrays or objects per expression, including containers inside `literal`. It checks filters before syntax detection and checks legacy functions before conversion. The resulting expression must also fit the limit, including any `literal` wrapper added by the style compiler. Excessive nesting produces a parse error or a layer diagnostic.
 
-Keep the default recursion limit when deserializing JSON with `serde_json`. For programmatically constructed values, bound the depth at construction time. Processing a style can recurse before the compiler checks its expressions, and dropping a deeply nested value can overflow the stack independently. Stack requirements depend on the expression, target and build profile. Debug builds can require larger stacks even within the nesting limit.
+When loading untrusted JSON text—especially on small-stack targets such as `wasm32`—prefer the stack-safe string entry points (`Style::parse_str`, `Style::parse_lenient_str`, `Style::parse_lenient_with_editor_str`, `compile_expression_str`, `compile_property_expression_str`, `compile_filter_str`, `compile_filter_expression_str`). They run an iterative O(1)-stack nesting check (127 containers, matching `serde_json`'s default recursion bound) before invoking `serde_json`, preventing stack overflows during deserialization or `Drop`.
+
+```rust
+use ml_style_vm::style::Style;
+
+let deep = format!("{}{}", "[".repeat(10_000), "]".repeat(10_000));
+assert!(Style::parse_str(&deep).is_err());
+```
+
+When deserializing into `serde_json::Value` directly, keep `serde_json`'s default recursion limit. For programmatically constructed values, bound the depth at construction time. Processing a style can recurse before the compiler checks its expressions, and dropping a deeply nested value can overflow the stack independently. Stack requirements depend on the expression, target and build profile. Debug builds can require larger stacks even within the nesting limit.
 
 ### Expression evaluation limits
 

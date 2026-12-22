@@ -619,3 +619,115 @@ fn large_filter_plan_and_batch_compile_and_evaluate_within_budget() {
         }
     }
 }
+
+#[test]
+fn stack_safe_json_str_entry_points_reject_adversarial_nesting_and_match_value_apis() {
+    use ml_style_vm::{
+        compile_expression_str, compile_filter_expression_str, compile_filter_str, compile_property_expression_str,
+        style::{DiagnosticCode, Style},
+    };
+
+    // Run adversarial 100,000-level nesting on a tight 256 KiB stack to prove O(1) stack usage.
+    #[cfg(not(target_arch = "wasm32"))]
+    std::thread::Builder::new()
+        .stack_size(256 << 10)
+        .spawn(|| {
+            let deep_arrays = format!("{}{}", "[".repeat(100_000), "]".repeat(100_000));
+            let deep_objects = format!("{}{}{}", r#"{"a":"#.repeat(100_000), "0", "}".repeat(100_000));
+            let unbalanced_deep = format!("{}{}", "]".repeat(500), "[".repeat(128));
+            let spec = json!({"type": "number"});
+
+            for payload in [&deep_arrays, &deep_objects, &unbalanced_deep] {
+                let err = Style::parse_str(payload).unwrap_err();
+                assert_eq!(err[0].code, DiagnosticCode::Structure);
+                assert!(err[0].message.contains("127 levels of nesting"), "{}", err[0].message);
+
+                assert!(Style::parse_lenient_str(payload).unwrap_err()[0].message.contains("127 levels of nesting"));
+                assert!(
+                    Style::parse_lenient_with_editor_str(payload).err().unwrap()[0]
+                        .message
+                        .contains("127 levels of nesting")
+                );
+                assert!(
+                    compile_expression_str(payload, &spec, None).unwrap_err()[0]
+                        .message
+                        .contains("127 levels of nesting")
+                );
+                assert!(
+                    compile_property_expression_str(payload, &spec, None).unwrap_err()[0]
+                        .message
+                        .contains("127 levels of nesting")
+                );
+                assert!(compile_filter_str(payload, None).unwrap_err()[0].message.contains("127 levels of nesting"));
+                assert!(
+                    compile_filter_expression_str(payload, None).unwrap_err()[0]
+                        .message
+                        .contains("127 levels of nesting")
+                );
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+
+    // Brackets and escaped quotes inside string literals must not trigger the nesting check.
+    let noisy_string = format!(r#"["literal", "{} \\\" {{{{[[[[]]]]}}}} \\"]"#, "[".repeat(500));
+    let compiled_str = compile_expression_str(&noisy_string, &json!({"type": "string"}), None).unwrap();
+    let expected_val: Json = serde_json::from_str(&noisy_string).unwrap();
+    let compiled_val = compile_expression(&expected_val, &json!({"type": "string"}), None).unwrap();
+    let ctx = EvalContext::default();
+    assert_eq!(compiled_str.evaluate(&ctx).as_str(), compiled_val.evaluate(&ctx).as_str());
+
+    // Exact boundary: depth 127 compiles and evaluates cleanly; depth 128 is rejected before serde_json.
+    let depth_127 = nested_expression("+", 127).to_string();
+    let depth_128 = nested_expression("+", 128).to_string();
+    assert!(
+        compile_expression_str(&depth_128, &json!({"type": "number"}), None).unwrap_err()[0].message.contains("127")
+    );
+    with_large_stack(move || {
+        let expr = compile_expression_str(&depth_127, &json!({"type": "number"}), None).unwrap();
+        assert_eq!(expr.try_evaluate(&EvalContext::at_zoom(1.0)).unwrap().as_f64(), Some(127.0));
+    });
+
+    // Malformed JSON reports a clean structure/parse error without panicking.
+    let bad = r#"{"version": 8, "layers": ["#;
+    let err = Style::parse_str(bad).unwrap_err();
+    assert_eq!(err[0].code, DiagnosticCode::Structure);
+    assert!(err[0].message.starts_with("Invalid JSON:"), "{}", err[0].message);
+    assert!(compile_filter_str("[1, 2", None).unwrap_err()[0].message.starts_with("Invalid JSON:"));
+
+    // Valid style and filter equivalence across all `*_str` entry points.
+    let style_str = r#"{
+        "version": 8,
+        "sources": {"v": {"type": "vector", "tiles": ["https://example.invalid/{z}/{x}/{y}.pbf"]}},
+        "layers": [
+            {"id": "roads", "type": "line", "source": "v", "source-layer": "transportation",
+             "filter": ["==", "class", "primary"],
+             "paint": {"line-width": ["interpolate", ["linear"], ["zoom"], 0, 1, 10, 5]}}
+        ]
+    }"#;
+    let strict = Style::parse_str(style_str).unwrap();
+    let lenient = Style::parse_lenient_str(style_str).unwrap();
+    let (with_ed, editor) = Style::parse_lenient_with_editor_str(style_str).unwrap();
+    assert_eq!(strict.layers().len(), 1);
+    assert_eq!(lenient.layers().len(), 1);
+    assert_eq!(with_ed.layers().len(), 1);
+    assert!(editor.is_some());
+    assert_eq!(strict.layers()[0].paint("line-width").evaluate(&EvalContext::at_zoom(5.0)).as_f64(), Some(3.0));
+
+    let f = feature(json!({"class": "primary"}));
+    let fctx = EvalContext::new(&f);
+    assert!(compile_filter_str(r#"["==", "class", "primary"]"#, None).unwrap().evaluate(&fctx).is_truthy());
+    assert!(!compile_filter_expression_str(r#"["==", "class", "primary"]"#, None).unwrap().evaluate(&fctx).is_truthy());
+    assert_eq!(
+        compile_property_expression_str(
+            r#"["interpolate", ["linear"], ["zoom"], 0, 1, 10, 5]"#,
+            &json!({"type": "number", "property-type": "data-driven", "expression": {"interpolated": true, "parameters": ["zoom", "feature"]}}),
+            None,
+        )
+        .unwrap()
+        .evaluate(&EvalContext::at_zoom(5.0))
+        .as_f64(),
+        Some(3.0)
+    );
+}

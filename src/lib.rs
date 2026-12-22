@@ -193,7 +193,7 @@ pub use expr::{
     MAX_BOUND_BYTES, MAX_BUILT_STRING, MAX_SPLIT_PARTS, Properties, PropertyRef, PropertyString, RuntimeError,
     TagRange, TagTable, TagValue,
 };
-pub use filter::compile_filter;
+pub use filter::{compile_filter, compile_filter_str};
 pub use parse::ParseError;
 pub use property::PropertyValue;
 pub use value::{Object, Value};
@@ -256,7 +256,10 @@ use compile::{
     CAMERA_FILTER_ERROR, MAX_JSON_DEPTH, check_depth, check_expression_depth, compile_with_spec, create,
     create_filter_with_state, decode_property_value, spec_default, state_from_json,
 };
-pub use compile::{compile_expression, compile_filter_expression, compile_property_expression, is_expression};
+pub use compile::{
+    compile_expression, compile_expression_str, compile_filter_expression, compile_filter_expression_str,
+    compile_property_expression, compile_property_expression_str, is_expression,
+};
 pub use scan::ExpressionScan;
 use scan::PreparedBindings;
 use scan::PreparedExpression;
