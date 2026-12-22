@@ -59,6 +59,7 @@ numbers across runs. The [open issues](../issues/README.md) track follow-up work
 | [VM diagnostics and filter experiments](vm-profile/README.md) | Fallback causes, executed instructions, cache hits and the effect of two-key scans on rendering time |
 | [Value layout](value-size.md) | Native and Wasm value sizes and renderer heap use |
 | [Label expressions](let-split-text-field.md) | Evaluation of `let`, `split`, `join` and `at` in labels |
+| [Multi-section labels](multi-section-labels/README.md) | Four text sections with fixed scales, binding fallbacks and compressed Wasm size |
 | [Scalar color evaluation](direct-color.md) | Cost of returning colors directly |
 | [Wasm color interpolation](wasm-color-hue.md) | SIMD hue and sRGB conversion, numerical checks and paired color ramp timings |
 | [CSS color names](css-names.md) | Lookup strategies for named colors |
