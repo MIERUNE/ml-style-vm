@@ -1,18 +1,22 @@
 // Rolldown loads this adapter and the generated GL JS layer classes together.
 import {deepStrictEqual, ok, strictEqual} from 'node:assert';
+import {FillBucket} from 'gl-js/data/bucket/fill_bucket.ts';
+import {FillBucketBuilder} from 'gl-js/data/bucket/fill_bucket_builder.ts';
 import {LineBucket} from 'gl-js/data/bucket/line_bucket.ts';
 import {LineBucketBuilder} from 'gl-js/data/bucket/line_bucket_builder.ts';
 import {FeaturePositionMap} from 'gl-js/data/feature_position_map.ts';
 import {LineAtlas} from 'gl-js/render/line_atlas.ts';
 import {SubdivisionGranularitySetting} from 'gl-js/render/subdivision_granularity_settings.ts';
 import {EvaluationParameters} from 'gl-js/style/evaluation_parameters.ts';
-import {properties, StyleLayerIndex} from './worker-line-paint.mjs';
+import {properties, StyleLayerIndex} from './worker-paint.mjs';
 export {StyleLayerIndex};
-export {linePaint} from './worker-line-paint.mjs';
+export {paintSamples} from './worker-paint.mjs';
 
 function build(layers, zoom, rows) {
-    const bucket = new LineBucket({layers, zoom, index: 0, overscaling: 1, pixelRatio: 1});
-    const builder = new LineBucketBuilder(bucket);
+    const fill = layers[0].type === 'fill';
+    const params = {layers, zoom, index: 0, overscaling: 1, pixelRatio: 1};
+    const bucket = fill ? new FillBucket(params) : new LineBucket(params);
+    const builder = fill ? new FillBucketBuilder(bucket) : new LineBucketBuilder(bucket);
     const options = {
         featureIndex: {insert() {}}, // Query indexing is independent of the paint arrays.
         iconDependencies: {}, patternDependencies: {}, glyphDependencies: {}, dashDependencies: {},
@@ -30,8 +34,10 @@ function build(layers, zoom, rows) {
         populate(end, feature, index, opts);
     };
     const features = rows.map((feature, index) => ({feature, id: feature.id, index, sourceLayerIndex: 0}));
-    builder.populate(features, options);
-    strictEqual(Object.keys(options.patternDependencies).length, 0, 'Line patterns need a sprite atlas');
+    // Replay non-polar tiles without subdivision or geographic inputs.
+    if (fill) strictEqual(layers[0].paint.get('fill-rounded-corner-distance'), 0, 'Rounded fills need tile coordinates');
+    builder.populate(features, options, fill ? {z: zoom} : undefined);
+    strictEqual(Object.keys(options.patternDependencies).length, 0, 'Patterns need a sprite atlas');
     const dashPositions = {};
     if (Object.keys(options.dashDependencies).length) {
         const atlas = new LineAtlas(1024, 1024);
@@ -44,7 +50,7 @@ function build(layers, zoom, rows) {
     return {bucket, ranges};
 }
 
-// A line feature writes the same paint to all its vertices. Check the entire
+// A feature writes the same paint to all its vertices. Check the entire
 // range before serializing just one row per nonempty range.
 function samples({bucket, ranges}, layer) {
     const {binders} = bucket.programConfigurations.get(layer.id);
@@ -72,7 +78,7 @@ function samples({bucket, ranges}, layer) {
     return columns;
 }
 
-export function lineRanges(layers, zoom, rows, hits, paint) {
+export function bucketRanges(layers, zoom, rows, hits, paint) {
     const result = build(layers, zoom, rows);
     const positions = new Map(hits.map((index, i) => [index, i]));
     deepStrictEqual(result.ranges.map(([i]) => i).sort((a, b) => a - b), hits);
@@ -102,7 +108,7 @@ export function lineRanges(layers, zoom, rows, hits, paint) {
 // including repeated IDs. Each event supplies the new state of the listed IDs.
 export function stateFrames(layers, zoom, rows, updates) {
     const index = new StyleLayerIndex(layers);
-    const families = index.familiesBySource.map.roads;
+    const families = index.familiesBySource.map[layers[0]['source-layer']];
     strictEqual(families.length, 1);
     const family = families[0];
     for (const layer of family) layer.recalculate(new EvaluationParameters(zoom), []);
@@ -117,5 +123,8 @@ export function stateFrames(layers, zoom, rows, updates) {
         bucket.update(changes, {feature: i => rows[i]}, {}, {});
         frames.push(snapshot());
     }
+    // A hole and a second exterior ring can have identical vertex counts.
+    // Record triangle count too so an incorrect winding cannot pass silently.
+    if (family[0].type === 'fill') return {ranges, triangles: bucket.indexArray.length, frames};
     return {ranges, frames};
 }

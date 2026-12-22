@@ -41,9 +41,9 @@ The [corpus test](../measurements/strict-corpus-oracle.md#layout-groups-property
 checks ordered layer groups against Style Spec JS, mixed property scans against
 JS values, and text and icon templates against GL JS's substitution helper.
 The [worker tile test](../measurements/worker-tiles.md) checks visible
-layout families, ordered hits and paint across GL JS line vertex ranges.
-A [state fixture](../measurements/worker-tiles.md#sparse-feature-state-updates)
-checks repeated IDs and sparse updates. Geometry generation, shaping and
+layout families, ordered hits and paint across GL JS line and fill vertex ranges.
+The [state fixtures](../measurements/worker-tiles.md#sparse-feature-state-updates)
+check repeated IDs and sparse updates. Geometry generation, shaping and
 placement still require renderer-level comparisons.
 
 ## Calls and coverage
@@ -57,7 +57,7 @@ placement still require renderer-level comparisons.
 | Line and fill, data/bucket/line_bucket_builder.ts 136–155, 235 and fill_bucket_builder.ts 51–60, 174 | One head filter per candidate per family. Evaluate optional sort keys after acceptance. Geometry can load after filtering. Paint population follows geometry production. | MatcherScan::evaluate_many returns ordered indices. LayerPlan::filters_only handles full features when IDs or spatial inputs are needed. | Retain feature indices through sorting. Geometry decoding and vertex ranges belong to the host. |
 | Symbols, data/bucket/symbol_bucket_builder.ts 107–161 and symbol_bucket.ts 490–514 | Skip when text and icon are absent. Use getTileFilter per family, resolve enabled text and icons per accepted feature. Populate paint at the end of each contiguous run of quads sharing a formatted section. | PropertyPlan, resolves_tokens and resolve_tokens | Keep image availability, section overrides, shaping and placement explicit. A matched feature can yield zero or many paint runs. |
 | Property classification, style/properties.ts 469–507, 589–624 | DataDrivenProperty folds constant and camera values at recalculation. Source and composite expressions remain feature-dependent. | Kind, Dependencies::scope, PropertyPlan and PropertyScan | Use dependencies for cache validity, including images, state and sample inputs. Kind alone is insufficient. |
-| Paint arrays, data/program_configuration.ts 224–232, 297–307, 550–555, 723–725 | Per enabled binder and emitted range, source evaluates once at zoom 0, composite twice at bucket zoom and zoom + 1. Values fill a vertex range. Cross-faded patterns have a separate path. | The internal typed column test checks six line properties per ordered hit and across sorted GL JS vertex ranges. | Extend coverage to other layer types. Leave packing, interpolation and buffer ownership to the renderer. |
+| Paint arrays, data/program_configuration.ts 224–232, 297–307, 550–555, 723–725 | Per enabled binder and emitted range, source evaluates once at zoom 0, composite twice at bucket zoom and zoom + 1. Values fill a vertex range. Cross-faded patterns have a separate path. | The typed column test checks six line and three fill properties per hit and across sorted GL JS vertex ranges. | Extend coverage to other layer types. Leave packing, interpolation and buffer ownership to the renderer. |
 | State edits, data/program_configuration.ts 573–599, 736–739 | For each changed ID, visit every recorded position. Update state-dependent binders only, including both composite endpoints. | PropertyScan::evaluate_with_state and LayerScan::evaluate_with_state | Host owns ID to range mapping. Measure sparse updates before proposing a stateful batch API. |
 
 ## Benchmark changes before API changes

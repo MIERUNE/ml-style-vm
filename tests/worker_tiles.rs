@@ -1,4 +1,4 @@
-//! Compare source-local families, ordered filter hits and optional line paint attributes.
+//! Compare source-local families, ordered filter hits and optional line and fill attributes.
 #[path = "../benches/support/mvt.rs"]
 mod mvt;
 #[cfg(feature = "internal-testing")]
@@ -72,7 +72,7 @@ impl Worker {
                 continue;
             }
             #[cfg(feature = "internal-testing")]
-            if matches!(layer.layer_type(), Line) && !hits.is_empty() {
+            if matches!(layer.layer_type(), Line | Fill) && !hits.is_empty() {
                 let values = paint::columns(layer, tile.zoom, features, &hits, &[]);
                 if !values.is_empty() {
                     order.insert(layer.id(), paint::draw_order(layer, &env, features, &hits));
@@ -198,7 +198,7 @@ fn gl_js_worker_tiles() {
     let fixture: Json = serde_json::from_str(FIXTURE).unwrap();
     assert_eq!(oracle("--line-paint", ["--fixture"]), [fixture_expected(&fixture)]);
     let args = [style.as_os_str(), source.as_ref(), zoom.as_ref()];
-    let expected = oracle("--line-buckets", args.into_iter().chain(files.iter().map(|file| file.as_os_str())));
+    let expected = oracle("--buckets", args.into_iter().chain(files.iter().map(|file| file.as_os_str())));
     assert_eq!(expected.len(), files.len());
     let workers = workers(serde_json::from_slice(&fs::read(style).unwrap()).unwrap());
     let mut counts = [0; 4];

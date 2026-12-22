@@ -1,0 +1,23 @@
+{
+  "version": 8,
+  "sources": {"openmaptiles":{"type":"vector","tiles":["https://example.org/{z}/{x}/{y}.pbf"]}},
+  "layers": [
+    {
+      "id":"buildings", "type":"fill", "source":"openmaptiles", "source-layer":"building",
+      "filter":["==",["geometry-type"],"Polygon"],
+      "layout":{"fill-sort-key":["-",["number",["get","render_height"],0]]},
+      "paint":{
+        "fill-color":["step",["zoom"],
+          ["case",[">",["number",["get","render_height"],0],10],"#008080","rgba(0,0,128,0.5)"],
+          15,["case",[">",["number",["get","render_height"],0],20],"#8b0000","#b8860b"]],
+        "fill-opacity":["case",[">",["number",["get","render_min_height"],0],0],0.5,0.9]
+      }
+    },
+    {
+      "id":"edges", "ref":"buildings",
+      "paint":{
+        "fill-outline-color":["case",[">",["number",["get","render_height"],0],12],"blue","green"]
+      }
+    }
+  ]
+}

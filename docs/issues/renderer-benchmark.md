@@ -11,7 +11,9 @@ including sparse tiles. The test retains the compiled groups across tiles.
 The [line paint check](../measurements/worker-tiles.md#line-paint-attributes)
 also compares six properties per ordered hit and across [sorted GL JS line
 vertex ranges](../measurements/worker-tiles.md#line-bucket-vertex-ranges).
-A shared line fixture covers sparse state edits against full evaluation.
+The [fill check](../measurements/worker-tiles.md#fill-bucket-vertex-ranges)
+adds three properties, outline fallback and a building sort test. Both
+bucket fixtures cover sparse state edits against full evaluation.
 
 - Compare independently generated geometry and bucket contents with GL JS.
   Extend the attribute check to other layer types and cross-faded patterns.

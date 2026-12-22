@@ -1,0 +1,45 @@
+{
+  "zoom": 14,
+  "style": {
+    "version": 8,
+    "sources": {"map":{"type":"vector","tiles":["https://example.org/{z}/{x}/{y}.pbf"]}},
+    "layers": [
+      {
+        "id":"land", "type":"fill", "source":"map", "source-layer":"areas",
+        "filter":["has","rank"],
+        "layout":{"fill-sort-key":["number",["get","rank"]]},
+        "paint":{
+          "fill-color":["step",["zoom"],
+            ["case",["boolean",["feature-state","hover"],false],"rgba(255,0,0,0.5)","navy"],
+            15,["case",["boolean",["feature-state","hover"],false],"yellow","green"]],
+          "fill-opacity":["number",["feature-state","opacity"],0.5]
+        }
+      },
+      {
+        "id":"border", "ref":"land",
+        "paint":{
+          "fill-color":["case",["==",["get","rank"],1],"aqua","blue"],
+          "fill-outline-color":["case",["boolean",["feature-state","hover"],false],"purple","green"]
+        }
+      }
+    ]
+  },
+  "features": [
+    {"id":7, "properties":{"rank":3}, "rings":[
+      [[10,10],[40,10],[40,40],[10,40],[10,10]],
+      [[50,50],[80,50],[80,80],[50,80],[50,50]]]},
+    {"id":0, "properties":{"rank":1}, "rings":[[[100,10],[140,10],[140,40],[100,40],[100,10]]]},
+    {"id":7, "properties":{"rank":2}, "rings":[
+      [[200,10],[300,10],[300,110],[200,110],[200,10]],
+      [[225,35],[225,85],[275,85],[275,35],[225,35]]]},
+    {"id":23,"properties":{"rank":2}, "rings":[]},
+    {"properties":{"rank":2}, "rings":[[[350,10],[390,10],[390,40],[350,40],[350,10]]]},
+    {"id":7, "properties":{}, "rings":[[[400,10],[440,10],[440,40],[400,40],[400,10]]]}
+  ],
+  "updates": [
+    [{"id":"7","state":{"hover":true,"opacity":0.75}}],
+    [{"id":"0","state":{"hover":true}},{"id":"7","state":{"opacity":0.25}}],
+    [{"id":"404","state":{"hover":true}},{"id":"23","state":{"opacity":1}}],
+    [{"id":"7","state":{}},{"id":"0","state":{}}]
+  ]
+}
