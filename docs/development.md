@@ -27,6 +27,7 @@ and measurement directly from its [issue index](issues/README.md) or
 ## Architecture decisions
 
 - [ADR 0001. Keep the bytecode VM and remove the Cranelift JIT](adr/0001-bytecode-vm.md)
+- [ADR 0002. Design for declarative, reactive state reconciliation and controlled interaction](adr/0002-reactive-state-and-control-api.md) (Proposed)
 - [Open design questions](issues/README.md) and [measurement records](measurements/README.md)
 
 ## Evaluating changes to batch APIs
