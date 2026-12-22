@@ -188,14 +188,14 @@ impl Lowering<'_> {
     }
 
     #[cfg_attr(target_arch = "wasm32", inline(never))]
-    fn lookup_table(&mut self, cases: &Cases, outputs: &[f64], fallback: f64) -> Option<MatchLookup> {
+    fn lookup_table(&mut self, cases: &Cases, outputs: Vec<f64>, fallback: f64) -> Option<MatchLookup> {
         let (keys, outputs) = match cases {
-            Cases::Numbers(labels) => (LookupKeys::Numbers(labels.clone()), outputs.to_vec().into_boxed_slice()),
+            Cases::Numbers(labels) => (LookupKeys::Numbers(labels.clone()), outputs.into_boxed_slice()),
             Cases::Strings(labels) => {
                 if labels.len() > MAX_STRING_IDS {
                     return None;
                 }
-                (LookupKeys::StringIds, self.string_outputs(labels, outputs, fallback)?)
+                (LookupKeys::StringIds, self.string_outputs(labels, &outputs, fallback)?)
             }
         };
         Some(MatchLookup { keys, outputs, fallback })
@@ -212,20 +212,20 @@ impl Lowering<'_> {
         if cases.len() >= 8
             && let Some(fb) = self.arena.constant(fallback)
             && let Some(vals) = outputs.iter().map(|&id| self.arena.constant(id)).collect::<Option<Vec<_>>>()
-            && let Some(table) = self.lookup_table(cases, &vals, fb)
+            && let Some(table) = self.lookup_table(cases, vals, fb)
         {
             return Some(self.lookup(ty, value, table));
         }
         if cases.len() >= 16 {
             if outputs.len() == 1
-                && let Some(table) = self.lookup_table(cases, &[1.], 0.)
+                && let Some(table) = self.lookup_table(cases, alloc::vec![1.], 0.)
             {
                 let hit = self.lookup(ty, value, table);
                 return Some(self.arena.branch(hit, outputs[0], fallback));
             }
             if outputs.len() <= 16 {
                 let indices: Vec<f64> = (0..outputs.len()).map(|j| j as f64).collect();
-                if let Some(table) = self.lookup_table(cases, &indices, outputs.len() as f64) {
+                if let Some(table) = self.lookup_table(cases, indices, outputs.len() as f64) {
                     let arm = self.lookup(ty, value, table);
                     let local = self.arena.push(Op::Local);
                     let mut body = fallback;
@@ -364,15 +364,18 @@ impl Lowering<'_> {
                 if let Some((ty, value)) = self.match_input(input, cases) {
                     // Numeric lookups reuse the parser's sorted labels. Only
                     // string lookups need space in the program's dense ID table.
-                    let all_literal = literal(otherwise).is_some() && outputs.iter().all(|v| literal(v).is_some());
+                    if matches!(cases, Cases::Strings(labels) if labels.len() > MAX_STRING_IDS) {
+                        return None;
+                    }
                     if cases.len() >= 8
-                        && all_literal
+                        && literal(otherwise).is_some()
+                        && outputs.iter().all(|v| literal(v).is_some())
                         && let Some(fb) = self.encode_constant(k, literal(otherwise)?)
                         && let Some(vals) = outputs
                             .iter()
                             .map(|output| self.encode_constant(k, literal(output)?))
                             .collect::<Option<Vec<_>>>()
-                        && let Some(table) = self.lookup_table(cases, &vals, fb)
+                        && let Some(table) = self.lookup_table(cases, vals, fb)
                     {
                         return Some(self.lookup(ty, value, table));
                     }
