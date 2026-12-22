@@ -406,6 +406,38 @@ fn paint_edit_updates_needs_geometry_and_uncompiled_inputs() {
 }
 
 #[test]
+fn single_edits_accept_typed_keys_and_json_names_and_preserve_the_revision_on_error() {
+    let mut doc = sample();
+    let mut editor = LayerEditor::new(&doc).unwrap();
+    let paint = editor.set_paint_property("a", Paint::LineWidth, json!(5)).unwrap();
+    assert!(paint.is_paint_only(1));
+    assert_eq!(paint.affected, [1]);
+    assert_eq!(editor.set_paint_property("a", "line-width", json!(5)).unwrap(), LayerChanges::default());
+    assert_eq!(editor.set_layout_property("a", Layout::Visibility, json!("none")).unwrap().layout_edited, [1]);
+    assert_eq!(editor.set_filter("a", json!(false)).unwrap().filter_edited, [1]);
+    assert_eq!(editor.set_layer_zoom_range("a", Some(2.), Some(8.)).unwrap().zoom_edited, [1]);
+
+    doc["layers"][1]["paint"] = json!({"line-width":5});
+    doc["layers"][1]["layout"] = json!({"visibility":"none"});
+    doc["layers"][1]["filter"] = json!(false);
+    doc["layers"][1]["minzoom"] = json!(2.);
+    doc["layers"][1]["maxzoom"] = json!(8.);
+    assert!(editor.set_paint_property("a", Paint::FillColor, json!("red")).is_err());
+    assert!(editor.set_layout_property("a", "visibility", json!("invalid")).is_err());
+    assert!(editor.set_filter("missing", J::Null).is_err());
+    assert!(editor.set_layer_zoom_range("a", Some(-1.), None).is_err());
+    compare(&editor, &doc);
+
+    editor.set_paint_property("a", "line-width", J::Null).unwrap();
+    editor.set_layout_property("a", "visibility", J::Null).unwrap();
+    editor.set_filter("a", J::Null).unwrap();
+    editor.set_layer_zoom_range("a", None, None).unwrap();
+    let mut cleared = sample();
+    cleared["layers"][1].as_object_mut().unwrap().shift_remove("filter");
+    compare(&editor, &cleared);
+}
+
+#[test]
 fn changes_report_edit_categories_and_lookup_helpers() {
     let mut editor = LayerEditor::new(&sample()).unwrap();
     assert_eq!(editor.layer_index("a"), Some(1));

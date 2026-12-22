@@ -324,7 +324,14 @@ impl<'a> EvalContext<'a> {
         self.feature_state = Some(state);
     }
 
-    /// Select a feature, clearing any previous state. Call [`Self::with_feature_state`] afterwards.
+    /// Select a feature and its state together.
+    pub fn with_feature_with_state(mut self, feature: &'a Feature, state: &'a Object) -> Self {
+        self.set_feature_with_state(feature, state);
+        self
+    }
+
+    /// Select a feature, clearing any previous feature state.
+    /// Use [`Self::with_feature_with_state`] to supply both inputs together.
     pub fn with_feature(mut self, feature: &'a Feature) -> Self {
         self.set_feature(feature);
         self
@@ -359,9 +366,14 @@ impl<'a> EvalContext<'a> {
         self
     }
 
+    /// Replace just the global state overrides. Pass `None` to restore the style defaults.
+    pub fn set_global_state(&mut self, state: impl Into<Option<crate::GlobalState>>) {
+        self.environment.globals.global_state = state.into();
+    }
+
     /// Set runtime overrides for the style's global state defaults.
     pub fn with_global_state(mut self, state: crate::GlobalState) -> Self {
-        self.environment.globals.global_state = Some(state);
+        self.set_global_state(state);
         self
     }
 
