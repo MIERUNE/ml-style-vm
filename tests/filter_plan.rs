@@ -565,7 +565,8 @@ fn feature_state_survives_the_combined_builder() {
     let ctx = EvalContext::default().with_feature_with_state(&f, &state);
     assert!(matches!(read.evaluate(&ctx), Value::Bool(true)));
     assert!(matches!(get.evaluate(&ctx), Value::Number(n) if n == 1.));
-    // The documented pitfall: selecting a feature afterwards clears the state.
-    let cleared = EvalContext::default().with_feature_state(&state).with_feature(&f);
+    // Selecting another feature clears the previous feature's state.
+    let mut cleared = ctx.clone();
+    cleared.set_feature(&f);
     assert!(!matches!(read.evaluate(&cleared), Value::Bool(true)));
 }

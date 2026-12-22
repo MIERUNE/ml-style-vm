@@ -253,7 +253,7 @@ proptest! {
                 state.insert("offset".into(), Value::Number(f64::from(v)));
             }
             for z in [8., f64::from(half_zoom) / 2., 8.] {
-                let ctx = EvalContext::at_zoom(z).with_feature(&feature).with_feature_state(&state);
+                let ctx = EvalContext::at_zoom(z).with_feature_with_state(&feature, &state);
 let mut properties=plan.scan(ctx.environment());
                 let expected = expr.evaluate_tree(&ctx).unwrap().as_f64().unwrap().to_bits();
                 prop_assert_eq!(properties.evaluate_with_state(&feature,&state)[0].as_f64().unwrap().to_bits(), expected);
