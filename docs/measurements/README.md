@@ -5,6 +5,13 @@ For routine checks, see [running benchmarks](../benchmarks.md) and
 revision, workload and environment. Check those details before comparing
 numbers across runs. The [open issues](../issues/README.md) track follow-up work.
 
+- [Compatibility and test coverage](#compatibility-and-test-coverage)
+- [Tiles and renderer integration](#tiles-and-renderer-integration)
+- [Worker geometry and transfer](#worker-geometry-and-transfer)
+- [Style and state updates](#style-and-state-updates)
+- [Filters and dictionaries](#filters-and-dictionaries)
+- [VM, memory and individual operations](#vm-memory-and-individual-operations)
+
 ## Compatibility and test coverage
 
 | Record | What it checks |
@@ -26,16 +33,28 @@ cost of evaluating and consuming line attributes during a pan and zoom.
 
 | Record | What it measures |
 | --- | --- |
-| [Tile replay](tile-replay.md) | Native and Wasm work counts and timings for dictionary and zoom changes, compared with the PR base or a fixed weekly baseline |
+| [Tile replay](tile-replay.md) | Native and Wasm work counts and timings for dictionary and zoom changes, including [borrowed inputs](tile-replay.md#borrowed-matcher-inputs) and [compact bytecode](tile-replay.md#compact-bytecode-and-filter-dispatch) |
+| [Filter zoom migration](filter-zoom-migration.md) | Native and Wasm rendering of 235 Tokyo views before and after switching to general scans |
+| [Property scan caching](property-scan-cache.md) | Row reuse, short scans, dictionary changes and a [render regression check](property-scan-cache.md#render-regression-check) |
 | [Decoded tiles](renderer.md) | Ordered matches and selected properties after tile decoding |
+| [MVT bytes to JS arrays](boundary.md) | Decoding, evaluation and delivery of typed output to JavaScript |
+| [Composite endpoints](composite-endpoints.md) | Typed paint columns, paired zooms, JS delivery and scan reuse across tile buckets |
+| [Line paint row cache](line-paint-cache/README.md) | Seven-attribute selections, paint row reuse, full frame timings and two-key controls |
+
+## Worker geometry and transfer
+
+| Record | What it measures |
+| --- | --- |
 | [GL JS worker tiles](worker-tiles.md) | Layout families, filter hits and sorted line and fill attributes on 129 OpenMapTiles tiles, plus sparse state updates |
 | [Worker vertex buffers](worker-vertices.md) | MVT decoding, filter groups, GL JS geometry and paint delivery with fresh and retained scans |
 | [Shared MVT decoding](worker-pipeline.md) | Selected source layers, one geometry load per distinct row and time to deliver the same line and fill buffers |
 | [Dynamic lines and cache lifetime](worker-cache.md) | GL JS line layouts, clipped distances, both dash buffers and the JS heap retained by tile inputs |
 | [Geometry peaks and worker transfer](worker-transfer.md) | Live projected points including pending dashes, sampled JS heap and one-way delivery of tile buffers |
-| [Line paint row cache](line-paint-cache/README.md) | Seven-attribute selections, paint row reuse, full frame timings and two-key controls |
-| [MVT bytes to JS arrays](boundary.md) | Decoding, evaluation and delivery of typed output to JavaScript |
-| [Composite endpoints](composite-endpoints.md) | Typed paint columns, paired zooms, JS delivery and scan reuse across tile buckets |
+
+## Style and state updates
+
+| Record | What it measures |
+| --- | --- |
 | [Feature state](state-update.md) | Cost of updating paint after a state change |
 | [Layer edits](layer-edits/README.md) | Recompilation and layout sharing after a batch of edits |
 | [Structural edits](structural-edits/README.md) | Retained compilation and incremental moves, default updates and overlay insertion or removal |
@@ -49,7 +68,7 @@ cost of evaluating and consuming line attributes during a pan and zoom.
 | [Real-tile filter profile](filter-profile.md) | Initial binding, repeated scans, dispatch and VM work by source layer |
 | [Cold filter binding](cold-bind/README.md) | String membership tables, first-use binding at z14 and z15, warm matching and Wasm size |
 | [Zoom intervals and dictionary reuse](zoom-bind/README.md) | Scan setup and the distribution of dictionary widths |
-| [Retained per-layer matches](filter-entry-points.md) | `Matcher`, `FilterGroup` and `LayerPlan::filters_only` collecting indices per layer |
+| [Retained per-layer matches](filter-entry-points.md) | `FilterGroup` and `LayerPlan::filters_only` compared with the internal `Matcher` |
 | [Filter batch budget](filter-batch-factor-budget.md) | How shared predicates and compiler limits affect batch splitting |
 | [Americana POI experiment](poi.md) | Attribute grouping on two tiles |
 | [POI traversal](poi-traversal.md) | Follow-up across 129 tiles with persistent groups and changing dictionaries |

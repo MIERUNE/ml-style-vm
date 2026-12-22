@@ -55,11 +55,12 @@ std = [
 intl-collator = ["dep:icu_collator", "dep:icu_locale"]
 archive = ["dep:crc32fast"]
 
-# Both testing features and the APIs they expose are outside the SemVer guarantees.
+# Internal testing and profiling features and their APIs are outside the SemVer guarantees.
 # Cross-check compiled expression results against the tree evaluator.
 internal-verify-vm = ["std"]
 # Backend switches, inspection and counters for tests and benchmarks.
 internal-testing = ["std"]
+# Per-thread filter and tile counters for profiling runs.
 internal-filter-profile = ["internal-testing"]
 
 [[bench]]

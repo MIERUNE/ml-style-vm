@@ -118,12 +118,12 @@ for Group::visible on the trial path. No production path changed.
 
 ## Integration check
 
-[Experimental patch](poi-integrated.patch), tested in a separate copy.
-In a disposable checkout with this benchmark, apply with
-`git apply docs/measurements/poi-integrated.patch` and rerun the commands
-above. The patch is an std-only instrumented experiment. It uses a
-thread-local mode switch and adds a field to Matcher. It is unsuitable
-for release. No library edit is required for the standalone results.
+The [experimental patch](poi-integrated.patch) targets the matcher at
+`01e6564`. In a disposable checkout of that revision, run
+`git apply docs/measurements/poi-integrated.patch` and repeat the
+[traversal commands](#reproduction). The patch adds a thread-local mode
+switch and a field to `Matcher` for this `std`-only experiment. The
+standalone benchmark runs without the patch.
 
 The patched comparison sends all three timed variants through
 FilterGroup::evaluate_many. A two-key plan builds at Matcher construction,
@@ -149,8 +149,9 @@ times between builds prevent attributing a precise cost to slot mapping.
 
 Both integrated modes checked every eligible visible slot against the
 baseline, which was checked against scalar evaluation. The 47 native
-tests passed with the patch, including a dedicated check of zoom overrides,
-hidden and duplicated slots, and a mid-batch dictionary change.
+tests passed on the patched revision, including `poi_slots`, a test added by
+the patch for zoom overrides, hidden and duplicated slots, and a mid-batch
+dictionary change.
 
 ```sh
 cargo test --offline --locked --test matcher --test matcher_properties \

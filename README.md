@@ -3,34 +3,58 @@
 [![CI](https://github.com/MIERUNE/ml-style-vm/actions/workflows/ci.yml/badge.svg)](https://github.com/MIERUNE/ml-style-vm/actions/workflows/ci.yml)
 [![codecov](https://codecov.io/gh/MIERUNE/ml-style-vm/graph/badge.svg)](https://codecov.io/gh/MIERUNE/ml-style-vm)
 
-A bytecode virtual machine for [MapLibre Style Spec](https://maplibre.org/maplibre-style-spec/) expressions, written in Rust.
+**ml-style-vm** is a Rust library for evaluating [MapLibre style expressions](https://maplibre.org/maplibre-style-spec/).
+It uses the same [bytecode VM](docs/how-it-works.md) on native targets and WebAssembly.
 
-Supports filters, layer properties, style validation, static analysis, and optimization.
+Compile a style once and reuse it across tiles and zoom levels. For a road
+layer, the VM tells your renderer which roads to draw, in what color and
+at what width.
 
-Runs on native targets and WebAssembly.
+Use the [`ml-style` CLI](docs/style-tools.md) to validate, inspect, migrate
+and optimize style JSON offline.
+
+[![The style hides two paths and assigns an orange line of width 6, 4 or 1 to each remaining road. The renderer draws the result.](docs/images/how-it-works/what-it-does.svg)](docs/how-it-works.md)
 
 ## Example
 
-```rust
-use ml_style_vm::{EvalContext, Feature, Object, Properties, Value, compile_filter};
-use serde_json::json;
+The road layer above excludes paths. In Rust, compile that filter once
+and test it against each feature's `class` property.
 
-let filter = compile_filter(&json!(["==", ["get", "class"], "primary"]), None).unwrap();
+```rust
+use ml_style_vm::{EvalContext, Feature, Object, Value, compile_filter_str};
+
+let filter = compile_filter_str(r#"["!=", ["get", "class"], "path"]"#, None).unwrap();
 
 let matches = |class: &str| {
     let props = Object::from_iter([("class".into(), Value::from(class))]);
-    let feature = Feature::new(Properties::Object(props.into()));
+    let feature = Feature::from_properties(props);
     let ctx = EvalContext::new(&feature);
     filter.evaluate(&ctx).is_truthy()
 };
 
 assert!(matches("primary"));
+assert!(matches("minor"));
 assert!(!matches("path"));
 ```
 
 On runtime errors, `evaluate` returns a fallback value. `try_evaluate` returns the error and its location.
 
+If your `style.json` has a layer named `roads`, run
+[`ml-style explain`](docs/style-tools.md#evaluation-plans-and-tile-inputs)
+from the repository root to see which feature properties it reads.
+
+```sh
+cargo run --locked -p ml-style -- explain style.json --layer roads
+```
+
+For the rules in the diagram, the filter reads `class` and the `line-width`
+expression reads both `class` and `width`.
+
 ## API
+
+For [JSON text](docs/usage.md#choose-a-json-entry-point), use `Style::parse_str`
+or a compiler such as `compile_filter_str`. These entry points check nesting
+before parsing. For a `serde_json::Value`, use the functions below.
 
 | Function | Description |
 | --- | --- |
@@ -42,7 +66,19 @@ On runtime errors, `evaluate` returns a fallback value. `try_evaluate` returns t
 | [`style::CompiledLayers::compile`](docs/usage.md#diagnose-layer-expressions) | Compile layers without validating the full document. |
 | [`style::validate`](docs/usage.md#validate-a-style-document) | Report errors and warnings with document paths. |
 
-For edits, keep a `StyleCompiler` and call `compiler.compile(&json)` for each revision. It returns a `Compilation` with the style and diagnostics. In this mode and with `parse_lenient`, invalid filters can leave layers unfiltered and invalid property expressions use their defaults.
+## Updating a style
+
+- For layer edits, simple GeoJSON source declarations and state defaults, use
+  [`LayerEditor::apply_edits`](docs/usage.md#apply-a-batch-of-layer-edits).
+  It applies a batch atomically and reports which layers changed.
+- For changes to other source or root settings, keep a
+  [`StyleCompiler`](docs/usage.md#compile-successive-revisions) and call
+  `compiler.compile(&json)` for each revision. It reuses unchanged programs
+  and returns a `Compilation` with the style and diagnostics.
+
+Use `Compilation::into_result()` to reject errors. If you use the fallback
+style from `Compilation::style()` or `Style::parse_lenient`, an invalid filter
+can leave a layer unfiltered and an invalid property expression can use its default.
 
 ## Performance
 
@@ -55,10 +91,10 @@ Build a `LayerPlan` once for a group of layers. Layer, property and filter plans
 | One expression or property across features | [`scan()`](docs/usage.md#evaluate-expressions-at-a-fixed-zoom) |
 | Multiple filters across zooms | [`FilterPlan`](docs/usage.md#evaluate-multiple-filters-at-a-known-zoom) |
 | Selected paint and layout properties | [`PropertyPlan`](docs/usage.md#evaluate-selected-properties) |
-| Filtered layers from one source layer | [`LayerPlan`](docs/usage.md#evaluate-a-group-of-layers) |
-| Successive style edits with diagnostics | [`StyleCompiler`](docs/usage.md#compile-successive-revisions) |
+| Visit matching layers and evaluate selected properties | [`LayerPlan`](docs/usage.md#evaluate-a-group-of-layers) |
+| Keep matching feature indices per layer for later use | [`FilterGroup` and `Matches`](docs/usage.md#retain-matches-by-layer) |
 
-The optional `archive` feature lets you cache compiled styles and expressions across runs.
+The optional [`archive` feature](docs/usage.md#cache-compiled-styles-and-expressions) lets you cache compiled styles and expressions across runs.
 Enable [`intl-collator`](docs/usage.md#locale-sensitive-comparisons) for ICU4X string comparisons with bundled locale data.
 
 ## Compatibility and limits
@@ -71,7 +107,7 @@ Validation covers a subset of v8. See [input and evaluation limits](docs/usage.m
 
 Compiled documents, expressions, layers and plans implement `Send + Sync`. Each worker owns its evaluation context and scans.
 
-The `internal-testing` and `internal-verify-vm` features and their APIs are outside SemVer guarantees.
+The [internal testing and profiling features](docs/development.md#bytecode-verification-and-testing-features) and their APIs are outside SemVer guarantees.
 
 ## Documentation
 
