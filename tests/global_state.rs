@@ -1,5 +1,5 @@
 use ml_style_vm::{
-    EvalContext, Feature, GlobalState, Properties, Value,
+    EvalContext, Feature, GlobalState, Object, Properties, Value,
     analysis::Dependencies,
     plan::FilterPlan,
     style::{CompiledLayers, Paint},
@@ -19,6 +19,32 @@ fn declarations_and_overrides_have_different_shapes() {
 }
 
 #[test]
+fn replacing_global_overrides_preserves_the_feature_its_state_and_zoom() {
+    let style = json!({"state":{"base":{"default":3}}, "layers":[{
+        "id":"road", "type":"line", "paint":{
+            "line-width":["+", ["number", ["global-state","base"]], ["number", ["feature-state","extra"], 0]]
+        }
+    }]});
+    let (layers, issues) = CompiledLayers::compile(&style);
+    assert!(issues.is_empty(), "{issues:?}");
+    let mut width = layers[0].paint(Paint::LineWidth).scan();
+    let road = Feature::default();
+    let other = Feature::default();
+    let state = Object::from_iter([("extra".into(), Value::Number(2.))]);
+    let mut ctx = EvalContext::at_zoom(12.).with_feature_with_state(&road, &state);
+    assert_eq!(width.evaluate(&ctx).as_f64(), Some(5.));
+    ctx.set_global_state(GlobalState::default().with_value("base", 6.));
+    assert_eq!(width.evaluate(&ctx).as_f64(), Some(8.));
+    ctx.set_global_state(None);
+    assert_eq!(width.evaluate(&ctx).as_f64(), Some(5.));
+    assert!(std::ptr::eq(ctx.feature().unwrap(), &road));
+    assert_eq!(ctx.globals().zoom, 12.);
+    let ctx = ctx.with_feature(&other);
+    assert!(ctx.feature_state().is_none());
+    assert_eq!(width.evaluate(&ctx).as_f64(), Some(3.));
+}
+
+#[test]
 fn prepared_properties_follow_actual_inputs_and_preserve_raw_errors() {
     let style = json!({"state":{"x":{"default":3}},"layers":[{
         "id":"road","type":"line","paint":{
@@ -30,9 +56,7 @@ fn prepared_properties_follow_actual_inputs_and_preserve_raw_errors() {
     let mut ctx = EvalContext::at_zoom(12.);
     let mut original = offset.scan();
     for state in [Some(json!({"x":0})), Some(json!({"x":-0.0})), Some(json!({"x":null})), None] {
-        let mut globals_input = ctx.globals().clone();
-        globals_input.global_state = state.map(|v| GlobalState::from_values(&v).unwrap());
-        ctx.set_globals(globals_input);
+        ctx.set_global_state(state.map(|v| GlobalState::from_values(&v).unwrap()));
         let mut scan = offset.scan();
         for z in [12., 9., 12.] {
             ctx.set_zoom(z);

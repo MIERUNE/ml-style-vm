@@ -66,6 +66,11 @@ back to the interpreter for some inputs.
 Use `EvalContext::at_zoom(z).with_feature(&feature)` to specify the camera zoom.
 Pass `f64::NAN` only when the zoom is unspecified.
 
+To supply per-feature state, use
+`EvalContext::at_zoom(z).with_feature_with_state(&feature, &state)`.
+In a loop, call `ctx.set_feature_with_state(&feature, &state)` for each pair.
+Selecting a feature with `with_feature` or `set_feature` clears prior feature state.
+
 Call `expression.scan()` or `property.scan()` once per worker. Pass the current
 `EvalContext` to each evaluation. The scan specializes composite expressions
 on first use and refreshes them when the zoom changes. Supported steps and
@@ -556,8 +561,13 @@ programs. If the declarations cannot be edited, the document is still
 available and the editor is `None`. Later edits affect the editor's
 revision. Look up a layer with `editor.layer(id)` or `editor.layer_index(id)`.
 
+For one edit, call `set_paint_property`, `set_layout_property`, `set_filter` or
+`set_layer_zoom_range`. The property setters take a typed key or its JSON name.
+Each call returns the same `LayerChanges` as a one-item batch. Use `apply_edits`
+to validate and commit several changes together.
+
 ```rust
-use ml_style_vm::style::{LayerEdit, LayerEditor};
+use ml_style_vm::style::{LayerEdit, LayerEditor, Paint};
 use serde_json::json;
 
 let style = json!({"layers": [
@@ -565,11 +575,13 @@ let style = json!({"layers": [
     {"id":"labels", "type":"symbol", "source":"s"}
 ]});
 let mut editor = LayerEditor::new(&style)?;
+let paint = editor.set_paint_property("roads", Paint::LineWidth, json!(3))?;
+assert!(paint.is_paint_only(0));
+
 let changes = editor.apply_edits([
     LayerEdit::Filter { id: "roads", filter: json!(["==", "class", "primary"]) },
     LayerEdit::ZoomRange { id: "roads", min: Some(8.), max: None },
     LayerEdit::Layout { id: "labels", property: "visibility", value: json!("none") },
-    LayerEdit::Paint { id: "roads", property: "line-width", value: json!(3) },
 ])?;
 assert_eq!(changes.edited, [0, 1]);
 assert_eq!(editor.layers()[0].min_zoom(), 8.);
@@ -776,6 +788,11 @@ The VM can also select literal arrays and fixed image names. An explicit `image`
 
 Style expressions read global state at evaluation time. For each key, the context takes precedence over the declared default. A key set to null in the context reads the declared default, as after GL JS `setGlobalStateProperty(name, null)`. A key without a value in either source yields null.
 
+Use `GlobalState::from_object` for an existing `Object` or `Arc<Object>`.
+`with_value` and `without_key` update one key and reuse the map when possible.
+Clone the snapshot first to retain the previous values for `GlobalState::changed_keys`.
+`ctx.set_global_state(None)` clears all overrides and preserves zoom and feature inputs.
+
 For a `LayerPlan`, create a fresh scan when overrides change. Individual expression and property scans read the current context on each call.
 
 ```rust
@@ -790,13 +807,14 @@ let style = json!({
 });
 let layers = CompiledLayers::compile(&style).0;
 let width = layers[0].paint(Paint::LineWidth);
-let overrides = GlobalState::from_values(&json!({"width": 6}))?;
-let ctx = EvalContext::at_zoom(12.);
+let overrides = GlobalState::default().with_value("width", 6.);
+let mut ctx = EvalContext::at_zoom(12.);
 assert_eq!(width.evaluate(&ctx).as_f64(), Some(3.));
 let mut property = width.scan();
-let ctx = ctx.with_global_state(overrides);
+ctx.set_global_state(overrides.clone());
 assert_eq!(property.evaluate(&ctx).as_f64(), Some(6.));
-# Ok::<(), ml_style_vm::ParseErrors>(())
+ctx.set_global_state(overrides.without_key("width"));
+assert_eq!(property.evaluate(&ctx).as_f64(), Some(3.));
 ```
 
 Standalone compilers bind a snapshot with `Some(&state)` and read the context at evaluation time with `None`. Choose `GlobalState::from_declarations(&style["state"])` for style defaults or `GlobalState::from_values(&values)` for a flat map. The latter preserves object values, including any field named `default`. Use `layer.is_hidden(&ctx)` to check visibility with the same inputs as the layer properties. If a filter reads global state, reuse its `FilterPlan` and create a new scan when the environment changes.
