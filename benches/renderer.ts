@@ -140,7 +140,7 @@ const header = Buffer.from(
     JSON.stringify({style, source, zoom, groups: Array.from(groups, ([name, layers]) => ({name, layers}))}),
 );
 const bytes = Buffer.concat([header, readFileSync(tile)]);
-const mod = new WebAssembly.Module(buildBenchmark('renderer', '+simd128'));
+const mod = new WebAssembly.Module(buildBenchmark('renderer', '+simd128', 'internal-testing'));
 const samples: number[][] = [];
 let js: number[] = [];
 
