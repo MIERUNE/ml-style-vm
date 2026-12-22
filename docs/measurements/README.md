@@ -49,6 +49,7 @@ numbers across runs. The [open issues](../issues/README.md) track follow-up work
 | --- | --- |
 | [Performance checks](performance-guards.md) | Allocation counts and a same-revision timing comparison |
 | [VM fallback census](vm-fallback-census.md) | Static execution paths in five real styles |
+| [VM diagnostics and filter experiments](vm-profile/README.md) | Fallback causes, executed instructions, cache hits and the effect of two-key scans on rendering time |
 | [Value layout](value-size.md) | Native and Wasm value sizes and renderer heap use |
 | [Label expressions](let-split-text-field.md) | Evaluation of `let`, `split`, `join` and `at` in labels |
 | [Scalar color evaluation](direct-color.md) | Cost of returning colors directly |
