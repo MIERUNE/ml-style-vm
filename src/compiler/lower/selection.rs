@@ -140,7 +140,10 @@ impl Lowering<'_> {
         items: &[Value],
         kind: ResultKind,
     ) -> Option<NodeId> {
-        if !(16..=MAX_INLINE_ITEMS).contains(&items.len())
+        // Membership expands into a type check and a comparison per item.
+        // Switch to the bounded ID table earlier than for index-of.
+        if !(8..=MAX_INLINE_ITEMS).contains(&items.len())
+            || (kind != Boolean && items.len() < 16)
             || self.inputs.strings.len() + items.len() > MAX_STRING_IDS
             || !items.iter().all(|v| matches!(v, Value::String(_)))
         {
