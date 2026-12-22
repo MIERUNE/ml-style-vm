@@ -62,7 +62,10 @@ the parser with the VM, so independent Style Spec comparisons still matter.
 - **Bounded model checking / SMT verification (`Kani` or Z3)**: Formally verify
   the implementation of float boundary handling in `Ranges::build` (`next_up`/`next_down` interval
   cuts, `NaN`, `-0.0`), `compare`/`same`, and zoom-interval pruning rules
-  (`constraints`) against the tree evaluator's semantics.
+  (`constraints`) against the tree evaluator's semantics. Lattice axioms and
+  exhaustive/proptest soundness over the representative IEEE 754 + property value
+  domain for `FilterConstraints` are now covered in `src/constraints/mod.rs` and
+  `tests/constraints_soundness.rs`; Kani / full-program SMT proofs remain open.
 - **Mixed-output differential tests** (implemented in `tests/filtered_rows.rs`):
   Cover filtered color and layout rows, dictionary reuse, string split/join,
   optimizer rewrites and archive restoration. See [development](../development.md#checking-evaluation-invariants).
