@@ -38,6 +38,37 @@ ABDC, BCAD, CDBA, DACB for 60 rounds per expression. Compare C to A and
 D to C within each round. On native, read the thread clock around the
 library call for each group of 65,536 evaluations.
 
+### CI results for the direct comparison
+
+The [benchmark run](https://github.com/MIERUNE/ml-style-vm/actions/runs/51109159593)
+compared `858c036` with `fc0a758` in 20 alternating pairs. The median
+paired time fell by at least 5% with a Holm-adjusted two-sided sign test
+at p ≤ 0.05 for 13 of 148 native and 30 of 152 Wasm metrics. No slower
+timing met both criteria. The compressed `styles` benchmark changed by
+−657 bytes without SIMD and +295 bytes with SIMD (`gzip -4`).
+
+| Evaluation | Native | Wasm `-simd128` | Wasm `+simd128` |
+| --- | ---: | ---: | ---: |
+| `shared/curve` | −4.16% | −4.80% | −5.88% |
+| `shared/road_width` | −5.83% | −5.39% | −5.29% |
+| `shared/step` | −8.05% | −10.89% | −17.92% |
+| `object/arithmetic` | −4.23% | +3.38% | +0.17% |
+
+Native `shared/curve` and `shared/road_width` were faster in all 20 pairs.
+Scalar Wasm `object/arithmetic` was slower in all 20, including medians of
++3.17% and +3.39% for the two run orders. Scalar Wasm `shared/road_width`
+compilation had a larger median increase (+16.67%) but was slower in only
+14 pairs. To reproduce the table, use the run's `evaluation-samples`
+artifact. In `samples.json`, take the median of `100 × (head/base − 1)`
+for each `nativeNs["default/evaluate/<case>/eval"]` and
+`wasmNs["<mode>/<case>/eval"]`. Use the `/compile` suffix for compilation.
+
+The [tile replay run](https://github.com/MIERUNE/ml-style-vm/actions/runs/51109159658)
+used a [synthetic tile of 512 features](tile-replay.md#local-runs).
+No change met both criteria across the 78 timings, and none of the
+three same-build controls raised a warning. The replay measures VM
+scans and does not establish a change in rendering time.
+
 ## Earlier implementation at `7eeba6e`
 
 An initial implementation passed a closure to a second function for each
