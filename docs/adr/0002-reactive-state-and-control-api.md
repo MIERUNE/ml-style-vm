@@ -22,7 +22,9 @@ already knows the changed fields can supply edits directly.
 | Equal declarations | Keep the compiled style without calling the VM |
 | View, state or image availability | Select consumers using [evaluation inputs](../usage.md#inspect-evaluation-inputs) and [state keys](../usage.md#select-updates-by-feature-state-key) |
 | Paint, layout, filter or zoom bounds on fixed layers | Submit one [`LayerEditor::apply_edits` batch](../usage.md#apply-a-batch-of-layer-edits) when equivalent to a fresh compile |
-| Added, removed or moved layers and sources | Proposed: structural `LayerEdit` operations in [ADR 0004](0004-structural-layer-edits.md). Until then, use `StyleCompiler` |
+| Reorder existing layers | `LayerEdit::MoveLayer` in the [ADR 0004 prototype](0004-structural-layer-edits.md) |
+| Replace inline GeoJSON data with unchanged source options | The renderer reuses compiled source options and rebuilds that source's index. See [ADR 0004](0004-structural-layer-edits.md#source-data-and-validation) |
+| Added or removed layers and sources | Use `StyleCompiler` until the remaining [structural edits](0004-structural-layer-edits.md) are available |
 | Bindings, root defaults or other structural changes | Compile the complete style with a retained [`StyleCompiler`](../usage.md#compile-successive-revisions) |
 
 For example, a legacy `ref` child inherits its parent's filter in the declared

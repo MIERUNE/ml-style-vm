@@ -25,8 +25,12 @@ Hosts can update one override with `GlobalState::with_value` or `without_key`
 and replace the snapshot with `EvalContext::set_global_state`. Pair each feature
 with its state using `with_feature_with_state` or `set_feature_with_state`.
 The renderer still owns resource requests, bucket invalidation, transition timing
-and frame boundaries. Changes to layer order remain outside this API.
-[ADR 0004](../adr/0004-structural-layer-edits.md) proposes adding them.
+and frame boundaries. The [ADR 0004](../adr/0004-structural-layer-edits.md)
+prototype supports reordering the same layers in a batch and reports
+previous positions. The renderer can replace existing inline GeoJSON
+[without recompiling layers](../measurements/structural-edits/session.md#inline-geojson-prototype-2026-12-23).
+Insertion, removal and changes to source options or declared defaults still
+require full compilation.
 See the [native measurements](../measurements/layer-edits/README.md).
 
 The [Wasm replay check](../measurements/reactive-map/README.md#bounded-replay)

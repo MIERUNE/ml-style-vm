@@ -550,7 +550,7 @@ renderer-specific token substitution.
 
 ## Apply a batch of layer edits
 
-Use `style::LayerEditor` when the layer IDs, drawing order, source bindings and
+Use `style::LayerEditor` when the layer IDs, source bindings and
 root state defaults stay fixed. The editor stores compact layer declarations
 and compiled programs. It resolves legacy `ref` inheritance once at initialization.
 Source data, including inline GeoJSON, stays with the host.
@@ -561,8 +561,8 @@ programs. If the declarations cannot be edited, the document is still
 available and the editor is `None`. Later edits affect the editor's
 revision. Look up a layer with `editor.layer(id)` or `editor.layer_index(id)`.
 
-For one edit, call `set_paint_property`, `set_layout_property`, `set_filter` or
-`set_layer_zoom_range`. The property setters and `LayerEdit` constructors take
+For one edit, call `move_layer`, `set_paint_property`, `set_layout_property`,
+`set_filter` or `set_layer_zoom_range`. The property setters and `LayerEdit` constructors take
 a typed key or its JSON name. Pass literals directly and use `json!` for expressions.
 Each call returns the same `LayerChanges` as a one-item batch. Use `apply_edits`
 to validate and commit several changes together.
@@ -586,6 +586,11 @@ let changes = editor.apply_edits([
 ])?;
 assert_eq!(changes.edited, [0, 1]);
 assert_eq!(editor.layers()[0].min_zoom(), 8.);
+
+let moved = editor.move_layer("labels", Some("roads"))?;
+assert_eq!(moved.previous_indices, [1, 0]);
+assert_eq!(editor.layer_index("labels"), Some(0));
+assert!(moved.edited.is_empty());
 # Ok::<(), ml_style_vm::Errors<ml_style_vm::style::Diagnostic>>(())
 ```
 
@@ -601,7 +606,13 @@ the previous revision usable. A batch with no changes returns empty lists.
 peers whose layout or zoom group may have changed (paint-only edits leave layout
 groups unchanged). The lists `filter_edited`, `layout_edited`, `paint_edited`
 and `zoom_edited` identify the fields that changed in the final revision.
-All lists contain indices in drawing order.
+These lists use final drawing order. Move a layer before an anchor ID or pass
+`None` to move it to the top. A move can change group leaders without
+recompiling any layers. For each valid final index `i`, use
+`changes.previous_index(i)` to locate the layer's previous resources.
+`previous_indices` is empty when the final order is unchanged. A layout
+group's first index can move even when the group's contents stay the same.
+Keep its cache identity separate from that index.
 
 Pass the edited indices for which `changes.is_paint_only(i)` is false to
 `editor.layers().filter_groups_for_layers(&indices)`. Replace every returned

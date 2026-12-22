@@ -36,6 +36,47 @@ the overlay document, 6,203 samples in 8 seconds, attributed by top of stack:
 The SipHash frames come from `serde_json`'s `preserve_order` map, not from
 this crate's hashers.
 
+## Move prototype, 2026-12-23
+
+On the same pinned 384-layer Americana input, the prototype on fc0a758
+alternates the move between indices 5 and 378. Before timing, the probe
+checks layer IDs and both group indices against a fresh editor in each
+direction. Each value below is median thread CPU in microseconds for
+60 operations after 10 warmups, in a separate invocation of the probe.
+
+| Operation | Run 1 | Run 2 | Run 3 |
+| --- | ---: | ---: | ---: |
+| Retained `StyleCompiler` | 3,311 | 3,460 | 3,348 |
+| `LayerEditor::move_layer` | 4.79 | 4.71 | 4.79 |
+
+Compare rows within this run. These timings cover the VM only.
+The [session probe](session.md) covers the transfer to the renderer.
+On macOS arm64 with Rust 1.100.1 we used a separate release binary with
+LTO and the default VM features. From the patched VM checkout, with
+`ASSETS` pointing to the styles checked below, run
+
+```sh
+bench=$(mktemp -d)
+cat > "$bench/Cargo.toml" <<EOF
+[package]
+name = "reactive-move-probe"
+version = "0.1.0"
+edition = "2024"
+[[bin]]
+name = "reactive-move-probe"
+path = "$PWD/docs/measurements/structural-edits/structural_probe.rs"
+[dependencies]
+ml-style-vm = { path = "$PWD" }
+serde_json = "=1.0.157"
+[profile.release]
+lto = true
+EOF
+cargo build --manifest-path "$bench/Cargo.toml" --release --target-dir "$bench/target"
+for pass in 1 2 3; do
+  "$bench/target/release/reactive-move-probe" "$ASSETS/americana.json"
+done
+```
+
 ## Reproduction
 
 Use the two pinned styles from the [layer edit measurement](../layer-edits/styles.sha256).
