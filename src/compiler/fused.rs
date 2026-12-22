@@ -94,6 +94,24 @@ impl FilterResult {
     }
 }
 
+// Cheap non-recursive tag for filtering out obvious mismatches before `same`.
+#[inline]
+fn node_tag(nodes: &[Op], id: NodeId) -> u8 {
+    match &nodes[id] {
+        Op::Const(_) => 0,
+        Op::Load(i, j) => 1 + ((((*i as u8) << 1) | (*j as u8)) & 31),
+        Op::Truthy { slot, .. } => 33 + (*slot as u8 & 15),
+        Op::Binary(_, _, _) => 49,
+        Op::Unary(_, _) => 50,
+        Op::If(_, _, _) => 51,
+        Op::Guard(_, _) => 52,
+        Op::Lookup(_, _) => 53,
+        Op::Lerp { .. } => 54,
+        Op::Bind { .. } => 55,
+        Op::Local => 56,
+    }
+}
+
 // Share tests only after their common path has been selected. A guard in an unused branch cannot invalidate the result.
 fn factor(arena: &Arena, mut terms: Vec<(NodeId, u32)>) -> NodeId {
     // Keep the unfactored IR as a benchmark control.
@@ -106,40 +124,55 @@ fn factor(arena: &Arena, mut terms: Vec<(NodeId, u32)>) -> NodeId {
     let mut mask = None;
     let mut accepted = 0;
     while let Some((expr, bit)) = terms.pop() {
-        if let Op::Const(n) = arena.nodes()[expr] {
-            if n != 0. {
-                accepted |= bit;
-            }
-            continue;
+        enum Action {
+            Const(f64),
+            Split(NodeId, Vec<(NodeId, u32)>, Vec<(NodeId, u32)>),
+            SingleConditional,
+            Combined(u32),
         }
-        let part = if let Some((test, a, b)) = arena.conditional(expr) {
-            let mut yes = vec![(a, bit)];
-            let mut no = vec![(b, bit)];
-            terms.retain(|(other, bit)| {
-                if let Some((c, x, y)) = arena.conditional(*other)
-                    && arena.same(test, c)
-                {
-                    yes.push((x, *bit));
-                    no.push((y, *bit));
-                    return false;
-                }
-                true
-            });
-            if yes.len() > 1 {
-                arena.branch(test, factor(arena, yes), factor(arena, no))
+        let action = {
+            let nodes = arena.nodes();
+            if let Op::Const(n) = nodes[expr] {
+                Action::Const(n)
+            } else if let Op::If(test, a, b) = nodes[expr] {
+                let test_tag = node_tag(&nodes, test);
+                let mut yes = vec![(a, bit)];
+                let mut no = vec![(b, bit)];
+                terms.retain(|(other, other_bit)| {
+                    if let Op::If(c, x, y) = nodes[*other]
+                        && node_tag(&nodes, c) == test_tag
+                        && super::same(&nodes, &nodes[test], &nodes[c])
+                    {
+                        yes.push((x, *other_bit));
+                        no.push((y, *other_bit));
+                        return false;
+                    }
+                    true
+                });
+                if yes.len() > 1 { Action::Split(test, yes, no) } else { Action::SingleConditional }
             } else {
-                arena.branch(expr, arena.lit(bit as f64), arena.lit(0.))
+                let expr_tag = node_tag(&nodes, expr);
+                let mut bits = bit;
+                terms.retain(|(other, other_bit)| {
+                    if node_tag(&nodes, *other) == expr_tag && super::same(&nodes, &nodes[expr], &nodes[*other]) {
+                        bits |= other_bit;
+                        return false;
+                    }
+                    true
+                });
+                Action::Combined(bits)
             }
-        } else {
-            let mut bits = bit;
-            terms.retain(|(other, other_bit)| {
-                if arena.same(expr, *other) {
-                    bits |= other_bit;
-                    return false;
+        };
+        let part = match action {
+            Action::Const(n) => {
+                if n != 0. {
+                    accepted |= bit;
                 }
-                true
-            });
-            arena.branch(expr, arena.lit(bits as f64), arena.lit(0.))
+                continue;
+            }
+            Action::Split(test, yes, no) => arena.branch(test, factor(arena, yes), factor(arena, no)),
+            Action::SingleConditional => arena.branch(expr, arena.lit(bit as f64), arena.lit(0.)),
+            Action::Combined(bits) => arena.branch(expr, arena.lit(bits as f64), arena.lit(0.)),
         };
         mask = Some(match mask {
             None => part,

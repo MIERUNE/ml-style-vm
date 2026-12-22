@@ -337,7 +337,7 @@ impl Expr {
     }
 
     pub(crate) fn each_child(&self, mut visit: impl FnMut(&Expr)) {
-        let _ = self.try_each_child(|child| {
+        let _ = self.try_each_child_dyn(&mut |child| {
             visit(child);
             Some(())
         });
@@ -346,15 +346,28 @@ impl Expr {
     /// Visit immediate children in source order until the visitor returns None.
     /// Bindings are visited at their let expression, never through a var reference.
     pub(crate) fn try_each_child(&self, mut visit: impl FnMut(&Expr) -> Option<()>) -> Option<()> {
+        self.try_each_child_dyn(&mut visit)
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn try_each_child_dyn(&self, visit: &mut dyn FnMut(&Expr) -> Option<()>) -> Option<()> {
         // Keep the children of Let and Coalesce in sync with find_zoom_curve,
         // which visits them directly to preserve diagnostic priority.
         match &self.node {
             Node::Literal(_) | Node::Var { .. } | Node::GlobalState(_) | Node::Within(_) | Node::Distance { .. } => {}
-            Node::Compound { args, .. } => args.iter().try_for_each(visit)?,
+            Node::Compound { args, .. } => {
+                for e in args {
+                    visit(e)?;
+                }
+            }
             Node::Assertion { args, .. }
             | Node::Coercion { args, .. }
             | Node::Coalesce(args)
-            | Node::Semiliteral(args) => args.iter().try_for_each(visit)?,
+            | Node::Semiliteral(args) => {
+                for e in args {
+                    visit(e)?;
+                }
+            }
             Node::Let { bindings, result } => {
                 for binding in bindings {
                     visit(&binding.expression)?;
@@ -393,16 +406,22 @@ impl Expr {
             }
             Node::Match { input, outputs, otherwise, .. } => {
                 visit(input)?;
-                outputs.iter().try_for_each(&mut visit)?;
+                for e in outputs {
+                    visit(e)?;
+                }
                 visit(otherwise)?;
             }
             Node::Step { input, outputs, .. } => {
                 visit(input)?;
-                outputs.iter().try_for_each(visit)?;
+                for e in outputs {
+                    visit(e)?;
+                }
             }
             Node::Interpolate(n) => {
                 visit(&n.input)?;
-                n.outputs.iter().try_for_each(visit)?;
+                for e in &n.outputs {
+                    visit(e)?;
+                }
             }
             Node::Comparison { lhs, rhs, collator, .. } => {
                 visit(lhs)?;

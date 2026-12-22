@@ -471,3 +471,65 @@ fn borrowed_inputs_preserve_presence_geometry_and_suffix_indices() {
         }
     }
 }
+
+#[test]
+fn depth_two_dispatch_matches_scalar_evaluation() {
+    use ml_style_vm::{compile_filter, plan::FilterPlan};
+    use std::sync::Arc;
+
+    let classes = ["motorway", "primary", "secondary", "tertiary", "residential"];
+    let brunnels = ["bridge", "tunnel", "ford", "none"];
+    let mut filters = Vec::new();
+    for class in classes {
+        for brunnel in brunnels {
+            for rank in 0..4 {
+                filters.push(Arc::new(
+                    compile_filter(
+                        &json!([
+                            "all",
+                            ["==", ["get", "class"], class],
+                            ["==", ["get", "brunnel"], brunnel],
+                            [">=", ["get", "rank"], rank]
+                        ]),
+                        None,
+                    )
+                    .unwrap(),
+                ));
+            }
+        }
+        // A filter sharing only the outer key must stay in the parent group.
+        filters.push(Arc::new(compile_filter(&json!(["==", ["get", "class"], class]), None).unwrap()));
+    }
+    // A filter matching no dispatch key stays in `common`.
+    filters.push(Arc::new(compile_filter(&json!([">=", ["get", "rank"], 2]), None).unwrap()));
+
+    let plan = FilterPlan::new(&filters);
+    let mut scan = plan.scan(&Environment::at_zoom(14.));
+    assert_eq!(scan.dispatch_key(), Some("class"));
+
+    let mut actual = vec![false; filters.len()];
+    for class in [Some("motorway"), Some("primary"), Some("rail"), None] {
+        for brunnel in [Some("bridge"), Some("tunnel"), Some("other"), None] {
+            for rank in [None, Some(-1.), Some(1.), Some(3.)] {
+                let mut props = ml_style_vm::Object::default();
+                if let Some(c) = class {
+                    props.insert("class".into(), Value::String(c.into()));
+                }
+                if let Some(b) = brunnel {
+                    props.insert("brunnel".into(), Value::String(b.into()));
+                }
+                if let Some(r) = rank {
+                    props.insert("rank".into(), Value::Number(r));
+                }
+                let feature = Feature::new(ml_style_vm::Properties::Object(Arc::new(props)))
+                    .with_geometry_type(GeometryType::LineString);
+                scan.evaluate(&feature, &mut actual);
+                let ctx = EvalContext::at_zoom(14.).with_feature(&feature);
+                for (i, filter) in filters.iter().enumerate() {
+                    let expected = matches!(filter.evaluate(&ctx), Value::Bool(true));
+                    assert_eq!(actual[i], expected, "mismatch at filter {i} ({class:?}, {brunnel:?}, {rank:?})");
+                }
+            }
+        }
+    }
+}
