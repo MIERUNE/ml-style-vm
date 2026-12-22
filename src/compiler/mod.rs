@@ -395,6 +395,25 @@ pub(super) fn dispatch_local(
     dispatch_with(expression, ctx, ctx.environment.globals.zoom, expression.compiled.as_deref(), palette, local)
 }
 
+// A caller or row cache may still own the previous label. Never copy it
+// just to overwrite its contents or change a shared result.
+pub(crate) fn refill_label(expression: &super::Expression, ctx: &EvalContext, previous: &mut Value) -> bool {
+    let Value::Formatted(arc) = previous else { return false };
+    let Some(label::Label::Sections(parts)) = expression.label.as_deref() else { return false };
+    let Some(props) = ctx.properties() else { return false };
+    let Some(out) = Arc::get_mut(arc) else { return false };
+    if label::sections::refill(parts, props, out).is_none() {
+        return false;
+    }
+    count(2);
+    count(3);
+    #[cfg(feature = "internal-filter-profile")]
+    crate::filter_profile::update(|p| p.label_calls += 1);
+    #[cfg(feature = "internal-verify-vm")]
+    label::verify(arc, expression.eval_tree(ctx).unwrap());
+    true
+}
+
 // Keep label handling out of the Wasm dispatcher to reduce code size.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn dispatch_label(

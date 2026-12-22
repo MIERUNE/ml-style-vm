@@ -274,3 +274,24 @@ fn matcher_fallback_borrows_input_rows() {
     });
     assert!(bytes < rows.len(), "unexpected per-row allocation: {bytes} bytes");
 }
+
+#[test]
+fn multi_section_scan_reuses_unshared_storage() {
+    let expr = compile_expression(
+        &json!(["format",["get","a"],{"font-scale":1.5},"\n",["get","b"],{}]),
+        &json!({"type":"formatted"}),
+        None,
+    )
+    .unwrap();
+    let mut scan = expr.scan();
+    let features = ["road", "path"].map(|a| {
+        let Value::Object(props) = Value::from_json(&json!({"a":a,"b":"text"})) else { unreachable!() };
+        Feature::new(Properties::Object(props))
+    });
+    let (count, _) = measure("multi-section scan", || {
+        for i in 0..10000 {
+            black_box(scan.evaluate(&EvalContext::new(&features[i % 2])));
+        }
+    });
+    assert_eq!(count, 0);
+}
