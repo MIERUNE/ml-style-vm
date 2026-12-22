@@ -63,6 +63,7 @@ mod wasm {
         fn finish();
         fn verify();
         fn begin_heap_pass(mode: Mode) -> bool;
+        fn begin_transfer_pass() -> bool;
         fn allocated(mode: Mode, stage: usize, calls: usize, bytes: usize);
         fn sample(mode: Mode, decode: f64, select: f64, geometry: f64, paint: f64, total: f64);
     }
@@ -296,6 +297,10 @@ mod wasm {
             if unsafe { begin_heap_pass(mode) } {
                 pass(mode, false, false);
             }
+        }
+        // Queuing owned payloads across tiles would distort the heap samples.
+        if experiment == 2 && unsafe { begin_transfer_pass() } {
+            pass(Mode::LastUse, false, false);
         }
     }
 }

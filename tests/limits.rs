@@ -627,6 +627,25 @@ fn stack_safe_json_str_entry_points_reject_adversarial_nesting_and_match_value_a
         style::{DiagnosticCode, Style},
     };
 
+    fn check_json_error(text: &str, expected: &str) {
+        let style_error = Style::parse_str(text).unwrap_err();
+        assert_eq!(style_error.len(), 1);
+        assert_eq!(style_error[0].code, DiagnosticCode::Structure);
+        assert!(style_error[0].path.is_empty());
+        assert!(style_error[0].message.contains(expected), "{}", style_error[0].message);
+        assert_eq!(Style::parse_lenient_str(text).unwrap_err(), style_error);
+        assert_eq!(Style::parse_lenient_with_editor_str(text).err().unwrap(), style_error);
+
+        let spec = json!({"type": "number"});
+        let errors = compile_expression_str(text, &spec, None).unwrap_err();
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].path.is_empty());
+        assert_eq!(errors[0].message, style_error[0].message);
+        assert_eq!(compile_property_expression_str(text, &spec, None).unwrap_err(), errors);
+        assert_eq!(compile_filter_str(text, None).unwrap_err(), errors);
+        assert_eq!(compile_filter_expression_str(text, None).unwrap_err(), errors);
+    }
+
     // Run adversarial 100,000-level nesting on a tight 256 KiB stack to prove O(1) stack usage.
     #[cfg(not(target_arch = "wasm32"))]
     std::thread::Builder::new()
@@ -635,35 +654,9 @@ fn stack_safe_json_str_entry_points_reject_adversarial_nesting_and_match_value_a
             let deep_arrays = format!("{}{}", "[".repeat(100_000), "]".repeat(100_000));
             let deep_objects = format!("{}{}{}", r#"{"a":"#.repeat(100_000), "0", "}".repeat(100_000));
             let unbalanced_deep = format!("{}{}", "]".repeat(500), "[".repeat(128));
-            let spec = json!({"type": "number"});
 
             for payload in [&deep_arrays, &deep_objects, &unbalanced_deep] {
-                let err = Style::parse_str(payload).unwrap_err();
-                assert_eq!(err[0].code, DiagnosticCode::Structure);
-                assert!(err[0].message.contains("127 levels of nesting"), "{}", err[0].message);
-
-                assert!(Style::parse_lenient_str(payload).unwrap_err()[0].message.contains("127 levels of nesting"));
-                assert!(
-                    Style::parse_lenient_with_editor_str(payload).err().unwrap()[0]
-                        .message
-                        .contains("127 levels of nesting")
-                );
-                assert!(
-                    compile_expression_str(payload, &spec, None).unwrap_err()[0]
-                        .message
-                        .contains("127 levels of nesting")
-                );
-                assert!(
-                    compile_property_expression_str(payload, &spec, None).unwrap_err()[0]
-                        .message
-                        .contains("127 levels of nesting")
-                );
-                assert!(compile_filter_str(payload, None).unwrap_err()[0].message.contains("127 levels of nesting"));
-                assert!(
-                    compile_filter_expression_str(payload, None).unwrap_err()[0]
-                        .message
-                        .contains("127 levels of nesting")
-                );
+                check_json_error(payload, "127 levels of nesting");
             }
         })
         .unwrap()
@@ -691,10 +684,8 @@ fn stack_safe_json_str_entry_points_reject_adversarial_nesting_and_match_value_a
 
     // Malformed JSON reports a clean structure/parse error without panicking.
     let bad = r#"{"version": 8, "layers": ["#;
-    let err = Style::parse_str(bad).unwrap_err();
-    assert_eq!(err[0].code, DiagnosticCode::Structure);
-    assert!(err[0].message.starts_with("Invalid JSON:"), "{}", err[0].message);
-    assert!(compile_filter_str("[1, 2", None).unwrap_err()[0].message.starts_with("Invalid JSON:"));
+    check_json_error(bad, "Invalid JSON:");
+    check_json_error("[1, 2", "Invalid JSON:");
 
     // Valid style and filter equivalence across all `*_str` entry points.
     let style_str = r#"{

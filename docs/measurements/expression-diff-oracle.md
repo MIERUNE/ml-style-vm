@@ -48,6 +48,13 @@ On macOS arm64, Node 26.13.0 and Rust 1.100.1 both returned
 The second witness sliced `[1,2,3,4]` starting at `acos(cos(n / n))` with
 `n = -2.5`. Truncating the angle gave index 0 in Rust and 1 in JS on Ubuntu.
 
+[The Ubuntu run on 93979e8](https://github.com/MIERUNE/ml-style-vm/actions/runs/51078842047/job/157718320905)
+found the same boundary inside `upcase(slice(typeof(n), acos(cos(obj.k))))`.
+With `n = 0` and `obj.k = 1`, index 0 produced `NUMBER` and index 1 produced
+`UMBER`. The original classifier checked only a top-level slice. Replay now
+walks expression arguments, skips literal data and replaces one bound's
+angle at a time while preserving the enclosing expression.
+
 The replay labels a difference `slice-angle-rounding` only after checking
 equal input to the trigonometric calculation, an observed one-ULP difference
 that crosses the integer boundary (or changes the parity test at 1 with a
