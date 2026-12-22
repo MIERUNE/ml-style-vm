@@ -356,3 +356,30 @@ loop above with `"$work/updated"` in place of `"$PWD"`. Set
 `ML_STYLE_BENCH_SAMPLE=1` for Cargo and build both `--bench styles` and
 `--bench evaluate`. Keep separate target directories for each revision.
 Measure only the `styles` artifact.
+
+## Reusing section output across features
+
+A scan can refill the previous label while it owns that label exclusively.
+Retaining an output or caching a row keeps the old value intact and can
+prevent reuse. The probe drops each result before advancing to the next
+feature. It measures neither retained outputs nor rendering.
+
+For the [integrated evaluator](#integrated-evaluator) comparison, follow
+[reproduction](#reproduction) with `a8be1e8` in place of `fc0a758`. Use
+the default width and compare the `let` rows. On 2026-12-23, macOS arm64,
+Rust 1.100.1, release LTO, six alternating pairs of fresh processes
+gave the following times in ns per label. Each number is the median
+reported by one process.
+
+| Pair | Object before | Object reuse | Tags before | Tags reuse |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 96.8 | 32.4 | 99.4 | 33.4 |
+| 2 | 94.8 | 32.3 | 97.5 | 33.4 |
+| 3 | 98.9 | 31.5 | 98.3 | 32.3 |
+| 4 | 94.5 | 31.6 | 96.3 | 32.3 |
+| 5 | 100.2 | 31.6 | 97.0 | 32.6 |
+| 6 | 95.1 | 31.6 | 97.3 | 33.1 |
+
+Run `cargo test --locked --test allocations multi_section_scan -- --nocapture`
+to check the separate two-field workload. It made zero allocation requests
+over 10,000 calls after warmup. Longer strings can still grow the buffers.

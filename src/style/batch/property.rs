@@ -562,6 +562,13 @@ impl PropertyRows<'_> {
                 *dst = v.clone();
                 continue;
             }
+            if matches!(dst, Value::Formatted(_))
+                && program.shared.is_none()
+                && matches!(program.memo, Memo::None)
+                && crate::compiler::refill_label(&program.expr, ctx, dst)
+            {
+                continue;
+            }
             let state = &mut self.states[i];
             // Reclaim an unshared Color slot from the previous row before
             // overwriting it so continuous color ramps do not allocate per feature.

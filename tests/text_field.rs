@@ -275,3 +275,48 @@ fn property_plan_does_not_cache_host_callback_text_fields() {
     // Two outputs * 3 evaluations = 6 host callback invocations (never deduped or memoized).
     assert_eq!(calls.load(Ordering::Relaxed), 6);
 }
+
+#[test]
+fn section_scans_preserve_retained_labels_and_recover_after_fallback() {
+    let input = json!(["format", ["get", "a"], {"font-scale":1.5}, "\n",
+        ["case", ["==", ["get", "a"], ["get", "b"]], "", ["coalesce", ["get", "b"], ""]],
+        {"font-scale":0.75}]);
+    let style = Style::parse_lenient(json!({"version":8, "layers":[
+        {"id":"labels","type":"symbol","layout":{"text-field":input}}
+    ]}));
+    let field = style.layers()[0].layout(Layout::TextField);
+    let expr = field.as_expression().unwrap();
+    let plan = PropertyPlan::new([field]);
+    let env = Environment::at_zoom(14.);
+    let mut rows = plan.scan(&env);
+    let mut scan = expr.scan();
+    let mut held = Vec::new();
+    for (i, data) in [
+        json!({"a":"山","b":"Mountain"}),
+        json!({"a":"A","b":"A"}),
+        json!({"a":"x".repeat(20000),"b":"B"}),
+        json!({"b":"B"}),
+        json!({"a":"X","b":12}),
+        json!({"a":null,"b":""}),
+        json!({"a":"end","b":"last"}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for feature in [object_feature(&data), tag_feature(&data)] {
+            let ctx = EvalContext::at_zoom(14.).with_feature(&feature);
+            let expected = expr.evaluate(&ctx);
+            let actual = scan.evaluate(&ctx);
+            let row = &rows.evaluate(&feature)[0];
+            assert!(actual.structural_eq(&expected));
+            assert!(row.structural_eq(&expected));
+            if i == 0 {
+                held.push((actual, row.clone(), expected));
+            }
+        }
+    }
+    for (actual, row, expected) in held {
+        assert!(actual.structural_eq(&expected));
+        assert!(row.structural_eq(&expected));
+    }
+}
