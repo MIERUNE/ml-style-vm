@@ -78,7 +78,7 @@ numeric interpolations share compiled intervals across scans.
 
 Use `Expression::try_evaluate` for runtime errors and `Expression::evaluate` for fallback values. Inspect `is_feature_constant`, `is_zoom_constant` and `needs_geometry` when planning evaluation. Other inputs such as feature state and available images can also affect results.
 
-`PropValue` and `ExpressionScan` also provide `try_evaluate`. They return expression errors directly. For enum properties, an unknown string result produces a runtime error at the expression root. The ordinary evaluator returns the property default. A legacy function that selects its own default returns that value in `Ok`.
+`PropertyValue` and `ExpressionScan` also provide `try_evaluate`. They return expression errors directly. For enum properties, an unknown string result produces a runtime error at the expression root. The ordinary evaluator returns the property default. A legacy function that selects its own default returns that value in `Ok`.
 
 When supplying a property specification to `compile_expression` or `compile_property_expression`, keep numeric defaults and numeric array elements within the inclusive `minimum` and `maximum` bounds. Errors point to `default` or the offending array element.
 
@@ -111,7 +111,7 @@ layers, use a `PropertyPlan` or `LayerPlan` to share work across expressions.
 
 ## Inspect evaluation inputs
 
-Use `PropValue::from` to wrap a `Value` or `Expression`. Passing an
+Use `PropertyValue::from` to wrap a `Value` or `Expression`. Passing an
 `Arc<Expression>` shares the compiled program. The accessors `as_literal()`
 and `as_expression()` borrow the underlying value when available. Both can
 return `None` for a legacy function. Use `evaluate()` for all three forms.
@@ -121,7 +121,7 @@ property was written in the original JSON.
 
 Use `property.evaluate(&ctx)` to supply the same feature state, image lookup, and globals as a prepared property. A constant property may still read the sprite dictionary. `is_input_independent()` checks whether a property or expression requires any external evaluation input.
 
-`Expression::dependencies()` and `PropValue::dependencies()` return a set of inputs collected at compile time. The set includes all branches and let bindings. It includes global state reads in styles, even when the style declares defaults.
+`Expression::dependencies()` and `PropertyValue::dependencies()` return a set of inputs collected at compile time. The set includes all branches and let bindings. It includes global state reads in styles, even when the style declares defaults.
 
 ```rust
 use ml_style_vm::{analysis::Dependencies as D, compile_filter};
@@ -242,7 +242,7 @@ assert_eq!(changed, ["width"]);
 ```
 
 Use `Expression::global_state_keys()` for a filter or expression and
-`PropValue::global_state_keys()` to select individual properties. These
+`PropertyValue::global_state_keys()` to select individual properties. These
 sets include every branch and binding, even when compilation fixed the
 value of a global. The host decides which resources to rebuild. Runtime
 dependency flags still describe the inputs needed for evaluation.
@@ -250,7 +250,7 @@ dependency flags still describe the inputs needed for evaluation.
 ### Select updates by feature state key
 
 Call `Layer::feature_state_keys()` to find which feature-state keys a layer's
-paint properties read, or `PropValue::feature_state_keys()` and
+paint properties read, or `PropertyValue::feature_state_keys()` and
 `Expression::feature_state_keys()` for individual properties and expressions.
 A computed key or an uncompiled layer declaration yields `PropertyKeys::All`,
 for which `contains` is always true.
@@ -270,7 +270,7 @@ assert!(layer.paint("line-width").feature_state_keys().contains("hover"));
 
 ### Find the feature properties a style reads
 
-`Expression::property_keys()` and `PropValue::property_keys()` inspect compiled expressions, filters and legacy functions on demand. `Layer::property_keys()` also includes paint, layout and token substitution in `text-field` and `icon-image`. Use `PropertyKeys::for_layers` to combine selected layers, or query a document by source, source layer and a half-open range of style zooms.
+`Expression::property_keys()` and `PropertyValue::property_keys()` inspect compiled expressions, filters and legacy functions on demand. `Layer::property_keys()` also includes paint, layout and token substitution in `text-field` and `icon-image`. Use `PropertyKeys::for_layers` to combine selected layers, or query a document by source, source layer and a half-open range of style zooms.
 
 ```rust
 use ml_style_vm::{analysis::PropertyKeys, style::Style};
@@ -360,7 +360,7 @@ If either method returns `None`, evaluate the filter normally for that decision.
 
 For a hash index, convert each required literal with `PropertyRef::from(equality.value).equality_key()`. Fall back to evaluation for literals without a key. Look up features with `properties.get(equality.key).unwrap_or(PropertyRef::Null).equality_key()`. Only compare keys when both are present. Keep the original property values for result caches.
 
-For MVT input, `Expression::scan()`, `PropValue::scan()`, and `FilterPlan::scan(&env)` keep dictionary mappings local to the caller. Create one scan per worker and reuse it across features. A change of dictionary rebuilds the mapping. For a single evaluation, call `evaluate` directly. `FilterPlan::evaluate_many` already uses local mappings.
+For MVT input, `Expression::scan()`, `PropertyValue::scan()`, and `FilterPlan::scan(&env)` keep dictionary mappings local to the caller. Create one scan per worker and reuse it across features. A change of dictionary rebuilds the mapping. For a single evaluation, call `evaluate` directly. `FilterPlan::evaluate_many` already uses local mappings.
 
 The plan selects active zoom steps before generating batch code. It also uses necessary conditions to skip impossible filters and, when enough filters require distinct values of a property, tests only the matching group and the common filters. `scan.dispatch_key()` reports that property. For per-feature state, use `scan.evaluate_with_state(feature, state, &mut results)`. The bulk operation evaluates features without feature state. `evaluate` returns the number of decisions made without individual evaluation.
 
@@ -821,7 +821,7 @@ Standalone compilers bind a snapshot with `Some(&state)` and read the context at
 
 ### Zoom curves and legacy functions
 
-`PropValue::curve()` returns an `analysis::ZoomCurve`. For legacy composite functions, it reports linear interpolation between zoom stops to match how GL JS blends sampled symbol sizes. This applies regardless of how the function selects a value within each zoom table. Use `PropValue::evaluate()` for the property value at a particular zoom. It uses the function's declared `base`.
+`PropertyValue::curve()` returns an `analysis::ZoomCurve`. For legacy composite functions, it reports linear interpolation between zoom stops to match how GL JS blends sampled symbol sizes. This applies regardless of how the function selects a value within each zoom table. Use `PropertyValue::evaluate()` for the property value at a particular zoom. It uses the function's declared `base`.
 
 `convert_function` returns `Result<serde_json::Value, ParseErrors>`. Numeric labels such as `1` and `1.0` refer to the same stop. Conversion merges repeated labels with identical outputs and reports conflicting outputs at the repeated label. Use `Style::parse` to evaluate the original numeric curve when a repeated stop represents a discontinuity.
 

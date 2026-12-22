@@ -1,5 +1,5 @@
 use ml_style_vm::{
-    Expression, PropValue, Value,
+    Expression, PropertyValue, Value,
     analysis::Dependencies as D,
     analysis::ExecutionPath,
     analysis::PropertyKeys,
@@ -59,7 +59,7 @@ fn explain(expression: &Expression) -> J {
     })
 }
 
-fn property(p: &PropValue) -> J {
+fn property(p: &PropertyValue) -> J {
     if let Some(expr) = p.as_expression() {
         explain(expr)
     } else if let Some(value) = p.as_literal() {

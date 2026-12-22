@@ -206,7 +206,7 @@ fn scans_preserve_raw_errors_and_property_defaults() {
     let feature = ml_style_vm::Feature::default();
     let ctx = EvalContext::at_zoom(12.).with_feature(&feature);
     let mut scan = expr.scan();
-    let property = ml_style_vm::PropValue::from(expr.clone());
+    let property = ml_style_vm::PropertyValue::from(expr.clone());
     let mut fixed = property.scan();
     let error = expr.try_evaluate(&ctx).unwrap_err();
     assert_eq!(scan.try_evaluate(&ctx).unwrap_err(), error);

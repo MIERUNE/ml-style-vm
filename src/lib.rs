@@ -127,7 +127,7 @@ pub mod internal_testing {
     pub use crate::style::batch::matcher::{Matcher, MatcherError, MatcherScan};
     #[cfg(feature = "internal-testing")]
     pub use crate::style::batch::property::columns::{
-        PaintColumn, PaintComponent, PaintMode, write_paint_columns, write_paint_rows,
+        PaintColumn, PaintComponent, PaintMode, PaintScan, write_paint_columns, write_paint_rows,
     };
 }
 mod compound;
@@ -195,7 +195,7 @@ pub use expr::{
 };
 pub use filter::compile_filter;
 pub use parse::ParseError;
-pub use property::PropValue;
+pub use property::PropertyValue;
 pub use value::{Object, Value};
 
 use alloc::string::{String, ToString};

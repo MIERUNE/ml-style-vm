@@ -235,7 +235,7 @@ fn null_uses_defaults_without_erasing_the_declaration() {
     let compiler = LayerCompiler::new(&style);
     let (layers, diagnostics) = compiler.compile_with_diagnostics();
     assert!(diagnostics.is_empty());
-    let eval = |p: &PropValue| p.evaluate(&crate::EvalContext::at_zoom(0.)).to_json();
+    let eval = |p: &PropertyValue| p.evaluate(&crate::EvalContext::at_zoom(0.)).to_json();
     for key in [Paint::LineWidth, Paint::LineColor] {
         assert_eq!(layers[0].data.paint.declared(key), Some(Declared::Null));
         assert_eq!(layers[1].data.paint.declared(key), None);
@@ -405,7 +405,7 @@ fn sharing_keys_compare_definitions_as_written() {
 
 #[test]
 fn programs_are_shared_within_one_compilation_and_declaration() {
-    fn expr(v: &PropValue) -> &Expression {
+    fn expr(v: &PropertyValue) -> &Expression {
         v.as_expression().unwrap()
     }
     let road = json!({
@@ -663,7 +663,7 @@ fn properties_are_found_by_key_or_by_name() {
         {"id": "e", "type": "fill-extrusion", "paint": {"fill-extrusion-height": 7}}
     ]});
     let ls = LayerCompiler::with_spec(&style, &table).compile();
-    let at = |p: &PropValue| p.evaluate(&crate::EvalContext::at_zoom(0.0)).as_f64();
+    let at = |p: &PropertyValue| p.evaluate(&crate::EvalContext::at_zoom(0.0)).as_f64();
     assert_eq!(
         (at(&ls[0].data.paint["line-glow"]), ls[0].data.paint.declared("line-glow")),
         (Some(5.0), Some(Declared::Value))

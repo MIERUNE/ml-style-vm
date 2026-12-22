@@ -31,6 +31,12 @@ that compute opacity or line geometry in f64 can preserve that precision
 with borrowed bucket rows. Keep the prototype behind `internal-testing` while
 checking end-to-end drawing, worker transfer and internal copy costs.
 
+[Reusing a paint scan across buckets](../measurements/composite-endpoints.md#reusing-a-paint-scan-across-buckets)
+reduced native composite paint time by 1.84–2.17% across the two Americana
+tiles in either order. Allocation requests fell from 1,351 to 1,068–1,113.
+The renderer still needs to select only drawable rows and measure the
+cost of mapping those results back to geometry.
+
 P2 update (2026-12-21, [state-update.md](../measurements/state-update.md)): literal
 `feature-state` VM compilation (PR #57), per-layer `global-state` and `feature-state`
 key extraction (PRs #71, #73), `PropertyPlan::dependencies()` (PR #76), and

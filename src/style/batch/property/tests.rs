@@ -21,7 +21,7 @@ fn typed_constant_outputs_require_shared_values_for_reuse() {
                 locale: None,
             })),
         ]
-        .map(PropValue::from)
+        .map(PropertyValue::from)
     };
     let original = constants();
     let plan = PropertyPlan::new(&original);

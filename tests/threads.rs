@@ -84,7 +84,7 @@ fn shared_expressions_match_sequential_results() {
 #[test]
 fn traits() {
     use ml_style_vm::{
-        ExpressionScan, GlobalState, ParseErrors, PropValue,
+        ExpressionScan, GlobalState, ParseErrors, PropertyValue,
         plan::{FilterPlan, LayerPlan, PropertyPlan},
         source::Source,
         style::{Compilation, Layer, Style, StyleCompiler},
@@ -106,7 +106,7 @@ fn traits() {
     share::<PropertyPlan>();
     share::<Source>();
     share::<ParseErrors>();
-    share::<PropValue>();
+    share::<PropertyValue>();
 }
 
 #[test]

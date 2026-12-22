@@ -22,7 +22,7 @@ fn main() {
         for (i, l) in layers.iter().enumerate() {
             // Source: every feature-dependent value without zoom, plus composite layout (one zoom in GL JS).
             // Composite: paint values that also vary with zoom; GL JS packs both endpoints for these.
-            let dynamic = |v: &&ml_style_vm::PropValue| !v.is_feature_constant();
+            let dynamic = |v: &&ml_style_vm::PropertyValue| !v.is_feature_constant();
             let c: Vec<_> = l.paint_properties().values().filter(dynamic).filter(|v| !v.is_zoom_constant()).collect();
             let s: Vec<_> = l.paint_properties().values().filter(dynamic).filter(|v| v.is_zoom_constant())
                 .chain(l.layout_properties().values().filter(dynamic)).collect();

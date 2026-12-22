@@ -1,5 +1,5 @@
 use ml_style_vm::{
-    EvalContext, Feature, Globals, Object, PropValue, Properties, TagTable, Value, plan::LayerPlan, style::*,
+    EvalContext, Feature, Globals, Object, Properties, PropertyValue, TagTable, Value, plan::LayerPlan, style::*,
 };
 use serde_json::{Value as J, json};
 use std::sync::Arc;
@@ -44,7 +44,7 @@ fn plan_error_identifies_the_first_missing_output_in_input_order() {
     assert!(error.to_string().contains("line-cap"));
 }
 
-fn same(a: &PropValue, b: &PropValue) -> bool {
+fn same(a: &PropertyValue, b: &PropertyValue) -> bool {
     matches!((a.as_expression(),b.as_expression()),(Some(x),Some(y)) if std::ptr::eq(x,y))
 }
 #[test]

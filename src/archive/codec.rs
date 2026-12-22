@@ -64,7 +64,7 @@ pub(crate) struct Writer {
     programs: Ids<Program>,
     expressions: Ids<Expression>,
     curves: Ids<InterpolateNode>,
-    defaults: Ids<[Option<PropValue>]>,
+    defaults: Ids<[Option<PropertyValue>]>,
 }
 impl Writer {
     pub(crate) fn put<T: Wire>(&mut self, v: &T) -> Result<()> {
@@ -129,7 +129,7 @@ pub(super) struct Tables {
     pub strings: Vec<Arc<str>>,
     pub expressions: Vec<Arc<Expression>>,
     pub programs: Vec<Arc<Program>>,
-    pub defaults: Vec<Arc<[Option<PropValue>]>>,
+    pub defaults: Vec<Arc<[Option<PropertyValue>]>>,
     pub curves: Vec<Arc<InterpolateNode>>,
     pub bindings: Vec<Arc<Expr>>,
     arrays: Vec<Arc<[crate::Value]>>,
@@ -226,7 +226,7 @@ impl Tables {
             EXPRESSION => read!(expressions, Expression),
             Tag::Tape => read!(tapes, crate::compiler::Tape),
             PROGRAM => read!(programs, Program),
-            DEFAULTS => read!(defaults, Vec<Option<PropValue>>),
+            DEFAULTS => read!(defaults, Vec<Option<PropertyValue>>),
             INTERPOLATION => read!(curves, InterpolateNode),
             BINDING => read!(bindings, Expr),
             ARRAY => read!(arrays, Vec<crate::Value>),
@@ -488,7 +488,7 @@ impl Wire for Arc<Expression> {
 }
 shared!(Program, PROGRAM, programs, Writer::put);
 shared!(InterpolateNode, INTERPOLATION, curves, Writer::put);
-shared!([Option<PropValue>], DEFAULTS, defaults, sequence);
+shared!([Option<PropertyValue>], DEFAULTS, defaults, sequence);
 shared!(Expr, BINDING, bindings, Writer::put);
 // Value::strict_eq observes array and object identity, including between
 // constants stored in the VM and the equivalent literal in the tree.

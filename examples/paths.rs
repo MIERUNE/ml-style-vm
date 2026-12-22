@@ -1,7 +1,7 @@
 //! Inspect static execution paths in a style without evaluating any features.
 //! With internal-filter-profile, pass --zoom Z before the files to inspect prepared scans.
 use ml_style_vm::{
-    Expression, PropValue,
+    Expression, PropertyValue,
     internal_testing::{Backend, backend},
     style::{CompiledLayers, Declared},
 };
@@ -70,7 +70,7 @@ impl Paths {
         }
     }
 
-    fn property(&mut self, value: &PropValue, layer: &str, key: &str) {
+    fn property(&mut self, value: &PropertyValue, layer: &str, key: &str) {
         if let Some(expr) = value.as_expression() {
             self.expression(expr, || format!("{layer}/{key}"));
         } else if value.as_literal().is_some() {

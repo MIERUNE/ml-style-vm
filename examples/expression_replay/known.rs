@@ -395,6 +395,69 @@ fn function_cause(report: &J, oracle: &mut Oracle) -> Result<Option<&'static str
     Ok(None)
 }
 
+// A one-ULP difference at an integer can change a slice index directly,
+// or flip the sign of (-Infinity)^x. Require both engines to reproduce
+// both original outcomes when given the same explicit angles.
+fn slice_angle_rounding(
+    report: &J,
+    index: usize,
+    mut evaluate: impl FnMut(&J) -> Result<J, Box<dyn Error>>,
+    mut query: impl FnMut(&J) -> Result<J, Box<dyn Error>>,
+) -> Result<bool, Box<dyn Error>> {
+    let req = &report["input"];
+    let expr = &req["expression"];
+    if expr[0] != "slice" {
+        return Ok(false);
+    }
+    let operand = |response: J| response["results"][index]["ok"]["v"].as_f64();
+    for bound in [2, 3] {
+        let power = expr[bound][0] == "^";
+        let angle = if power { &expr[bound][2] } else { &expr[bound] };
+        if angle[0] != "acos" {
+            continue;
+        }
+        let mut probe = req.clone();
+        probe["spec"] = J::Null;
+        if power {
+            probe["expression"] = expr[bound][1].clone();
+            if evaluate(&probe)?["results"][index]["ok"]["t"] != "-inf"
+                || query(&probe)?["results"][index]["ok"]["t"] != "-inf"
+            {
+                continue;
+            }
+        }
+        // Check the input before the trig operations to rule out earlier
+        // differences in lookup, arithmetic or coercion.
+        let arg = &angle[1];
+        probe["expression"] = if arg[0] == "cos" { arg[1].clone() } else { arg.clone() };
+        let (Some(a), Some(b)) = (operand(evaluate(&probe)?), operand(query(&probe)?)) else { continue };
+        if a.to_bits() != b.to_bits() {
+            continue;
+        }
+        probe["expression"] = angle.clone();
+        let (Some(rust), Some(js)) = (operand(evaluate(&probe)?), operand(query(&probe)?)) else { continue };
+        let boundary = if power { rust == 1. || js == 1. } else { rust.trunc() != js.trunc() };
+        if !boundary || rust.to_bits().abs_diff(js.to_bits()) != 1 {
+            continue;
+        }
+        // Normalize the JSON spelling of numbers (2 versus 2.0) with
+        // bit-exact comparison, including inside arrays.
+        let exact = |a: &J, b: &J| diff::equivalent(a, b, false, |x, y, _| x.to_bits() == y.to_bits());
+        let mut fixed = req.clone();
+        let mut replay = |value, expected: &J| -> Result<bool, Box<dyn Error>> {
+            let slot = &mut fixed["expression"][bound];
+            let slot = if power { &mut slot[2] } else { slot };
+            *slot = json!(value);
+            Ok(exact(&evaluate(&fixed)?["results"][index], expected)
+                && exact(&query(&fixed)?["results"][index], expected))
+        };
+        if replay(rust, &report["rust"])? && replay(js, &report["js"])? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 pub(super) fn cause(report: &J, oracle: &mut Oracle) -> Result<Option<&'static str>, Box<dyn Error>> {
     let req = &report["input"];
     if req["assertTrue"] == true {
@@ -416,6 +479,11 @@ pub(super) fn cause(report: &J, oracle: &mut Oracle) -> Result<Option<&'static s
         return Ok(Some("match-label"));
     }
     let Some(index) = report["case"].as_u64().map(|i| i as usize) else { return Ok(None) };
+    if report["kind"] == "value"
+        && slice_angle_rounding(report, index, |probe| Ok(wire::evaluate(probe)?), |probe| oracle.query(probe))?
+    {
+        return Ok(Some("slice-angle-rounding"));
+    }
     let props = &req["cases"][index]["feature"]["properties"];
     if report["kind"] == "exception"
         && report["js"]["exception"]["name"] == "TypeError"
@@ -473,6 +541,39 @@ pub fn classify(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slice_rounding_requires_adjacent_exponents_and_both_replays() {
+        let input = json!({"expression":["slice","0",-1,["^",["/",-1,0],["acos",["cos",-1]]]],"cases":[{}]});
+        let mut report = json!({"input":input,"rust":{"ok":{"t":"str","v":"0"}},"js":{"ok":{"t":"str","v":""}}});
+        // Both engines may round in either direction depending on the host math library.
+        // Control just the angle probe and run the real VM for both forced replays.
+        let engine = |angle: f64| {
+            move |req: &J| -> Result<J, Box<dyn Error>> {
+                if req["expression"][0] == "acos" {
+                    return Ok(json!({"results":[{"ok":{"t":"num","v":angle}}]}));
+                }
+                Ok(wire::evaluate(req)?)
+            }
+        };
+        assert!(slice_angle_rounding(&report, 0, engine(1_f64.next_down()), engine(1.)).unwrap());
+        assert!(!slice_angle_rounding(&report, 0, engine(1_f64.next_down()), engine(1_f64.next_down())).unwrap());
+        assert!(!slice_angle_rounding(&report, 0, engine(1_f64.next_down()), engine(1_f64.next_up())).unwrap());
+        let mut reversed = report.clone();
+        reversed["rust"] = report["js"].clone();
+        reversed["js"] = report["rust"].clone();
+        assert!(slice_angle_rounding(&reversed, 0, engine(1.), engine(1_f64.next_down())).unwrap());
+        let mut array = json!({
+            "input":{"expression":["slice",["literal",[1,2]],["acos",["cos",1]]],"cases":[{}]},
+            "rust":{"ok":{"t":"array","v":[{"t":"num","v":1.0},{"t":"num","v":2.0}]}},
+            "js":{"ok":{"t":"array","v":[{"t":"num","v":2}]}}
+        });
+        assert!(slice_angle_rounding(&array, 0, engine(1_f64.next_down()), engine(1.)).unwrap());
+        array["js"]["ok"]["v"][0]["v"] = json!(2_f64.next_up());
+        assert!(!slice_angle_rounding(&array, 0, engine(1_f64.next_down()), engine(1.)).unwrap());
+        report["js"]["ok"]["v"] = json!("unrelated");
+        assert!(!slice_angle_rounding(&report, 0, engine(1_f64.next_down()), engine(1.)).unwrap());
+    }
 
     #[test]
     fn only_the_rejected_label_counts() {

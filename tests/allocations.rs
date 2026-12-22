@@ -196,6 +196,41 @@ fn warmed_text_field_evaluation() {
 }
 
 #[test]
+#[cfg(feature = "internal-testing")]
+fn warmed_paint_scan_reuses_storage_across_buckets() {
+    use ml_style_vm::{
+        Environment,
+        internal_testing::{PaintColumn, PaintMode, PaintScan},
+    };
+    let (layers, errors) = CompiledLayers::compile(&json!({"layers":[
+        {"id":"line","source":"s","type":"line","paint":{
+            "line-width":["+",["number",["get","w"],0],["number",["get","d"],0]],
+            "line-offset":["number",["get","d"],0]}}
+    ]}));
+    assert!(errors.is_empty(), "{errors:?}");
+    let plan = layers[0].property_plan([Paint::LineWidth, Paint::LineOffset]);
+    let table =
+        TagTable::new(vec!["w".into(), "d".into()], vec![Value::Number(2.), Value::Number(3.)], vec![0, 0, 1, 1]);
+    let feature = Feature::new(Properties::tags(Arc::new(table), 0..4));
+    let env = Environment::at_zoom(14.);
+    let mut width = [[0.; 2]; 8];
+    let mut offset = [[0.; 2]; 8];
+    let mut write = |scan: &mut PaintScan<'_, 2>| {
+        scan.write(
+            None,
+            std::iter::repeat_n((&feature, None), 8),
+            PaintMode::Direct,
+            &mut [PaintColumn::Number(&mut width), PaintColumn::Number(&mut offset)],
+        );
+        assert_eq!(black_box(width[7]), [5.; 2]);
+        assert_eq!(black_box(offset[7]), [3.; 2]);
+    };
+    measure("fresh paint scan", || write(&mut PaintScan::new(&plan, &env)));
+    let mut scan = PaintScan::new(&plan, &env);
+    assert_eq!(measure("reused paint scan", || write(&mut scan)), (0, 0));
+}
+
+#[test]
 fn scalar_color_ramps_return_values_without_allocating() {
     let table = Arc::new(TagTable::new(vec!["x".into()], vec![Value::Number(0.5)], vec![0, 0]));
     let f = Feature::new(Properties::tags(table, 0..2));

@@ -398,7 +398,7 @@ mod tests {
             ["match", ["get", "high"], "rail", 3, 4]
         ]));
         let prepared = expr.prepare_zoom(14.);
-        let property = crate::PropValue::from(expr.clone());
+        let property = crate::PropertyValue::from(expr.clone());
         let mut scan = expr.scan();
         let mut property_scan = property.scan();
         let original = expr.compiled.as_ref().unwrap();
