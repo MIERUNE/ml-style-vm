@@ -1,26 +1,27 @@
 # Open design questions
 
-These notes track proposals and remaining work. For the current API, see
-the [usage guide](../usage.md). [ADR 0001](../adr/0001-bytecode-vm.md) records
-the VM decision. The [measurement index](../measurements/README.md) links to
-experiments and reproduction steps.
+Use the [usage guide](../usage.md) for the current API, the
+[decision index](../README.md#understand-the-design) for accepted and
+proposed designs, and the [measurement index](../measurements/README.md)
+for reproduction steps.
 
 ## Renderer API and performance
 
 | Topic | Remaining work | Related evidence |
 | --- | --- | --- |
-| [Renderer API priorities](renderer-cooperation-and-roadmap.md) | Check drawable row selection, worker transfer costs and frame time with typed paint columns. | [Composite paint](../measurements/composite-endpoints.md) |
-| [GL JS call sites](gl-js-api.md) | Check worker scheduling, layout sharing and symbol handling. | [Layer edits](../measurements/layer-edits/README.md) |
+| [Renderer API priorities](renderer-cooperation-and-roadmap.md) | Measure typed paint across several data-driven layers, including internal copies and worker transfer. | [Composite paint](../measurements/composite-endpoints.md) and [Chicago frame replay](../measurements/typed-paint-frames/README.md) |
+| [GL JS call sites](gl-js-api.md) | Extend line and fill checks to formatted symbols, scheduling and placement. | [GL JS worker tiles](../measurements/worker-tiles.md) |
+| [Structural edits](../adr/0004-structural-layer-edits.md#open-questions) | Decide how to expose compiled GeoJSON options and report source replacement. | [Whole-style revisions](../measurements/structural-edits/README.md) |
 | [VM performance and tools](vm-perf-and-tooling.md) | Investigate missed bytecode optimizations and test dictionary reuse and dispatch thresholds. | [VM diagnostics](../measurements/vm-profile/README.md) and [filter profile](../measurements/filter-profile.md) |
-| [Renderer benchmarks](renderer-benchmark.md) | Validate comparable workloads on dense and sparse tiles. | [Decoded inputs](../measurements/renderer.md) and [JS output](../measurements/boundary.md) |
+| [Renderer benchmarks](renderer-benchmark.md) | Compare independently built geometry and measure complete worker messages and GPU uploads. | [Geometry peaks and buffer transfer](../measurements/worker-transfer.md) |
 
 ## Hardening and verification
 
 | Topic | Remaining work | Related evidence |
 | --- | --- | --- |
 | [Resource limits and archive checks](archive-and-dos-hardening.md) | Bound compilation work and evaluate additional checks in CI. | [Shared values and archive limits](../measurements/archive-dag-dos.md) |
-| [VM equivalence](formal-vm-equivalence.md) | Verify pruning rules, broaden generation and classify differences with Style Spec JS. | [Expression comparisons](../measurements/expression-differential.md) |
-| [Compiler and testing roadmap](perf-hardening-formalization.md) | Investigate bytecode size, multi-key dispatch and coverage across revisions. | [VM fallback census](../measurements/vm-fallback-census.md) |
+| [VM equivalence](formal-vm-equivalence.md) | Extend bounded proofs and compare generated styles with Style Spec JS. | [Expression comparisons](../measurements/expression-differential.md) |
+| [Compiler and testing roadmap](perf-hardening-formalization.md) | Isolate second-key dispatch costs and track coverage across revisions. | [Compact bytecode and dispatch](../measurements/tile-replay.md#compact-bytecode-and-filter-dispatch) |
 
 ## Deferred spec extensions
 

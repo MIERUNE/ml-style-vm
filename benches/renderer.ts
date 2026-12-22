@@ -4,17 +4,17 @@ import {createRequire} from 'node:module';
 import {deepStrictEqual, ok} from 'node:assert';
 import {buildBenchmark} from './support/build.ts';
 
-const [dir, file, source, z, tile] = process.argv.slice(2);
+const [dir, file, source, z, ...tiles] = process.argv.slice(2);
 const zoom = Number(z);
-if (!tile || !Number.isInteger(zoom)) throw Error('Usage: node benches/renderer.ts SPEC STYLE SOURCE ZOOM TILE');
+if (!tiles.length || !Number.isInteger(zoom)) throw Error('Usage: node benches/renderer.ts SPEC STYLE SOURCE ZOOM TILE...');
 const load = (path: string) => JSON.parse(readFileSync(path, 'utf8'));
 const version = load(resolve(dir, 'package.json')).version;
 deepStrictEqual(version, '27.6.0');
 const {featureFilter, normalizePropertyExpression, latest} = createRequire(import.meta.url)(resolve(dir));
 const style = load(file);
 ok(!style.state, 'Global state is unsupported');
-const warmup = 80,
-    rounds = 61;
+const warmup = tiles.length === 1 ? 80 : 5,
+    rounds = tiles.length === 1 ? 61 : 15;
 const globals = {zoom};
 type Feature = {type: number; id?: number; properties: Record<string, unknown>};
 type Expr = {evaluate: (globals: {zoom: number}, f?: Feature) => unknown};
@@ -66,7 +66,7 @@ for (const layer of style.layers) {
     groups.get(name)!.push(desc);
 }
 
-const active: Group[] = [];
+const active: Group[][] = tiles.map(() => []);
 function filter(g: Group) {
     return g.filters.map((test) => {
         const matches: number[] = [];
@@ -94,11 +94,10 @@ let count = 0,
     outputs = 0;
 const expected: unknown[] = [];
 const sink: unknown[] = [];
-function verify(name: string, features: Feature[], rows: any[]) {
-    const g = prepared.get(name)!;
-    g.features = features;
+function verify(tile: number, name: string, features: Feature[], rows: any[]) {
+    const g = {...prepared.get(name)!, features};
     for (const f of features) if (f.id === null) delete f.id;
-    active.push(g);
+    active[tile].push(g);
     const matches = filter(g);
     deepStrictEqual(g.layers.length, rows.length);
     g.layers.forEach(({id, filter, fixed, dynamic}, i) => {
@@ -136,11 +135,13 @@ function verify(name: string, features: Feature[], rows: any[]) {
     });
 }
 
+const raw = tiles.map((path) => readFileSync(path));
+const tileSizes = raw.map((tile) => tile.length);
 const header = Buffer.from(
-    JSON.stringify({style, source, zoom, groups: Array.from(groups, ([name, layers]) => ({name, layers}))}),
+    JSON.stringify({style, source, zoom, tileSizes, groups: Array.from(groups, ([name, layers]) => ({name, layers}))}),
 );
-const bytes = Buffer.concat([header, readFileSync(tile)]);
-const mod = new WebAssembly.Module(buildBenchmark('renderer', '+simd128'));
+const bytes = Buffer.concat([header, ...raw]);
+const mod = new WebAssembly.Module(buildBenchmark('renderer', '+simd128', 'internal-testing'));
 const samples: number[][] = [];
 let js: number[] = [];
 
@@ -150,33 +151,36 @@ const instance = new WebAssembly.Instance(mod, {
         read(ptr: number, len: number) {
             new Uint8Array((instance.exports.memory as WebAssembly.Memory).buffer, ptr, len).set(bytes);
         },
-        verify(ptr: number, len: number) {
+        verify(tile: number, ptr: number, len: number) {
             const data = Buffer.from((instance.exports.memory as WebAssembly.Memory).buffer, ptr, len);
             const [name, features, rows] = JSON.parse(data.toString());
-            verify(name, features, rows);
+            verify(tile, name, features, rows);
         },
         now: () => performance.now(),
         javascript() {
             ok(count && outputs, 'No matching workload');
-            let written = 0;
-            const start = performance.now();
-            const matches = active.map(filter);
-            const split = performance.now();
-            for (let i = 0; i < active.length; i++) {
-                const g = active[i];
-                for (const layer of g.layers) {
-                    for (const e of layer.fixed) sink[written++] = e.evaluate(globals);
-                    if (layer.dynamic.length)
-                        for (const id of matches[i][layer.filter]) {
-                            for (const e of layer.dynamic) sink[written++] = e.evaluate(globals, g.features[id]);
-                        }
+            let written = 0, filterTime = 0, total = 0;
+            for (const tile of active) {
+                const start = performance.now();
+                const matches = tile.map(filter);
+                const split = performance.now();
+                for (let i = 0; i < tile.length; i++) {
+                    const g = tile[i];
+                    for (const layer of g.layers) {
+                        for (const e of layer.fixed) sink[written++] = e.evaluate(globals);
+                        if (layer.dynamic.length)
+                            for (const id of matches[i][layer.filter]) {
+                                for (const e of layer.dynamic) sink[written++] = e.evaluate(globals, g.features[id]);
+                            }
+                    }
                 }
+                total += performance.now() - start;
+                filterTime += split - start;
             }
-            const end = performance.now();
             // Consume every output outside the timed region, including warmups.
             deepStrictEqual(written, outputs);
             for (let i = 0; i < written; i++) compare(sink[i], expected[i], 'JS output');
-            js = [split - start, end - split, end - start];
+            js = [filterTime, total - filterTime, total];
         },
         sample(filter: number, total: number) {
             samples.push([...js, filter, total - filter, total]);
@@ -185,20 +189,23 @@ const instance = new WebAssembly.Instance(mod, {
 });
 (instance.exports.run as Function)(bytes.length, header.length, warmup, rounds);
 
+const inputs = active.flat();
 console.log({
     version,
     node: process.version,
     v8: process.versions.v8,
-    features: active.reduce((n, g) => n + g.features.length, 0),
-    groups: active.length,
-    layers: active.reduce((n, g) => n + g.layers.length, 0),
+    tiles: tiles.length,
+    features: inputs.reduce((n, g) => n + g.features.length, 0),
+    groups: inputs.length,
+    layers: inputs.reduce((n, g) => n + g.layers.length, 0),
     matches: count,
     outputs,
     dynamicOutputs,
 });
 const trials = samples.slice(warmup);
 const median = (values: number[]) => values.sort((a, b) => a - b)[Math.floor(values.length / 2)].toFixed(3);
-console.log('| ms/tile | Filter | Property | Total |\n|---|---:|---:|---:|');
+const unit = tiles.length === 1 ? 'tile' : 'traversal';
+console.log(`| ms/${unit} | Filter | Property | Total |\n|---|---:|---:|---:|`);
 for (const [name, start] of [
     ['GL JS', 0],
     ['Wasm SIMD', 3],

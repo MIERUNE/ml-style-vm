@@ -1,5 +1,5 @@
 use ml_style_vm::{
-    Environment, EvalContext, Feature, MAX_BUILT_STRING, Properties, TagTable, Value,
+    Environment, EvalContext, Feature, MAX_BUILT_STRING, Properties, TagTable, TagValue, Value,
     analysis::ExecutionPath,
     compile_expression,
     plan::PropertyPlan,
@@ -92,6 +92,89 @@ fn text_field_shapes_compile_to_label_and_preserve_edge_cases() {
     for f in [object_feature(&big), tag_feature(&big)] {
         let ctx = EvalContext::new(&f);
         assert!(expr.try_evaluate(&ctx).is_err());
+    }
+}
+
+#[test]
+fn section_fields_preserve_missing_null_and_fallbacks_across_object_sizes() {
+    let label = compile_expression(
+        &json!(["format", ["get", "z"], {"font-scale": 1.5}, "|", ["get", "absent"]]),
+        &json!({"type": "formatted"}),
+        None,
+    )
+    .unwrap();
+    assert_eq!(label.explain().execution, ExecutionPath::Compiled);
+    let mut scan = label.scan();
+    for n in [0, 1, 3, 4, 5, 12] {
+        for (value, text) in [(json!("山"), "山"), (Json::Null, ""), (json!(7), "7"), (json!(true), "true")] {
+            let mut obj = json!({});
+            for i in 0..n {
+                obj[format!("p{i}")] = json!(i);
+            }
+            obj["z"] = value;
+            for feature in [object_feature(&obj), tag_feature(&obj)] {
+                let result = scan.try_evaluate(&EvalContext::new(&feature)).unwrap();
+                let Value::Formatted(label) = result else { panic!("formatted label expected") };
+                let [first, separator, last] = label.sections.as_slice() else { panic!("expected three runs") };
+                assert_eq!((first.text.as_str(), first.scale), (text, Some(1.5)));
+                assert_eq!((separator.text.as_str(), last.text.as_str()), ("|", ""));
+            }
+        }
+    }
+}
+
+#[test]
+fn section_fields_read_the_last_valid_tag_in_the_feature_range() {
+    let table = TagTable::from_tags(
+        vec!["name".into(), "name".into()],
+        vec![
+            TagValue::String("old".into()),
+            TagValue::Other(Arc::new(Value::from("new"))),
+            TagValue::Null,
+            TagValue::Number(42.0),
+        ],
+        vec![0, 0, 1, 1, 0, 99, 99, 0, 0, 2, 0, 3],
+    );
+    let table = Arc::new(table);
+    let label =
+        compile_expression(&json!(["format", "[", ["get", "name"], "]"]), &json!({"type": "formatted"}), None).unwrap();
+    assert_eq!(label.explain().execution, ExecutionPath::Compiled);
+    let mut scan = label.scan();
+    for (range, expected) in [(0..2, "[old]"), (0..8, "[new]"), (4..8, "[]"), (0..10, "[]"), (0..12, "[42]")] {
+        let feature = Feature::new(Properties::tags(table.clone(), range));
+        let result = scan.try_evaluate(&EvalContext::new(&feature)).unwrap();
+        assert_eq!(result.to_js_string(), expected);
+    }
+}
+
+#[test]
+fn multi_section_scan_preserves_empty_runs_across_dictionary_changes() {
+    let input = json!([
+        "format", ["get", "a"], {"font-scale": 1.5}, "\n",
+        ["case", ["==", ["get", "a"], ["get", "b"]], "", ["coalesce", ["get", "b"], ""]],
+        {"font-scale": 0.75}
+    ]);
+    let doc = Style::parse_lenient(json!({"version":8, "layers":[
+        {"id":"labels", "type":"symbol", "layout":{"text-field":input}}
+    ]}));
+    let field = doc.layers()[0].layout(Layout::TextField);
+    assert_eq!(field.as_expression().unwrap().explain().execution, ExecutionPath::Compiled);
+    let plan = PropertyPlan::new([field]);
+    let env = Environment::at_zoom(14.);
+    let mut scan = plan.scan(&env);
+    for (data, expected) in [
+        (json!({"a":"山","b":"Mountain"}), "Mountain"),
+        (json!({"a":"山","b":"山"}), ""),
+        (json!({"a":"山","b":"Hill"}), "Hill"),
+    ] {
+        let feature = tag_feature(&data);
+        for _ in 0..2 {
+            let Value::Formatted(label) = &scan.evaluate(&feature)[0] else { panic!("expected formatted text") };
+            let [first, separator, last] = label.sections.as_slice() else { panic!("expected three sections") };
+            assert_eq!((first.text.as_str(), first.scale), ("山", Some(1.5)));
+            assert_eq!((separator.text.as_str(), separator.scale), ("\n", None));
+            assert_eq!((last.text.as_str(), last.scale), (expected, Some(0.75)));
+        }
     }
 }
 

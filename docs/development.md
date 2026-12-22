@@ -11,9 +11,14 @@ behavior you want to verify.
 | Reproduce a fuzzer failure | [Fuzzing](#fuzzing) |
 | Update an upstream fixture | [Compatibility cases](#compatibility-cases) and [Style Spec updates](#updating-the-style-spec) |
 | Inspect CI results | [Code coverage](#code-coverage) and [benchmark comparisons](benchmarks.md#pull-request-comparisons) |
+| Update a guide or design record | [Documentation checks](#documentation-checks) and [architecture decisions](#architecture-decisions) |
 | Prepare a release | [Public API compatibility](#public-api-compatibility) and [releasing](releasing.md) |
 
 ## Documentation checks
+
+Run `cargo test --locked --doc --all-features` to check the Rust examples
+in the README, [usage guide](usage.md), [style tools](style-tools.md) and
+library documentation.
 
 Run `node --test scripts/docs.test.mjs` from the repository root after staging
 new files. CI checks relative inline links and heading fragments in the README,
@@ -26,8 +31,10 @@ and measurement directly from its [issue index](issues/README.md) or
 
 ## Architecture decisions
 
-- [ADR 0001. Keep the bytecode VM and remove the Cranelift JIT](adr/0001-bytecode-vm.md)
-- [Open design questions](issues/README.md) and [measurement records](measurements/README.md)
+The [decision index](README.md#understand-the-design) distinguishes accepted
+decisions from proposals. Track remaining questions in the [issue index](issues/README.md)
+and link to [measurements](measurements/README.md) for the revision, workload,
+results and reproduction steps.
 
 ## Evaluating changes to batch APIs
 
@@ -165,7 +172,11 @@ The `internal-testing` feature exposes evaluator controls, inspection methods an
 
 With `internal-testing`, `internal_testing::backend(&expression)` reports the compile-time backend. Only `Backend::Vm` includes an instruction count.
 
-Both testing features and the APIs they expose are outside the crate’s SemVer guarantees. Style diagnostics (`Diagnostic`, `Compilation::diagnostics` and `CompiledLayers::compile`) are available without either feature.
+`internal-filter-profile` enables `internal-testing` and adds per-thread
+[filter and tile counters](measurements/vm-profile/README.md#what-the-counters-measure).
+Collect counts separately from timings.
+
+All three internal features and their APIs are outside the crate’s SemVer guarantees. Style diagnostics (`Diagnostic`, `Compilation::diagnostics` and `CompiledLayers::compile`) are available without them.
 
 ### Property tests
 
@@ -176,6 +187,20 @@ Generated color curves check both prepared and lazy palettes against the tree ev
 Run a larger sample with `PROPTEST_CASES=4096 cargo test --locked --lib compiler::checks::properties`. On failure, proptest shrinks the input and saves a seed under `proptest-regressions/` for replay.
 
 The matcher properties compare ordered layer hits and their union against individual evaluations while switching tag dictionaries, property representations and filter zooms. The revision properties replay edits through a single compiler and compare the results with fresh compilation, JSON optimization and, with `archive`, serialization and restoration. Run both with `cargo test --locked --all-features --test matcher_properties --test revision_properties`.
+
+For changes to pruning or cache invalidation, run the two analysis suites together.
+
+```sh
+cargo test --locked --test constraints_soundness --test dependency_noninterference
+```
+
+- [Filter constraints](../tests/constraints_soundness.rs) must keep every
+  feature that passes the filter. The suite covers missing and null values,
+  floating-point boundaries, legacy filters and analysis limits.
+- [Dependencies and keys](../tests/dependency_noninterference.rs) must cover
+  every input that can affect the result. The tests vary inputs outside the
+  reported sets and check that optimization preserves results without
+  introducing dependencies.
 
 ## Upstream comparisons
 
@@ -327,9 +352,22 @@ to budget by elapsed time.
 
 Both JSON targets use [integration seeds](../fuzz/style-seeds.json) from the MapLibre Style Spec render tests and GL JS 6.15.0 render and query tests. The generator reads pinned commits from local Git repositories. It extracts filters, string-led arrays (including literal arrays) and legacy stop objects from layout and paint. It drops duplicates and inputs over 4096 bytes. See the [coverage measurements](measurements/fuzz-seeds.md).
 
+To check the committed seeds, point `SPEC_REPO` and `GL_JS_REPO` at Git
+clones containing the revisions in the [generator](../scripts/collect-fuzz-seeds.ts).
+The Style Spec package installed by npm lacks the required history.
+Generate a temporary file first so a missing revision leaves the tracked
+fixture intact.
+
 ```sh
-node scripts/collect-fuzz-seeds.ts "$SPEC_REPO" "$GL_JS_REPO" > fuzz/style-seeds.json
+SPEC_REPO=/absolute/path/to/maplibre-gl-style-spec
+GL_JS_REPO=/absolute/path/to/maplibre-gl-js
+candidate=$(mktemp)
+node scripts/collect-fuzz-seeds.ts "$SPEC_REPO" "$GL_JS_REPO" > "$candidate" &&
+    diff -u fuzz/style-seeds.json "$candidate"
 ```
+
+When updating the seeds, review the diff before copying `"$candidate"` to
+`fuzz/style-seeds.json`.
 
 The default expression target accepts one JSON expression per input. The runner builds a dictionary of quoted operator names from the fixtures. Successful parses are evaluated at three zoom levels on point, line, polygon and degenerate polygon features. The harness flags a compilation or individual evaluation taking at least one second. Invalid JSON is discarded. The run count includes discarded mutations. The corpus and crash artifacts are stored under `target/fuzz/`.
 

@@ -173,29 +173,74 @@ live replay independently.
 
 ## Reproduction
 
-Use a local GL JS 6.23.0 checkout with development dependencies and generated
-sources (`npm run codegen`). The tested checkout was
-`af818e1b7628f6282aae95a921f033f2a89af543` with Rolldown 1.3.4.
-The `src/style`, `src/data` and `src/source` trees match the GL JS corpus
-revision `09dcd1c`. The script resolves Style Spec imports to
-`ML_STYLE_SPEC`, a built copy of the [pinned package](../../reference/style-spec.json)
-at version 27.6.0.
+Run from the repository root in a fresh shell. The worker benchmarks share
+the [GL JS setup](#gl-js-setup) and [traversal inputs](#traversal-inputs).
+Keep the same shell open for the benchmark you choose.
 
-Set `GL_JS` to the checkout, `PKG` to the Style Spec package directory and
-`STYLES` and `TILES` to the local data directories. Use the
-[renderer style snapshots](renderer.md#reproduction)
-and the files in the manifest. The repository contains no external tiles.
-The live test takes a platform path list and defaults to source
-`openmaptiles` and zoom 14.
+### Offline checks
+
+With Cargo dependencies cached, these checks need no external style or tile
+files. Rust replays the ordered hits, line and fill fixtures. The live Rust
+test returns early when `ML_WORKER_TILES` is unset. Node runs the geometry
+and buffer transfer tests and skips the generated Wasm fixture.
 
 ```sh
-export ML_GL_JS_ROOT="$GL_JS" ML_STYLE_SPEC="$PKG"
-export ML_WORKER_SOURCE=openmaptiles ML_WORKER_ZOOM=14
+cargo test --offline --locked --all-features --test mvt --test worker_tiles
+node --test scripts/worker-vertices.test.mjs
+```
+
+### GL JS setup
+
+Use a local GL JS 6.23.0 checkout with development dependencies and generated
+sources (`npm run codegen` in that checkout). The run used
+`af818e1b7628f6282aae95a921f033f2a89af543` with Rolldown 1.3.4.
+The `src/style`, `src/data` and `src/source` trees match the GL JS corpus
+revision `09dcd1c`. Point `ML_STYLE_SPEC` at the built
+[Style Spec package](../../reference/style-spec.json) at version 27.6.0.
+
+```sh
+export ML_GL_JS_ROOT=/absolute/path/to/maplibre-gl-js
+export ML_STYLE_SPEC=/absolute/path/to/maplibre-gl-style-spec
+```
+
+Rerun the [offline checks](#offline-checks) with these variables set to
+compare the recorded state frames with GL JS and run the generated MVT
+fixture. The Wasm fixture and benchmarks require the `wasm32-unknown-unknown`
+Rust target. To inspect the frames directly, run
+`node scripts/worker-tiles.mjs --line-buckets --fixture` or
+`node scripts/worker-tiles.mjs --fill-buckets --fixture`.
+
+### Traversal inputs
+
+Use the [single-tile renderer snapshots](renderer.md#reproduction). The
+worker runs used the Liberty subset from [these style checksums](layer-edits/styles.sha256).
+The Liberty file in `benches/styles.sha256` has a different hash.
+The repository includes the [tile manifest](poi-z14.sha256) only. Supply
+the 129 uncompressed tiles locally. This block checks both styles and
+all tiles, then sets the shell's positional arguments (`"$@"`) in manifest order.
+
+```sh
+STYLES=/absolute/path/to/styles
+TILES=/absolute/path/to/tiles
+checksums="$PWD/docs/measurements/layer-edits/styles.sha256"
 manifest="$PWD/docs/measurements/poi-z14.sha256"
+(cd "$STYLES" && shasum -a 256 -c "$checksums") || exit 1
 (cd "$TILES" && shasum -a 256 -c "$manifest") || exit 1
-export ML_WORKER_TILES="$(awk -v root="$TILES/" '{print root $2}' "$manifest" | paste -sd: -)"
+set --
+while read -r digest tile; do set -- "$@" "$TILES/$tile"; done < "$manifest"
+test "$#" -eq 129 || exit 1
+```
+
+### Live tile comparisons
+
+On macOS and Linux, join the paths with `:` for the Rust test. It defaults
+to source `openmaptiles` and zoom 14. Keep the tile list and style local
+to each invocation. A later test that inherits only the tile list will fail.
+
+```sh
+worker_tiles=$(IFS=:; printf '%s' "$*")
 for style in americana liberty; do
-    ML_WORKER_STYLE="$STYLES/$style.json" \
+    ML_WORKER_STYLE="$STYLES/$style.json" ML_WORKER_TILES="$worker_tiles" \
       cargo test --locked --release --all-features --test worker_tiles -- --nocapture || exit 1
 done
 ML_WORKER_STYLE=tests/compatibility/fill-buildings.json \
@@ -203,15 +248,8 @@ ML_WORKER_STYLE=tests/compatibility/fill-buildings.json \
   cargo test --locked --release --all-features --test worker_tiles -- --nocapture
 ```
 
-To replay a single tile, set `ML_WORKER_TILES` to that file. With
+To replay a single tile, replace `"$worker_tiles"` with that file's path. With
 `internal-testing` the live test checks the [ordered hit expectations](../../tests/compatibility/worker-tiles.json)
 against `node scripts/worker-tiles.mjs --line-paint --fixture` and runs
 `--buckets` on the tiles. Default Cargo features cover families and
 ordered hits only.
-
-In a clean shell, `cargo test --locked --all-features --test worker_tiles`
-replays all three fixtures offline. With just `ML_GL_JS_ROOT` and `ML_STYLE_SPEC`
-set, the same command also checks the recorded state frames against live
-GL JS. To inspect those frames without tile files, run
-`node scripts/worker-tiles.mjs --line-buckets --fixture` or
-`node scripts/worker-tiles.mjs --fill-buckets --fixture`.

@@ -111,22 +111,16 @@ frame time remain unmeasured.
 
 ## Reproduction
 
-Use the [same environment and local inputs](worker-vertices.md#reproduction).
-The comparison uses Node 26.13.0, Rust 1.100.1 with Wasm SIMD, GL JS 6.23.0
-at `af818e1b7`, Rolldown 1.3.4 and Style Spec 27.6.0 on macOS arm64.
+The run used Node 26.13.0 and Rust 1.100.1 with Wasm SIMD on macOS arm64.
+Run the [GL JS setup](worker-tiles.md#gl-js-setup) and
+[traversal inputs](worker-tiles.md#traversal-inputs) blocks first.
+In the same shell, pass the 129 verified tile paths as `"$@"`.
 
 ```sh
 cargo test --locked --test mvt
-export ML_GL_JS_ROOT="$GL_JS" ML_STYLE_SPEC="$PKG"
-manifest="$PWD/docs/measurements/poi-z14.sha256"
-(cd "$TILES" && shasum -a 256 -c "$manifest") || exit 1
-set --
-while read -r hash tile; do set -- "$@" "$TILES/$tile"; done < "$manifest"
-test "$#" -eq 129 || exit 1
-export WARMUP=5 ROUNDS=12
 for run in 1 2 3; do
     for style in americana liberty; do
-        node benches/worker-vertices.mjs --pipeline "$STYLES/$style.json" "$@" || exit 1
+        WARMUP=5 ROUNDS=12 node benches/worker-vertices.mjs --pipeline "$STYLES/$style.json" "$@" || exit 1
     done
 done
 ```
@@ -135,8 +129,8 @@ The JSON field `change` compares direct with reuse. The other two comparisons
 are `sharedVsReuse` and `directVsShared`. The original command without
 `--pipeline` continues to compare fresh and retained scans.
 
-For the shorter building check, use the same environment and two tiles
-from the manifest.
+For the shorter building check, use the GL JS setup and set `TILES` to
+the directory with the two [building test tiles](worker-tiles.md#fill-bucket-vertex-ranges).
 
 ```sh
 WARMUP=1 ROUNDS=3 node benches/worker-vertices.mjs --pipeline tests/compatibility/fill-buildings.json \

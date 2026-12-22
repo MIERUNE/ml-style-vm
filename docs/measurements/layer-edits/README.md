@@ -4,9 +4,10 @@ Pass the changes for one user action to a single
 [`LayerEditor::apply_edits` call](../../usage.md#apply-a-batch-of-layer-edits).
 The editor compiles each changed layer once, assigns both sharing indices in
 drawing order and reports which layers may need new buckets. Hosts can retain
-programs on unchanged peers. The editor now supports paint changes as well.
-The timings below cover filter and zoom edits only. Changes to sources,
-layer order or state defaults still require a whole-document compile.
+programs on unchanged peers. The timings below cover three edits per layer
+(`layout.visibility`, filter and zoom range). The editor also supports paint
+changes, which this probe does not measure. Changes to sources, layer order
+or state defaults still require a whole-document compile.
 
 ## Native VM results
 
@@ -33,24 +34,26 @@ These measurements exclude rendering and resource requests.
 
 The [probe](layer_edit_probe.rs) starts with Liberty's `road_path_pedestrian`
 or Americana's `road_label`. For eight layers, it adds the first seven other
-`road_` lines active at z14. It alternates between hiding the layers with a
-false filter and zooms 15–24, and showing them with their original filters
-and zoom ranges. It rotates method order over 12 warm-ups and 40 measured
-updates, and checks both sharing indices against a fresh compile in both states.
+`road_` lines active at z14. It alternates between `visibility: "none"`
+with a false filter and zooms 15–24, and `visibility: "visible"` with the
+original filters and zoom ranges. It rotates method order over 12 warm-ups
+and 40 measured updates, and checks both sharing indices against a fresh
+compile in both states.
 
 ## Reproduction
 
 Set `ASSETS` to the absolute path of a directory with the two local style JSON
-files identified by [their SHA-256 hashes](styles.sha256). From the repository
-root, run the probe in a disposable checkout.
+files identified by [their SHA-256 hashes](styles.sha256). The table predates
+the merge of #85. To run the probe against the merged API, use `51da3e4`
+from the repository root. Substitute `HEAD` to measure the latest commit.
 
 ```sh
-set -e
+set -eu
 D="$PWD/docs/measurements/layer-edits"
 (cd "$ASSETS" && shasum -a 256 -c "$D/styles.sha256")
 work=$(mktemp -d)
-git archive HEAD | tar -xf - -C "$work"
+git archive 51da3e4 | tar -xf - -C "$work"
 cp "$D/layer_edit_probe.rs" "$work/examples/"
-(cd "$work" && cargo run --locked --release -p ml-style-vm \
+(cd "$work" && cargo run --locked --release --target-dir target -p ml-style-vm \
   --example layer_edit_probe -- "$ASSETS")
 ```
