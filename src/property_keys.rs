@@ -2,7 +2,7 @@
 
 use crate::property::PropertyRepr;
 use crate::style::{Layer, Layout, Style, token_ranges};
-use crate::{Dependencies, Expr, Expression, Node, PropValue, Value};
+use crate::{Dependencies, Expr, Expression, Node, PropertyValue, Value};
 use alloc::borrow::ToOwned;
 use alloc::string::String;
 use alloc::string::ToString;
@@ -160,7 +160,7 @@ impl Expression {
     }
 }
 
-impl PropValue {
+impl PropertyValue {
     /// Global state keys referenced by this property. Constants and legacy
     /// stop functions have no global state reads.
     pub fn global_state_keys(&self) -> BTreeSet<String> {

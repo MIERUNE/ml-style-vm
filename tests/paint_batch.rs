@@ -1,6 +1,6 @@
 use ml_style_vm::GeometryType;
 use ml_style_vm::{
-    Environment, EvalContext, Feature, FeatureParts, PropValue, Properties, PropertyRef, TagTable, Value,
+    Environment, EvalContext, Feature, FeatureParts, Properties, PropertyRef, PropertyValue, TagTable, Value,
     compile_expression,
     style::{Paint, Style},
 };
@@ -111,7 +111,7 @@ fn numeric_scan_preserves_defaults_zoom_signed_zero_and_other_inputs() {
         json!(["get","v",["literal",{"v":42}]]),
     ] {
         let e = compile_expression(&input, &json!({"type":"number","default":13}), None).unwrap();
-        let p = PropValue::from(e);
+        let p = PropertyValue::from(e);
         let mut scan = p.scan();
         for (i, v) in
             [json!(0.), json!(-0.), json!(3), json!(3), json!("3"), json!(null), json!(3)].into_iter().enumerate()
@@ -134,7 +134,7 @@ fn numeric_scan_preserves_defaults_zoom_signed_zero_and_other_inputs() {
 fn numeric_scan_handles_many_values_and_revisited_zooms() {
     let expr =
         compile_expression(&json!(["*", ["zoom"], ["number", ["get", "v"]]]), &json!({"type":"number"}), None).unwrap();
-    let p = PropValue::from(expr);
+    let p = PropertyValue::from(expr);
     let mut scan = p.scan();
     let state = ml_style_vm::GlobalState::default();
     for zoom in [14.5, 16.25, 14.5] {
@@ -186,7 +186,7 @@ fn numeric_zoom_intervals_preserve_bindings_boundaries_and_errors() {
         ]),
         json!(["interpolate", ["linear"], ["zoom"], 0, ["/", 1, ["get", "v"]], 4, 0, 10, 1]),
     ] {
-        let p = PropValue::from(compile_expression(&input, &json!({"type":"number","default":13}), None).unwrap());
+        let p = PropertyValue::from(compile_expression(&input, &json!({"type":"number","default":13}), None).unwrap());
         let mut scan = p.scan();
         let state = ml_style_vm::GlobalState::default();
         for z in [0., 0.1, 1.5, 3.999, 4., 4.25, 9.9, 10., 11., 3., f64::NAN] {
@@ -220,7 +220,7 @@ fn additional_zoom_reads_prevent_endpoint_reuse() {
         ]),
         json!(["interpolate", ["linear"], ["zoom"], 0, ["number", ["get", "v"]], 10, ["zoom"]]),
     ] {
-        let p = PropValue::from(compile_expression(&input, &json!({"type":"number"}), None).unwrap());
+        let p = PropertyValue::from(compile_expression(&input, &json!({"type":"number"}), None).unwrap());
         let mut scan = p.scan();
         let state = ml_style_vm::GlobalState::default();
         let f = Feature::new(Properties::Object(object(json!({"v":7}))));
@@ -284,7 +284,7 @@ fn property_plan_substitutes_null_for_unavailable_keys() {
 #[test]
 fn property_scan_and_environment_forward_distance_from_camera() {
     let filter = ml_style_vm::compile_filter(&json!(["<", ["distance-from-camera"], 2.0]), None).unwrap();
-    let prop = PropValue::from(filter);
+    let prop = PropertyValue::from(filter);
     let plan = ml_style_vm::plan::PropertyPlan::new([&prop]);
     assert!(plan.dependencies().contains(ml_style_vm::analysis::Dependencies::DISTANCE_FROM_CAMERA));
     let env = Environment::at_zoom(10.).with_distance_from_camera(1.5);

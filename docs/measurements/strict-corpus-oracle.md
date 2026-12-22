@@ -18,7 +18,7 @@ comparison was made stricter, and how to reproduce it.
 - Agreement is graded: exact, within 4 ULPs (64 for color channels), within 1e-6, or mismatch.
   Anything looser than the ULP bound fails. The counts per grade are printed.
 - Properties are also compared before default substitution: the oracle uses
-  `evaluateWithoutErrorHandling`, ml-style-vm uses `PropValue::try_evaluate`. Each sample is a value,
+  `evaluateWithoutErrorHandling`, ml-style-vm uses `PropertyValue::try_evaluate`. Each sample is a value,
   `null`, or `{"__error": true}`.
 - `-0` is serialized as `"-0"` on both sides.
 - Inputs: a fourth feature with edge values (a `null` property, `-0`, numeric and boolean strings,

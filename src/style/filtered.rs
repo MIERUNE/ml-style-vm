@@ -5,7 +5,7 @@ use super::{
     programs::{Declaration, Programs},
     properties::Storage,
 };
-use crate::{EvalContext, Node, PropValue, Value};
+use crate::{EvalContext, Node, PropertyValue, Value};
 use alloc::vec::Vec;
 use serde_json::Value as J;
 
@@ -13,7 +13,7 @@ use serde_json::Value as J;
 /// [`LayerCompiler::compile_filtered`](super::LayerCompiler::compile_filtered).
 pub struct FilteredLayer {
     layer: Layer,
-    overrides: Vec<(Paint, PropValue)>,
+    overrides: Vec<(Paint, PropertyValue)>,
 }
 
 // Keep the temporary JSON alive only while Programs borrows its syntax keys.
@@ -29,7 +29,7 @@ impl Specializations {
         let mut constraints = None;
         for (name, input) in entries {
             let Some(key) = Paint::from_name(name) else { continue };
-            let Some(original) = layer.data.paint.get(key).and_then(PropValue::as_expression) else { continue };
+            let Some(original) = layer.data.paint.get(key).and_then(PropertyValue::as_expression) else { continue };
             if !original.dependencies().contains(crate::Dependencies::FEATURE_PROPERTIES)
                 || !optimize::contains_match(input)
             {
@@ -61,8 +61,8 @@ impl Specializations {
                 continue;
             };
             let value = match &expr.expr.node {
-                Node::Literal(value) => PropValue::from(expr.with_default(Ok(value.clone()))),
-                _ => PropValue::from(expr),
+                Node::Literal(value) => PropertyValue::from(expr.with_default(Ok(value.clone()))),
+                _ => PropertyValue::from(expr),
             };
             layer.overrides.push((*key, value));
         }
@@ -71,7 +71,7 @@ impl Specializations {
 }
 
 impl FilteredLayer {
-    pub(super) fn specialized(&self, key: Paint) -> Option<&PropValue> {
+    pub(super) fn specialized(&self, key: Paint) -> Option<&PropertyValue> {
         self.overrides.iter().find(|(k, _)| *k == key).map(|(_, p)| p).or_else(|| self.layer.data.paint.get(key))
     }
 
@@ -94,7 +94,7 @@ impl FilteredLayer {
 /// Paint evaluation restricted to the context that passed [`FilteredLayer::select`].
 pub struct MatchedPaint<'a, 'f> {
     layer: &'a Layer,
-    overrides: &'a [(Paint, PropValue)],
+    overrides: &'a [(Paint, PropertyValue)],
     ctx: &'a EvalContext<'f>,
 }
 

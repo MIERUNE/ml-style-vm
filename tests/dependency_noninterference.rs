@@ -8,8 +8,8 @@
 //! evaluation invariance.
 
 use ml_style_vm::{
-    CanonicalTileId, Environment, EvalContext, Feature, GeometryType, GlobalState, Globals, Object, PropValue,
-    Properties, Value,
+    CanonicalTileId, Environment, EvalContext, Feature, GeometryType, GlobalState, Globals, Object, Properties,
+    PropertyValue, Value,
     analysis::{Dependencies as D, PropertyKeys, Scope},
     compile_expression, compile_filter,
     style::{Layout, Style, optimize, resolve_tokens},
@@ -770,8 +770,8 @@ fn optimizable_color_expr() -> impl Strategy<Value = J> {
 
 fn check_prop_monotonicity(
     label: &str,
-    before: &PropValue,
-    after: &PropValue,
+    before: &PropertyValue,
+    after: &PropertyValue,
     contexts: &[ContextData],
 ) -> Result<(), proptest::test_runner::TestCaseError> {
     let d_before = before.dependencies();

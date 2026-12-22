@@ -42,7 +42,7 @@ pub use tokens::resolve_tokens;
 pub(crate) use tokens::token_ranges;
 pub use validation::{Diagnostic, DiagnosticCode, Severity, lint, validate};
 
-use crate::{Expression, PropValue, Value, hash::HashMap, source::Source};
+use crate::{Expression, PropertyValue, Value, hash::HashMap, source::Source};
 use alloc::borrow::Cow;
 use alloc::sync::Arc;
 use serde_json::Value as J;
@@ -707,7 +707,7 @@ impl Layer {
     /// # Panics
     /// Panics if the property is unavailable. For dynamic keys, call
     /// [`PropertyMap::get`] on [`Self::paint_properties`] instead.
-    pub fn paint<'n>(&self, name: impl PropertyName<'n, Paint>) -> &PropValue {
+    pub fn paint<'n>(&self, name: impl PropertyName<'n, Paint>) -> &PropertyValue {
         &self.data.paint[name]
     }
 
@@ -716,7 +716,7 @@ impl Layer {
     /// # Panics
     /// Panics if the property is unavailable. For dynamic keys, call
     /// [`PropertyMap::get`] on [`Self::layout_properties`] instead.
-    pub fn layout<'n>(&self, name: impl PropertyName<'n, Layout>) -> &PropValue {
+    pub fn layout<'n>(&self, name: impl PropertyName<'n, Layout>) -> &PropertyValue {
         &self.data.layout[name]
     }
 

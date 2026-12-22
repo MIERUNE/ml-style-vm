@@ -29,7 +29,7 @@
 //! Store the returned IDs and versioned renderer metadata in your own wrapper. Validate the metadata separately and resolve the IDs against the vectors returned by [`Archive::restore`].
 //!
 //! Restoration allocates new objects. Identical VM instruction sequences share one archive record and one immutable allocation after restoration. Each program has its own input slots, lookup tables and initially empty runtime caches.
-use crate::{Expression, PropValue, analysis::PropertyKeys, plan::FilterPlan, style::Style};
+use crate::{Expression, PropertyValue, analysis::PropertyKeys, plan::FilterPlan, style::Style};
 use alloc::borrow::ToOwned;
 use alloc::string::String;
 use alloc::vec::Vec;
