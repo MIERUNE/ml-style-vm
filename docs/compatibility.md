@@ -151,8 +151,7 @@ Style Spec JS 27.6.0. It rejects `"base": 0`, although the reference sets a
 minimum of 0. It rejects `colorSpace` on properties other than colors and
 color arrays. It applies a property's minimum to each array element, so
 `line-dasharray` stops such as `[-1]` fail. Style Spec JS checks only the
-element type. Identity functions are an exception: their `base` and
-`colorSpace` fields are not checked yet, so `"base": "2"` is accepted.
+element type. These checks apply to identity functions too.
 
 `compile_filter` lowers malformed legacy comparisons without validating them.
 A missing value counts as `null`, so `["none", ["==", "a"]]` compiles. Style

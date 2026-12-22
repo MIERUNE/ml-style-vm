@@ -88,12 +88,12 @@ the parser with the VM, so independent Style Spec comparisons still matter.
   [legacy replay](../measurements/legacy-replay/README.md) extends generation
   to legacy filters and to stop functions, both loaded in a one-layer style
   and converted to expressions. Its 180,000 requests found three ml-style-vm
-  evaluation differences: `$id` ordering against null, identity functions
-  that stringify arrays as JSON, and identity images that fall back to the
-  function default for an empty input. Rust also accepts a non-numeric `base`
-  on identity functions. Composite functions with array outputs return
-  unusable values in both engines. Fixing these, deciding whether to match
-  V8's `tan`, and testing full styles remain open.
+  evaluation differences and a validation gap. `$id` ordering against null,
+  identity array strings and identity `base`/`colorSpace` validation are
+  fixed. Identity images still fall back to the function default for an
+  empty input, and composite functions with array outputs return unusable
+  values in both engines. Deciding these, whether to match V8's `tan`, and
+  testing full styles remain open.
 
 ## Checks before adoption
 

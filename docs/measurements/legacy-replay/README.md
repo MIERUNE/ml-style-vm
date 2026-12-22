@@ -131,11 +131,11 @@ confirm causes.
 
 | Group | filter (1/2/3) | function (1/2/3) | function-convert (1/2/3) | Classification |
 |---|---|---|---|---|
-| `id-null-ordering` | 4/3/12 | | | ml-style-vm difference |
+| `id-null-ordering` | 4/3/12 | | | ml-style-vm difference, fixed below |
 | `composite-array-interpolation` | | 109/104/90 | | Shared defect, different results |
-| `identity-array-string` | | 8/12/8 | | ml-style-vm difference |
+| `identity-array-string` | | 8/12/8 | | ml-style-vm difference, fixed below |
 | `identity-empty-image` | | 12/5/6 | | ml-style-vm difference |
-| `identity-field-validation` | | 24/21/21 | 23/18/21 | ml-style-vm validation gap |
+| `identity-field-validation` | | 24/21/21 | 23/18/21 | ml-style-vm validation gap, fixed below |
 | `color-rounding` | | 43/31/35 | 47/34/38 | Rounding |
 
 Every `color-rounding` report uses HCL interpolation. The largest
@@ -202,8 +202,8 @@ the inherited property lookup, without Node.
 
 ## Unclassified groups
 
-These remain visible to `--compare --new-only`. This branch does not change
-evaluation.
+These remain visible to `--compare --new-only`. The table above was recorded
+before the fixes described under [After the fixes](#after-the-fixes).
 
 ### `$id` ordering with null (ml-style-vm)
 
@@ -228,6 +228,28 @@ filters compiled directly.
 - `identity-field-validation`: JS rejects `"base": "2"` on an identity
   function. `src/style/validation/legacy.rs:45` returns before checking
   `base` and `colorSpace` for identity functions, so Rust accepts it.
+
+### After the fixes
+
+Three groups now agree with Style Spec JS:
+
+- Legacy `<=` and `>=` against a null `$id` lower to a missing-ID test.
+- Identity `text-field` and `icon-image` print arrays and objects like
+  JavaScript `String()`.
+- Identity functions validate `base` and `colorSpace`.
+
+`identity-empty-image` is unchanged. Seed 1 with `--compare --new-only`, release build:
+
+| Generator | Differences | New before | New after |
+|---|---:|---:|---:|
+| filter | 728 | 4 | 0 |
+| function | 1,695 | 196 | 164 |
+| function-convert | 617 | 70 | 47 |
+
+The remaining new reports are `composite-array-interpolation`,
+`identity-empty-image` and `color-rounding`, matching the seed 1 counts
+above. In the [controls](../expression-replay/legacy-controls.jsonl), the
+three fixed inputs now agree.
 
 ### Composite functions with array outputs (shared defect)
 

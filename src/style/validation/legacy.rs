@@ -42,6 +42,13 @@ pub(super) fn check(out: &mut Report, spec: &Spec, rule: &J, v: &J, path: &str) 
     if let Some(default) = v.get("default") {
         output(out, spec, rule, default, || format!("{path}.default"));
     }
+    // Style Spec JS validates these keys for every function type, identity included.
+    if v.get("base").is_some_and(|b| b.as_f64().is_none_or(|n| n <= 0.)) {
+        out.error(PropertyRange, format!("{path}.base"), "Expected a positive numeric base.");
+    }
+    if v.get("colorSpace").is_some_and(|s| !s.is_string() || !matches!(spec.ty, "color" | "colorArray")) {
+        out.error(PropertyType, format!("{path}.colorSpace"), "Expected a color space for a color property.");
+    }
     if kind == Identity {
         if v.get("stops").is_some() {
             out.error(Structure, format!("{path}.stops"), "Identity functions cannot have stops.");
@@ -61,12 +68,6 @@ pub(super) fn check(out: &mut Report, spec: &Spec, rule: &J, v: &J, path: &str) 
     }
     if kind == Exponential && !spec.interpolated {
         out.error(PropertyType, path, "This property does not support exponential interpolation.");
-    }
-    if v.get("base").is_some_and(|b| b.as_f64().is_none_or(|n| n <= 0.)) {
-        out.error(PropertyRange, format!("{path}.base"), "Expected a positive numeric base.");
-    }
-    if v.get("colorSpace").is_some_and(|s| !s.is_string() || !matches!(spec.ty, "color" | "colorArray")) {
-        out.error(PropertyType, format!("{path}.colorSpace"), "Expected a color space for a color property.");
     }
     let mut zoom = None;
     let mut previous = None;

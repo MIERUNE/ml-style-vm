@@ -316,30 +316,38 @@ fn legacy_controls_replay_with_their_known_causes() {
     let path = std::path::PathBuf::from(std::env::var_os("ML_STYLE_SPEC").expect("set ML_STYLE_SPEC"));
     let mut js = Oracle::start(&path).unwrap();
     let controls = include_str!("../../docs/measurements/expression-replay/legacy-controls.jsonl");
+    // `None` marks inputs that used to differ and now agree, including joint rejection.
     let expected = [
-        ("value", Some("inherited-property")),
-        ("parse", Some("filter-arity")),
-        ("parse", Some("categorical-label")),
-        ("value", Some("inherited-property")),
-        ("value", Some("inherited-enum")),
-        ("value", Some("undefined-result")),
-        ("parse", Some("positive-base")),
-        ("parse", Some("color-space-type")),
-        ("parse", Some("array-minimum")),
-        ("value", Some("formatted-string")),
-        ("runtime", Some("enum-value")),
-        // Unclassified: ml-style-vm differences and shared defects listed in the measurements.
-        ("value", None),
-        ("value", None),
-        ("value", None),
-        ("value", None),
-        ("value", None),
-        ("parse", None),
+        Some(("value", Some("inherited-property"))),
+        Some(("parse", Some("filter-arity"))),
+        Some(("parse", Some("categorical-label"))),
+        Some(("value", Some("inherited-property"))),
+        Some(("value", Some("inherited-enum"))),
+        Some(("value", Some("undefined-result"))),
+        Some(("parse", Some("positive-base"))),
+        Some(("parse", Some("color-space-type"))),
+        Some(("parse", Some("array-minimum"))),
+        Some(("value", Some("formatted-string"))),
+        Some(("runtime", Some("enum-value"))),
+        // Fixed: `$id` ordering against null and identity array strings.
+        None,
+        None,
+        // Unclassified: an ml-style-vm difference and shared defects listed in the measurements.
+        Some(("value", None)),
+        Some(("value", None)),
+        Some(("value", None)),
+        // Fixed: identity functions validate `base`.
+        None,
     ];
     assert_eq!(controls.lines().count(), expected.len());
-    for (line, (kind, cause)) in controls.lines().zip(expected) {
+    for (line, expected) in controls.lines().zip(expected) {
         let req: J = serde_json::from_str(line).unwrap();
-        let Comparison::Difference(failure) = js.check(&req).unwrap() else { panic!("missing difference for {req}") };
+        let comparison = js.check(&req).unwrap();
+        let Some((kind, cause)) = expected else {
+            assert!(matches!(comparison, Comparison::Match | Comparison::BothRejected), "{req}: {comparison:?}");
+            continue;
+        };
+        let Comparison::Difference(failure) = comparison else { panic!("missing difference for {req}") };
         assert_eq!(failure.kind, kind, "{req}");
         assert_eq!(check_reduction(&mut js, &req, failure).1, cause, "{req}");
     }
