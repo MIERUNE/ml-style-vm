@@ -245,14 +245,48 @@ impl Report {
         }
     }
 
-    fn properties(&mut self, section: &str, props: &J, context: &DeclarationContext<'_>, layer: &Layer) {
+    fn properties(
+        &mut self,
+        section: &str,
+        layer: &J,
+        context: &DeclarationContext<'_>,
+        program: &Layer,
+        selected: Option<&BTreeSet<String>>,
+    ) {
+        if selected.is_some_and(BTreeSet::is_empty) {
+            return;
+        }
+        let Some(props) = layer.get(section) else { return };
         let Some(map) = props.as_object() else {
             self.error(Structure, format!("{}.{}", context.path, section), "Expected a property object.");
             return;
         };
         let rules = &RULES[format!("{section}_{}", context.ty)];
-        for (key, v) in map {
-            self.property(section, key, v, rules, context, layer);
+        let mut check = |key: &str, v: &J| self.property(section, key, v, rules, context, program);
+        // Preserve document order on full validation and key order for edits.
+        if let Some(keys) = selected {
+            for key in keys {
+                if let Some(v) = map.get(key) {
+                    check(key, v);
+                }
+            }
+        } else {
+            for (key, v) in map {
+                check(key, v);
+            }
+        }
+    }
+
+    fn raster_resampling(&mut self, context: &DeclarationContext<'_>) {
+        if context.ty == "raster"
+            && crate::value::json_truthy(&context.paint["resampling"])
+            && crate::value::json_truthy(&context.paint["raster-resampling"])
+        {
+            self.error(
+                Structure,
+                format!("{}.paint", context.path),
+                "Specify only one of resampling and raster-resampling.",
+            );
         }
     }
 
@@ -373,6 +407,20 @@ impl core::fmt::Display for LayerPath {
     }
 }
 
+// Only present bounds are checked. A non-numeric JSON value is an invalid bound,
+// whereas clearing a bound in LayerEditor removes the declaration entirely.
+pub(super) fn check_layer_zoom(index: usize, key: &str, value: Option<f64>) -> Result<(), Diagnostic> {
+    if value.is_some_and(|z| (0.0..=24.0).contains(&z)) {
+        return Ok(());
+    }
+    Err(Diagnostic {
+        severity: Severity::Error,
+        code: ZoomRange,
+        path: format!("layers[{index}].{key}"),
+        message: "Expected a zoom from 0 to 24.".into(),
+    })
+}
+
 struct DeclarationContext<'a> {
     path: LayerPath,
     ty: &'a str,
@@ -449,28 +497,10 @@ pub(super) fn check_edit(
         layout: layer.get("layout").unwrap_or(&J::Null),
         paint: layer.get("paint").unwrap_or(&J::Null),
     };
-    for (section, keys) in [("layout", &touched.layout), ("paint", &touched.paint)] {
-        if !keys.is_empty()
-            && let Some(props) = layer.get(section)
-        {
-            if let Some(map) = props.as_object() {
-                let rules = &RULES[format!("{section}_{ty}")];
-                for key in keys {
-                    if let Some(v) = map.get(key) {
-                        out.property(section, key, v, rules, &context, program);
-                    }
-                }
-            } else {
-                out.error(Structure, format!("{path}.{section}"), "Expected a property object.");
-            }
-        }
-    }
-    if ty == "raster"
-        && (touched.paint.contains("resampling") || touched.paint.contains("raster-resampling"))
-        && crate::value::json_truthy(&layer["paint"]["resampling"])
-        && crate::value::json_truthy(&layer["paint"]["raster-resampling"])
-    {
-        out.error(Structure, format!("{path}.paint"), "Specify only one of resampling and raster-resampling.");
+    out.properties("layout", layer, &context, program, Some(&touched.layout));
+    out.properties("paint", layer, &context, program, Some(&touched.paint));
+    if touched.paint.contains("resampling") || touched.paint.contains("raster-resampling") {
+        out.raster_resampling(&context);
     }
     errors.extend(out.diagnostics.into_iter().filter(|d| d.severity == Severity::Error));
 }
@@ -554,9 +584,9 @@ pub(super) fn check_with_cache<'a>(
         }
         for key in ["minzoom", "maxzoom"] {
             if let Some(z) = layer.get(key)
-                && !z.as_f64().is_some_and(|v| (0.0..=24.0).contains(&v))
+                && let Err(issue) = check_layer_zoom(i, key, z.as_f64())
             {
-                out.error(ZoomRange, format!("{path}.{key}"), "Expected a zoom from 0 to 24.");
+                out.diagnostics.push(issue);
             }
         }
         if lint && program.data.min_zoom >= program.data.max_zoom {
@@ -617,18 +647,10 @@ pub(super) fn check_with_cache<'a>(
             out.error(Structure, format!("{path}.source"), "Expected a source name.");
             &J::Null
         };
-        if ty == "raster"
-            && crate::value::json_truthy(&layer["paint"]["resampling"])
-            && crate::value::json_truthy(&layer["paint"]["raster-resampling"])
-        {
-            out.error(Structure, format!("{path}.paint"), "Specify only one of resampling and raster-resampling.");
-        }
         let context = DeclarationContext { path, ty, source, layout: get("layout"), paint: &layer["paint"] };
-        for section in ["layout", "paint"] {
-            if let Some(props) = layer.get(section) {
-                out.properties(section, props, &context, program);
-            }
-        }
+        out.raster_resampling(&context);
+        out.properties("layout", layer, &context, program, None);
+        out.properties("paint", layer, &context, program, None);
         out.filter_state(path, layer, program);
         if lint {
             check_filter(&mut out, program, path);

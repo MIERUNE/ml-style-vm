@@ -8,7 +8,10 @@ use super::{
     programs::{Programs, Syntax},
     validation,
 };
-use crate::{Errors, hash::HashMap};
+use crate::{
+    Errors,
+    hash::{HashMap, HashSet},
+};
 use alloc::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 use alloc::string::{String, ToString};
 use alloc::sync::Arc;
@@ -160,7 +163,6 @@ pub(super) struct Touched {
     pub(super) filter: bool,
     pub(super) layout: BTreeSet<String>,
     pub(super) paint: BTreeSet<String>,
-    zoom: bool,
 }
 
 impl Touched {
@@ -235,6 +237,65 @@ struct Prepared {
     ids: HashMap<String, usize>,
     definitions: Vec<Definition>,
     members: HashMap<u64, Vec<usize>>,
+}
+
+// Touched declarations control lenient validation. Only the final differences
+// control change reporting and which layout groups need to be rebuilt.
+struct PendingEdit {
+    original: J,
+    raw: J,
+    touched: Touched,
+}
+
+struct StagedLayer {
+    raw: J,
+    // A peer included solely for regrouping has no edit.
+    edit: Option<(Definition, Touched)>,
+}
+
+#[derive(Default)]
+struct EditBatch {
+    layers: BTreeMap<usize, StagedLayer>,
+    regroup: HashSet<u64>,
+    changes: LayerChanges,
+}
+
+impl EditBatch {
+    fn stage(&mut self, i: usize, old: &Definition, edit: PendingEdit) -> Result<(), Errors<Diagnostic>> {
+        let PendingEdit { original, raw, touched } = edit;
+        let def = Definition::new(i, &raw)?;
+        if def.json == old.json {
+            return Ok(());
+        }
+        let changed = |name: &str| raw.get(name).map(Syntax) != original.get(name).map(Syntax);
+        let filter = changed("filter");
+        let layout = changed("layout");
+        let zoom = changed("minzoom") || changed("maxzoom");
+        self.changes.edited.push(i);
+        if filter {
+            self.changes.filter_edited.push(i);
+        }
+        if layout {
+            self.changes.layout_edited.push(i);
+        }
+        if changed("paint") {
+            self.changes.paint_edited.push(i);
+        }
+        if zoom {
+            self.changes.zoom_edited.push(i);
+        }
+        // A fingerprint collision must not suppress regrouping on a real change.
+        if filter || layout || zoom || old.fingerprint != def.fingerprint {
+            self.regroup.extend([old.fingerprint, def.fingerprint]);
+        }
+        self.layers.insert(i, StagedLayer { raw, edit: Some((def, touched)) });
+        Ok(())
+    }
+}
+
+struct CompiledBatch {
+    layers: Vec<(usize, Layer, Uncompiled)>,
+    cache: StyleCompiler,
 }
 
 impl LayerEditor {
@@ -383,108 +444,61 @@ impl LayerEditor {
         &mut self,
         edits: impl IntoIterator<Item = LayerEdit<'a>>,
     ) -> Result<LayerChanges, Errors<Diagnostic>> {
-        let mut pending = BTreeMap::new();
-        let mut originals: HashMap<usize, J> = HashMap::default();
-        let mut touched: HashMap<usize, Touched> = HashMap::default();
-        for edit in edits {
-            let id = match &edit {
-                LayerEdit::Layout { id, .. }
-                | LayerEdit::Paint { id, .. }
-                | LayerEdit::Filter { id, .. }
-                | LayerEdit::ZoomRange { id, .. } => *id,
-            };
-            let Some(&i) = self.context.ids.get(id) else {
-                return Err(vec![error(DiagnosticCode::Structure, "layers", format!("Unknown layer {id:?}."))].into());
-            };
-            let raw = match pending.entry(i) {
-                Entry::Occupied(entry) => entry.into_mut(),
-                Entry::Vacant(entry) => {
-                    let decoded = self.definitions[i].decode(i)?;
-                    originals.insert(i, decoded.clone());
-                    entry.insert(decoded)
-                }
-            };
-            let mark = touched.entry(i).or_default();
-            match &edit {
-                LayerEdit::Filter { .. } => mark.filter = true,
-                LayerEdit::Layout { property, .. } => {
-                    mark.layout.insert((*property).into());
-                }
-                LayerEdit::Paint { property, .. } => {
-                    mark.paint.insert((*property).into());
-                }
-                LayerEdit::ZoomRange { .. } => mark.zoom = true,
-            }
-            edit.apply(i, &self.layers[i], raw)?;
-        }
-
-        let mut updates = BTreeMap::new();
-        let mut filter_edited = Vec::new();
-        let mut layout_edited = Vec::new();
-        let mut paint_edited = Vec::new();
-        let mut zoom_edited = Vec::new();
-        for (&i, raw) in &pending {
-            let def = Definition::new(i, raw)?;
-            if def.json != self.definitions[i].json {
-                let orig = &originals[&i];
-                if raw.get("filter").map(Syntax) != orig.get("filter").map(Syntax) {
-                    filter_edited.push(i);
-                }
-                if raw.get("layout").map(Syntax) != orig.get("layout").map(Syntax) {
-                    layout_edited.push(i);
-                }
-                if raw.get("paint").map(Syntax) != orig.get("paint").map(Syntax) {
-                    paint_edited.push(i);
-                }
-                if raw.get("minzoom").map(Syntax) != orig.get("minzoom").map(Syntax)
-                    || raw.get("maxzoom").map(Syntax) != orig.get("maxzoom").map(Syntax)
-                {
-                    zoom_edited.push(i);
-                }
-                updates.insert(i, def);
-            }
-        }
-        if updates.is_empty() {
+        let batch = self.stage_edits(edits)?;
+        if batch.layers.is_empty() {
             return Ok(LayerChanges::default());
         }
-        pending.retain(|i, _| updates.contains_key(i));
-        // Resolve every split and merge against the final batch, in global layer order.
-        // Visit each old/new bucket once, even when many edits share a layout.
-        // Paint-only edits do not affect layout or zoom groups.
-        let mut visited = crate::hash::HashSet::default();
-        for (&i, def) in &updates {
-            if filter_edited.binary_search(&i).is_err()
-                && layout_edited.binary_search(&i).is_err()
-                && zoom_edited.binary_search(&i).is_err()
-                && self.definitions[i].fingerprint == def.fingerprint
-            {
-                continue;
-            }
-            for key in [self.definitions[i].fingerprint, def.fingerprint] {
-                if visited.insert(key)
-                    && let Some(peers) = self.members.get(&key)
-                {
-                    for &j in peers {
-                        if let Entry::Vacant(entry) = pending.entry(j) {
-                            entry.insert(self.definitions[j].decode(j)?);
-                        }
+        let compiled = self.compile_batch(&batch)?;
+        Ok(self.commit_batch(batch, compiled))
+    }
+
+    fn stage_edits<'a>(&self, edits: impl IntoIterator<Item = LayerEdit<'a>>) -> Result<EditBatch, Errors<Diagnostic>> {
+        let mut pending = BTreeMap::new();
+        for edit in edits {
+            let id = edit.id();
+            let Some(i) = self.layer_index(id) else {
+                return Err(vec![error(DiagnosticCode::Structure, "layers", format!("Unknown layer {id:?}."))].into());
+            };
+            let layer = match pending.entry(i) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => {
+                    let raw = self.definitions[i].decode(i)?;
+                    entry.insert(PendingEdit { original: raw.clone(), raw, touched: Touched::default() })
+                }
+            };
+            edit.apply(i, &self.layers[i], layer)?;
+        }
+
+        let mut batch = EditBatch::default();
+        for (i, edit) in pending {
+            batch.stage(i, &self.definitions[i], edit)?;
+        }
+        // Resolve splits and merges against the final declarations. Each bucket
+        // is visited once and an edited layer always takes precedence over a peer.
+        for key in &batch.regroup {
+            if let Some(peers) = self.members.get(key) {
+                for &i in peers {
+                    if let Entry::Vacant(entry) = batch.layers.entry(i) {
+                        entry.insert(StagedLayer { raw: self.definitions[i].decode(i)?, edit: None });
                     }
                 }
             }
         }
+        batch.changes.affected = batch.layers.keys().copied().collect();
+        Ok(batch)
+    }
 
+    fn compile_batch(&self, batch: &EditBatch) -> Result<CompiledBatch, Errors<Diagnostic>> {
         let mut errors = Vec::new();
         let mut next_cache = StyleCompiler::new();
         let empty = StyleCompiler::new();
         let mut programs = Programs::default();
         programs.reuse = Some(Reuse::fixed_state(self.cache.as_deref().unwrap_or(&empty), &mut next_cache));
         let mut groups = LayoutGroups::default();
-        let mut next = Vec::with_capacity(pending.len());
-        let mut next_uncompiled = Vec::with_capacity(updates.len());
-        for (&i, raw) in &pending {
+        let mut next = Vec::with_capacity(batch.layers.len());
+        for (&i, StagedLayer { raw, edit }) in &batch.layers {
             let old = &self.layers[i];
-            let mut layer = if updates.contains_key(&i) {
-                let mark = &touched[&i];
+            let (mut layer, failures) = if let Some((_, mark)) = edit {
                 let (layer, failures) = self.context.compiler.compile_edit(
                     raw,
                     old,
@@ -502,62 +516,65 @@ impl LayerEditor {
                     },
                 );
                 validation::check_edit(i, raw, &layer, mark, &mut errors);
-                next_uncompiled.push((i, failures));
-                layer
+                (layer, failures)
             } else {
-                old.clone()
+                (old.clone(), self.uncompiled[i])
             };
-            let regroup = visited.contains(&self.definitions[i].fingerprint)
-                || updates.get(&i).is_some_and(|def| visited.contains(&def.fingerprint));
-            if regroup {
+            // Every move marks both fingerprints, so the old one suffices here.
+            if batch.regroup.contains(&self.definitions[i].fingerprint) {
                 groups.assign(i, LayerInput::new(raw, None), &mut layer);
             } else {
                 layer.layout_group_index = old.layout_group_index;
                 layer.layout_zoom_group_index = old.layout_zoom_group_index;
             }
-            next.push((i, layer));
+            next.push((i, layer, failures));
         }
         if !errors.is_empty() {
             return Err(errors.into());
         }
         drop(programs);
-        let changes = LayerChanges {
-            edited: updates.keys().copied().collect(),
-            affected: pending.keys().copied().collect(),
-            filter_edited,
-            layout_edited,
-            paint_edited,
-            zoom_edited,
-        };
-        if next_cache.cached_expressions() > 0 {
-            self.cache = Some(Arc::new(next_cache));
+        Ok(CompiledBatch { layers: next, cache: next_cache })
+    }
+
+    // This is the only phase that mutates the editor. Nothing here can reject the batch.
+    fn commit_batch(&mut self, batch: EditBatch, compiled: CompiledBatch) -> LayerChanges {
+        if compiled.cache.cached_expressions() > 0 {
+            self.cache = Some(Arc::new(compiled.cache));
         }
-        for (i, failures) in next_uncompiled {
+        for (i, layer, failures) in compiled.layers {
+            self.layers.0[i] = layer;
             self.uncompiled[i] = failures;
         }
-        for (i, def) in updates {
+        for (i, staged) in batch.layers {
+            let Some((def, _)) = staged.edit else { continue };
             if self.definitions[i].fingerprint != def.fingerprint {
                 self.members.entry(def.fingerprint).or_default().push(i);
             }
             self.definitions[i] = def;
         }
         // Compact each group only once, including when all its members moved.
-        for key in visited {
+        for key in batch.regroup {
             let peers = self.members.get_mut(&key).unwrap();
             peers.retain(|&j| self.definitions[j].fingerprint == key);
             if peers.is_empty() {
                 self.members.remove(&key);
             }
         }
-        for (i, layer) in next {
-            self.layers.0[i] = layer;
-        }
-        Ok(changes)
+        batch.changes
     }
 }
 
 impl LayerEdit<'_> {
-    fn apply(self, i: usize, layer: &Layer, raw: &mut J) -> Result<(), Errors<Diagnostic>> {
+    fn id(&self) -> &str {
+        match self {
+            Self::Layout { id, .. } | Self::Paint { id, .. } | Self::Filter { id, .. } | Self::ZoomRange { id, .. } => {
+                id
+            }
+        }
+    }
+
+    fn apply(self, i: usize, layer: &Layer, pending: &mut PendingEdit) -> Result<(), Errors<Diagnostic>> {
+        let PendingEdit { raw, touched, .. } = pending;
         fn set(obj: &mut J, key: &str, value: J) {
             if value.is_null() {
                 if let Some(map) = obj.as_object_mut() {
@@ -586,6 +603,7 @@ impl LayerEdit<'_> {
                     return Err(at(i, "layout", format!("Unknown layout property {property:?}.")));
                 }
                 set_property(raw, "layout", property, value)?;
+                touched.layout.insert(property.into());
             }
             Self::Paint { property, value, .. } => {
                 if layer.paint_properties().get(property).is_none()
@@ -594,17 +612,16 @@ impl LayerEdit<'_> {
                     return Err(at(i, "paint", format!("Unknown paint property {property:?}.")));
                 }
                 set_property(raw, "paint", property, value)?;
+                touched.paint.insert(property.into());
             }
-            Self::Filter { filter, .. } => set(raw, "filter", filter),
+            Self::Filter { filter, .. } => {
+                set(raw, "filter", filter);
+                touched.filter = true;
+            }
             Self::ZoomRange { min, max, .. } => {
                 for (name, bound) in [("minzoom", min), ("maxzoom", max)] {
-                    if bound.is_some_and(|z| !(0.0..=24.0).contains(&z)) {
-                        return Err(vec![error(
-                            DiagnosticCode::ZoomRange,
-                            format!("layers[{i}].{name}"),
-                            "Expected a zoom from 0 to 24.",
-                        )]
-                        .into());
+                    if let Some(z) = bound {
+                        validation::check_layer_zoom(i, name, Some(z)).map_err(|e| vec![e])?;
                     }
                     set(raw, name, J::from(bound));
                 }
