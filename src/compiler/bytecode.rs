@@ -65,29 +65,15 @@ fn pack_cmp(slot: u8, cmp: CmpOp) -> u8 {
 #[cfg(any(debug_assertions, test, feature = "internal-verify-vm", feature = "archive"))]
 #[inline]
 fn unpack_cmp(packed: u8) -> Option<(u8, CmpOp)> {
-    let cmp = match packed >> 5 {
-        0 => CmpOp::Eq,
-        1 => CmpOp::Ne,
-        2 => CmpOp::Lt,
-        3 => CmpOp::Gt,
-        4 => CmpOp::Le,
-        5 => CmpOp::Ge,
-        _ => return None,
-    };
-    Some((packed & 31, cmp))
+    let (slot, cmp) = unpack_cmp_fast(packed);
+    // A reserved tag decodes to the fallback and cannot round-trip.
+    (cmp as u8 == packed >> 5).then_some((slot, cmp))
 }
 
 #[inline]
 fn unpack_cmp_fast(packed: u8) -> (u8, CmpOp) {
-    let cmp = match packed >> 5 {
-        0 => CmpOp::Eq,
-        1 => CmpOp::Ne,
-        2 => CmpOp::Lt,
-        3 => CmpOp::Gt,
-        4 => CmpOp::Le,
-        _ => CmpOp::Ge,
-    };
-    (packed & 31, cmp)
+    // Emission and archive verification exclude unknown tags before execution.
+    (packed & 31, CmpOp::from_tag_or(packed >> 5, CmpOp::Ge))
 }
 
 #[inline]
@@ -354,36 +340,29 @@ impl Bytecode {
     }
 }
 
+// Reuse an existing index even when a new entry would exhaust the u16 address space.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn intern<T: Copy, K: Eq>(pool: &mut Vec<T>, value: T, key: impl Fn(T) -> K) -> Option<u16> {
+    let needle = key(value);
+    if let Some(i) = pool.iter().position(|&x| key(x) == needle) {
+        return i.try_into().ok();
+    }
+    let idx = pool.len().try_into().ok()?;
+    pool.push(value);
+    Some(idx)
+}
+
 impl<'a> Emitter<'a> {
-    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn intern_const(&mut self, value: f64) -> Option<u16> {
-        let bits = value.to_bits();
-        if let Some(i) = self.consts.iter().position(|x| x.to_bits() == bits) {
-            return i.try_into().ok();
-        }
-        let idx = self.consts.len().try_into().ok()?;
-        self.consts.push(value);
-        Some(idx)
+        intern(&mut self.consts, value, f64::to_bits)
     }
 
-    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn intern_set(&mut self, value: u64) -> Option<u16> {
-        if let Some(i) = self.sets.iter().position(|&x| x == value) {
-            return i.try_into().ok();
-        }
-        let idx = self.sets.len().try_into().ok()?;
-        self.sets.push(value);
-        Some(idx)
+        intern(&mut self.sets, value, core::convert::identity)
     }
 
-    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn intern_mask(&mut self, value: u32) -> Option<u16> {
-        if let Some(i) = self.masks.iter().position(|&x| x == value) {
-            return i.try_into().ok();
-        }
-        let idx = self.masks.len().try_into().ok()?;
-        self.masks.push(value);
-        Some(idx)
+        intern(&mut self.masks, value, core::convert::identity)
     }
 
     fn lookup(&self, expr: &Op, d: u8) -> Option<u8> {
@@ -855,6 +834,39 @@ impl Bytecode {
 mod tests {
     use super::*;
     use crate::compiler::{Arena, CAP, Function, InputLayout, MODE, NUM, NodeId, STR, flag};
+
+    #[test]
+    fn comparison_tags_round_trip_every_packed_operand() {
+        let names = ["==", "!=", "<", ">", "<=", ">="];
+        for packed in 0..=u8::MAX {
+            let tag = (packed >> 5) as usize;
+            if let Some(name) = names.get(tag) {
+                let op = CmpOp::parse(name).unwrap();
+                let slot = packed & 31;
+                assert_eq!(op.name(), *name);
+                assert_eq!(pack_cmp(slot, op), packed);
+                assert_eq!(unpack_cmp(packed), Some((slot, op)));
+                assert_eq!(unpack_cmp_fast(packed), (slot, op));
+            } else {
+                assert_eq!(unpack_cmp(packed), None);
+            }
+        }
+    }
+
+    #[test]
+    fn literal_pool_preserves_bits_and_can_reuse_a_full_pool() {
+        let mut floats = Vec::new();
+        let nan = f64::from_bits(0x7ff8_0000_0000_0001);
+        for (value, index) in [(0., 0), (-0., 1), (nan, 2), (nan, 2), (f64::from_bits(nan.to_bits() + 1), 3)] {
+            assert_eq!(intern(&mut floats, value, f64::to_bits), Some(index));
+        }
+        let mut masks: Vec<u32> = (0..u32::from(u16::MAX)).collect();
+        let mut add = |value| intern(&mut masks, value, core::convert::identity);
+        assert_eq!(add(0xffff), Some(u16::MAX));
+        assert_eq!(add(0x10000), None);
+        assert_eq!(add(0xffff), Some(u16::MAX));
+        assert_eq!(masks.len(), 65536);
+    }
 
     fn run(arena: &Arena, id: NodeId, frame: &InputFrame) -> Option<f64> {
         let nodes = arena.nodes();

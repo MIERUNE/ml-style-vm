@@ -100,28 +100,44 @@ pub(crate) fn runtime_error(message: impl Into<String>, path: &str) -> RuntimeEr
 
 pub type CompoundFn = fn(&TreeContext, &[Expr], &str) -> EvalResult;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CmpOp {
-    Eq,
-    Ne,
-    Lt,
-    Gt,
-    Le,
-    Ge,
+// A comparison has the same tag in packed bytecode operands and archived trees.
+// Keep the discriminants explicit so changing declaration order cannot change either encoding.
+macro_rules! comparison_ops {
+    ($($op:ident = $tag:literal => $name:literal),+ $(,)?) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        #[repr(u8)]
+        pub enum CmpOp { $($op = $tag),+ }
+
+        impl CmpOp {
+            #[inline]
+            pub(crate) fn from_tag_or(tag: u8, fallback: Self) -> Self {
+                match tag { $($tag => Self::$op,)+ _ => fallback }
+            }
+
+            pub(crate) fn parse(name: &str) -> Option<Self> {
+                match name { $($name => Some(Self::$op),)+ _ => None }
+            }
+
+            pub fn name(self) -> &'static str {
+                match self { $(Self::$op => $name),+ }
+            }
+        }
+
+        #[cfg(feature = "archive")]
+        variants!(CmpOp { $($tag => $op),+ });
+    };
+}
+
+comparison_ops! {
+    Eq = 0 => "==",
+    Ne = 1 => "!=",
+    Lt = 2 => "<",
+    Gt = 3 => ">",
+    Le = 4 => "<=",
+    Ge = 5 => ">=",
 }
 
 impl CmpOp {
-    pub fn name(self) -> &'static str {
-        match self {
-            CmpOp::Eq => "==",
-            CmpOp::Ne => "!=",
-            CmpOp::Lt => "<",
-            CmpOp::Gt => ">",
-            CmpOp::Le => "<=",
-            CmpOp::Ge => ">=",
-        }
-    }
-
     pub(crate) fn accepts(self, order: core::cmp::Ordering) -> bool {
         match self {
             Self::Eq => order.is_eq(),
@@ -767,14 +783,6 @@ mod tests {
 mod wire_schema {
     use super::*;
     use crate::archive::{Corrupt, Reader, Result, Wire, Writer};
-    variants!(CmpOp {
-        0 => Eq,
-        1 => Ne,
-        2 => Lt,
-        3 => Gt,
-        4 => Le,
-        5 => Ge,
-    });
 
     record!(FormatSection { content, scale, font, text_color, vertical_align });
 

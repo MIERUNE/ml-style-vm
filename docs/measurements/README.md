@@ -55,6 +55,7 @@ numbers across runs. The [open issues](../issues/README.md) track follow-up work
 | Record | What it measures |
 | --- | --- |
 | [Performance checks](performance-guards.md) | Allocation counts and a same-revision timing comparison |
+| [Shared VM helpers](vm-refactoring.md) | Tile replay, thread CPU time and binary sizes for shared comparison tags and dictionary lookups |
 | [VM fallback census](vm-fallback-census.md) | Static execution paths in five real styles |
 | [VM diagnostics and filter experiments](vm-profile/README.md) | Fallback causes, executed instructions, cache hits and the effect of two-key scans on rendering time |
 | [Value layout](value-size.md) | Native and Wasm value sizes and renderer heap use |

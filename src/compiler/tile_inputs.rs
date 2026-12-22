@@ -92,6 +92,21 @@ fn key_slots(
     }
 }
 
+// Keep the lookup inside encode's string arm. A nested closure here changes
+// code generation for the per-feature loop, even for numeric inputs.
+// Only bounded dictionaries have cache entries. An unknown string (-1) is a hit.
+macro_rules! cached_code {
+    ($codes:expr, $index:expr, |$text:ident| $lookup:expr) => {
+        |$text| {
+            let Some(code) = $codes.get_mut($index) else { return $lookup };
+            if *code == UNSEEN {
+                *code = $lookup as i16;
+            }
+            f64::from(*code)
+        }
+    };
+}
+
 impl TileBinding {
     #[inline]
     pub(super) fn enabled(&self, table: &TagTable, start: u32, end: u32) -> bool {
@@ -195,13 +210,8 @@ impl TileBinding {
             }
             let index = pair[1] as usize;
             let Some(value) = table.values.get(index) else { continue };
-            frame[slot as usize] = encode(value.as_property_ref(), |text| {
-                let Some(id) = dict.string_ids.get_mut(index) else { return schema.string_id(text) };
-                if *id == UNSEEN {
-                    *id = schema.string_id(text) as i16;
-                }
-                f64::from(*id)
-            })?;
+            frame[slot as usize] =
+                encode(value.as_property_ref(), cached_code!(dict.string_ids, index, |text| schema.string_id(text)))?;
         }
         Some(())
     }
@@ -225,22 +235,12 @@ fn fill_ordered(
         let index = pair[1] as usize;
         let Some(value) = table.values.get(index) else { continue };
         if slot != UNUSED {
-            frame[slot as usize] = encode(value.as_property_ref(), |text| {
-                let Some(id) = dict.string_ids.get_mut(index) else { return schema.string_id(text) };
-                if *id == UNSEEN {
-                    *id = schema.string_id(text) as i16;
-                }
-                f64::from(*id)
-            })?;
+            frame[slot as usize] =
+                encode(value.as_property_ref(), cached_code!(dict.string_ids, index, |text| schema.string_id(text)))?;
         }
         if order_slot != UNUSED {
-            frame[order_slot as usize] = encode(value.as_property_ref(), |text| {
-                let Some(rank) = dict.ranks.get_mut(index) else { return schema.rank(text) };
-                if *rank == UNSEEN {
-                    *rank = schema.rank(text) as i16;
-                }
-                f64::from(*rank)
-            })?;
+            frame[order_slot as usize] =
+                encode(value.as_property_ref(), cached_code!(dict.ranks, index, |text| schema.rank(text)))?;
         }
     }
     Some(())
@@ -321,6 +321,17 @@ mod tests {
     use super::*;
     use crate::{EvalContext, Expression, Feature, Properties, Value, compile_expression};
     use serde_json::{Value as Json, json};
+
+    #[test]
+    fn unknown_string_is_cached_but_uncached_ranks_are_not_truncated() {
+        let mut ids = [UNSEEN];
+        let mut lookup = cached_code!(ids, 0, |value| value);
+        assert_eq!(lookup(-1.), -1.);
+        assert_eq!(lookup(42.), -1.);
+        let mut empty: [i16; 0] = [];
+        let mut uncached = cached_code!(empty, 0, |value| value);
+        assert_eq!(uncached(65536.), 65536.);
+    }
 
     fn expression(source: Json) -> Expression {
         let expr = compile_expression(&source, &json!({"type":"number"}), None).unwrap();
