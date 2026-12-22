@@ -2,10 +2,18 @@
 
 Proposed on 2026-12-22
 
+## Current API
+
+[`LayerEditor::apply_edits`](../usage.md#apply-a-batch-of-layer-edits) accepts
+paint, layout, filter and zoom-range changes on existing layers. For a
+different layer list or a change to a source, pass the complete document
+to a retained [`StyleCompiler`](../usage.md#compile-successive-revisions).
+Use `Compilation::into_result()` before replacing the last valid style.
+
 ## Context
 
-[ADR 0002](0002-reactive-state-and-control-api.md) sends every structural
-change through a retained `StyleCompiler`. That compiler already reuses the
+[ADR 0002](0002-reactive-state-and-control-api.md#choosing-an-incremental-path)
+describes when to choose each path. The compiler already reuses the
 compiled data of unchanged layers. It still has to prove that each of them is
 unchanged. On Americana (384 layers), adding one overlay layer and source
 costs about 5.3 ms of thread CPU. The same revision without the overlay costs
@@ -21,10 +29,10 @@ The renderer session already knows which layers are the same, because
 capture shares unchanged subtrees by reference. The VM should not need to
 compare them again.
 
-## Decision
+## Proposed operations
 
-Extend `LayerEdit` with structural operations that follow the GL JS methods
-`addLayer`, `removeLayer`, `moveLayer`, `addSource` and `removeSource`:
+The proposed variants would extend [`LayerEdit`](../../src/style/edits.rs)
+with the following operations. Here `J` stands for `serde_json::Value`.
 
 ```rust
 LayerEdit::AddLayer { layer: J, before: Option<&str> }
@@ -41,7 +49,7 @@ structural and property edits and still produces one revision.
 
 ### Reactive guarantees
 
-These rules keep the editor usable from a snapshot reconciler:
+The extension would need to satisfy the following rules.
 
 1. The result evaluates exactly like a fresh compile of the final document.
    This includes `layout_group_index` and `layout_zoom_group_index`. It is the
@@ -53,7 +61,7 @@ These rules keep the editor usable from a snapshot reconciler:
    before its source in the same batch succeeds.
 4. Unsupported cases fail with a diagnostic and change nothing. The caller
    falls back to `StyleCompiler`, which stays the general path. These cases
-   are: a `ref` on an added layer, removing a layer that remaining `ref`
+   include a `ref` on an added layer, removing a layer that remaining `ref`
    layers inherit from, and changes to state defaults, sprite, glyphs,
    terrain or other root sections.
 5. Cost grows with the edited layers plus one integer pass over the layer
@@ -62,7 +70,7 @@ These rules keep the editor usable from a snapshot reconciler:
 ### Indices and change reports
 
 Indices in `LayerChanges` refer to the layer list after the batch.
-New fields describe the structural change:
+The proposal adds two fields and a lookup method.
 
 - `removed`: indices before the batch of layers that no longer exist.
 - `inserted`: indices after the batch of added layers.
@@ -85,21 +93,21 @@ declarations without the `data` field, enough for layer checks such as
 `lineMetrics`. It still never retains source data. `RemoveSource` fails while
 a remaining layer uses the source, as in GL JS.
 
-## Consequences
+## Integration and acceptance criteria
 
-- The TypeScript session can turn a layer list that differs by insertions,
-  removals and moves into structural edits. It still falls back to
+- The TypeScript session would translate insertions, removals and moves
+  into structural edits. It would still fall back to
   `setStyle` for large reorders or unsupported changes. The ml2drender
   binding needs serialized forms of the new operations.
-- A differential test applies random sequences of the new operations to
-  Liberty, Americana and synthetic styles with shared layouts. After each
-  accepted batch it compares layers and group indices with
-  `LayerCompiler::compile` on the final document. It also compares the
-  diagnostics of added layers with `validate`. After each rejected batch it
-  compares with the last accepted revision.
-- Acceptance target: adding or removing one overlay layer and its source on
-  Americana stays under 50 µs of thread CPU with the probe in the
-  measurement. The current path costs about 5.3 ms.
+- Test random sequences of the new operations on Liberty, Americana and
+  synthetic styles with shared layouts. After each accepted batch, compare
+  layers and group indices with [`CompiledLayers::compile`](../../src/style/mod.rs)
+  on the final document. Check diagnostics for added layers against
+  `validate`. After each rejected batch, compare with the last accepted revision.
+- The target for adding or removing one overlay layer and its source on
+  Americana is under 50 µs of thread CPU. The [existing probe](../measurements/structural-edits/README.md)
+  measured about 5.3 ms for the full document and 7 µs for a paint edit.
+  The structural operation through the editor has yet to be measured.
 
 ## Open questions
 
