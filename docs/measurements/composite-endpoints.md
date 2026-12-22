@@ -109,8 +109,7 @@ allocator traffic. They do not measure peak memory or internal copy traffic.
 
 The composite results save about 14–20 µs per tile on these two samples.
 The cost of conversion alone is small compared with running the scans.
-Keep this interface experimental until measurements cover a renderer's
-packing format, Wasm, transfer costs and end-to-end frame time.
+The following experiment measures the same work through JS delivery.
 
 ### Run the comparison
 
@@ -126,3 +125,65 @@ for run in 1 2 3 4 5; do
     "$exe" "$STYLES/liberty.json" "$TILES/14-8803-5377.mvt"
 done
 ```
+
+## Wasm SIMD and JS delivery
+
+2026-12-22, `780734d`, macOS arm64, Rust 1.100.1, Node 26.13.0.
+[The Wasm driver](../../examples/paint_columns/wasm.rs) uses the same
+matched features, plans and f32 buffers as the native comparison. After
+each tile it assembles a pointer and length per column and calls
+[the JS receiver](../../benches/paint-delivery.ts) once. **View** creates
+a `Float32Array` per column over Wasm memory for that call only. **Copy**
+also takes a JS-owned copy of each column with `slice()`. The receiver
+checks every word against a saved reference after stopping the timer and
+before returning to Wasm. All output bits matched.
+
+Each process ran 80 warmup and 101 measured rounds, alternating both
+producer and delivery order. Times in µs/tile are medians of five process
+medians. Packed and Typed include evaluation, packing and delivery.
+The delivery column isolates the table construction and JS work for Typed.
+Change uses the median of the paired ratios within each run, then the
+median across runs. The small Liberty sample is sensitive to timing noise.
+
+| Input | Paint | JS | Columns | Packed | Typed | Typed delivery | Change | Range |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Americana A | Source | View | 19 | 13.46 | 11.62 | 0.79 | −14.2% | −16.8% to −13.4% |
+| Americana A | Source | Copy | 19 | 15.29 | 13.58 | 2.54 | −12.7% | −16.1% to −11.3% |
+| Americana A | Composite | View | 69 | 202.67 | 186.29 | 2.50 | −9.2% | −9.9% to −9.1% |
+| Americana A | Composite | Copy | 69 | 212.33 | 192.08 | 10.71 | −9.2% | −9.7% to −8.7% |
+| Americana B | Source | View | 11 | 13.79 | 11.83 | 0.46 | −14.4% | −14.9% to −12.6% |
+| Americana B | Source | Copy | 11 | 16.04 | 13.79 | 2.17 | −13.0% | −13.4% to −11.6% |
+| Americana B | Composite | View | 93 | 269.67 | 246.92 | 2.71 | −8.7% | −8.9% to −8.6% |
+| Americana B | Composite | Copy | 93 | 281.58 | 258.12 | 13.08 | −8.5% | −8.7% to −8.0% |
+| Liberty subset A | Source | View | 2 | 5.21 | 5.25 | 0.17 | −3.5% | −21.1% to −3.2% |
+| Liberty subset A | Source | Copy | 2 | 5.67 | 5.58 | 0.50 | −2.4% | −20.7% to −2.3% |
+
+Copying 19,720–24,424 bytes to JS adds roughly 8–10 µs to composite
+delivery. The paired writer still saves 8.5–9.2% on these two tiles.
+This experiment excludes decoding, matching, messaging between workers,
+GPU upload and drawing. It cannot predict frame time.
+
+### Reproduce JS delivery
+
+Use the same files as the native comparison and a Node version that runs
+TypeScript directly. The script builds the release example for
+`wasm32-unknown-unknown` with SIMD enabled.
+
+```sh
+for run in 1 2 3 4 5; do
+    node benches/paint-delivery.ts "$STYLES/americana.json" "$TILES/14-8803-5377.mvt"
+    node benches/paint-delivery.ts "$STYLES/americana.json" "$TILES/14-14554-6452.mvt"
+    node benches/paint-delivery.ts "$STYLES/liberty.json" "$TILES/14-8803-5377.mvt"
+done
+```
+
+### Renderer precision
+
+The experimental `write_paint_rows` accepts borrowed bucket features,
+optional state and a fallback canonical tile. A renderer can keep numbers
+and premultiplied channels as f64 through width calculations and opacity
+multiplication, then round at the existing renderer boundary. The f32
+measurements above apply to consumers that already store f32 columns.
+The [paint column tests](../../tests/paint_columns.rs) compare both zoom
+endpoints against scans at the original precision and exercise tile-dependent
+geometry. Run them with `cargo test --locked --features internal-testing --test paint_columns`.
