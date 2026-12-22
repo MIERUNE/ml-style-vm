@@ -40,7 +40,8 @@ Cross-repository architectural choices anchored by this ADR:
 | Equal declarations | Keep the compiled style without calling the VM |
 | View, state or image availability | Select consumers using [evaluation inputs](../usage.md#inspect-evaluation-inputs) and [state keys](../usage.md#select-updates-by-feature-state-key) |
 | Paint, layout, filter or zoom bounds on fixed layers | Submit one [`LayerEditor::apply_edits` batch](../usage.md#apply-a-batch-of-layer-edits) when equivalent to a fresh compile |
-| Source, layer order, bindings, root defaults or other structural changes | Compile the complete style with a retained [`StyleCompiler`](../usage.md#compile-successive-revisions) |
+| Added, removed or moved layers and sources | Proposed: structural `LayerEdit` operations in [ADR 0004](0004-structural-layer-edits.md). Until then, use `StyleCompiler` |
+| Bindings, root defaults or other structural changes | Compile the complete style with a retained [`StyleCompiler`](../usage.md#compile-successive-revisions) |
 
 For example, a legacy `ref` child inherits its parent's filter in the declared
 style. [The editor freezes inherited fields](../../src/style/edits/tests.rs)

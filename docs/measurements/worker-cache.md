@@ -127,7 +127,8 @@ measurement supports a memory trade-off. It gives no consistent speed
 advantage for eviction. In the dynamic style, two families need most road
 rows, so the maximum number of cached entries changed by only 15.
 The existing benchmark modes keep their original cache lifetimes.
-Worker transfer, GPU uploads and full frame time remain unmeasured.
+The [follow-up measurement](worker-transfer.md) tracks pending geometry
+and worker transfer. GPU uploads and full frame time remain unmeasured.
 
 ## Reproduction
 

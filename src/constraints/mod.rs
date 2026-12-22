@@ -517,3 +517,255 @@ fn analyze(e: &Expr, domain: &Range<f64>, negated: bool, ctx: &mut Analyzer<'_>)
     }
     result
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::sync::Arc;
+    use alloc::vec;
+    use core::ops::RangeInclusive;
+
+    const ZOOM_GRID: &[f64] = &[
+        f64::NEG_INFINITY,
+        -f64::MAX,
+        -1.0,
+        -5e-324,
+        -0.0,
+        0.0,
+        5e-324,
+        1.0_f64.next_down(),
+        1.0,
+        1.0_f64.next_up(),
+        8.0_f64.next_down(),
+        8.0,
+        8.0_f64.next_up(),
+        f64::MAX.next_down(),
+        f64::MAX,
+        f64::INFINITY,
+    ];
+
+    fn value_domain() -> Vec<Option<Value>> {
+        vec![
+            None,
+            Some(Value::Null),
+            Some(Value::Bool(false)),
+            Some(Value::Bool(true)),
+            Some(Value::Number(f64::NAN)),
+            Some(Value::Number(f64::NEG_INFINITY)),
+            Some(Value::Number(-f64::MAX)),
+            Some(Value::Number(-1.0)),
+            Some(Value::Number(-5e-324)),
+            Some(Value::Number(-0.0)),
+            Some(Value::Number(0.0)),
+            Some(Value::Number(5e-324)),
+            Some(Value::Number(1.0_f64.next_down())),
+            Some(Value::Number(1.0)),
+            Some(Value::Number(1.0_f64.next_up())),
+            Some(Value::Number(f64::MAX)),
+            Some(Value::Number(f64::INFINITY)),
+            Some(Value::from("")),
+            Some(Value::from("0")),
+            Some(Value::from("1")),
+            Some(Value::from("a")),
+            Some(Value::Array(Arc::from([]))),
+            Some(Value::Object(Arc::new(Default::default()))),
+        ]
+    }
+
+    fn assert_zooms_invariants(zooms: &Zooms, label: &str) {
+        let ranges = zooms.as_slice();
+        assert!(ranges.len() <= MAX_RANGES, "{label}: exceeded MAX_RANGES ({})", ranges.len());
+        for (i, r) in ranges.iter().enumerate() {
+            assert!(r.start < r.end, "{label}: non-positive range {r:?}");
+            if let Some(prev) = i.checked_sub(1).map(|j| &ranges[j]) {
+                assert!(prev.end <= r.start, "{label}: unsorted or overlapping ranges {prev:?} and {r:?}");
+            }
+        }
+    }
+
+    fn zooms_contains(zooms: &Zooms, z: f64) -> bool {
+        zooms.as_slice().iter().any(|r| r.contains(&z))
+    }
+
+    #[test]
+    fn zooms_meet_and_join_are_sound_including_widening() {
+        let domain = -f64::MAX..f64::INFINITY;
+        let mut samples = vec![
+            Zooms::Empty,
+            Zooms::from_range(&(0.0..0.0)),
+            Zooms::from_range(&(-0.0..5e-324)),
+            Zooms::from_range(&(0.0..5e-324)),
+            Zooms::from_range(&(0.0..8.0)),
+            Zooms::from_range(&(8.0..8.0_f64.next_up())),
+            Zooms::from_range(&(8.0_f64.next_up()..f64::INFINITY)),
+            Zooms::from_range(&(f64::MAX..f64::INFINITY)),
+            Zooms::from_pair(-1.0..0.0, 5e-324..8.0),
+            Zooms::from_pair(-1.0..1.0, 1.0_f64.next_up()..8.0_f64.next_up()),
+        ];
+
+        // Two multi-range sets whose union exceeds MAX_RANGES (64) to exercise widening.
+        let mut even = Zooms::Empty;
+        let mut odd = Zooms::Empty;
+        for i in 0..40 {
+            let base = (i * 4) as f64;
+            even.union_with(Zooms::from_range(&(base..base + 1.0)), &domain);
+            odd.union_with(Zooms::from_range(&(base + 2.0..base + 3.0)), &domain);
+        }
+        samples.push(even);
+        samples.push(odd);
+
+        for (i, a) in samples.iter().enumerate() {
+            assert_zooms_invariants(a, "sample");
+            for (j, b) in samples.iter().enumerate() {
+                let mut met = a.clone();
+                met.intersect_with(b);
+                assert_zooms_invariants(&met, "meet");
+                for &z in ZOOM_GRID {
+                    if zooms_contains(a, z) && zooms_contains(b, z) {
+                        assert!(zooms_contains(&met, z), "meet dropped {z} for ({i}, {j})");
+                    }
+                }
+
+                let mut joined = a.clone();
+                joined.union_with(b.clone(), &domain);
+                assert_zooms_invariants(&joined, "join");
+                for &z in ZOOM_GRID {
+                    if domain.contains(&z) && (zooms_contains(a, z) || zooms_contains(b, z)) {
+                        assert!(zooms_contains(&joined, z), "join dropped {z} for ({i}, {j})");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn bounds_meet_join_and_narrow_are_sound() {
+        let values = value_domain();
+        let present_opts = [None, Some(false), Some(true)];
+        let number_opts: Vec<Option<RangeInclusive<f64>>> = vec![
+            None,
+            Some(f64::NEG_INFINITY..=f64::INFINITY),
+            Some(-0.0..=0.0),
+            Some(0.0..=0.0),
+            Some(5e-324..=1.0),
+            Some(1.0..=1.0),
+            Some(1.0_f64.next_up()..=f64::MAX),
+            Some(f64::INFINITY..=f64::INFINITY),
+        ];
+        let excluded_opts: Vec<Vec<Value>> = vec![
+            vec![],
+            vec![Value::Null],
+            vec![Value::Number(0.0)],
+            vec![Value::Number(-0.0), Value::Number(1.0)],
+            vec![Value::Number(f64::NAN), Value::from("1")],
+            vec![Value::Number(f64::INFINITY)],
+            (0..MAX_VALUES).map(|i| Value::Number(i as f64)).collect(),
+        ];
+
+        let mut samples = Vec::new();
+        for &present in &present_opts {
+            for numbers in &number_opts {
+                for excluded in &excluded_opts {
+                    samples.push(Bounds::from_parts(present, numbers.clone(), excluded.clone()));
+                }
+            }
+        }
+
+        // Check every sample with a representative subset of partners to keep runtime fast while
+        // hitting all combinations of present, singleton/boundary ranges, and MAX_VALUES overflow.
+        for a in &samples {
+            for &present in &present_opts {
+                for numbers in &number_opts {
+                    for excluded in [&excluded_opts[0], &excluded_opts[1], &excluded_opts[2], &excluded_opts[6]] {
+                        let b = Bounds::from_parts(present, numbers.clone(), excluded.clone());
+
+                        // Meet soundness: if any concrete value satisfies both, intersect must succeed and keep it.
+                        let mut met = a.clone();
+                        let feasible = met.intersect(b.clone());
+                        for v in &values {
+                            if a.allows(v.as_ref()) && b.allows(v.as_ref()) {
+                                assert!(feasible, "Bounds::intersect falsely impossible for {v:?}: {a:?} & {b:?}");
+                                assert!(
+                                    met.allows(v.as_ref()),
+                                    "Bounds::intersect dropped {v:?}: {a:?} & {b:?} => {met:?}"
+                                );
+                            }
+                        }
+
+                        // Join soundness: any concrete value allowed by either must remain allowed.
+                        let mut joined = a.clone();
+                        joined.union(&b);
+                        for v in &values {
+                            if a.allows(v.as_ref()) || b.allows(v.as_ref()) {
+                                assert!(
+                                    joined.allows(v.as_ref()),
+                                    "Bounds::union dropped {v:?}: {a:?} | {b:?} => {joined:?}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Narrow soundness on finite allowed lists.
+            let mut allowed: Vec<Value> = values.iter().filter_map(|v| v.clone()).collect();
+            let before = allowed.clone();
+            a.narrow(&mut allowed);
+            for v in &values {
+                let in_before = before.iter().any(|x| x.strict_eq(v.as_ref().unwrap_or(&Value::Null)));
+                if in_before && a.allows(v.as_ref()) {
+                    assert!(
+                        allowed.iter().any(|x| x.strict_eq(v.as_ref().unwrap_or(&Value::Null))),
+                        "Bounds::narrow dropped {v:?} under {a:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn filter_constraints_meet_and_join_preserve_all_matching_states() {
+        let domain = -1.0..24.0;
+        let states = [
+            FilterConstraints::unrestricted(&domain),
+            FilterConstraints::unrestricted(&domain).presence("x", true),
+            FilterConstraints::unrestricted(&domain).presence("x", false),
+            FilterConstraints::unrestricted(&domain).membership("x", &[Value::Null, Value::Number(0.0)], false),
+            FilterConstraints::unrestricted(&domain).membership("x", &[Value::Number(-0.0), Value::from("1")], true),
+            FilterConstraints::unrestricted(&domain).compare("x", CmpOp::Ge, &Value::Number(0.0), false),
+            FilterConstraints::unrestricted(&domain).compare("x", CmpOp::Lt, &Value::Number(1.0), false),
+            FilterConstraints::unrestricted(&(0.0..0.0)), // impossible
+        ];
+
+        let values = value_domain();
+        let props_list: Vec<crate::Properties> = values
+            .iter()
+            .map(|v| {
+                let entries = v.clone().map(|val| (Arc::from("x"), val)).into_iter().collect();
+                crate::Properties::Object(Arc::new(entries))
+            })
+            .collect();
+
+        for a in &states {
+            for b in &states {
+                let mut met = a.clone();
+                met.intersect(b.clone());
+                let mut joined = a.clone();
+                joined.union(b.clone(), &domain);
+
+                for &z in &[-1.0, -0.0, 0.0, 5e-324, 8.0, 23.0] {
+                    for (v, props) in values.iter().zip(&props_list) {
+                        if a.may_match(z, props) && b.may_match(z, props) {
+                            assert!(met.may_match(z, props), "meet dropped (z={z}, x={v:?}): {a:?} & {b:?}");
+                            assert!(met.property_allows("x", v.as_ref()), "meet property_allows dropped {v:?}");
+                        }
+                        if domain.contains(&z) && (a.may_match(z, props) || b.may_match(z, props)) {
+                            assert!(joined.may_match(z, props), "join dropped (z={z}, x={v:?}): {a:?} | {b:?}");
+                            assert!(joined.property_allows("x", v.as_ref()), "join property_allows dropped {v:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

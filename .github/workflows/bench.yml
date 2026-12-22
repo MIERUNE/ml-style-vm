@@ -59,10 +59,10 @@ jobs:
           package-manager-cache: false
       - name: Install the pinned toolchain
         run: rustup toolchain install "${{ env.RUSTUP_TOOLCHAIN }}" --profile minimal --target wasm32-unknown-unknown
-      - name: Test benchmark reporting
+      - name: Test benchmark reporting and worker diagnostics
         working-directory: head
         run: |
-          node --test scripts/bench.test.ts scripts/auto-merge.test.mjs
+          node --test scripts/bench.test.ts scripts/auto-merge.test.mjs scripts/worker-vertices.test.mjs
           python3 scripts/verify-bot.test.py
       - name: Compare native and WASM benchmarks
         id: compare
