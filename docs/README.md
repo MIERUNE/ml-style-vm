@@ -31,5 +31,7 @@ share a bytecode VM. [ADR 0002](adr/0002-reactive-state-and-control-api.md)
 describes how a renderer can reuse compiled styles across declarative updates
 and check equivalence with a fresh compile. [ADR 0003](adr/0003-gl-js-compatible-defaults-and-quality-options.md)
 keeps the renderer GL JS-compatible by default and adds measured quality
-improvements as opt-in options. The [issue index](issues/README.md) tracks the remaining
+improvements as opt-in options. [ADR 0004](adr/0004-structural-layer-edits.md)
+proposes adding, removing and moving layers and sources through the layer
+editor without comparing unchanged layers. The [issue index](issues/README.md) tracks the remaining
 design questions and links to the evidence behind them.

@@ -133,6 +133,63 @@ fn empty_and_cancelled_batches_do_not_clear_reuse() {
 }
 
 #[test]
+fn cancelled_edits_do_not_expand_a_paint_only_change() {
+    let mut editor = LayerEditor::new(&sample()).unwrap();
+    let peer = editor.layers()[3].clone();
+    let changes = editor
+        .apply_edits([
+            LayerEdit::filter("a", false),
+            LayerEdit::zoom_range("b", Some(3.), Some(10.)),
+            LayerEdit::paint("a", Paint::LineWidth, 4),
+            LayerEdit::filter("a", true),
+            LayerEdit::zoom_range("b", None, None),
+        ])
+        .unwrap();
+    assert_eq!(
+        changes,
+        LayerChanges { edited: vec![1], affected: vec![1], paint_edited: vec![1], ..Default::default() }
+    );
+    assert!(Arc::ptr_eq(&editor.layers()[3].data, &peer.data));
+    let mut doc = sample();
+    doc["layers"][1]["paint"] = json!({"line-width": 4});
+    compare(&editor, &doc);
+}
+
+#[test]
+fn edit_and_document_checks_report_the_same_zoom_and_raster_errors() {
+    let doc = json!({"version":8, "sources":{"s":{"type":"raster","tiles":["https://example.org/{z}/{x}/{y}"]}},
+        "layers":[{"id":"r","type":"raster","source":"s","paint":{"raster-resampling":"nearest"}}]});
+    let mut editor = LayerEditor::new(&doc).unwrap();
+    let original = editor.layers()[0].clone();
+    for (edit, key, value, path) in [
+        (LayerEdit::zoom_range("r", Some(-1.), None), "minzoom", json!(-1), "layers[0].minzoom"),
+        (LayerEdit::zoom_range("r", None, Some(25.)), "maxzoom", json!(25), "layers[0].maxzoom"),
+        (
+            LayerEdit::paint("r", "resampling", "linear"),
+            "paint",
+            json!({"raster-resampling":"nearest","resampling":"linear"}),
+            "layers[0].paint",
+        ),
+    ] {
+        let mut invalid = doc.clone();
+        invalid["layers"][0][key] = value;
+        let diagnostics = crate::style::validate(&invalid);
+        let expected = diagnostics.iter().find(|d| d.path == path).unwrap();
+        let errors = editor.apply_edits([edit]).unwrap_err();
+        assert!(errors.iter().any(|e| e == expected), "{errors:?}");
+        assert!(Arc::ptr_eq(&original.data, &editor.layers()[0].data));
+    }
+    // An unrelated edit can still be made to a leniently compiled raster.
+    let mut invalid = doc;
+    invalid["layers"][0]["paint"]["resampling"] = json!("linear");
+    let mut editor = LayerEditor::new(&invalid).unwrap();
+    editor.set_paint_property("r", "raster-opacity", 0.5).unwrap();
+    editor.set_layer_zoom_range("r", Some(0.), Some(24.)).unwrap();
+    editor.set_layer_zoom_range("r", None, None).unwrap();
+    assert!(editor.set_layer_zoom_range("r", Some(f64::NAN), None).is_err());
+}
+
+#[test]
 fn references_are_frozen_before_a_batch_including_forward_references() {
     let mut doc = json!({"layers":[
         {"id":"child","ref":"parent"},

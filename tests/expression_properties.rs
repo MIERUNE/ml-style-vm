@@ -609,6 +609,20 @@ fn array_slice_at_integer_angle() {
 }
 
 #[test]
+fn string_slice_at_integer_angle() {
+    let spec = data_spec("string", json!(""));
+    let expression = |start: J| json!(["upcase", ["slice", ["typeof", ["get", "n"]], start]]);
+    let angle = json!(["acos", ["cos", ["get", "k", ["get", "obj"]]]]);
+    check_expression(&expression(angle), &spec).unwrap();
+    for (start, expected) in [(1_f64.next_down(), "NUMBER"), (1., "UMBER")] {
+        let expr = expression(json!(start));
+        check_expression(&expr, &spec).unwrap();
+        let req = json!({"expression":expr, "spec":spec, "cases":[{"feature":{"properties":{"n":0}}}]});
+        assert_eq!(wire::evaluate(&req).unwrap()["results"][0]["ok"]["v"], expected);
+    }
+}
+
+#[test]
 fn resolved_image_slice_at_odd_infinite_power() {
     let spec = data_spec("resolvedImage", json!(""));
     let expression = |end: J| json!(["slice", ["to-string", 0], -1, ["^", ["/", -1, 0], end]]);

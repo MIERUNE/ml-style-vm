@@ -90,11 +90,12 @@ Archives still require a trusted source.
 
 ## 3. Formalization and mechanical verification
 
-### 3.1 Formal soundness verification of `FilterConstraints` (Abstract Interpretation)
-- **Location**: `src/constraints/`.
-- **Goal**: Mechanically verify the core soundness theorem for every operator (`all`, `any`, `!`, `case`, `match`, numeric intervals, `has`, `in`, legacy filters):
-  $$\forall z, p.\; \mathrm{eval}(e, z, p) = \mathrm{true} \implies \mathrm{constraints}(e).\mathrm{may\_match}(z, p) = \mathrm{true}$$
-- **Approach**: Use Kani (bounded model checking for Rust) or exhaustive verification over a minimal representative value domain (`Missing`, `Null`, `Bool`, `NaN`, `-0.0`, `+0.0`, boundary floats, `±Inf`, strings) for each abstract transfer function and lattice join/meet operation (`next_up`/`next_down`, negation, widening).
+### 3.1 Formal soundness verification of `FilterConstraints` (Abstract Interpretation) — exhaustive & property-based suite implemented
+- **Location**: `src/constraints/mod.rs` (`tests`), `src/constraints/property.rs`, `tests/constraints_soundness.rs`.
+- **Change**:
+  - Added unit-level abstract-domain lattice axiom tests (`zooms_meet_and_join_are_sound_including_widening`, `bounds_meet_join_and_narrow_are_sound`, `filter_constraints_meet_and_join_preserve_all_matching_states`) verifying meet, join, `narrow`, and `MAX_RANGES` / `MAX_VALUES` widening soundness over the full representative domain (`Missing`, `Null`, `Bool`, `NaN`, `-0.0`, `+0.0`, subnormals, `next_up`/`next_down`, `±f64::MAX`, `±Inf`, strings, arrays, objects).
+  - Added exhaustive and property-based soundness tests (`tests/constraints_soundness.rs`) verifying $\forall z \in \text{domain}, p.\; \mathrm{eval}(e, z, p) = \mathrm{true} \implies \mathrm{constraints}(e).\mathrm{may\_match}(z, p)$ (plus `zoom_ranges`, `property_allows`, `property_values`, `property_number_range`, structural invariants, `MAX_VISITS` DAG budget exhaustion, widening limits, and `Style::filtered_property_keys` preservation) across modern expressions, legacy filters (`$id`, `$type`, `filter-in-large`), `global-state`, `case`, `match`, `step`, `let`/`var`, and single-/multi-argument assertions.
+  - Remaining optional extension: Kani bounded model checking harnesses if a Kani CI job is added later.
 
 ### 3.2 Translation validation for IR (`Op`) <-> Bytecode VM (`Bytecode`)
 - **Location**: `src/compiler/ir.rs`, `src/compiler/bytecode.rs`, `src/compiler/cse.rs`.
