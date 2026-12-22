@@ -5,6 +5,7 @@ import {FillBucketBuilder} from 'gl-js/data/bucket/fill_bucket_builder.ts';
 import {LineBucket} from 'gl-js/data/bucket/line_bucket.ts';
 import {LineBucketBuilder} from 'gl-js/data/bucket/line_bucket_builder.ts';
 import {FeaturePositionMap} from 'gl-js/data/feature_position_map.ts';
+import {loadGeometry} from 'gl-js/data/load_geometry.ts';
 import {LineAtlas} from 'gl-js/render/line_atlas.ts';
 import {SubdivisionGranularitySetting} from 'gl-js/render/subdivision_granularity_settings.ts';
 import {EvaluationParameters} from 'gl-js/style/evaluation_parameters.ts';
@@ -12,11 +13,44 @@ import {properties, StyleLayerIndex} from './worker-paint.mjs';
 export {EvaluationParameters, StyleLayerIndex, properties};
 export {paintSamples} from './worker-paint.mjs';
 
-export function build(layers, zoom, rows, ends) {
+function create(layers, zoom) {
     const fill = layers[0].type === 'fill';
+    if (fill) strictEqual(layers[0].paint.get('fill-rounded-corner-distance'), 0, 'Rounded fills need tile coordinates');
     const params = {layers, zoom, index: 0, overscaling: 1, pixelRatio: 1};
     const bucket = fill ? new FillBucket(params) : new LineBucket(params);
     const builder = fill ? new FillBucketBuilder(bucket) : new LineBucketBuilder(bucket);
+    return {bucket, builder, fill};
+}
+
+// Only for preselected and sorted rows with constant geometry inputs.
+// Keep the scaled coordinates on the tile-local feature. GL JS loadGeometry
+// modifies points in place, so applying it twice would scale them twice.
+export function buildDirect(layers, zoom, featureAt, ids, ends) {
+    const {bucket, builder, fill} = create(layers, zoom);
+    const canonical = fill ? {z: zoom} : undefined;
+    const subdivision = SubdivisionGranularitySetting.noSubdivision;
+    const images = {}, dashes = {};
+    let count = 0, loads = 0;
+    bucket.programConfigurations.populatePaintArrays = (end, feature, index) => {
+        strictEqual(index, count++);
+        ends[index] = end;
+    };
+    for (let i = 0; i < ids.length; i++) {
+        const feature = featureAt(ids[i]);
+        if (!feature.geometry) {
+            feature.geometry = loadGeometry(feature);
+            loads++;
+        }
+        if (fill) builder.addFeature(feature, feature.geometry, i, canonical, images, subdivision);
+        else builder.addFeature(feature, feature.geometry, i, canonical, images, dashes, subdivision);
+    }
+    strictEqual(count, ends.length);
+    strictEqual(ends.at(-1), bucket.layoutVertexArray.length);
+    return {bucket, loads};
+}
+
+export function build(layers, zoom, rows, ends) {
+    const {bucket, builder, fill} = create(layers, zoom);
     const options = {
         featureIndex: {insert() {}}, // Query indexing is independent of the paint arrays.
         iconDependencies: {}, patternDependencies: {}, glyphDependencies: {}, dashDependencies: {},
@@ -41,7 +75,6 @@ export function build(layers, zoom, rows, ends) {
     };
     const features = rows.map((feature, index) => ({feature, id: feature.id, index, sourceLayerIndex: 0}));
     // Replay non-polar tiles without subdivision or geographic inputs.
-    if (fill) strictEqual(layers[0].paint.get('fill-rounded-corner-distance'), 0, 'Rounded fills need tile coordinates');
     builder.populate(features, options, fill ? {z: zoom} : undefined);
     strictEqual(Object.keys(options.patternDependencies).length, 0, 'Patterns need a sprite atlas');
     const dashPositions = {};

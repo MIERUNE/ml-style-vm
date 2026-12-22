@@ -6,6 +6,9 @@ Paint took 1.40–4.66% less time in the three runs. Total time changed by
 −1.40% to +1.42%, comparable to variation on the Liberty control. Geometry
 was the largest stage. These runs show no consistent end-to-end speedup.
 
+The [follow-up measurement](worker-pipeline.md) keeps the retained scans
+and changes how Wasm and GL JS share tile data and build geometry.
+
 ## Work checked
 
 The test used `0fa8560` plus this benchmark and the same 129 tiles as

@@ -386,4 +386,6 @@ for a comparison of GL JS Style Spec and Wasm SIMD on decoded vector tiles.
 The [worker vertex benchmark](measurements/worker-vertices.md) starts with
 MVT bytes and compares fresh and reused paint scans through delivery of
 line and fill buffers to JS. It reports timings and Wasm allocation requests
-separately for each stage.
+separately for each stage. Add [`--pipeline`](measurements/worker-pipeline.md)
+to compare dual MVT decoding, shared decoding and direct geometry construction
+with the same retained scans.

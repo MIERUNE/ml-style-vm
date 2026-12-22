@@ -36,6 +36,9 @@ reduced native composite paint time by 1.84–2.17% across the two Americana
 tiles in either order. Allocation requests fell from 1,351 to 1,068–1,113.
 The [worker vertex benchmark](../measurements/worker-vertices.md)
 includes sorting, geometry, expansion to vertex ranges and JS delivery.
+The [shared decoder](../measurements/worker-pipeline.md) passes packed
+geometry offsets to GL JS and reuses scaled coordinates across families
+within each tile. Its line layouts and dashes are constant per layer.
 The renderer still needs to measure the impact on a complete frame.
 
 P2 update (2026-12-21, [state-update.md](../measurements/state-update.md)): literal

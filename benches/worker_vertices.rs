@@ -10,12 +10,16 @@ mod mvt;
 #[cfg(target_arch = "wasm32")]
 #[path = "support/worker_paint.rs"]
 mod paint;
+#[cfg(target_arch = "wasm32")]
+#[path = "support/worker_mvt.rs"]
+mod worker_mvt;
 
 #[cfg(target_arch = "wasm32")]
 mod wasm {
     use super::{
         allocations, mvt,
         paint::{Buffer, Plan, draw_order},
+        worker_mvt,
     };
     use ml_style_vm::{
         Environment, Feature,
@@ -23,20 +27,30 @@ mod wasm {
         plan::FilterGroup,
         style::{CompiledLayers, Key, Style},
     };
-    use std::collections::HashMap;
+    use std::collections::{BTreeMap, HashMap};
+
+    #[derive(Clone, Copy)]
+    #[repr(u32)]
+    enum Mode {
+        Fresh,
+        Reuse,
+        Shared,
+        Direct,
+    }
 
     #[link(wasm_import_module = "worker")]
     unsafe extern "C" {
         fn input_len(i: usize) -> usize;
         fn read(i: usize, dst: *mut u8, len: usize);
         fn now() -> f64;
-        fn begin(i: usize);
+        fn begin(i: usize, mode: Mode);
+        fn index(layer: usize, extent: u32, spans: *const [u32; 3], len: usize);
         fn geometry(layer: usize, ids: *const usize, ends: *mut usize, len: usize);
         fn receive(layer: usize, key: *const u8, n: usize, words: *const u32, len: usize);
         fn finish();
         fn verify();
-        fn allocated(reuse: bool, stage: usize, calls: usize, bytes: usize);
-        fn sample(reuse: bool, decode: f64, select: f64, geometry: f64, paint: f64, total: f64);
+        fn allocated(mode: Mode, stage: usize, calls: usize, bytes: usize);
+        fn sample(mode: Mode, decode: f64, select: f64, geometry: f64, paint: f64, total: f64);
     }
 
     fn input(i: usize) -> Vec<u8> {
@@ -132,10 +146,11 @@ mod wasm {
     }
 
     #[unsafe(no_mangle)]
-    pub extern "C" fn run(count: usize, warmup: usize, rounds: usize) {
+    pub extern "C" fn run(count: usize, warmup: usize, rounds: usize, pipeline: bool) {
         let style: serde_json::Value = serde_json::from_slice(&input(0)).unwrap();
         let layers = Style::parse(style).unwrap().into_parts().layers;
         let groups = layers.filter_groups();
+        let selected: BTreeMap<_, _> = layers.iter().enumerate().map(|(i, l)| (l.source_layer().unwrap(), i)).collect();
         let tiles: Vec<_> = (1..=count).map(input).collect();
         let env = Environment::at_zoom(14.);
         let zero = Environment::at_zoom(0.);
@@ -144,7 +159,8 @@ mod wasm {
         let mut singles = Writer::prepare(&source, &zero);
         let mut pairs = Writer::prepare(&composite, &env);
         let clock = || unsafe { now() };
-        let mut pass = |reuse: bool, timed: bool, count: bool| {
+        let mut pass = |mode: Mode, timed: bool, count: bool| {
+            let reuse = !matches!(mode, Mode::Fresh);
             let mut elapsed = [0.; 4];
             let mut requests = [(0, 0); 4];
             let mut previous = (0, 0);
@@ -159,8 +175,14 @@ mod wasm {
             let t0 = clock();
             for (t, bytes) in tiles.iter().enumerate() {
                 let start = clock();
-                unsafe { begin(t) };
-                let tile = mvt::Input::decode(bytes, "openmaptiles".into(), 14.);
+                unsafe { begin(t, mode) };
+                let tile = match mode {
+                    Mode::Fresh | Mode::Reuse => mvt::Input::decode(bytes, "openmaptiles".into(), 14.),
+                    Mode::Shared | Mode::Direct => worker_mvt::decode(bytes, &selected, |slot, extent, spans| {
+                        // SAFETY: index copies the three words per row before returning.
+                        unsafe { index(slot, extent, spans.as_ptr(), spans.len()) }
+                    }),
+                };
                 let decoded = clock();
                 mark(0);
                 let mut buckets = select(&layers, &groups, &Environment::at_zoom(tile.zoom), &tile);
@@ -193,25 +215,28 @@ mod wasm {
             }
             if timed {
                 let [decode, select, build, paint] = elapsed;
-                unsafe { sample(reuse, decode, select, build, paint, clock() - t0) };
+                unsafe { sample(mode, decode, select, build, paint, clock() - t0) };
             }
             requests
         };
-        // The host builds independent reference buckets during the first two passes only.
-        for reuse in [false, true] {
+        let modes: &[Mode] =
+            if pipeline { &[Mode::Reuse, Mode::Shared, Mode::Direct] } else { &[Mode::Fresh, Mode::Reuse] };
+        for &mode in modes {
             unsafe { verify() };
-            pass(reuse, false, false);
+            pass(mode, false, false);
         }
+        // Alternate pairs or cycle through all six permutations of a triple.
         for r in 0..warmup + rounds {
-            for reuse in [r % 2 == 1, r % 2 == 0] {
-                pass(reuse, r >= warmup, false);
+            for j in 0..modes.len() {
+                let pos = if modes.len() == 3 && r % 6 >= 3 { 2 - j } else { j };
+                pass(modes[(r + pos) % modes.len()], r >= warmup, false);
             }
         }
-        for reuse in [false, true] {
+        for &mode in modes {
             let mut requests = [(0, 0); 4];
-            let total = allocations::measure("traversal", || requests = pass(reuse, false, true));
+            let total = allocations::measure("traversal", || requests = pass(mode, false, true));
             for (stage, (calls, bytes)) in requests.into_iter().chain([total]).enumerate() {
-                unsafe { allocated(reuse, stage, calls, bytes) };
+                unsafe { allocated(mode, stage, calls, bytes) };
             }
         }
     }
