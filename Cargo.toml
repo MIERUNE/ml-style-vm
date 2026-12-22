@@ -107,6 +107,10 @@ name = "paths"
 test = true
 required-features = ["internal-testing"]
 
+[[example]]
+name = "paint_columns"
+required-features = ["internal-testing"]
+
 [[bench]]
 name = "renderer"
 harness = false

@@ -114,7 +114,7 @@ fn check(input: Json, stop: f64, n: i8, x: i8) -> Result<(), TestCaseError> {
     ] {
         let layer = &style.layers()[0];
         let paint = layer.paint(key);
-        let plan = layer.prepare_properties([key]).unwrap();
+        let plan = layer.try_property_plan([key]).unwrap();
         let layers = LayerPlan::new(style.layers(), [key]).unwrap();
         let mut scan = paint.scan();
         for z in [stop * 0.5, stop.next_down(), stop, stop.next_up(), stop.next_down()] {

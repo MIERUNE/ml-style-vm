@@ -23,7 +23,7 @@ create one scan per worker. Choose `FilterPlan` for boolean decisions,
 For a tile of features that still need filtering, start with
 `LayerPlan` and `scan.evaluate_many`. A renderer that already caches filter
 matches can skip filtering and evaluate paint only for the matching features.
-For that path, use `layer.prepare_properties(keys)` or `property.scan()`. When comparing these paths,
+For that path, use `layer.try_property_plan(keys)` or `property.scan()`. When comparing these paths,
 include the cost of selecting features only if the renderer needs to do it.
 
 `Globals` holds zoom, pitch, bearing, relative symbol depth and global state. An `Environment` adds
@@ -65,6 +65,11 @@ back to the interpreter for some inputs.
 `Globals::default()`, `EvalContext::default()` and `EvalContext::new(&feature)` use zoom 0.
 Use `EvalContext::at_zoom(z).with_feature(&feature)` to specify the camera zoom.
 Pass `f64::NAN` only when the zoom is unspecified.
+
+To supply per-feature state, use
+`EvalContext::at_zoom(z).with_feature_with_state(&feature, &state)`.
+In a loop, call `ctx.set_feature_with_state(&feature, &state)` for each pair.
+Selecting a feature with `with_feature` or `set_feature` clears prior feature state.
 
 Call `expression.scan()` or `property.scan()` once per worker. Pass the current
 `EvalContext` to each evaluation. The scan specializes composite expressions
@@ -372,7 +377,7 @@ Reuse the plan across zooms while the filter list is unchanged. Each scan binds 
 `Layer::property_plan` accepts paint keys, layout keys, or a mixture using
 `Property::Paint` and `Property::Layout`, substituting `Value::Null` for any
 unavailable key so callers do not need a separate scalar fallback path. Use
-`Layer::prepare_properties` when unavailable keys should return `None`, or
+`Layer::try_property_plan` when an unavailable key should return a `LayerPlanError`, or
 `PropertyPlan::new` with borrowed property values to select outputs from
 different layers without applying their filters. The plan owns the selection
 and shares the compiled expressions. It can be stored alongside the document
@@ -556,8 +561,13 @@ programs. If the declarations cannot be edited, the document is still
 available and the editor is `None`. Later edits affect the editor's
 revision. Look up a layer with `editor.layer(id)` or `editor.layer_index(id)`.
 
+For one edit, call `set_paint_property`, `set_layout_property`, `set_filter` or
+`set_layer_zoom_range`. The property setters take a typed key or its JSON name.
+Each call returns the same `LayerChanges` as a one-item batch. Use `apply_edits`
+to validate and commit several changes together.
+
 ```rust
-use ml_style_vm::style::{LayerEdit, LayerEditor};
+use ml_style_vm::style::{LayerEdit, LayerEditor, Paint};
 use serde_json::json;
 
 let style = json!({"layers": [
@@ -565,11 +575,13 @@ let style = json!({"layers": [
     {"id":"labels", "type":"symbol", "source":"s"}
 ]});
 let mut editor = LayerEditor::new(&style)?;
+let paint = editor.set_paint_property("roads", Paint::LineWidth, json!(3))?;
+assert!(paint.is_paint_only(0));
+
 let changes = editor.apply_edits([
     LayerEdit::Filter { id: "roads", filter: json!(["==", "class", "primary"]) },
     LayerEdit::ZoomRange { id: "roads", min: Some(8.), max: None },
     LayerEdit::Layout { id: "labels", property: "visibility", value: json!("none") },
-    LayerEdit::Paint { id: "roads", property: "line-width", value: json!(3) },
 ])?;
 assert_eq!(changes.edited, [0, 1]);
 assert_eq!(editor.layers()[0].min_zoom(), 8.);
@@ -643,7 +655,7 @@ and `RuntimeError`, so callers can propagate failures with `?`.
 ## Evaluate line properties
 
 For features that have already passed a line layer's filter, use
-`layer.prepare_properties([Paint::LineWidth, Paint::LineColor])` to select
+`layer.try_property_plan([Paint::LineWidth, Paint::LineColor])` to select
 the properties to evaluate. Create a scan with `plan.scan(&env)` and read
 `scan.evaluate(feature)` in the requested order. Consume the returned slice
 before the next call. Use `evaluate_with_state` for per-feature state.
@@ -776,6 +788,11 @@ The VM can also select literal arrays and fixed image names. An explicit `image`
 
 Style expressions read global state at evaluation time. For each key, the context takes precedence over the declared default. A key set to null in the context reads the declared default, as after GL JS `setGlobalStateProperty(name, null)`. A key without a value in either source yields null.
 
+Use `GlobalState::from_object` for an existing `Object` or `Arc<Object>`.
+`with_value` and `without_key` update one key and reuse the map when possible.
+Clone the snapshot first to retain the previous values for `GlobalState::changed_keys`.
+`ctx.set_global_state(None)` clears all overrides and preserves zoom and feature inputs.
+
 For a `LayerPlan`, create a fresh scan when overrides change. Individual expression and property scans read the current context on each call.
 
 ```rust
@@ -790,13 +807,14 @@ let style = json!({
 });
 let layers = CompiledLayers::compile(&style).0;
 let width = layers[0].paint(Paint::LineWidth);
-let overrides = GlobalState::from_values(&json!({"width": 6}))?;
-let ctx = EvalContext::at_zoom(12.);
+let overrides = GlobalState::default().with_value("width", 6.);
+let mut ctx = EvalContext::at_zoom(12.);
 assert_eq!(width.evaluate(&ctx).as_f64(), Some(3.));
 let mut property = width.scan();
-let ctx = ctx.with_global_state(overrides);
+ctx.set_global_state(overrides.clone());
 assert_eq!(property.evaluate(&ctx).as_f64(), Some(6.));
-# Ok::<(), ml_style_vm::ParseErrors>(())
+ctx.set_global_state(overrides.without_key("width"));
+assert_eq!(property.evaluate(&ctx).as_f64(), Some(3.));
 ```
 
 Standalone compilers bind a snapshot with `Some(&state)` and read the context at evaluation time with `None`. Choose `GlobalState::from_declarations(&style["state"])` for style defaults or `GlobalState::from_values(&values)` for a flat map. The latter preserves object values, including any field named `default`. Use `layer.is_hidden(&ctx)` to check visibility with the same inputs as the layer properties. If a filter reads global state, reuse its `FilterPlan` and create a new scan when the environment changes.

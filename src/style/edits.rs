@@ -1,6 +1,7 @@
 //! Atomic edits to a fixed set of style layers.
 use super::{
-    CompiledLayers, Diagnostic, DiagnosticCode, Layer, LayerCompiler, Severity, StyleCompiler,
+    CompiledLayers, Diagnostic, DiagnosticCode, Key, Layer, LayerCompiler, Layout, Paint, PropertyName, Severity,
+    StyleCompiler,
     compatibility::LayerInput,
     compiler::{LayoutGroups, Target, Uncompiled},
     incremental::Reuse,
@@ -66,8 +67,8 @@ pub enum LayerEdit<'a> {
 pub struct LayerChanges {
     /// Declarations that changed and were recompiled.
     pub edited: Vec<usize>,
-    /// The edited layers and peers in their old or new layout groups. Refresh group-dependent
-    /// caches for these indices. A hash collision may include additional peers.
+    /// The edited layers and peers whose layout or zoom group may have changed.
+    /// Paint-only changes add no peers. A hash collision may include additional peers.
     pub affected: Vec<usize>,
     /// Edited layers whose filter declaration changed.
     pub filter_edited: Vec<usize>,
@@ -98,6 +99,13 @@ struct Context {
 struct Definition {
     json: Arc<str>,
     fingerprint: u64,
+}
+
+fn property_name<'a, K: Key>(property: impl PropertyName<'a, K>) -> &'a str {
+    match property.resolve() {
+        Ok(key) => key.name(),
+        Err(name) => name,
+    }
 }
 
 fn error(code: DiagnosticCode, path: impl Into<String>, message: impl Into<String>) -> Diagnostic {
@@ -284,6 +292,41 @@ impl LayerEditor {
     /// Borrow the compiled layer with the given ID.
     pub fn layer(&self, id: &str) -> Option<&Layer> {
         self.layers.get(self.layer_index(id)?)
+    }
+
+    /// Set a paint property by typed key or JSON name. JSON null removes the declaration.
+    pub fn set_paint_property<'a>(
+        &mut self,
+        id: &str,
+        property: impl PropertyName<'a, Paint>,
+        value: J,
+    ) -> Result<LayerChanges, Errors<Diagnostic>> {
+        self.apply_edits([LayerEdit::Paint { id, property: property_name(property), value }])
+    }
+
+    /// Set a layout property by typed key or JSON name. JSON null removes the declaration.
+    pub fn set_layout_property<'a>(
+        &mut self,
+        id: &str,
+        property: impl PropertyName<'a, Layout>,
+        value: J,
+    ) -> Result<LayerChanges, Errors<Diagnostic>> {
+        self.apply_edits([LayerEdit::Layout { id, property: property_name(property), value }])
+    }
+
+    /// Replace a layer's filter. JSON null removes the filter.
+    pub fn set_filter(&mut self, id: &str, filter: J) -> Result<LayerChanges, Errors<Diagnostic>> {
+        self.apply_edits([LayerEdit::Filter { id, filter }])
+    }
+
+    /// Replace both zoom bounds. `None` removes the corresponding bound (see [`LayerEdit::ZoomRange`]).
+    pub fn set_layer_zoom_range(
+        &mut self,
+        id: &str,
+        min: Option<f64>,
+        max: Option<f64>,
+    ) -> Result<LayerChanges, Errors<Diagnostic>> {
+        self.apply_edits([LayerEdit::ZoomRange { id, min, max }])
     }
 
     /// Apply operations in input order, validating and compiling each final declaration once.

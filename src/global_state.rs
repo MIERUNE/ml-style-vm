@@ -41,6 +41,37 @@ impl GlobalState {
         Ok(Self(values))
     }
 
+    /// Use an owned or shared object of VM values directly as overrides.
+    pub fn from_object(values: impl Into<Arc<Object>>) -> Self {
+        Self(values.into())
+    }
+
+    /// Set one override, copying the map only if another snapshot shares it.
+    /// [`Value::Null`] remains visible in [`Self::values`] but reads as the style default.
+    #[must_use]
+    pub fn with_value(mut self, key: &str, value: impl Into<Value>) -> Self {
+        let value = value.into();
+        if self.0.get(key).is_some_and(|old| old.cache_eq(&value)) {
+            return self;
+        }
+        let values = Arc::make_mut(&mut self.0);
+        if let Some(slot) = values.get_mut(key) {
+            *slot = value;
+        } else {
+            values.insert(key.into(), value);
+        }
+        self
+    }
+
+    /// Remove one override, restoring the style default for that key.
+    #[must_use]
+    pub fn without_key(mut self, key: &str) -> Self {
+        if self.0.contains_key(key) {
+            Arc::make_mut(&mut self.0).remove(key);
+        }
+        self
+    }
+
     fn object(input: &Json) -> Result<&serde_json::Map<String, Json>, ParseErrors> {
         crate::check_depth(input, 0)?;
         input.as_object().ok_or_else(|| {
@@ -124,7 +155,7 @@ impl GlobalState {
 
 impl From<Arc<Object>> for GlobalState {
     fn from(values: Arc<Object>) -> Self {
-        Self(values)
+        Self::from_object(values)
     }
 }
 
@@ -133,6 +164,26 @@ mod tests {
     use super::*;
     use crate::style::StyleCompiler;
     use serde_json::json;
+
+    #[test]
+    fn single_key_updates_preserve_other_values_and_shared_snapshots() {
+        let object = Object::from_iter([("keep".into(), Value::from_json(&json!([1])))]);
+        let before = GlobalState::from_object(object).with_value("width", 3.);
+        let unchanged = before.clone().with_value("width", 3.).without_key("absent");
+        assert!(Arc::ptr_eq(&before.0, &unchanged.0));
+
+        let after = before.clone().with_value("width", 6.);
+        assert_eq!(before.values()["width"].as_f64(), Some(3.));
+        assert_eq!(after.values()["width"].as_f64(), Some(6.));
+        assert!(GlobalState::changed_keys(Some(&before), Some(&after)).eq(["width"]));
+
+        let cleared = after.clone().with_value("width", Value::Null);
+        let removed = after.without_key("width");
+        assert!(cleared.values()["width"].is_null());
+        assert!(!removed.values().contains_key("width"));
+        assert!(cleared.cache_eq(&removed));
+        assert!(GlobalState::changed_keys(Some(&before), Some(&removed)).eq(["width"]));
+    }
 
     #[test]
     fn cache_comparison_preserves_identity_observed_by_expressions() {
@@ -148,7 +199,7 @@ mod tests {
             let x = Value::from_json(&input);
             let state = |y| GlobalState::from(Arc::new(Object::from_iter([("x".into(), x.clone()), ("y".into(), y)])));
             let shared = state(x.clone());
-            let separate = state(Value::from_json(&input));
+            let separate = shared.clone().with_value("y", Value::from_json(&input));
             assert!(shared.structural_eq(&separate));
             assert!(shared.cache_eq(&state(x.clone())));
             assert!(!shared.cache_eq(&separate));

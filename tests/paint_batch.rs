@@ -23,7 +23,7 @@ fn scans_handle_interleaved_dictionaries_missing_null_type_errors_and_duplicate_
         "line-opacity": ["interpolate", ["linear"], ["zoom"], 1, 0, 3, 1]
     }));
     let keys = [Paint::LineWidth, Paint::LineOpacity, Paint::LineColor];
-    let plan = doc.layers()[0].prepare_properties(keys).unwrap();
+    let plan = doc.layers()[0].try_property_plan(keys).unwrap();
     let table = |n| {
         Arc::new(TagTable::new(
             vec!["w".into(), "class".into()],
@@ -56,7 +56,7 @@ fn scans_handle_interleaved_dictionaries_missing_null_type_errors_and_duplicate_
 #[test]
 fn geometry_type_and_object_inputs_are_not_identified_by_tags() {
     let doc = line(json!({"line-width":["case",["==",["geometry-type"],"LineString"],2,5]}));
-    let plan = doc.layers()[0].prepare_properties([Paint::LineWidth]).unwrap();
+    let plan = doc.layers()[0].try_property_plan([Paint::LineWidth]).unwrap();
     let table = Arc::new(TagTable::default());
     let mut f = tagged(&table, 0, 0);
     let mut batch = plan.scan(&Environment::at_zoom(4.));
@@ -80,7 +80,7 @@ fn specialized_lines_keep_stops_remainders_and_zoom_guards() {
         vec![0, 0, 1, 1, 0, 0, 1, 2],
     ));
     for z in [-0., 0., 1., 2., 2.25, 4., 7.] {
-        let p = layer.prepare_properties([Paint::LineWidth, Paint::LineOpacity]).unwrap();
+        let p = layer.try_property_plan([Paint::LineWidth, Paint::LineOpacity]).unwrap();
         let mut batch = p.scan(&Environment::at_zoom(z));
         for start in [0, 4, 0] {
             let f = tagged(&table, start, start + 4);
@@ -272,7 +272,7 @@ fn borrowed_rows_preserve_id_type_and_state_across_identical_tags() {
 fn property_plan_substitutes_null_for_unavailable_keys() {
     let doc = line(json!({"line-width": 4}));
     let layer = &doc.layers()[0];
-    assert!(layer.prepare_properties([Paint::LineWidth, Paint::CircleRadius]).is_none());
+    assert!(layer.try_property_plan([Paint::LineWidth, Paint::CircleRadius]).is_err());
     let plan = layer.property_plan([Paint::LineWidth, Paint::CircleRadius]);
     assert_eq!(plan.output_count(), 2);
     let mut scan = plan.scan(&Environment::at_zoom(5.));

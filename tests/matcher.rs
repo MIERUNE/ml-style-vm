@@ -302,8 +302,8 @@ fn grouped_visibility_preserves_slots_and_separates_filter_zoom() {
     {
         let env = Environment::at_zoom(display).with_filter_zoom(filter);
         let hits = low.evaluate_many(&env, &input, |p| (p, GeometryType::LineString));
-        assert_eq!(hits.features(low.slot()).len(), a);
-        assert_eq!(hits.features(high.slot()).len(), b);
+        assert_eq!(hits.features_for(low).len(), a);
+        assert_eq!(hits.features_for(high).len(), b);
         assert_eq!(hits.union().len(), usize::from(a + b > 0));
     }
 }

@@ -427,8 +427,8 @@ impl OracleInputs {
     fn check_scan(&self, label: &str, layer: &Layer, columns: &[ScanColumn<'_>], zooms: &[f64]) -> usize {
         let mut changed = 0;
         let plan = layer
-            .prepare_properties(columns.iter().map(|c| c.key))
-            .unwrap_or_else(|| panic!("{label} could not prepare properties for {}", layer.id()));
+            .try_property_plan(columns.iter().map(|c| c.key))
+            .unwrap_or_else(|e| panic!("{label} could not prepare properties for {}: {e:?}", layer.id()));
         for c in columns {
             assert_eq!(c.expected.len(), zooms.len() * self.features.len(), "{label} {}", c.name);
             if self.gl_js && matches!(c.key, Property::Layout(Layout::TextField | Layout::IconImage)) {
