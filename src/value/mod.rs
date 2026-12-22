@@ -57,6 +57,7 @@ pub enum Value {
 
 /// Image reference resolved against the current evaluation inputs.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct ResolvedImage {
     /// Requested image name.
     pub name: String,
@@ -66,6 +67,7 @@ pub struct ResolvedImage {
 
 /// Blend between two named projections.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct ProjectionDefinition {
     /// Initial projection name.
     pub from: String,
@@ -95,6 +97,7 @@ pub struct FormattedSection {
 
 /// Rich label produced by a format expression.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct Formatted {
     /// Runs in display order.
     pub sections: Vec<FormattedSection>,
@@ -107,7 +110,26 @@ impl From<String> for Formatted {
     }
 }
 
+impl ResolvedImage {
+    /// Name an image and record whether it was available.
+    pub fn new(name: impl Into<String>, available: bool) -> Self {
+        Self { name: name.into(), available }
+    }
+}
+
+impl ProjectionDefinition {
+    /// Blend from one named projection to another with the target's weight.
+    pub fn new(from: impl Into<String>, to: impl Into<String>, transition: f64) -> Self {
+        Self { from: from.into(), to: to.into(), transition }
+    }
+}
+
 impl Formatted {
+    /// Create a label from sections in display order.
+    pub fn new(sections: Vec<FormattedSection>) -> Self {
+        Self { sections }
+    }
+
     /// Whether every section has empty text and no named image.
     pub fn is_empty(&self) -> bool {
         self.sections
