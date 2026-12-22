@@ -99,10 +99,11 @@ and the JS geometry stage makes no Wasm allocations.
 
 ## Scope
 
-The fast paths require feature-independent line caps, joins, miter and
-round limits and dash patterns. They reject GeoJSON-VT clip keys on
-selected source layers. Filters, sort keys and supported paint can still
-use IDs and tags. The [original workload limits](worker-vertices.md#what-one-traversal-does)
+The fast paths in this run required feature-independent line caps, joins,
+miter and round limits and dash patterns. They rejected GeoJSON-VT clip
+keys on selected source layers. The [follow-up experiment](worker-cache.md)
+covers these inputs and measures cache retention. Filters, sort keys and
+supported paint can still use IDs and tags. The [original workload limits](worker-vertices.md#what-one-traversal-does)
 apply. All three paths use GL JS tessellation. The cache trades tile-local
 JS memory for fewer coordinate loads. Allocation counts exclude the JS
 heap and say nothing about peak memory. Worker transfer, GPU uploads and

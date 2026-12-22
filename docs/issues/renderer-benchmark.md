@@ -20,16 +20,17 @@ processes per style with persistent filter groups, GL JS geometry and
 Wasm paint buffers copied to JS. It checks both scan lifetimes against
 the original GL JS buckets before timing. The [shared decoder measurement](../measurements/worker-pipeline.md)
 covers the same output with one pass over selected feature tags and one
-coordinate load per distinct source row.
+coordinate load per distinct source row. The [line and cache experiment](../measurements/worker-cache.md)
+adds feature-dependent line layouts, cross-faded dash arrays, clip metadata
+and a measurement of the JS input retained at tile completion.
 
 - Compare independently generated geometry and bucket contents with GL JS.
   Extend the attribute check to other layer types and cross-faded patterns.
   Check fractional minimum zooms and promoted IDs, and include a complete
   Liberty snapshot.
-- Extend shared decoding to feature-dependent line layouts, dynamic dashes
-  and clipped lines. Measure the JS heap cost of holding scaled coordinates
-  through the tile, worker transfer and GPU uploads before drawing
-  conclusions about frame time.
+- Measure peak memory during tessellation, including pending dashed features.
+  Include worker transfer, a renderer-owned dash atlas and GPU uploads before
+  drawing conclusions about frame time.
 - Confirm redistribution rights and pin fixtures before enabling scheduled CI.
   Keep renderer-wide claims separate from style evaluation measurements.
 

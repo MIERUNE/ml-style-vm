@@ -36,6 +36,7 @@ mod wasm {
         Reuse,
         Shared,
         Direct,
+        LastUse,
     }
 
     #[link(wasm_import_module = "worker")]
@@ -44,11 +45,24 @@ mod wasm {
         fn read(i: usize, dst: *mut u8, len: usize);
         fn now() -> f64;
         fn begin(i: usize, mode: Mode);
-        fn index(layer: usize, extent: u32, spans: *const [u32; 3], len: usize);
+        fn needs_attributes(layer: usize) -> bool;
+        fn index(
+            layer: usize,
+            extent: u32,
+            spans: *const [u32; 3],
+            len: usize,
+            dictionary: *const u8,
+            bytes: usize,
+            numbers: *const f64,
+            values: usize,
+            tags: *const u32,
+            words: usize,
+        );
         fn geometry(layer: usize, ids: *const usize, ends: *mut usize, len: usize);
         fn receive(layer: usize, key: *const u8, n: usize, words: *const u32, len: usize);
         fn finish();
         fn verify();
+        fn begin_heap_pass(mode: Mode) -> bool;
         fn allocated(mode: Mode, stage: usize, calls: usize, bytes: usize);
         fn sample(mode: Mode, decode: f64, select: f64, geometry: f64, paint: f64, total: f64);
     }
@@ -106,6 +120,20 @@ mod wasm {
             .collect()
     }
 
+    // The first visit in reverse draw order is the final consumer. Use
+    // the existing end slots as input flags until JS writes the vertex
+    // ends. Each bucket references a row at most once. The slice identity
+    // distinguishes source layers even when MVT feature IDs coincide.
+    fn mark_last_uses(buckets: &mut [Option<Bucket>]) {
+        let mut seen = HashMap::new();
+        for bucket in buckets.iter_mut().rev().flatten() {
+            let visited = seen.entry(bucket.rows.as_ptr()).or_insert_with(|| vec![false; bucket.rows.len()]);
+            for (&id, end) in bucket.ids.iter().zip(&mut bucket.ends) {
+                *end = usize::from(!std::mem::replace(&mut visited[id], true));
+            }
+        }
+    }
+
     struct Writer<'a, const N: usize> {
         plan: &'a Plan<N>,
         env: &'a Environment<'a>,
@@ -146,11 +174,12 @@ mod wasm {
     }
 
     #[unsafe(no_mangle)]
-    pub extern "C" fn run(count: usize, warmup: usize, rounds: usize, pipeline: bool) {
+    pub extern "C" fn run(count: usize, warmup: usize, rounds: usize, experiment: u32) {
         let style: serde_json::Value = serde_json::from_slice(&input(0)).unwrap();
         let layers = Style::parse(style).unwrap().into_parts().layers;
         let groups = layers.filter_groups();
         let selected: BTreeMap<_, _> = layers.iter().enumerate().map(|(i, l)| (l.source_layer().unwrap(), i)).collect();
+        let dynamic: Vec<_> = layers.iter().enumerate().map(|(i, _)| unsafe { needs_attributes(i) }).collect();
         let tiles: Vec<_> = (1..=count).map(input).collect();
         let env = Environment::at_zoom(14.);
         let zero = Environment::at_zoom(0.);
@@ -178,14 +207,33 @@ mod wasm {
                 unsafe { begin(t, mode) };
                 let tile = match mode {
                     Mode::Fresh | Mode::Reuse => mvt::Input::decode(bytes, "openmaptiles".into(), 14.),
-                    Mode::Shared | Mode::Direct => worker_mvt::decode(bytes, &selected, |slot, extent, spans| {
-                        // SAFETY: index copies the three words per row before returning.
-                        unsafe { index(slot, extent, spans.as_ptr(), spans.len()) }
-                    }),
+                    Mode::Shared | Mode::Direct | Mode::LastUse => {
+                        worker_mvt::decode(bytes, &selected, |slot, extent, spans, rows| {
+                            let a = worker_mvt::attributes(rows, dynamic[slot]);
+                            // SAFETY: index consumes or copies every guest slice before returning.
+                            unsafe {
+                                index(
+                                    slot,
+                                    extent,
+                                    spans.as_ptr(),
+                                    spans.len(),
+                                    a.dictionary.as_ptr(),
+                                    a.dictionary.len(),
+                                    a.numbers.as_ptr(),
+                                    a.numbers.len(),
+                                    a.tags.as_ptr(),
+                                    a.tags.len(),
+                                )
+                            }
+                        })
+                    }
                 };
                 let decoded = clock();
                 mark(0);
                 let mut buckets = select(&layers, &groups, &Environment::at_zoom(tile.zoom), &tile);
+                if matches!(mode, Mode::LastUse) {
+                    mark_last_uses(&mut buckets);
+                }
                 let selected = clock();
                 mark(1);
                 for (i, bucket) in buckets.iter_mut().enumerate() {
@@ -219,8 +267,12 @@ mod wasm {
             }
             requests
         };
-        let modes: &[Mode] =
-            if pipeline { &[Mode::Reuse, Mode::Shared, Mode::Direct] } else { &[Mode::Fresh, Mode::Reuse] };
+        let modes: &[Mode] = match experiment {
+            0 => &[Mode::Fresh, Mode::Reuse],
+            1 => &[Mode::Reuse, Mode::Shared, Mode::Direct],
+            2 => &[Mode::Reuse, Mode::Direct, Mode::LastUse],
+            _ => unreachable!(),
+        };
         for &mode in modes {
             unsafe { verify() };
             pass(mode, false, false);
@@ -237,6 +289,12 @@ mod wasm {
             let total = allocations::measure("traversal", || requests = pass(mode, false, true));
             for (stage, (calls, bytes)) in requests.into_iter().chain([total]).enumerate() {
                 unsafe { allocated(mode, stage, calls, bytes) };
+            }
+        }
+        // Forced host collections must stay outside timing and allocation counts.
+        for &mode in modes {
+            if unsafe { begin_heap_pass(mode) } {
+                pass(mode, false, false);
             }
         }
     }

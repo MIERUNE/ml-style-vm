@@ -1,13 +1,15 @@
-// Compare PaintScan lifetimes or use --pipeline to isolate MVT and geometry costs.
+// Compare PaintScan lifetimes, MVT and geometry costs, or cache lifetimes.
 // Run from the repository root with ML_GL_JS_ROOT and ML_STYLE_SPEC.
 import {strict as assert} from 'node:assert';
 import {readFileSync} from 'node:fs';
 import {buildBenchmark} from './support/build.ts';
 import {decodeTile, derefLayers, load, requireGL, workerModule} from '../scripts/worker-gl-js.mjs';
 
-const pipeline = process.argv[2] === '--pipeline';
-const [styleFile, ...files] = process.argv.slice(pipeline ? 3 : 2);
-assert(files.length, 'Usage: node benches/worker-vertices.mjs [--pipeline] STYLE.json Z14.mvt ...');
+const experiment = process.argv[2] === '--cache' ? 2 : Number(process.argv[2] === '--pipeline');
+const profileHeap = process.env.WORKER_HEAP === '1';
+if (profileHeap) assert(global.gc, 'WORKER_HEAP=1 requires node --expose-gc');
+const [styleFile, ...files] = process.argv.slice(experiment ? 3 : 2);
+assert(files.length, 'Usage: node benches/worker-vertices.mjs [--pipeline|--cache] STYLE.json Z14.mvt ...');
 const {VectorTileFeature} = requireGL('@mapbox/vector-tile');
 const {PbfReader} = requireGL('pbf');
 const warmup = Number(process.env.WARMUP ?? 4);
@@ -40,20 +42,15 @@ const families = prepare(layers);
 const geometryLayers = prepare(layers.map(({filter, layout = {}, ...layer}) => ({
     ...layer, layout: Object.fromEntries(Object.entries(layout).filter(([k]) => k !== layer.type + '-sort-key')),
 }))).flat();
-if (pipeline) {
-    // The host only sees geometry. The VM still has all tags and IDs for
-    // filters, sort keys and supported paint attributes.
-    for (const l of geometryLayers) {
-        if (l.type !== 'line') continue;
-        for (const k of ['line-cap', 'line-join', 'line-miter-limit', 'line-round-limit']) {
-            assert(l.layout.get(k).isConstant(), l.id + ' needs feature properties for ' + k);
-        }
-        assert(l.paint.get('line-dasharray').isConstant(), l.id + ' needs data-driven dashes');
-    }
-}
+// A source layer may feed multiple families, including a dashed sibling
+// sharing layout with a solid line. The guest also detects clip attributes.
+const lineInputs = ['line-cap', 'line-join', 'line-miter-limit', 'line-round-limit'];
+const dynamic = new Set(geometryLayers.filter(l => l.type === 'line' &&
+    (lineInputs.some(k => !l.layout.get(k).isConstant()) || !l.paint.get('line-dasharray').isConstant()))
+    .map(l => l.sourceLayer));
 const byId = new Map(geometryLayers.map(l => [l.id, l]));
 const geometryFamilies = new Map(families.map(f => [f[0].id, f.map(l => byId.get(l.id))]));
-const tiles = files.map(f => readFileSync(f));
+const tiles = files.map(f => readFileSync(f === '-' ? 0 : f));
 const inputs = [Buffer.from(JSON.stringify({...style, layers})), ...tiles];
 const binary = buildBenchmark('worker_vertices', '+simd128', 'internal-testing');
 const text = new TextDecoder();
@@ -64,14 +61,23 @@ const layout = b => [b.layoutVertexArray, b.layoutVertexArray2, b.offsetDistance
 const perLayer = (id, key) => id + '/' + key;
 const stages = ['decode', 'select', 'geometry', 'paint', 'total'];
 // Keep these indices in sync with Mode in worker_vertices.rs.
-const modes = ['fresh', 'reuse', 'shared', 'direct'];
-const variants = pipeline ? modes.slice(1) : modes.slice(0, 2);
+const modes = ['fresh', 'reuse', 'shared', 'direct', 'lastUse'];
+const variants = [['fresh', 'reuse'], ['reuse', 'shared', 'direct'], ['reuse', 'direct', 'lastUse']][experiment];
 const times = Object.fromEntries(variants.map(k => [k, []]));
 const allocations = Object.fromEntries(variants.map(k => [k, {}]));
+const heap = {};
+let samples, indexBytes;
 const empty = [];
 let rows, pbf, direct, output, checking, expected, columns, last, counts, baseline;
-let loads, unique;
-let directLoads = pipeline ? 0 : undefined;
+let loads, unique, originalRows;
+let directLoads = experiment ? 0 : undefined;
+let lastUse, cached;
+const peakCachedRows = experiment === 2 ? {direct: 0, lastUse: 0} : undefined;
+
+function snapshot() {
+    global.gc();
+    return process.memoryUsage().heapUsed;
+}
 
 // Formatting a full diff of two large vertex buffers can dominate a failed replay.
 function checkBytes(actual, expected, name) {
@@ -80,6 +86,44 @@ function checkBytes(actual, expected, name) {
     if (Buffer.compare(actual, expected) === 0) return;
     const i = actual.findIndex((v, j) => v !== expected[j]);
     assert.fail(name + ' byte ' + i + ' expected ' + expected[i] + ', got ' + actual[i]);
+}
+
+function checkLine(family, result, ref) {
+    const {bucket} = result;
+    const name = family[0].id;
+    assert.deepEqual(bucket.lineClipsArray, ref.bucket.lineClipsArray, name + ' line clips');
+    assert.equal(bucket.maxLineLength, ref.bucket.maxLineLength, name + ' maximum line length');
+    counts.clips += bucket.lineClipsArray.length;
+    // Even equal-width patterns can have different pixels. Check the atlas
+    // keys and their insertion order in addition to the two position arrays.
+    assert.deepEqual(Object.keys(result.dashDependencies), Object.keys(ref.dashDependencies), name + ' dashes');
+    for (const l of family) {
+        const binder = bucket.programConfigurations.get(l.id).binders['line-dasharray'];
+        const expected = ref.bucket.programConfigurations.get(l.id).binders['line-dasharray'];
+        for (const key of ['zoomInPaintVertexArray', 'zoomOutPaintVertexArray']) {
+            if (!expected?.[key] && !binder?.[key]) continue;
+            assert.equal(binder?.[key]?.length, bucket.layoutVertexArray.length, l.id + ' ' + key);
+            const data = bytes(binder[key]);
+            checkBytes(data, bytes(expected[key]), l.id + ' ' + key);
+            counts.dashBytes += data.byteLength;
+        }
+    }
+}
+
+function attributes(dict, n, numbers, count, tags, words, len) {
+    const [keys, values] = JSON.parse(text.decode(new Uint8Array(memory(), dict, n)));
+    const floats = new Float64Array(memory(), numbers, count);
+    let cursor = 0;
+    for (let i = 0; i < values.length; i++) if (values[i] === null) values[i] = floats[cursor++];
+    assert.equal(cursor + len, count);
+    const ids = floats.slice(cursor);
+    const indices = new Uint32Array(memory(), tags, words).slice();
+    return (feature, j) => {
+        if (!Number.isNaN(ids[j])) feature.id = ids[j];
+        for (let i = indices[j]; i < indices[j + 1]; i += 2) {
+            feature.properties[keys[indices[i]]] = values[indices[i + 1]];
+        }
+    };
 }
 
 function decode(bytes) {
@@ -121,31 +165,70 @@ const {instance} = await WebAssembly.instantiate(binary, {worker: {
     input_len: i => inputs[i].length,
     read(i, ptr, len) { new Uint8Array(memory(), ptr, len).set(inputs[i]); },
     now: () => performance.now(),
+    needs_attributes: i => dynamic.has(layers[i]['source-layer']),
+    begin_heap_pass(mode) {
+        if (!profileHeap) return false;
+        samples = [];
+        heap[modes[mode]] = samples;
+        return true;
+    },
     verify() {
         checking = true;
-        counts = {buckets: 0, ranges: 0, vertices: 0, layoutBytes: 0, columns: 0, paintBytes: 0};
+        counts = {buckets: 0, ranges: 0, vertices: 0, layoutBytes: 0, columns: 0, paintBytes: 0, clips: 0, dashBytes: 0};
     },
     begin(i, mode) {
         last = i === tiles.length - 1;
-        direct = modes[mode] === 'direct';
+        lastUse = modes[mode] === 'lastUse';
+        direct = lastUse || modes[mode] === 'direct';
+        cached = indexBytes = 0;
         const shared = direct || modes[mode] === 'shared';
         output = [];
         pbf = shared ? new PbfReader(tiles[i]) : null;
         rows = shared ? new Map() : decode(tiles[i]);
-        if (checking) reference(shared ? decode(tiles[i]) : rows);
+        if (checking) {
+            originalRows = shared ? decode(tiles[i]) : rows;
+            reference(originalRows);
+        }
     },
-    index(i, extent, ptr, len) {
+    index(i, extent, ptr, len, dict, n, numbers, count, tags, words) {
         // A later memory.grow can detach the guest's buffer. Own the offsets
         // and open just the geometry field when a selected row first appears.
         const spans = new Uint32Array(memory(), ptr, len * 3).slice();
         const cache = new Array(len);
-        rows.set(layers[i]['source-layer'], j => {
-            if (cache[j]) return cache[j];
+        const name = layers[i]['source-layer'];
+        const attach = n && attributes(dict, n, numbers, count, tags, words, len);
+        // Count the exact copies retained on the JS side. V8 accounts for
+        // freed backing stores asynchronously across garbage collections.
+        if (samples) indexBytes += spans.byteLength + (n ? len * 8 + words * 4 : 0);
+        rows.set(name, (j, final) => {
+            const keep = !lastUse || !final;
+            if (cache[j]) {
+                const feature = cache[j];
+                if (!keep) {
+                    cache[j] = undefined;
+                    if (checking) cached--;
+                }
+                return feature;
+            }
             const k = 3 * j;
             pbf.pos = spans[k];
             const feature = new VectorTileFeature(pbf, spans[k + 1], extent, empty, empty);
             feature.type = spans[k + 2];
-            cache[j] = feature;
+            if (attach) {
+                attach(feature, j);
+                if (checking) {
+                    const original = originalRows.get(name)[j];
+                    assert.equal(feature.id, original.id, name + ' feature ID');
+                    assert.deepEqual(feature.properties, original.properties, name + ' properties');
+                }
+            }
+            if (keep) {
+                cache[j] = feature;
+                if (checking && peakCachedRows) {
+                    const key = lastUse ? 'lastUse' : 'direct';
+                    peakCachedRows[key] = Math.max(peakCachedRows[key], ++cached);
+                }
+            }
             return feature;
         });
     },
@@ -155,8 +238,9 @@ const {instance} = await WebAssembly.instantiate(binary, {worker: {
         const features = rows.get(layers[i]['source-layer']);
         const ids = new Uint32Array(memory(), idPtr, len);
         const ends = new Uint32Array(memory(), endPtr, len);
-        const {bucket, loads: built} = direct ? buildDirect(family, zoom, features, ids, ends) :
+        const result = direct ? buildDirect(family, zoom, features, ids, ends) :
             build(family, zoom, Array.from(ids, pbf ? features : j => features[j]), ends);
+        const {bucket, loads: built} = result;
         output.push(bucket);
         if (checking) {
             if (direct) loads += built;
@@ -173,6 +257,7 @@ const {instance} = await WebAssembly.instantiate(binary, {worker: {
             const original = layout(ref.bucket);
             assert.equal(arrays.length, original.length, id + ' geometry buffer count');
             arrays.forEach((a, j) => checkBytes(a, original[j], id + ' geometry ' + j));
+            if (family[0].type === 'line') checkLine(family, result, ref);
             expected.delete(id);
             counts.buckets++;
             counts.ranges += len;
@@ -199,7 +284,8 @@ const {instance} = await WebAssembly.instantiate(binary, {worker: {
             assert.deepEqual([...columns.keys()], [], 'Missing paint');
             if (direct) {
                 assert.equal(loads, unique.size, 'Expected one geometry load per distinct source row');
-                directLoads += loads;
+                if (!lastUse) directLoads += loads;
+                if (peakCachedRows) assert.equal(cached, lastUse ? 0 : unique.size, 'Live rows at tile end');
                 unique = null;
             }
             if (last) {
@@ -209,14 +295,20 @@ const {instance} = await WebAssembly.instantiate(binary, {worker: {
                 checking = false;
             }
         }
-        rows = output = pbf = null;
+        if (samples) {
+            // Hold the delivered buffers and release just the tile's JS input.
+            const before = snapshot();
+            rows = pbf = null;
+            samples.push({heapUsed: before - snapshot(), indexBytes});
+        }
+        rows = output = pbf = originalRows = null;
     },
     allocated(mode, stage, calls, bytes) {
         allocations[modes[mode]][stages[stage]] = {calls, bytes};
     },
     sample(mode, ...ms) { times[modes[mode]].push(ms.map(x => x / files.length)); },
 }});
-instance.exports.run(files.length, warmup, rounds, pipeline);
+instance.exports.run(files.length, warmup, rounds, experiment);
 assert(baseline && Object.values(times).every(run => run.length === rounds));
 for (const run of Object.values(allocations)) {
     for (const key of ['calls', 'bytes']) {
@@ -228,16 +320,27 @@ function median(values) {
     const sorted = values.toSorted((a, b) => a - b);
     return (sorted[(sorted.length - 1) >> 1] + sorted[sorted.length >> 1]) / 2;
 }
+function retainedBytes(samples) {
+    assert.equal(samples.length, files.length);
+    return Object.fromEntries(['heapUsed', 'indexBytes'].map(key => {
+        const values = samples.map(s => s[key]).sort((a, b) => a - b);
+        return [key, {median: median(values), p95: values[Math.ceil(0.95 * values.length) - 1], max: values.at(-1)}];
+    }));
+}
+const inputBytes = profileHeap && Object.fromEntries(variants.map(k => [k, retainedBytes(heap[k])]));
 const results = stages.map((name, i) => {
     const values = variants.map(k => times[k].map(row => row[i]));
     const delta = (a, b) => median(b.map((v, j) => 100 * (v / a[j] - 1)));
     const medians = Object.fromEntries(variants.map((k, j) => [k, median(values[j])]));
     const result = {name, ...medians, change: delta(values[0], values.at(-1))};
-    if (pipeline) {
+    if (experiment === 1) {
         result.sharedVsReuse = delta(values[0], values[1]);
         result.directVsShared = delta(values[1], values[2]);
+    } else if (experiment === 2) {
+        result.directVsReuse = delta(values[0], values[1]);
+        result.lastUseVsDirect = delta(values[1], values[2]);
     }
     return result;
 });
 console.log(JSON.stringify({tiles: files.length, layers: layers.length, warmup, rounds,
-    ...baseline, directLoads, allocations, msPerTile: results}));
+    ...baseline, directLoads, peakCachedRows, allocations, msPerTile: results, retainedInputBytes: inputBytes || undefined}));

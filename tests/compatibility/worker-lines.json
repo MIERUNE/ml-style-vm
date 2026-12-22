@@ -1,0 +1,38 @@
+{
+  "version": 8,
+  "sources": {"openmaptiles":{"type":"vector","tiles":["https://example.org/{z}/{x}/{y}.pbf"]}},
+  "layers": [
+    {
+      "id":"roads", "type":"line", "source":"openmaptiles", "source-layer":"transportation",
+      "filter":["==",["geometry-type"],"LineString"],
+      "layout":{
+        "line-sort-key":["number",["get","rank"],0],
+        "line-cap":["case",["==",["id"],0],"square",["==",["get","class"],"primary"],"round","butt"],
+        "line-join":["match",["get","class"],"primary","round","minor","bevel","miter"],
+        "line-miter-limit":["case",["has","rank"],1.2,2],
+        "line-round-limit":["case",["==",["get","class"],"primary"],1.1,1.5]
+      },
+      "paint":{"line-width":["case",["==",["get","class"],"primary"],4,2]}
+    },
+    {
+      "id":"dashes", "ref":"roads",
+      "paint":{
+        "line-offset":2,
+        "line-dasharray":["step",["zoom"],
+          ["case",["==",["get","class"],"primary"],["literal",[1,1]],["literal",[2,1]]],
+          14,["case",["==",["get","class"],"primary"],["literal",[3,2]],["literal",[2,3]]],
+          15,["case",["==",["get","class"],"primary"],["literal",[5,2]],["literal",[4,2]]]]
+      }
+    },
+    {
+      "id":"road-marks", "type":"line", "source":"openmaptiles", "source-layer":"transportation",
+      "filter":["==",["geometry-type"],"LineString"],
+      "layout":{"line-cap":"round"},
+      "paint":{"line-dasharray":["case",["==",["id"],7],["literal",[1,3]],["literal",[3,1]]]}
+    },
+    {
+      "id":"streams", "type":"line", "source":"openmaptiles", "source-layer":"waterway",
+      "filter":["==",["geometry-type"],"LineString"]
+    }
+  ]
+}

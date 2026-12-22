@@ -1,6 +1,7 @@
 //! Index the packed geometry fields while decoding VM inputs. The host can
 //! open just that field with VectorTileFeature and keep lazy coordinate reads.
 use super::mvt::{Attribute, Input, Row, features};
+use ml_style_vm::{Feature, Properties, PropertyRef, Value};
 use prost::{
     Message, decode_length_delimiter,
     encoding::{DecodeContext, WireType, decode_key, skip_field},
@@ -45,7 +46,58 @@ fn row(mut input: &[u8], end: usize) -> (Row, [u32; 3]) {
     (row, [lo.try_into().unwrap(), hi.try_into().unwrap(), kind])
 }
 
-pub fn decode(bytes: &[u8], selected: &BTreeMap<&str, usize>, mut index: impl FnMut(usize, u32, &[[u32; 3]])) -> Input {
+// Transfer a source layer's dictionary once. The JS adapter reconstructs
+// properties only for rows that survive selection. Keep numbers in f64
+// so non-finite MVT values and signed zero survive the boundary.
+#[derive(Default)]
+pub struct Attributes {
+    pub dictionary: Vec<u8>,
+    pub numbers: Vec<f64>,
+    pub tags: Vec<u32>,
+}
+
+fn tags(feature: &Feature) -> &ml_style_vm::TagRange {
+    let Properties::Tags(tags) = &feature.properties else { unreachable!() };
+    tags
+}
+
+pub fn attributes(rows: &[Feature], dynamic: bool) -> Attributes {
+    let Some(first) = rows.first() else { return Attributes::default() };
+    let table = tags(first).table();
+    if !dynamic && !table.keys().any(|key| matches!(key, "geojsonvt_clip_start" | "geojsonvt_clip_end")) {
+        return Attributes::default();
+    }
+    let mut numbers = Vec::with_capacity(rows.len() + table.values().len());
+    // MVT values are scalars. Null marks a number in the parallel array.
+    let values: Vec<_> = table
+        .values()
+        .map(|v| match v {
+            PropertyRef::Number(n) => {
+                numbers.push(n);
+                serde_json::Value::Null
+            }
+            _ => v.to_value().to_json(),
+        })
+        .collect();
+    let dictionary = serde_json::to_vec(&(table.keys().collect::<Vec<_>>(), values)).unwrap();
+    // Absolute offsets into the same word array, followed by key/value pairs.
+    let mut words = vec![0; rows.len() + 1];
+    words[0] = words.len().try_into().unwrap();
+    for (i, row) in rows.iter().enumerate() {
+        numbers.push(row.id.as_ref().and_then(Value::as_f64).unwrap_or(f64::NAN));
+        for (key, value) in tags(row).pairs() {
+            words.extend([key, value]);
+        }
+        words[i + 1] = words.len().try_into().unwrap();
+    }
+    Attributes { dictionary, numbers, tags: words }
+}
+
+pub fn decode(
+    bytes: &[u8],
+    selected: &BTreeMap<&str, usize>,
+    mut index: impl FnMut(usize, u32, &[[u32; 3]], &[Feature]),
+) -> Input {
     let mut tile = bytes;
     let mut layers = BTreeMap::new();
     let mut found_layer = false;
@@ -75,17 +127,11 @@ pub fn decode(bytes: &[u8], selected: &BTreeMap<&str, usize>, mut index: impl Fn
             }
         }
         let slot = selected[layer.name.as_str()];
-        // The geometry-only adapter accepts constant line layouts. Clip
-        // attributes also affect vertices even for those layouts.
-        assert!(
-            !layer.keys.iter().any(|k| matches!(k.as_str(), "geojsonvt_clip_start" | "geojsonvt_clip_end")),
-            "Line clipping requires feature properties in GL JS"
-        );
         assert!(layer.extent > 0);
         let (rows, spans): (Vec<_>, Vec<_>) = records.into_iter().map(|(bytes, end)| row(bytes, end)).unzip();
         let features = features(&layer.name, layer.keys, layer.values, rows);
+        index(slot, layer.extent, &spans, &features);
         assert!(layers.insert(layer.name, features).is_none(), "Duplicate MVT layer name");
-        index(slot, layer.extent, &spans);
     }
     assert!(found_layer, "No layers in MVT");
     Input { source: "openmaptiles".into(), zoom: 14., layers }

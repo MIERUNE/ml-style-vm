@@ -389,3 +389,7 @@ line and fill buffers to JS. It reports timings and Wasm allocation requests
 separately for each stage. Add [`--pipeline`](measurements/worker-pipeline.md)
 to compare dual MVT decoding, shared decoding and direct geometry construction
 with the same retained scans.
+Use [`--cache`](measurements/worker-cache.md) to compare retaining projected
+coordinates through tile completion with releasing them after their final
+use. Set `WORKER_HEAP=1` and use `node --expose-gc` for an extra untimed
+pass that measures retained input memory.

@@ -38,7 +38,9 @@ The [worker vertex benchmark](../measurements/worker-vertices.md)
 includes sorting, geometry, expansion to vertex ranges and JS delivery.
 The [shared decoder](../measurements/worker-pipeline.md) passes packed
 geometry offsets to GL JS and reuses scaled coordinates across families
-within each tile. Its line layouts and dashes are constant per layer.
+within each tile. The [line and cache experiment](../measurements/worker-cache.md)
+passes dictionaries for dynamic lines and clips and releases a cached
+row after the final family that needs it.
 The renderer still needs to measure the impact on a complete frame.
 
 P2 update (2026-12-21, [state-update.md](../measurements/state-update.md)): literal
