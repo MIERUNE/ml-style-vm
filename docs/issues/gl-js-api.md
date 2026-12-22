@@ -26,6 +26,7 @@ and replace the snapshot with `EvalContext::set_global_state`. Pair each feature
 with its state using `with_feature_with_state` or `set_feature_with_state`.
 The renderer still owns resource requests, bucket invalidation, transition timing
 and frame boundaries. Changes to layer order remain outside this API.
+[ADR 0004](../adr/0004-structural-layer-edits.md) proposes adding them.
 See the [native measurements](../measurements/layer-edits/README.md).
 
 The [Wasm replay check](../measurements/reactive-map/README.md#bounded-replay)
