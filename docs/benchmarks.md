@@ -343,6 +343,44 @@ through tessellation and samples JS heap after collection. With
 the parent by structured clone and by transfer list. Both diagnostics run
 after the traversal timings and Wasm allocation counts.
 
+Use [`--dashes`](measurements/worker-dashes.md) to compare staging an
+entire dashed family, drawing one feature at a time with the same cache,
+and rereading rows after a dashed use. With `WORKER_PEAK=1` and
+`node --expose-gc` this also samples the feature with the highest live
+point count. The reference checks include atlas pixels and both zoom
+directions of each dash buffer.
+
+Use [`--bounded`](measurements/worker-bounded.md) to compare streaming with
+unlimited reuse, caching rows as they fit and giving longer rows priority.
+`WORKER_CACHE_POINTS` sets the number of projected points the two bounded
+caches may retain across all source layers of one tile. The default is
+2,048. Set it to zero to reload every row. The report separates retained
+points from the total number of points decoded during the traversal.
+Add `WORKER_PEAK=1` and `node --expose-gc` to include the current feature
+in the live point count and sample JS heap.
+
+Use [`--atlas`](measurements/worker-atlas.md) to check the same three
+cache policies with a shared GL JS dash atlas on a separate Node worker.
+It accepts `WORKER_CACHE_POINTS` and reports the ranges and output buffers
+kept until each reply. This diagnostic runs once per tile and policy.
+Leave the heap, peak and transfer flags off. Use `--bounded` for timings.
+
+Use [`--concurrent`](measurements/worker-concurrent.md) to build tiles on
+separate Node workers with a shared atlas and first-fit geometry caching.
+`WORKER_IN_FLIGHT` sets the maximum batch size (default 4) and
+`WORKER_CACHE_POINTS` sets the point limit per tile. The driver compares
+cloning packed buffers, transferring packed buffers and transferring the
+original backing stores. It reports preparation and delivery separately.
+Six rounds cover all delivery orders. Add `WORKER_HEAP=1` and
+`node --expose-gc` for heap snapshots outside the timed intervals.
+
+Use [`--hybrid`](measurements/worker-hybrid.md) with the same inputs to
+compare selective packing, fully packed transfer and direct transfer.
+`WORKER_SPARE_PERCENT` sets the minimum percentage of a backing store
+that packing must save (integer 0–100, default 50). Shared views keep
+their relative offsets. The report counts copied bytes, receiver capacity
+and the combined preparation and delivery time for each trial.
+
 ## Rendered line frames
 
 The [Chicago replay](measurements/typed-paint-frames/README.md) compares

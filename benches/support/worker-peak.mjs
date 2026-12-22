@@ -10,10 +10,15 @@ export class GeometryPeak {
     releaseRows = 0;
     releasePoints = 0;
     visits = 0;
+    peakVisit = 0;
+    loadedPoints = 0;
+    // Only the unbounded stream retains every non-final row.
+    streamPeak = 0;
     peak = {rows: 0, points: 0, pendingRows: 0, pendingPoints: 0, heapUsed: 0};
 
-    constructor(snapshot) {
+    constructor(snapshot, sampleVisit) {
         this.snapshot = snapshot;
+        this.sampleVisit = sampleVisit;
         this.base = snapshot();
     }
 
@@ -26,23 +31,35 @@ export class GeometryPeak {
         if (fresh) {
             this.rows++;
             this.points += points;
+            this.loadedPoints += points;
         }
         this.peak.rows = Math.max(this.peak.rows, this.rows);
-        this.peak.points = Math.max(this.peak.points, this.points);
+        this.visits++;
+        if (this.points > this.peak.points) {
+            this.peak.points = this.points;
+            this.peakVisit = this.visits;
+        }
         if (pending) {
             this.pendingRows++;
             this.pendingPoints += points;
         }
-        if (++this.visits % 128 === 0) this.sample();
-        if (!final) return;
+        if (this.visits % 128 === 0 || this.visits === this.sampleVisit) this.sample();
+        if (!final) {
+            this.streamPeak = Math.max(this.streamPeak, this.points);
+            return;
+        }
         if (pending) {
             // Retain the projected points through dependency resolution and tessellation.
             this.releaseRows++;
             this.releasePoints += points;
         } else {
-            this.rows--;
-            this.points -= points;
+            this.release(points);
         }
+    }
+
+    release(points) {
+        this.rows--;
+        this.points -= points;
     }
 
     endBucket() {
