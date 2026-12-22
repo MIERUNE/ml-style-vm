@@ -29,25 +29,26 @@ what a binding has to coordinate around an imperative map.
 
 - Its [map context](https://github.com/MIERUNE/svelte-maplibre-gl/blob/7ea1dbf1a437666efe4cfc26bc8b040e0b687d98/svelte-maplibre-gl/src/lib/contexts.svelte.ts#L110-L240)
   checks private style readiness, queues work and reconstructs layer order on
-  a style switch. Teardown must still respect child-before-parent order because
-  removing a referenced source throws in GL JS; [keyed remounts](https://github.com/MIERUNE/svelte-maplibre-gl/issues/137),
-  [teardown ordering](https://github.com/MIERUNE/svelte-maplibre-gl/issues/213),
-  [plugin overlays](https://github.com/MIERUNE/svelte-maplibre-gl/issues/144)
-  and runtime asset readiness ([terrain](https://github.com/MIERUNE/svelte-maplibre-gl/issues/110),
-  [images](https://github.com/MIERUNE/svelte-maplibre-gl/issues/123),
-  [style swaps](https://github.com/MIERUNE/svelte-maplibre-gl/issues/189))
-  all exercise ownership across component and style lifetimes.
+  a style switch. A layer must release its source before the binding removes
+  that source. [Keyed remounts](https://github.com/MIERUNE/svelte-maplibre-gl/issues/137)
+  and [overlapping instances during asynchronous updates](https://github.com/MIERUNE/svelte-maplibre-gl/issues/213)
+  can leave two components claiming the same ID. [Terra Draw overlays](https://github.com/MIERUNE/svelte-maplibre-gl/issues/144)
+  also need to survive base style changes.
 - [Camera synchronization](https://github.com/MIERUNE/svelte-maplibre-gl/blob/7ea1dbf1a437666efe4cfc26bc8b040e0b687d98/svelte-maplibre-gl/src/lib/map/MapLibre.svelte#L510-L519)
   temporarily overrides `stop` where the private `_stop` hook exists to keep a
-  gesture alive. The [geolocation fix](https://github.com/MIERUNE/svelte-maplibre-gl/commit/a5cc3ef5dd58bc43a518c38f9ba00e30d5319402)
-  shows why applying a camera value must avoid sending it back to the store.
+  gesture alive. The [padding report](https://github.com/MIERUNE/svelte-maplibre-gl/issues/110)
+  describes animation problems with a bound map. A separate
+  [geolocation effect loop](https://github.com/MIERUNE/svelte-maplibre-gl/issues/123)
+  was [fixed with `untrack`](https://github.com/MIERUNE/svelte-maplibre-gl/commit/a5cc3ef5dd58bc43a518c38f9ba00e30d5319402)
+  when reading the control during removal and registration.
+  [Source and camera effect ordering](https://github.com/MIERUNE/svelte-maplibre-gl/issues/189)
+  also matters when both inputs change together.
 - Existing tests cover [in-place mutations around style loading](https://github.com/MIERUNE/svelte-maplibre-gl/blob/7ea1dbf1a437666efe4cfc26bc8b040e0b687d98/e2e/reactive-layer-features.e2e.ts#L6-L37),
   [state and source bindings after a swap](https://github.com/MIERUNE/svelte-maplibre-gl/blob/7ea1dbf1a437666efe4cfc26bc8b040e0b687d98/e2e/style-swap-state.e2e.ts)
-  and [repeated features in queries](https://github.com/MIERUNE/svelte-maplibre-gl/blob/7ea1dbf1a437666efe4cfc26bc8b040e0b687d98/e2e/query-rendered-duplicates.e2e.ts)
-  ([#46](https://github.com/MIERUNE/svelte-maplibre-gl/issues/46),
-  [#140](https://github.com/MIERUNE/svelte-maplibre-gl/issues/140)).
-  A query can return multiple occurrences of a feature. Its feature ID alone
-  is insufficient as a UI key.
+  and [repeated features in queries](https://github.com/MIERUNE/svelte-maplibre-gl/blob/7ea1dbf1a437666efe4cfc26bc8b040e0b687d98/e2e/query-rendered-duplicates.e2e.ts).
+  A [query component](https://github.com/MIERUNE/svelte-maplibre-gl/issues/46)
+  needs a distinct UI key for each occurrence of a feature, even when its
+  [feature ID is missing](https://github.com/MIERUNE/svelte-maplibre-gl/issues/140).
 
 ## React and Svelte 5
 
