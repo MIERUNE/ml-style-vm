@@ -1,0 +1,17 @@
+{"mode":"filter","expression":["!has","constructor"],"cases":[{}]}
+{"mode":"filter","expression":["none",["==","a"]],"cases":[{}]}
+{"mode":"function","layerType":"circle","property":"paint.circle-radius","expression":{"type":"categorical","property":"q","stops":[["constructor",1]]},"cases":[{}]}
+{"mode":"function","layerType":"symbol","property":"layout.text-field","expression":{"type":"identity","property":"constructor"},"cases":[{}]}
+{"mode":"function","layerType":"line","property":"layout.line-cap","expression":{"type":"identity","property":"e"},"cases":[{"feature":{"properties":{"e":"toString"}}}]}
+{"mode":"function","layerType":"fill","property":"paint.fill-outline-color","expression":{"property":"p","stops":[[0,"red"]]},"cases":[{}]}
+{"mode":"function","layerType":"circle","property":"paint.circle-radius","expression":{"base":0,"stops":[[0,1],[10,5]]},"cases":[{"zoom":5}]}
+{"mode":"function","layerType":"circle","property":"paint.circle-radius","expression":{"colorSpace":"lab","stops":[[0,1],[10,5]]},"cases":[{"zoom":5}]}
+{"mode":"function","layerType":"line","property":"paint.line-dasharray","expression":{"stops":[[0,[-1]]]},"cases":[{}]}
+{"mode":"function","layerType":"symbol","property":"layout.text-field","expression":{"type":"identity","property":"p"},"cases":[{"feature":{"properties":{"p":null}}}]}
+{"mode":"function-convert","layerType":"symbol","property":"layout.text-anchor","expression":{"type":"identity","property":"p"},"cases":[{"feature":{"properties":{"p":"middle"}}}]}
+{"mode":"filter","expression":[">=","$id",null],"cases":[{}]}
+{"mode":"function","layerType":"symbol","property":"layout.icon-image","expression":{"type":"identity","property":"p"},"cases":[{"feature":{"properties":{"p":[1,2]}}}]}
+{"mode":"function","layerType":"symbol","property":"layout.icon-image","expression":{"type":"identity","property":"p","default":"pin"},"cases":[{"feature":{"properties":{"p":""}}}]}
+{"mode":"function","layerType":"symbol","property":"layout.text-font","expression":{"property":"p","stops":[[{"zoom":0,"value":0},["A"]],[{"zoom":10,"value":0},["B"]]]},"cases":[{"zoom":5,"feature":{"properties":{"p":0}}}]}
+{"mode":"function","layerType":"line","property":"paint.line-dasharray","expression":{"property":"p","stops":[[{"zoom":0,"value":0},[1,2]],[{"zoom":10,"value":0},[3]]]},"cases":[{"zoom":5,"feature":{"properties":{"p":0}}}]}
+{"mode":"function","layerType":"symbol","property":"layout.text-size","expression":{"type":"identity","property":"p","base":"2"},"cases":[{}]}

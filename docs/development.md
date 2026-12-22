@@ -204,6 +204,20 @@ cannot explain. The default comparison reports known differences too.
 The [extended comparison](measurements/expression-differential.md) covers
 typed and basic generators and shows how to interpret the reports.
 
+### Generated legacy filters and functions
+
+The [legacy replay](measurements/legacy-replay/README.md) uses the same
+runner with `--generator filter`, `--generator function` and
+`--generator function-convert`. It compares legacy filters with
+`featureFilter`, and stop functions with `normalizePropertyExpression` and
+`convertFunction` after both sides validate a one-layer style.
+
+```sh
+cargo build --locked --release --example expression_replay
+ML_STYLE_SPEC="$PKG" target/release/examples/expression_replay \
+  --generate 20000 --generator function --seed 1 --compare --new-only > new.jsonl
+```
+
 ### Generated filters
 
 Set `ML_STYLE_SPEC` to compare the matcher with MapLibre’s `featureFilter`.

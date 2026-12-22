@@ -242,3 +242,105 @@ fn known_cases_are_checked_and_new_cases_remain_visible() {
         assert_eq!(r["rust"]["ok"]["v"], new_only);
     }
 }
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn legacy_generators_are_reproducible_and_cover_their_inputs() {
+    use super::{Generator, generate::requests};
+    for (mode, name) in [
+        (Generator::Filter, "filter"),
+        (Generator::Function, "function"),
+        (Generator::FunctionConvert, "function-convert"),
+    ] {
+        let inputs: Vec<_> = requests(64, 3, Some(mode)).collect();
+        assert!(requests(64, 3, Some(mode)).eq(inputs.iter().cloned()));
+        assert!(!requests(64, 4, Some(mode)).eq(inputs.iter().cloned()));
+        for req in &inputs {
+            assert_eq!(req["mode"], name);
+            let output = wire::evaluate(req).unwrap();
+            assert!(output["status"] == "ok" || output["status"] == "parse_error", "{req}: {output}");
+        }
+    }
+    let text = |mode| requests(2000, 1, Some(mode)).map(|r| r.to_string()).collect::<String>();
+    let filters = text(Generator::Filter);
+    for needle in [
+        r#"["==""#,
+        r#"["!=""#,
+        r#"["<""#,
+        r#"[">""#,
+        r#"["<=""#,
+        r#"[">=""#,
+        r#"["in""#,
+        r#"["!in""#,
+        r#"["has""#,
+        r#"["!has""#,
+        r#"["all""#,
+        r#"["any""#,
+        r#"["none""#,
+        r#"["all"]"#,
+        r#""$type""#,
+        r#""$id""#,
+        r#""__proto__""#,
+        r#""constructor""#,
+        r#""toString""#,
+        r#""hasOwnProperty""#,
+    ] {
+        assert!(filters.contains(needle), "{needle}");
+    }
+    let functions = text(Generator::Function);
+    for needle in [
+        r#""type":"exponential""#,
+        r#""type":"interval""#,
+        r#""type":"categorical""#,
+        r#""type":"identity""#,
+        r#""base":"#,
+        r#""default":"#,
+        r#""colorSpace":"lab""#,
+        r#""colorSpace":"hcl""#,
+        r#""colorSpace":"rgb""#,
+        r#"{"zoom":"#,
+        r#""property":"paint.line-dasharray""#,
+        r#""property":"layout.text-field""#,
+        r#""property":"layout.icon-image""#,
+        r#""property":"layout.visibility""#,
+        r#"[true,"#,
+        r#"["road","#,
+    ] {
+        assert!(functions.contains(needle), "{needle}");
+    }
+}
+
+#[test]
+#[ignore = "requires ML_STYLE_SPEC pointing at the pinned JS package"]
+fn legacy_controls_replay_with_their_known_causes() {
+    let path = std::path::PathBuf::from(std::env::var_os("ML_STYLE_SPEC").expect("set ML_STYLE_SPEC"));
+    let mut js = Oracle::start(&path).unwrap();
+    let controls = include_str!("../../docs/measurements/expression-replay/legacy-controls.jsonl");
+    let expected = [
+        ("value", Some("inherited-property")),
+        ("parse", Some("filter-arity")),
+        ("parse", Some("categorical-label")),
+        ("value", Some("inherited-property")),
+        ("value", Some("inherited-enum")),
+        ("value", Some("undefined-result")),
+        ("parse", Some("positive-base")),
+        ("parse", Some("color-space-type")),
+        ("parse", Some("array-minimum")),
+        ("value", Some("formatted-string")),
+        ("runtime", Some("enum-value")),
+        // Unclassified: ml-style-vm differences and shared defects listed in the measurements.
+        ("value", None),
+        ("value", None),
+        ("value", None),
+        ("value", None),
+        ("value", None),
+        ("parse", None),
+    ];
+    assert_eq!(controls.lines().count(), expected.len());
+    for (line, (kind, cause)) in controls.lines().zip(expected) {
+        let req: J = serde_json::from_str(line).unwrap();
+        let Comparison::Difference(failure) = js.check(&req).unwrap() else { panic!("missing difference for {req}") };
+        assert_eq!(failure.kind, kind, "{req}");
+        assert_eq!(check_reduction(&mut js, &req, failure).1, cause, "{req}");
+    }
+}

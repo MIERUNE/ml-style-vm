@@ -1,5 +1,6 @@
 //! Bounded typed strategies for standalone expressions. Input contexts are supplied separately.
 mod extended;
+mod legacy;
 
 use super::Generator;
 use proptest::{
@@ -213,7 +214,8 @@ fn color_expr() -> impl Strategy<Value = J> {
 pub fn requests(count: usize, seed: u64, generator: Option<Generator>) -> Box<dyn Iterator<Item = J>> {
     match generator {
         None => Box::new(standard(count, seed)),
-        Some(mode) => Box::new(extended::requests(count, seed, mode)),
+        Some(mode @ (Generator::Typed | Generator::Basic)) => Box::new(extended::requests(count, seed, mode)),
+        Some(mode) => legacy::requests(count, seed, mode),
     }
 }
 
