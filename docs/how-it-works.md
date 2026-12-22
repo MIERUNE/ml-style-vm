@@ -7,7 +7,9 @@ Your renderer then does the drawing.
 
 ![Five roads and a style go into ml-style-vm. Three roads come out orange with widths 6, 4 and 1, and two paths are hidden.](images/how-it-works/what-it-does.svg)
 
-The figures below keep using these roads and this style.
+The figures use this [road style](examples/roads.json). You can
+[inspect its rules with the CLI](style-tools.md#inspect-the-example-style)
+without downloading a map.
 
 ## What is a bytecode VM?
 
@@ -72,8 +74,9 @@ fits it to the ones on screen.
 
 ![At zoom 12, two of four layers are kept, a zoom rule is cut from 14 instructions to 7, and two names in the tile are matched to slots.](images/how-it-works/prepare.svg)
 
-1. **Pick layers.** A layer can have a zoom range. Your renderer leaves out the
-   layers that aren't visible, so their rules never run.
+1. **Pick layers.** A layer can have a zoom range. Your renderer
+   [selects the visible layers](usage.md#evaluate-a-group-of-layers)
+   before asking the VM to evaluate their rules.
 2. **Settle the zoom.** Our width rule is the same at every zoom, so the figure
    uses another one, which blends from `1` at zoom 10 to the road's own width at
    zoom 14. At zoom 12 only the middle part applies, so a shorter program is
@@ -82,7 +85,8 @@ fits it to the ones on screen.
    most recent zoom ranges.
 3. **Match names.** A vector tile lists its property names once, and its features refer
    to them by position. Matching that list to the slots once means that no feature
-   has to look up a name.
+   has to look up a name. The [tile dictionary example](usage.md#read-vector-tile-attributes)
+   shows how roads A and B share the names `class` and `width`.
 
 ### Run
 
@@ -101,6 +105,9 @@ Here is the same stage for all five roads.
 
 ![Roads A, C and D pass the filter and get a width. Roads B and E are skipped.](images/how-it-works/one-tile.svg)
 
+The [Rust example](usage.md#evaluate-five-roads) runs all five roads
+through this layer and checks the widths and color of A, C and D.
+
 ## More ways it avoids work
 
 - **Remember answers.** If a rule reads only `class`, the answer for `"primary"`
@@ -113,11 +120,11 @@ Here is the same stage for all five roads.
 Suppose a primary road has the width `"wide"`. Step 2 needs a number, so the VM
 stops and a second evaluator walks the original tree for that road. The tree
 can't use the value either, so the road gets the default width and no error is
-reported. To see the error, call `try_evaluate`, which returns it in place of the
-default.
+reported. The [error handling example](usage.md#error-handling) shows how
+to use `try_evaluate` to tell a fallback from an intentional width of 1.
 
 Rules that the compiler doesn't support also use the tree. To see which of your
-rules do, run [`ml-style explain`](style-tools.md).
+rules do, run [`ml-style explain`](style-tools.md#evaluation-plans-and-tile-inputs).
 
 ## Where to look in the code
 

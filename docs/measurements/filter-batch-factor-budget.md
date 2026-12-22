@@ -129,9 +129,11 @@ c7b0380fdd0abd9ca2691a516dccf844d12ad7b97ac749674a07b340dfdb9546  bright.json
 0e497e1b176102f09c3ee507b7b30576cedf85a15be9ba94976f3d98ab7f1791  1-8800-5370.pbf
 ```
 
+For the [current harness](filter-profile.md#reproduction), run timings and counters separately.
+
 ```sh
-cargo bench --bench filters -- --mvt 14 openmaptiles "$TILE" "$STYLE"
-cargo bench --bench filters --features internal-filter-profile -- --mvt 14 openmaptiles "$TILE" "$STYLE"
+cargo bench --locked --bench filters --features internal-testing -- --mvt 14 openmaptiles "$TILE" "$STYLE"
+cargo bench --locked --bench filters --features internal-filter-profile -- --mvt 14 openmaptiles "$TILE" "$STYLE"
 ```
 
 ## Filter packing and Wasm size, 2026-12-22
