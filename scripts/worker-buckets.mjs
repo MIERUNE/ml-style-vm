@@ -36,75 +36,107 @@ function dashBinders(bucket, layers) {
     return result;
 }
 
-function atlasPositions(dependencies) {
+// Match the style's shared atlas in the pinned GL JS checkout.
+export const createSharedAtlas = () => new LineAtlas(256, 512);
+
+export function atlasPositions(dependencies, atlas) {
     const positions = {};
-    if (Object.keys(dependencies).length) {
-        const atlas = new LineAtlas(1024, 1024);
-        for (const [key, dash] of Object.entries(dependencies)) {
-            positions[key] = atlas.getDash(dash.dasharray, dash.round);
-            ok(positions[key], 'Dash atlas capacity exceeded');
-        }
+    for (const [key, dash] of Object.entries(dependencies)) {
+        positions[key] = atlas.getDash(dash.dasharray, dash.round);
+        ok(positions[key], 'Dash atlas capacity exceeded');
     }
     return positions;
 }
 
-function captureEnds(bucket, ends, binders) {
+// A bucket-local LineAtlas appends new rows without moving earlier ones.
+// Resolve keys in the builder's layer and zoom order, including keys of
+// features that will emit no vertices.
+function resolveDashes(atlas, dependencies, positions, binders, feature) {
+    function resolve(key) {
+        if (positions[key]) return;
+        const dash = dependencies[key];
+        positions[key] = atlas.getDash(dash.dasharray, dash.round);
+        ok(positions[key], 'Dash atlas capacity exceeded');
+    }
+    for (const binder of binders) {
+        const {min, mid, max} = feature.dashes[binder.layerId];
+        resolve(min);
+        resolve(mid);
+        resolve(max);
+    }
+}
+
+function captureEnds(bucket, ends, binders, runs) {
     let count = 0;
+    const populate = bucket.programConfigurations.populatePaintArrays;
     bucket.programConfigurations.populatePaintArrays = (end, feature, index, options) => {
         strictEqual(index, count++);
         ends[index] = end;
-        for (const binder of binders) binder.populatePaintArray(end, feature, options);
+        if (runs) runs.append(end, feature.dashes);
+        else for (const binder of binders) binder.populatePaintArray(end, feature, options);
     };
     return () => {
         strictEqual(count, ends.length);
         strictEqual(ends.at(-1) ?? 0, bucket.layoutVertexArray.length);
+        // Do not retain a view into Wasm across an asynchronous reply.
+        if (runs) {
+            bucket.programConfigurations.populatePaintArrays = populate;
+            runs.seal();
+        }
     };
 }
 
 // Only for preselected and sorted rows.
 // Keep the scaled coordinates on the tile-local feature. GL JS loadGeometry
 // modifies points in place, so applying it twice would scale them twice.
-export function buildDirect(layers, zoom, featureAt, ids, ends, peak) {
+export function buildDirect(layers, zoom, featureAt, ids, ends, peak, mode, defer) {
     const {bucket, builder, fill} = create(layers, zoom);
     const canonical = fill ? {z: zoom} : undefined;
     const subdivision = SubdivisionGranularitySetting.noSubdivision;
     const images = {}, dashDependencies = {};
     const binders = dashBinders(bucket, layers);
-    const check = captureEnds(bucket, ends, binders);
+    const runs = binders.length ? defer?.(binders) : undefined;
+    const check = captureEnds(bucket, ends, binders, runs);
+    const atlas = binders.length && !runs ? new LineAtlas(1024, 1024) : null;
+    const stream = binders.length && (mode === 'stream' || mode === 'reread' || mode === 'firstFit' || mode === 'longest');
+    const discard = stream && mode === 'reread';
     let loads = 0;
     function load(id, i) {
         // The guest marks final uses before the builder overwrites each end.
-        const final = ends[i] !== 0;
+        const final = discard || ends[i] !== 0;
         const feature = featureAt(id, final);
         const fresh = !feature.geometry;
         if (fresh) {
             feature.geometry = loadGeometry(feature);
             loads++;
         }
-        peak?.load(feature.geometry, fresh, final, binders.length > 0);
+        peak?.load(feature.geometry, fresh, final, !!atlas && !stream);
+        if (fresh && !final) featureAt.retain?.(id, feature);
         return feature;
     }
     // The pinned GL JS builder gathers dependencies in draw order before
     // tessellation. Dash keys belong to the family, not the cached source row.
-    const pending = binders.length ? Array.from(ids, (id, i) => {
+    function dashed(id, i) {
         const {type, id: featureId, properties, geometry} = load(id, i);
         const feature = {type, id: featureId, properties, geometry, dashes: {}};
         builder.addLineDashDependencies(layers, feature, zoom, {dashDependencies});
         return feature;
-    }) : null;
-    const dashes = pending ? atlasPositions(dashDependencies) : {};
+    }
+    const pending = atlas && !stream ? Array.from(ids, dashed) : null;
+    const dashes = pending ? atlasPositions(dashDependencies, atlas) : {};
     if (pending) peak?.sample();
     for (let i = 0; i < ids.length; i++) {
-        const feature = pending ? pending[i] : load(ids[i], i);
+        const feature = pending ? pending[i] : stream ? dashed(ids[i], i) : load(ids[i], i);
+        if (stream && !runs) resolveDashes(atlas, dashDependencies, dashes, binders, feature);
         if (fill) builder.addFeature(feature, feature.geometry, i, canonical, images, subdivision);
         else builder.addFeature(feature, feature.geometry, i, canonical, images, dashes, subdivision);
     }
     check();
     peak?.endBucket();
-    return {bucket, loads, dashDependencies};
+    return {bucket, loads, dashDependencies, atlas, runs};
 }
 
-export function build(layers, zoom, rows, ends) {
+export function build(layers, zoom, rows, ends, shared) {
     const {bucket, builder, fill} = create(layers, zoom);
     const options = {
         featureIndex: {insert() {}}, // Query indexing is independent of the paint arrays.
@@ -129,11 +161,21 @@ export function build(layers, zoom, rows, ends) {
     // Replay non-polar tiles without subdivision or geographic inputs.
     builder.populate(features, options, fill ? {z: zoom} : undefined);
     strictEqual(Object.keys(options.patternDependencies).length, 0, 'Patterns need a sprite atlas');
-    const dashPositions = atlasPositions(options.dashDependencies);
+    const atlas = Object.keys(options.dashDependencies).length ? shared?.atlas ?? new LineAtlas(1024, 1024) : null;
+    const dashPositions = atlasPositions(options.dashDependencies, atlas);
+    if (shared && atlas) {
+        // WorkerTile populates all families before asking for positions.
+        // Repeated keys keep their first slot in the tile's request.
+        Object.assign(shared.positions, dashPositions);
+        for (const feature of builder.patternFeatures) {
+            shared.pendingRows++;
+            for (const part of feature.geometry) shared.pendingPoints += part.length;
+        }
+    }
     builder.build({options, patternPositions: {}, dashPositions});
     if (ends) check();
     else strictEqual(ranges.at(-1)?.[1] ?? 0, bucket.layoutVertexArray.length);
-    return {bucket, ranges, dashDependencies: options.dashDependencies};
+    return {bucket, ranges, dashDependencies: options.dashDependencies, atlas};
 }
 
 // A feature writes the same paint to all its vertices. Check the entire
