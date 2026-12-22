@@ -16,6 +16,7 @@ numbers across runs. The [open issues](../issues/README.md) track follow-up work
 | [Legacy filter and function replay](legacy-replay/README.md) | Legacy filters and stop functions compared with `featureFilter`, `normalizePropertyExpression` and `convertFunction` |
 | [Expression compatibility](expression-replay/compatibility.md) | Inherited property names, match labels, RGBA conversion and precision checks |
 | [Fuzz seeds and typed mutations](fuzz-seeds.md) | Coverage, successful compilation and [generated style revisions](fuzz-seeds.md#generated-style-revisions) |
+| [Seeded mutations](mutation-check.md) | Which test layer detects 12 single-line bugs, and the fuzz runs needed for the rest |
 | [Archive and value limits](archive-dag-dos.md) | Expansion of shared subtrees and the cost of comparing deeply nested values |
 
 ## Tiles and renderer integration

@@ -180,3 +180,45 @@ fn numbers_format_like_ecmascript_string() {
         }
     }
 }
+
+// Generated with ECMAScript `a % b`: the result takes the sign of the dividend.
+const REMAINDER: &[(f64, f64, f64)] = &[
+    (-7.0, 3.0, -1.0),
+    (7.0, -3.0, 1.0),
+    (-7.0, -3.0, -1.0),
+    (-5.5, 2.0, -1.5),
+    (5.5, -2.0, 1.5),
+    (-0.0, 3.0, -0.0),
+    (-6.0, 3.0, -0.0),
+    (0.3, 0.1, 0.09999999999999998),
+    (-1e300, 7.0, -1.0),
+    (7.0, 0.0, f64::NAN),
+    (-7.0, f64::INFINITY, -7.0),
+    (f64::INFINITY, 3.0, f64::NAN),
+];
+
+#[test]
+fn remainder_keeps_the_sign_of_the_dividend() {
+    let rem = compile_expression(
+        &json!(["%", ["number", ["get", "a"]], ["number", ["get", "b"]]]),
+        &json!({"type": "number"}),
+        None,
+    )
+    .unwrap();
+    for &(a, b, expected) in REMAINDER {
+        let object: ml_style_vm::Object =
+            [("a".into(), Value::Number(a)), ("b".into(), Value::Number(b))].into_iter().collect();
+        let f = Feature::new(Properties::Object(object.into()));
+        let ctx = EvalContext::default().with_feature(&f);
+        let check = |name: &str, value: Value| {
+            let actual = value.as_f64().unwrap();
+            assert!(
+                actual.to_bits() == expected.to_bits() || actual.is_nan() && expected.is_nan(),
+                "{name}: {a} % {b} = {actual}, expected {expected}"
+            );
+        };
+        check("compiled", rem.try_evaluate(&ctx).unwrap());
+        #[cfg(feature = "internal-testing")]
+        check("tree", rem.evaluate_tree(&ctx).unwrap());
+    }
+}
