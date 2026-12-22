@@ -11,6 +11,7 @@
 //   "layout.<name>"). "function-convert" uses createPropertyExpression(convertFunction(...)).
 // Stdout: one JSON response per line with value/error tags (NaN, -0, ±Inf, undefined,
 //   Color, Formatted, ResolvedImage, Padding, ProjectionDefinition, ParseError, RuntimeError, Exception).
+import {evaluateStyle} from './style.mjs';
 import {resolve} from 'node:path';
 import {createInterface} from 'node:readline';
 import {pathToFileURL} from 'node:url';
@@ -222,7 +223,25 @@ function compile(req, globalState) {
     }
 }
 
+function context(c) {
+    if (!c || typeof c !== 'object' || Array.isArray(c)) throw Error('Expected a case object');
+    const globals = {zoom: c.zoom === undefined ? 0 : decodeInput(c.zoom)};
+    if (typeof globals.zoom !== 'number') throw Error('Expected a numeric zoom');
+    const f = c.feature ?? {};
+    if (typeof f !== 'object' || Array.isArray(f)) throw Error('Expected a feature object');
+    const feature = {type: f.type === undefined ? 1 : f.type, properties: dictionary(f.properties)};
+    if (![1, 2, 3].includes(feature.type)) throw Error('Expected MVT geometry type 1, 2 or 3');
+    if (Object.hasOwn(f, 'id')) feature.id = decodeInput(f.id);
+    const featureState = dictionary(c.featureState);
+    const availableImages = c.availableImages === undefined ? [] : c.availableImages;
+    if (!Array.isArray(availableImages) || !availableImages.every(name => typeof name === 'string')) {
+        throw Error('Expected image names');
+    }
+    return {globals, feature, featureState, availableImages};
+}
+
 function handleRequest(req) {
+    if (Object.hasOwn(req, 'style')) return evaluateStyle(req, mod, context, encodeValue);
     if (!Object.hasOwn(req, 'expression') || !Array.isArray(req.cases) || !req.cases.length) {
         throw Error('Expected expression and a non-empty cases array');
     }
@@ -231,19 +250,7 @@ function handleRequest(req) {
     if (expr.status) return expr;
     const results = [];
     for (const c of req.cases) {
-        if (!c || typeof c !== 'object' || Array.isArray(c)) throw Error('Expected a case object');
-        const globals = {zoom: c.zoom === undefined ? 0 : decodeInput(c.zoom)};
-        if (typeof globals.zoom !== 'number') throw Error('Expected a numeric zoom');
-        const f = c.feature ?? {};
-        if (typeof f !== 'object' || Array.isArray(f)) throw Error('Expected a feature object');
-        const feature = {type: f.type === undefined ? 1 : f.type, properties: dictionary(f.properties)};
-        if (![1, 2, 3].includes(feature.type)) throw Error('Expected MVT geometry type 1, 2 or 3');
-        if (Object.hasOwn(f, 'id')) feature.id = decodeInput(f.id);
-        const featureState = dictionary(c.featureState);
-        const availableImages = c.availableImages === undefined ? [] : c.availableImages;
-        if (!Array.isArray(availableImages) || !availableImages.every(name => typeof name === 'string')) {
-            throw Error('Expected image names');
-        }
+        const {globals, feature, featureState, availableImages} = context(c);
         let val;
         try {
             val = expr.evaluate(globals, feature, featureState, availableImages);
