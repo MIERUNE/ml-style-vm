@@ -2,8 +2,8 @@
 //! renderer sees the same run boundaries and overrides as the tree evaluator.
 use super::{CmpOp, Expr, Node, Type, Value, literal_string, property_key};
 use crate::expr::FormatSection;
-use crate::value::{Formatted, FormattedSection};
-use crate::{MAX_BOUND_BYTES, Properties, PropertyRef};
+use crate::value::{Formatted, FormattedSection, ObjectKey};
+use crate::{MAX_BOUND_BYTES, Properties};
 use alloc::string::ToString;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -17,8 +17,8 @@ pub(crate) struct Section {
 #[derive(Debug)]
 enum Text {
     Literal(Arc<str>),
-    Field(Arc<str>),
-    UnlessSameAsFirst(Arc<str>),
+    Field(ObjectKey),
+    UnlessSameAsFirst(ObjectKey),
 }
 
 fn field(e: &Expr) -> Option<&Arc<str>> {
@@ -55,11 +55,11 @@ fn compile_text(e: &Expr, first: Option<&Arc<str>>) -> Option<Text> {
         let Node::Comparison { op: CmpOp::Eq, lhs, rhs, collator: None, .. } = &test.node else { return None };
         let key = field_or_empty(otherwise)?;
         if literal_string(same)?.is_empty() && field(lhs)? == first? && field(rhs)? == key {
-            return Some(Text::UnlessSameAsFirst(key.clone()));
+            return Some(Text::UnlessSameAsFirst(ObjectKey::new(key.clone())));
         }
         return None;
     }
-    field(e).or_else(|| field_or_empty(e)).cloned().map(Text::Field)
+    field(e).or_else(|| field_or_empty(e)).cloned().map(ObjectKey::new).map(Text::Field)
 }
 
 pub(super) fn compile(parts: &[FormatSection]) -> Option<Vec<Section>> {
@@ -79,16 +79,11 @@ pub(super) fn compile(parts: &[FormatSection]) -> Option<Vec<Section>> {
     Some(sections)
 }
 
-fn read<'a>(props: &'a Properties, key: &str) -> Option<&'a str> {
-    match props.get(key) {
-        None | Some(PropertyRef::Null) => Some(""),
-        Some(value) => {
-            let s = value.as_str()?;
-            // At most one cached let binding. Defer to the tree for its
-            // original size error and path if this field could exceed it.
-            (s.len() <= MAX_BOUND_BYTES - size_of::<Value>()).then_some(s)
-        }
-    }
+fn read<'a>(props: &'a Properties, key: &ObjectKey) -> Option<&'a str> {
+    let s = props.string_or_empty(key)?;
+    // At most one cached let binding. Defer to the tree for its
+    // original size error and path if this field could exceed it.
+    (s.len() <= MAX_BOUND_BYTES - size_of::<Value>()).then_some(s)
 }
 
 #[cfg_attr(target_arch = "wasm32", inline(never))]

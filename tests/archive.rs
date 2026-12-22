@@ -504,6 +504,7 @@ fn text_field_label_variants_survive_archive_restore() {
         json!({"name_en": null, "name": 42}),
         json!({"name":"A","name_en":"A"}),
         json!({"name":"山","name_en":"Mountain","suffix":"!"}),
+        json!({"name":"山","name_en":"Mountain","suffix":"!","x":1,"y":2}),
     ] {
         let Value::Object(props) = Value::from_json(&data) else { unreachable!() };
         let f = Feature::new(Properties::Object(props));

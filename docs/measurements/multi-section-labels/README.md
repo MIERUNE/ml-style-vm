@@ -84,6 +84,10 @@ for this label workload.
 
 ## Wasm size
 
+The two tables here measure the introduction of compiled sections in
+PR #160. For the cost of the later lookup changes, see the
+[follow-up comparison](#field-lookups-and-wasm-size-after-pr-160).
+
 The release `styles` benchmark grew in both modes on the same toolchain.
 These sizes include the harness. Both gzip increases exceed the
 [1 KiB automatic merge threshold](../../benchmarks.md#automatic-merging).
@@ -102,6 +106,76 @@ between builds.
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Off | 1,729,471 | 1,743,756 | 612,998 | 615,629 | +2,631 |
 | On | 1,715,929 | 1,723,285 | 610,045 | 611,204 | +1,159 |
+
+## Field lookups and Wasm size after PR 160
+
+This compares `7889c1b`, which already compiles the four sections, with
+`0b8dddd`. The [compiled reader](../../../src/compiler/label/sections.rs)
+looks up string fields directly in objects and tile dictionaries. The VM
+also shares the code that creates a plain, single-run label across Wasm
+call sites. The four-section timing exercises the reader. The size
+comparison includes both changes.
+
+Each compiled field holds its name and a 64-bit hash. For objects with
+up to four fields the reader scans the entries. Larger objects use the
+[saved hash](../../../src/value/object.rs) and compare names for equality.
+The [tag lookup](../../../src/expr/feature.rs) keeps the last valid pair
+for each key. Missing and null values produce empty text. Other
+non-string fields still fall back to the tree. The
+[tests](../../../tests/text_field.rs) cover numeric and boolean fields,
+duplicate keys, invalid tag indices and feature ranges.
+
+The archive stores just the field name and rebuilds the hash when loading.
+The wire version stays at 21. The source fingerprint in
+`archive::format_key()` changes, so existing caches need rebuilding.
+
+### Label evaluation
+
+The [paired timings](field-lookups.csv) use the same 1,024 features and
+four-section expression. Width 0 preserves the original mix of one and
+two fields. Widths 4, 5 and 12 put unrelated numeric fields before the
+label keys, padding each feature to the specified size. That places the
+selected keys at the end of the object and near the start of the reverse
+tag scan.
+
+The native probe measures elapsed time. The [Node runner](thread-clock.mjs)
+measures calling-thread CPU time for Wasm to limit the effect of other
+processes on the same host. It supplies the sum of user and system time
+for the WASI monotonic clock. Compare each cell with the same input and
+engine. These CPU times cannot be compared directly to the earlier Wasm
+elapsed times.
+
+Each cell shows the median paired change across six fresh process pairs,
+`100 × (after_ns / before_ns − 1)`. A negative number means less time
+spent evaluating a label. These timings exclude shaping and drawing.
+
+| Engine | Input | 1–2 fields | 4 | 5 | 12 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Native | Object | −12.1% | −15.7% | −14.2% | −13.7% |
+| Native | Tags | −2.0% | −3.0% | −1.0% | +0.1% |
+| Wasm, SIMD off | Object | −11.3% | −14.5% | −2.9% | −3.6% |
+| Wasm, SIMD off | Tags | −1.2% | −4.3% | +1.0% | −0.7% |
+| Wasm, SIMD on | Object | −13.3% | −16.4% | −6.3% | −5.3% |
+| Wasm, SIMD on | Tags | −0.6% | −5.4% | +1.2% | +0.4% |
+
+Objects took less time in 71 of 72 pairs. Median savings ranged from
+12.1% to 15.7% on native arm64 and from 2.9% to 16.4% on Wasm. Tag
+results were mixed. With five fields, Wasm took 1.0% more time with SIMD
+off and 1.2% more with SIMD on. Field order, name lengths and the number
+of missing keys can affect the cost of a lookup. The probe uses short
+names and does not establish a universal cutoff for scanning.
+
+### Wasm benchmark size
+
+The `styles` benchmark shrank in both builds. These are full artifacts
+including the harness, built with Rust 1.100.1 and compressed with Apple
+gzip 475 at `-n -4`. Compiler and compressor differences can affect the
+results in CI.
+
+| SIMD | Base bytes | New bytes | Base gzip | New gzip | Gzip change |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Off | 1,743,756 | 1,732,519 | 615,629 | 611,334 | −4,295 |
+| On | 1,723,285 | 1,718,820 | 611,204 | 609,568 | −1,636 |
 
 ## Original experiment
 
@@ -235,3 +309,50 @@ for source_dir in "$work/baseline" "$PWD"; do
     done
 done
 ```
+
+For the [field lookup comparison](#field-lookups-and-wasm-size-after-pr-160),
+use Rust 1.100.1 and Node 26.13.0 on macOS arm64. Run the setup with
+`7889c1b` in place of `fc0a758`. Extract the second library revision and
+build the head probe with the commands below, then run the WASI build
+loop above. Both sides use the same `probe.rs` from this directory.
+
+```sh
+git archive --prefix=updated/ 0b8dddd | tar -xf - -C "$work"
+build_label_probe head "$work/updated"
+```
+
+An optional argument to the probe sets the number of fields. Zero
+retains the original workload.
+
+```sh
+runner=docs/measurements/multi-section-labels/thread-clock.mjs
+run_widths() {
+    for mode in "$@"; do
+        for width in 0 4 5 12; do
+            if [ $((pair % 2)) = 1 ]; then set -- base head; else set -- head base; fi
+            for side in "$@"; do
+                echo "$pair $mode $width $side"
+                if [ "$mode" = native ]; then
+                    "$work/$side/target/release/label-probe" "$width"
+                else
+                    node --no-liftoff --no-wasm-lazy-compilation "$runner" \
+                        "$work/$side$mode/wasm32-wasip1/release/label-probe.wasm" "$width"
+                fi
+            done
+        done
+    done
+}
+for pair in 1 2 3 4 5 6; do
+    case $((pair % 3)) in
+        1) run_widths native -simd128 +simd128 ;;
+        2) run_widths -simd128 +simd128 native ;;
+        0) run_widths +simd128 native -simd128 ;;
+    esac
+done
+```
+
+Record the `let` row for each input type. For binary sizes, use the size
+loop above with `"$work/updated"` in place of `"$PWD"`. Set
+`ML_STYLE_BENCH_SAMPLE=1` for Cargo and build both `--bench styles` and
+`--bench evaluate`. Keep separate target directories for each revision.
+Measure only the `styles` artifact.
