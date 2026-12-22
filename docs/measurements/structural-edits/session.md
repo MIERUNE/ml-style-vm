@@ -71,6 +71,26 @@ or declared default change still uses the complete style. The anchor
 move stays at 112 bytes. The renderer repository records separate
 through-render timings in `docs/measurements/map-session/README.md`.
 
+## State default prototype, 2026-12-23
+
+Apply the state patch on top of the inline data prototype. The overlay
+declares a `size` key. A simple declaration has exactly one field, `default`.
+The richer case adds `description` and keeps the full document path.
+
+| Operation | Original validateOverlay | Original setStyle | Prototype editLayers |
+| --- | ---: | ---: | ---: |
+| Add a declaration | 224 | 1,076,885 | 109 |
+| Change the default from 4 to 7 | 224 | 1,076,885 | 109 |
+| Set a literal null | 227 | 1,076,888 | 112 |
+| Remove the declaration | 204 | 1,076,838 | 106 |
+
+Each of these updates sent exactly one edit batch. The richer record sent
+247 bytes to overlay validation and 1,076,908 bytes to style replacement
+in both versions. Changing the runtime override alone still made no call
+during submission. This probe measures wire sizes with no reader of
+`size`. The [VM measurement](README.md) and the renderer's
+`docs/measurements/map-session/README.md` use a visible property reader.
+
 ## Reproduction
 
 From the VM repository, set `RENDERER` to a local ml2drender repository

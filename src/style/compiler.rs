@@ -56,14 +56,19 @@ impl<'a> LayerCompiler<'a> {
     fn build(style: &'a J, spec: Option<&'a J>) -> Self {
         let layers = style["layers"].as_array().map(Vec::as_slice).unwrap_or_default();
         let parents = LayerRefs::new(layers);
-        let state = crate::GlobalState::defaults(&style["state"]);
+        let state = GlobalState(Arc::new(crate::GlobalState::defaults(&style["state"])));
+        Self { spec, layers, parents, ..Self::with_defaults(state) }
+    }
+
+    pub(super) fn with_defaults(state: GlobalState) -> Self {
         // Array and object equality uses identity. Preserve independent objects across
         // expressions, while sharing the common case of scalar-only state (including empty).
         let separate_state = state
+            .0
             .values()
             .any(|v| matches!(v, Value::Array(_) | Value::Object(_)))
-            .then(|| J::Object(state.iter().map(|(key, value)| (key.to_string(), value.to_json())).collect()));
-        Self { spec, layers, parents, state: GlobalState(Arc::new(state)), separate_state }
+            .then(|| J::Object(state.0.iter().map(|(key, value)| (key.to_string(), value.to_json())).collect()));
+        Self { spec: None, layers: &[], parents: LayerRefs::default(), state, separate_state }
     }
 
     /// The initial values declared by the style.
@@ -365,7 +370,7 @@ fn compile_layer_as<'a>(
     // Reuse the program and its failure status together. A rebuilt section
     // reports all failures, including those on untouched declarations.
     let mut errors = Uncompiled::default();
-    let filter = if let Some(prev) = previous.as_ref().filter(|p| !p.touched.filter) {
+    let filter = if let Some(prev) = previous.as_ref().filter(|p| !p.touched.filter && !p.touched.rebind_filter) {
         errors.filter = prev.uncompiled.filter;
         prev.old.data.filter.clone()
     } else {
@@ -374,23 +379,25 @@ fn compile_layer_as<'a>(
             report(target, error);
         })
     };
-    let layout = if let Some(prev) = previous.as_ref().filter(|p| p.touched.layout.is_empty()) {
-        errors.layout = prev.uncompiled.layout;
-        prev.old.data.layout.clone_map()
-    } else {
-        compile_properties::<Layout>(
-            spec,
-            state,
-            layer.layout.unwrap_or(&J::Null),
-            &ty,
-            programs,
-            &mut |name, error| {
-                errors.layout = true;
-                report(Target::Layout(name), error);
-            },
-        )
-    };
-    let paint = if let Some(prev) = previous.as_ref().filter(|p| p.touched.paint.is_empty()) {
+    let layout =
+        if let Some(prev) = previous.as_ref().filter(|p| p.touched.layout.is_empty() && !p.touched.rebind_layout) {
+            errors.layout = prev.uncompiled.layout;
+            prev.old.data.layout.clone_map()
+        } else {
+            compile_properties::<Layout>(
+                spec,
+                state,
+                layer.layout.unwrap_or(&J::Null),
+                &ty,
+                programs,
+                &mut |name, error| {
+                    errors.layout = true;
+                    report(Target::Layout(name), error);
+                },
+            )
+        };
+    let paint = if let Some(prev) = previous.as_ref().filter(|p| p.touched.paint.is_empty() && !p.touched.rebind_paint)
+    {
         errors.paint = prev.uncompiled.paint;
         prev.old.data.paint.clone_map()
     } else {

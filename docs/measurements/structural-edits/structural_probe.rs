@@ -107,6 +107,32 @@ fn main() {
         radius = if radius == 6.0 { 7.0 } else { 6.0 };
         let _ = std::hint::black_box(editor.apply_edits([LayerEdit::paint("overlay-point", "circle-radius", radius)]));
     });
+    let mut small = added.clone();
+    small["state"]["overlay-size"] = json!({"default":6});
+    small["layers"][count]["paint"]["circle-radius"] = json!(["global-state", "overlay-size"]);
+    let mut large = small.clone();
+    large["state"]["overlay-size"]["default"] = json!(7);
+    let mut retained = StyleCompiler::new();
+    let _ = retained.compile(&small);
+    let mut flip = false;
+    let default_full = time(|| {
+        flip = !flip;
+        let _ = std::hint::black_box(retained.compile(if flip { &large } else { &small }));
+    });
+    let mut bound = LayerEditor::new(&small).unwrap();
+    let consumers = bound.set_state_default("overlay-size", 7).unwrap().edited.len();
+    let ctx = ml_style_vm::EvalContext::at_zoom(0.);
+    let radius = |editor: &LayerEditor| {
+        editor.layer("overlay-point").unwrap().paint(ml_style_vm::style::Paint::CircleRadius).evaluate(&ctx).as_f64()
+    };
+    assert_eq!(radius(&bound), Some(7.));
+    bound.set_state_default("overlay-size", 6).unwrap();
+    assert_eq!(radius(&bound), Some(6.));
+    let mut flip = false;
+    let default_edit = time(|| {
+        flip = !flip;
+        std::hint::black_box(bound.set_state_default("overlay-size", if flip { 7 } else { 6 }).unwrap());
+    });
     println!("layers: {count}");
     println!("thread CPU µs, median of 60");
     println!("fresh StyleCompiler: {fresh:.0}");
@@ -114,6 +140,8 @@ fn main() {
     println!("retained, add or remove one overlay layer and source: {toggle:.0}");
     println!("retained, move one layer: {reorder:.0}");
     println!("LayerEditor, move one layer: {move_edit:.2}");
+    println!("retained, change one state default on overlay: {default_full:.2}");
+    println!("LayerEditor, change one state default on overlay ({consumers} refreshed): {default_edit:.2}");
     println!("serde_json equality of every layer: {compare:.0}");
     println!("LayerEditor, one paint edit on the overlay layer: {edit:.0}");
 }

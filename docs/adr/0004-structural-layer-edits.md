@@ -21,8 +21,9 @@ URL changes and changes to source options still use a complete style.
 
 The [VM probe](../measurements/structural-edits/README.md) checks both move
 directions against a fresh compile. The [session probe](../measurements/structural-edits/session.md)
-measures patch sizes. Changes in membership and declared defaults remain
-proposals.
+measures patch sizes. The prototype now accepts simple default declarations
+and their removal in the same batch. Layer and source membership changes
+remain proposals.
 
 ## Context
 
@@ -195,9 +196,23 @@ Rebind existing consumers of changed keys, even under a current override,
 so clearing the override reveals the new value. Include root readers such
 as projection. The editor's `Reuse::fixed_state` assumption only holds
 when defaults are unchanged. Use conservative invalidation for unknown
-dependencies and fall back when root readers cannot be refreshed. A
-first implementation can limit default edits to keys whose consumers
-are all added or removed in the batch and whose root dependencies are known.
+dependencies and fall back when root readers cannot be refreshed.
+
+The prototype stages final writes by key. It compares declared values,
+including the presence of a key, and reports `LayerChanges::changed_defaults`.
+The editor indexes the layers that read defaults and refreshes filter,
+layout (including visibility) and paint sections separately. Incomplete
+layers refresh all three sections. A change to defaults starts a new
+program cache even when no current layer reads the changed keys. Otherwise
+a later edit could reuse a previously cached binding.
+
+The renderer rebinds root projection, sky and light expressions with
+`RootProperties::rebind_state_defaults` before publishing the new style.
+An explicit projected view retains precedence. The renderer continues to
+evaluate runtime overrides separately. The session records the final
+operation per key for cache expiry and drops removals of keys absent from
+the original document. Changes to records with fields beyond `default`
+still use complete replacement.
 
 ## Consequences
 

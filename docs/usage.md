@@ -550,8 +550,8 @@ renderer-specific token substitution.
 
 ## Apply a batch of layer edits
 
-Use `style::LayerEditor` when the layer IDs, source bindings and
-root state defaults stay fixed. The editor stores compact layer declarations
+Use `style::LayerEditor` when the layer IDs and source bindings stay
+fixed. The editor stores compact layer declarations
 and compiled programs. It resolves legacy `ref` inheritance once at initialization.
 Source data, including inline GeoJSON, stays with the host.
 
@@ -591,6 +591,14 @@ let moved = editor.move_layer("labels", Some("roads"))?;
 assert_eq!(moved.previous_indices, [1, 0]);
 assert_eq!(editor.layer_index("labels"), Some(0));
 assert!(moved.edited.is_empty());
+
+let defaults = editor.apply_edits([
+    LayerEdit::set_state_default("width", 5),
+    LayerEdit::paint("roads", Paint::LineWidth, json!(["global-state", "width"])),
+])?;
+assert_eq!(defaults.changed_defaults, ["width"]);
+assert_eq!(defaults.paint_edited, [1]);
+editor.remove_state_declaration("width")?;
 # Ok::<(), ml_style_vm::Errors<ml_style_vm::style::Diagnostic>>(())
 ```
 
@@ -602,7 +610,17 @@ The editor checks targets and bounds while staging edits, then validates only th
 touched layout properties, paint properties and filter of each changed layer. A rejected batch leaves
 the previous revision usable. A batch with no changes returns empty lists.
 
-`edited` lists the layers recompiled once for the batch. `affected` also includes
+Use `editor.set_state_default(key, value)` for one declaration. A null
+value keeps the declaration. Use `remove_state_declaration` to delete it.
+The editor binds expressions to the final defaults of the batch. Runtime
+overrides stay in the evaluation environment and a null override reveals
+the current default. Refresh each root section with
+`section.rebind_state_defaults(editor.state_defaults())` if
+`changed_defaults` is nonempty. Keep the old section when this returns
+`None`. The original parsed document is unchanged.
+
+`edited` lists layers recompiled for changed declarations or bindings.
+`affected` also includes
 peers whose layout or zoom group may have changed (paint-only edits leave layout
 groups unchanged). The lists `filter_edited`, `layout_edited`, `paint_edited`
 and `zoom_edited` identify the fields that changed in the final revision.

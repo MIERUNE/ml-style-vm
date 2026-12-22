@@ -42,6 +42,105 @@ fn compare(editor: &LayerEditor, doc: &J) {
 }
 
 #[test]
+fn default_edits_rebind_only_consumers_and_survive_moves_and_overrides() {
+    let mut doc = json!({"version":8,"state":{
+        "ink":{"default":"red"},"show":{"default":"visible"},"keep":{"default":true}
+    },"layers":[
+        {"id":"a","type":"line","source":"s","filter":["global-state","keep"],
+            "layout":{"visibility":["global-state","show"]},"paint":{"line-color":["global-state","ink"]}},
+        {"id":"b","type":"line","source":"s","paint":{"line-width":2}}
+    ]});
+    let mut editor = LayerEditor::new(&doc).unwrap();
+    let old = editor.clone();
+    let changes = editor.set_state_default("ink", "blue").unwrap();
+    assert_eq!(changes.changed_defaults, ["ink"]);
+    assert_eq!(changes.edited, [0]);
+    assert!(changes.is_paint_only(0));
+    assert!(Arc::ptr_eq(&old.layers()[1].data, &editor.layers()[1].data));
+    assert!(Arc::ptr_eq(old.layers()[0].filter().unwrap(), editor.layers()[0].filter().unwrap()));
+    compare(&old, &doc);
+    doc["state"]["ink"]["default"] = json!("blue");
+    compare(&editor, &doc);
+    let overrides = crate::GlobalState::from_values(&json!({"ink":"lime"})).unwrap();
+    let ctx = EvalContext::at_zoom(0.).with_global_state(overrides);
+    let paint = |e: &LayerEditor| e.layers()[0].paint(Paint::LineColor).evaluate(&ctx).to_json();
+    assert_eq!(paint(&editor), paint(&old));
+    let changed = editor
+        .apply_edits([
+            LayerEdit::set_state_default("show", "visible"),
+            LayerEdit::move_layer("a", None),
+            LayerEdit::set_state_default("show", "none"),
+            LayerEdit::set_state_default("keep", false),
+            LayerEdit::paint("a", Paint::LineWidth, 4),
+        ])
+        .unwrap();
+    assert_eq!(changed.changed_defaults, ["keep", "show"]);
+    assert_eq!(changed.edited, [1]);
+    assert_eq!(changed.filter_edited, [1]);
+    assert_eq!(changed.layout_edited, [1]);
+    assert_eq!(changed.paint_edited, [1]);
+    doc["state"]["keep"]["default"] = json!(false);
+    doc["state"]["show"]["default"] = json!("none");
+    doc["layers"][0]["paint"]["line-width"] = json!(4);
+    doc["layers"].as_array_mut().unwrap().reverse();
+    compare(&editor, &doc);
+    assert_eq!(editor.set_state_default("ink", "red").unwrap().edited, [1]);
+    doc["state"]["ink"]["default"] = json!("red");
+    compare(&editor, &doc);
+}
+
+#[test]
+fn default_edits_clear_cached_programs_even_without_current_readers() {
+    let mut doc = sample();
+    let mut editor = LayerEditor::new(&doc).unwrap();
+    let expression = json!(["global-state", "show"]);
+    editor.set_layout_property("a", Layout::Visibility, expression.clone()).unwrap();
+    editor.set_layout_property("a", Layout::Visibility, "visible").unwrap();
+    assert!(editor.cache.is_some());
+    let change = editor.set_state_default("show", "visible").unwrap();
+    assert_eq!(change.changed_defaults, ["show"]);
+    assert!(change.edited.is_empty());
+    assert!(editor.cache.is_none());
+    editor.set_layout_property("b", Layout::Visibility, expression.clone()).unwrap();
+    doc["layers"][1]["layout"] = json!({"visibility":"visible"});
+    doc["layers"][3]["layout"] = json!({"visibility":expression});
+    doc["state"]["show"]["default"] = json!("visible");
+    compare(&editor, &doc);
+    assert!(
+        editor
+            .apply_edits([LayerEdit::set_state_default("show", "none"), LayerEdit::filter("b", json!(["=="])),])
+            .is_err()
+    );
+    assert_eq!(editor.state_defaults().values().get("show").unwrap().as_str(), Some("visible"));
+    compare(&editor, &doc);
+}
+
+#[test]
+fn declared_null_removal_last_write_and_bounded_literals() {
+    let mut editor = LayerEditor::new(&sample()).unwrap();
+    let set = editor.set_state_default("k", J::Null).unwrap();
+    assert_eq!(set.changed_defaults, ["k"]);
+    assert!(editor.state_defaults().values().contains_key("k"));
+    let noop = editor
+        .apply_edits([LayerEdit::remove_state_declaration("k"), LayerEdit::set_state_default("k", J::Null)])
+        .unwrap();
+    assert_eq!(noop, LayerChanges::default());
+    assert_eq!(editor.remove_state_declaration("k").unwrap().changed_defaults, ["k"]);
+    assert!(!editor.state_defaults().values().contains_key("k"));
+    assert_eq!(editor.remove_state_declaration("k").unwrap(), LayerChanges::default());
+    let nested = json!({"a":[1,2]});
+    editor.set_state_default("obj", nested.clone()).unwrap();
+    assert_eq!(editor.set_state_default("obj", nested).unwrap(), LayerChanges::default());
+    let deep = (0..200).fold(J::Null, |v, _| J::Array(vec![v]));
+    assert!(
+        editor
+            .apply_edits([LayerEdit::set_state_default("bad", deep), LayerEdit::remove_state_declaration("obj")])
+            .is_err()
+    );
+    assert!(editor.state_defaults().values().contains_key("obj"));
+}
+
+#[test]
 fn moving_layers_keeps_programs_and_recomputes_both_leaders() {
     let mut doc = sample();
     let mut editor = LayerEditor::new(&doc).unwrap();

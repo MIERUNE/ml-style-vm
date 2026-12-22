@@ -18,6 +18,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use serde_json::Value as J;
 
+mod defaults;
 mod order;
 #[cfg(test)]
 mod tests;
@@ -75,6 +76,18 @@ pub enum LayerEdit<'a> {
         /// Anchor ID in the current batch order. `None` appends the layer.
         before: Option<&'a str>,
     },
+    /// Declare or replace a global state default, including an explicit JSON null.
+    SetStateDefault {
+        /// Global state key.
+        key: &'a str,
+        /// Literal value of the default.
+        value: J,
+    },
+    /// Remove the declaration, independently of any runtime override.
+    RemoveStateDeclaration {
+        /// Global state key.
+        key: &'a str,
+    },
 }
 
 fn resolve_property<'a, K: Key>(property: impl PropertyName<'a, K>) -> &'a str {
@@ -118,16 +131,29 @@ impl<'a> LayerEdit<'a> {
     pub fn move_layer(id: &'a str, before: Option<&'a str>) -> Self {
         Self::MoveLayer { id, before }
     }
+
+    /// Set a declared default. Use [`Self::remove_state_declaration`] to delete it.
+    pub fn set_state_default(key: &'a str, value: impl Into<J>) -> Self {
+        Self::SetStateDefault { key, value: value.into() }
+    }
+
+    /// Remove a declared default.
+    pub fn remove_state_declaration(key: &'a str) -> Self {
+        Self::RemoveStateDeclaration { key }
+    }
 }
 
-/// Change lists contain unique indices in final drawing order.
+/// Layer lists contain unique indices in final drawing order.
 #[derive(Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct LayerChanges {
     /// Previous index for each final position, or empty when the order did not change.
     /// A pure move changes no declaration. It can still change group leaders.
     pub previous_indices: Vec<usize>,
-    /// Declarations that changed and were recompiled.
+    /// Added, changed or removed default keys, sorted by name. A declared null
+    /// is distinct from a missing declaration.
+    pub changed_defaults: Vec<String>,
+    /// Layers recompiled for declaration changes or a changed default binding.
     pub edited: Vec<usize>,
     /// Edited layers and any peers whose layout or zoom group may have changed.
     ///
@@ -136,11 +162,11 @@ pub struct LayerChanges {
     /// but a renderer may still need to rebuild shared geometry or attributes if the
     /// edited paint now depends on feature data.
     pub affected: Vec<usize>,
-    /// Edited layers whose filter declaration changed.
+    /// Layers whose filter declaration or default binding changed.
     pub filter_edited: Vec<usize>,
-    /// Edited layers whose layout declarations changed.
+    /// Layers whose layout declarations or default bindings changed.
     pub layout_edited: Vec<usize>,
-    /// Edited layers whose paint declarations changed.
+    /// Layers whose paint declarations or default bindings changed.
     pub paint_edited: Vec<usize>,
     /// Edited layers whose zoom range changed.
     pub zoom_edited: Vec<usize>,
@@ -177,6 +203,10 @@ fn at(i: usize, field: &str, message: impl Into<String>) -> Errors<Diagnostic> {
 
 #[derive(Default)]
 pub(super) struct Touched {
+    // Refresh bindings without promoting existing lenient fallbacks into new errors.
+    pub(super) rebind_filter: bool,
+    pub(super) rebind_layout: bool,
+    pub(super) rebind_paint: bool,
     pub(super) filter: bool,
     pub(super) layout: BTreeSet<String>,
     pub(super) paint: BTreeSet<String>,
@@ -221,7 +251,7 @@ impl Definition {
 
 /// A compiled, reorderable layer list with compact declarations for subsequent edits.
 /// Source data is never retained. Clones share programs and declarations until edited.
-/// Use [`StyleCompiler`] for document changes such as adding layers or changing state defaults.
+/// Use [`StyleCompiler`] for document changes such as adding layers or changing source options.
 ///
 /// ```
 /// use ml_style_vm::style::{LayerEdit, LayerEditor};
@@ -244,6 +274,7 @@ impl Definition {
 pub struct LayerEditor {
     ids: Arc<HashMap<String, usize>>,
     compiler: Arc<LayerCompiler<'static>>,
+    readers: BTreeMap<usize, Option<crate::analysis::LayerGlobalStateKeys>>,
     definitions: Vec<Definition>,
     uncompiled: Vec<Uncompiled>,
     members: HashMap<u64, Vec<usize>>,
@@ -273,6 +304,7 @@ struct StagedLayer {
 
 #[derive(Default)]
 struct EditBatch {
+    compiler: Option<LayerCompiler<'static>>,
     layers: BTreeMap<usize, StagedLayer>,
     regroup: HashSet<u64>,
     changes: LayerChanges,
@@ -392,7 +424,9 @@ impl LayerEditor {
 
     fn finish(compiler: LayerCompiler<'_>, prepared: Prepared) -> Self {
         let (layers, uncompiled) = compiler.compile_for_editor();
+        let readers = layers.iter().enumerate().filter_map(|(i, layer)| Self::reader(layer).map(|r| (i, r))).collect();
         Self {
+            readers,
             ids: Arc::new(prepared.ids),
             compiler: Arc::new(compiler.into_edit_context()),
             definitions: prepared.definitions,
@@ -475,7 +509,7 @@ impl LayerEditor {
         edits: impl IntoIterator<Item = LayerEdit<'a>>,
     ) -> Result<LayerChanges, Errors<Diagnostic>> {
         let batch = self.stage_edits(edits)?;
-        let mut changes = if batch.layers.is_empty() {
+        let mut changes = if batch.layers.is_empty() && batch.compiler.is_none() {
             batch.changes
         } else {
             let compiled = self.compile_batch(&batch)?;
@@ -489,10 +523,25 @@ impl LayerEditor {
 
     fn stage_edits<'a>(&self, edits: impl IntoIterator<Item = LayerEdit<'a>>) -> Result<EditBatch, Errors<Diagnostic>> {
         let mut pending = BTreeMap::new();
+        let mut defaults = BTreeMap::new();
         // Keep declaration edits keyed by the original slot until validation succeeds.
         let mut order = None;
         for edit in edits {
-            let id = edit.id();
+            let id = match edit {
+                LayerEdit::SetStateDefault { key, value } => {
+                    defaults.insert(key, Some(value));
+                    continue;
+                }
+                LayerEdit::RemoveStateDeclaration { key } => {
+                    defaults.insert(key, None);
+                    continue;
+                }
+                LayerEdit::MoveLayer { id, .. }
+                | LayerEdit::Layout { id, .. }
+                | LayerEdit::Paint { id, .. }
+                | LayerEdit::Filter { id, .. }
+                | LayerEdit::ZoomRange { id, .. } => id,
+            };
             let Some(i) = self.layer_index(id) else {
                 return Err(vec![error(DiagnosticCode::Structure, "layers", format!("Unknown layer {id:?}."))].into());
             };
@@ -523,6 +572,9 @@ impl LayerEditor {
         for (i, edit) in pending {
             batch.stage(i, &self.definitions[i], edit)?;
         }
+        if !defaults.is_empty() {
+            self.stage_defaults(defaults, &mut batch)?;
+        }
         // Resolve splits and merges against the final declarations. Each bucket
         // is visited once and an edited layer always takes precedence over a peer.
         for key in &batch.regroup {
@@ -543,19 +595,16 @@ impl LayerEditor {
         let mut next_cache = StyleCompiler::new();
         let empty = StyleCompiler::new();
         let mut programs = Programs::default();
-        programs.reuse = Some(Reuse::fixed_state(self.cache.as_deref().unwrap_or(&empty), &mut next_cache));
+        let compiler = batch.compiler.as_ref().unwrap_or(&self.compiler);
+        let cache = if batch.compiler.is_some() { &empty } else { self.cache.as_deref().unwrap_or(&empty) };
+        programs.reuse = Some(Reuse::fixed_state(cache, &mut next_cache));
         let mut groups = LayoutGroups::default();
         let mut next = Vec::with_capacity(batch.layers.len());
         for (&i, StagedLayer { raw, edit }) in &batch.layers {
             let old = &self.layers[i];
             let (mut layer, failures) = if let Some((_, mark)) = edit {
-                let (layer, failures) = self.compiler.compile_edit(
-                    raw,
-                    old,
-                    mark,
-                    self.uncompiled[i],
-                    &mut programs,
-                    &mut |target, problem| {
+                let (layer, failures) =
+                    compiler.compile_edit(raw, old, mark, self.uncompiled[i], &mut programs, &mut |target, problem| {
                         if mark.contains(target) {
                             errors.push(error(
                                 DiagnosticCode::Compilation,
@@ -563,8 +612,7 @@ impl LayerEditor {
                                 problem.message,
                             ));
                         }
-                    },
-                );
+                    });
                 validation::check_edit(i, raw, &layer, mark, &mut errors);
                 (layer, failures)
             } else {
@@ -588,10 +636,21 @@ impl LayerEditor {
 
     // This is the only phase that mutates the editor. Nothing here can reject the batch.
     fn commit_batch(&mut self, batch: EditBatch, compiled: CompiledBatch) -> LayerChanges {
+        if let Some(compiler) = batch.compiler {
+            self.compiler = Arc::new(compiler);
+            self.cache = None;
+        }
         if compiled.cache.cached_expressions() > 0 {
             self.cache = Some(Arc::new(compiled.cache));
         }
         for (i, layer, failures) in compiled.layers {
+            if batch.layers[&i].edit.is_some() {
+                if let Some(keys) = Self::reader(&layer) {
+                    self.readers.insert(i, keys);
+                } else {
+                    self.readers.remove(&i);
+                }
+            }
             self.layers.0[i] = layer;
             self.uncompiled[i] = failures;
         }
@@ -615,16 +674,6 @@ impl LayerEditor {
 }
 
 impl LayerEdit<'_> {
-    fn id(&self) -> &str {
-        match self {
-            Self::MoveLayer { id, .. }
-            | Self::Layout { id, .. }
-            | Self::Paint { id, .. }
-            | Self::Filter { id, .. }
-            | Self::ZoomRange { id, .. } => id,
-        }
-    }
-
     fn apply(self, i: usize, layer: &Layer, pending: &mut PendingEdit) -> Result<(), Errors<Diagnostic>> {
         let PendingEdit { raw, touched, .. } = pending;
         fn set(obj: &mut J, key: &str, value: J) {
@@ -650,7 +699,9 @@ impl LayerEdit<'_> {
             Ok(())
         };
         match self {
-            Self::MoveLayer { .. } => unreachable!("moves were staged separately"),
+            Self::MoveLayer { .. } | Self::SetStateDefault { .. } | Self::RemoveStateDeclaration { .. } => {
+                unreachable!("order and state were staged separately")
+            }
             Self::Layout { property, value, .. } => {
                 if layer.layout_properties().get(property).is_none() {
                     return Err(at(i, "layout", format!("Unknown layout property {property:?}.")));

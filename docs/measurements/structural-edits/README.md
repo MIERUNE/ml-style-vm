@@ -77,6 +77,24 @@ for pass in 1 2 3; do
 done
 ```
 
+## State default prototype, 2026-12-23
+
+The same probe appends one circle layer and source to Americana's 384
+layers and binds `circle-radius` to `["global-state", "overlay-size"]`.
+It alternates the declared default between 6 and 7, keeping declarations,
+resources and overrides otherwise fixed. Before timing, it checks the
+resulting radius in both directions. Exactly one layer was refreshed.
+
+| Median thread CPU in µs | Run 1 | Run 2 | Run 3 |
+| --- | ---: | ---: | ---: |
+| Retained `StyleCompiler` | 3,383.62 | 2,947.33 | 2,882.04 |
+| `LayerEditor::set_state_default` | 2.62 | 6.25 | 2.62 |
+
+Use the release binary and three invocations in the move section above.
+Each invocation performs 10 warmups and 60 measured updates per method.
+The VM time depends on how many layers read the key and the complexity of
+their declarations. The [session probe](session.md) covers the binding.
+
 ## Reproduction
 
 Use the two pinned styles from the [layer edit measurement](../layer-edits/styles.sha256).

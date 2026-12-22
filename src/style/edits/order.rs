@@ -81,6 +81,7 @@ impl LayerEditor {
         for i in Arc::make_mut(&mut self.ids).values_mut() {
             *i = destination[*i];
         }
+        self.readers = core::mem::take(&mut self.readers).into_iter().map(|(i, r)| (destination[i], r)).collect();
         for i in self.members.values_mut().flatten() {
             *i = destination[*i];
         }
