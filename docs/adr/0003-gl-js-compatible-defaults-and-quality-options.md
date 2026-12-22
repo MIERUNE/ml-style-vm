@@ -8,7 +8,8 @@ ml2drender renders like GL JS by default. Where an exact GL JS match costs
 quality and we can measure a better result, add an explicit renderer option
 instead of changing the default. The first option is `TextQuality`.
 `TextQuality::GlJs`, the default, keeps GL JS's SDF text edge width of 0.105.
-`TextQuality::Sharp` narrows it to 0.08.
+`TextQuality::Sharp` narrows that base edge width to 0.08, which affects both
+glyph fills and text halos (their halo edge width adds the same base term).
 
 The GL JS render tests always use the defaults. Views without a GL JS
 reference, such as ml2drender's own projected-view snapshots, may opt in.
@@ -25,12 +26,14 @@ changes CRS.
 
 ## Evidence
 
-ml2drender's `docs/measurements/text-quality.md` compares SDF text with
-exact glyph coverage from the Noto fixtures. At 8–24 px, an edge of 0.08
-lowers the RMSE from 1x sources by about 15–25% compared with GL JS's 0.105.
-2x SDFs with linear coverage encoding have the lowest error at every size.
-At 32–48 px the error is roughly half that of 1x sources. The current
-Chrome-compatible 2x encoding thickens strokes by 5–8%.
+ml2drender's `docs/measurements/text-quality.md` compares SDF text fill
+coverage with exact glyph coverage from the Noto fixtures. Across 10–24 px on
+1x sources, an edge of 0.08 lowers RMSE by 20–26% at 10–12 px, ~12% at
+14–16 px, and ~3% at 24 px compared with GL JS's 0.105. Halo edge quality was
+not separately measured by this single-glyph fill test. 2x SDFs with linear
+coverage encoding have the lowest error at every size. At 32–48 px the error
+is roughly half that of 1x sources. The current Chrome-compatible 2x encoding
+thickens strokes by 5–8%.
 
 ## Consequences
 
