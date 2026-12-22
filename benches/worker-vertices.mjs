@@ -6,15 +6,16 @@ import {buildBenchmark} from './support/build.ts';
 import {GeometryPeak} from './support/worker-peak.mjs';
 import {decodeTile, derefLayers, load, requireGL, workerModule} from '../scripts/worker-gl-js.mjs';
 
-const experiment = process.argv[2] === '--cache' ? 2 : Number(process.argv[2] === '--pipeline');
+const experiment = ['--pipeline', '--cache', '--dashes'].indexOf(process.argv[2]) + 1;
 const profileHeap = process.env.WORKER_HEAP === '1';
 const profilePeak = process.env.WORKER_PEAK === '1';
 const profileTransfer = process.env.WORKER_TRANSFER === '1';
-if (profilePeak || profileTransfer) assert(experiment === 2, 'WORKER_PEAK and WORKER_TRANSFER require --cache');
+if (profilePeak) assert(experiment >= 2, 'WORKER_PEAK requires --cache or --dashes');
+if (profileTransfer) assert(experiment === 2, 'WORKER_TRANSFER requires --cache');
 if (profilePeak) assert(global.gc, 'WORKER_PEAK=1 requires node --expose-gc');
 if (profileHeap) assert(global.gc, 'WORKER_HEAP=1 requires node --expose-gc');
 const [styleFile, ...files] = process.argv.slice(experiment ? 3 : 2);
-assert(files.length, 'Usage: node benches/worker-vertices.mjs [--pipeline|--cache] STYLE.json Z14.mvt ...');
+assert(files.length, 'Usage: node benches/worker-vertices.mjs [--pipeline|--cache|--dashes] STYLE.json Z14.mvt ...');
 const {VectorTileFeature} = requireGL('@mapbox/vector-tile');
 const {PbfReader} = requireGL('pbf');
 const warmup = Number(process.env.WARMUP ?? 4);
@@ -41,7 +42,14 @@ function prepare(specs) {
     return families;
 }
 
-const families = prepare(layers);
+// The VM keys a group by the first layer in style order. GL JS groups
+// Object.values(layerConfigs), which puts integer-like IDs first. Keep
+// that order inside each family for the atlas and paint binders.
+const styleOrder = new Map(layers.map((l, i) => [l.id, i]));
+const families = new Map(prepare(layers).map(family => {
+    const first = family.reduce((a, b) => styleOrder.get(a.id) < styleOrder.get(b.id) ? a : b);
+    return [first.id, family];
+}));
 // The guest performs filtering and stable sorting. Preserve original family
 // membership even when removing those two inputs coalesces GL JS layouts.
 const geometryLayers = prepare(layers.map(({filter, layout = {}, ...layer}) => ({
@@ -54,7 +62,7 @@ const dynamic = new Set(geometryLayers.filter(l => l.type === 'line' &&
     (lineInputs.some(k => !l.layout.get(k).isConstant()) || !l.paint.get('line-dasharray').isConstant()))
     .map(l => l.sourceLayer));
 const byId = new Map(geometryLayers.map(l => [l.id, l]));
-const geometryFamilies = new Map(families.map(f => [f[0].id, f.map(l => byId.get(l.id))]));
+const geometryFamilies = new Map([...families].map(([id, family]) => [id, family.map(l => byId.get(l.id))]));
 const tiles = files.map(f => readFileSync(f === '-' ? 0 : f));
 const inputs = [Buffer.from(JSON.stringify({...style, layers})), ...tiles];
 const binary = buildBenchmark('worker_vertices', '+simd128', 'internal-testing');
@@ -68,20 +76,26 @@ const dashBinder = (bucket, layer) => bucket.programConfigurations.get(layer.id)
 const perLayer = (id, key) => id + '/' + key;
 const stages = ['decode', 'select', 'geometry', 'paint', 'total'];
 // Keep these indices in sync with Mode in worker_vertices.rs.
-const modes = ['fresh', 'reuse', 'shared', 'direct', 'lastUse'];
-const variants = [['fresh', 'reuse'], ['reuse', 'shared', 'direct'], ['reuse', 'direct', 'lastUse']][experiment];
+const modes = ['fresh', 'reuse', 'shared', 'direct', 'lastUse', 'stream', 'reread'];
+const variants = [
+    ['fresh', 'reuse'], ['reuse', 'shared', 'direct'], ['reuse', 'direct', 'lastUse'], ['lastUse', 'stream', 'reread'],
+][experiment];
 const times = Object.fromEntries(variants.map(k => [k, []]));
 const allocations = Object.fromEntries(variants.map(k => [k, {}]));
 const heap = {};
 const peaks = {};
+// In the streaming modes even the largest line may live for just one
+// iteration. Locate the peak during verification and sample it on replay.
+const peakVisits = profilePeak && experiment === 3 ? Object.fromEntries(variants.map(k => [k, []])) : undefined;
 let peakSamples, peak, payloads, payload;
 let samples, indexBytes;
 const empty = [];
 let rows, pbf, direct, output, checking, expected, columns, last, counts, baseline;
-let loads, unique, originalRows;
-let directLoads = experiment ? 0 : undefined;
-let lastUse, cached;
-const peakCachedRows = experiment === 2 ? {direct: 0, lastUse: 0} : undefined;
+let loads, expectedLoads, originalRows;
+let directLoads = experiment === 1 || experiment === 2 ? 0 : undefined;
+let active, lastUse, cached;
+const geometryLoads = experiment === 3 ? {lastUse: 0, stream: 0, reread: 0} : undefined;
+const peakCachedRows = experiment === 3 ? {...geometryLoads} : experiment === 2 ? {direct: 0, lastUse: 0} : undefined;
 
 function snapshot() {
     global.gc();
@@ -106,6 +120,10 @@ function checkLine(family, result, ref) {
     // Even equal-width patterns can have different pixels. Check the atlas
     // keys and their insertion order in addition to the two position arrays.
     assert.deepEqual(Object.keys(result.dashDependencies), Object.keys(ref.dashDependencies), name + ' dashes');
+    if (ref.atlas || result.atlas) {
+        assert.equal(result.atlas?.nextRow, ref.atlas?.nextRow, name + ' atlas rows');
+        checkBytes(result.atlas.data, ref.atlas.data, name + ' atlas pixels');
+    }
     for (const l of family) {
         const binder = dashBinder(bucket, l);
         const expected = dashBinder(ref.bucket, l);
@@ -148,17 +166,12 @@ function decode(bytes) {
 function reference(rows) {
     expected = new Map();
     columns = new Map();
-    if (direct) {
-        unique = new Set();
-        loads = 0;
-    }
-    for (const family of families) {
+    for (const [id, family] of families) {
         const features = rows.get(family[0].sourceLayer);
         if (!features?.length) continue;
         const result = build(family, zoom, features);
         if (!result.ranges.length) continue;
-        if (direct) for (const [i] of result.ranges) unique.add(features[i]);
-        expected.set(family[0].id, result);
+        expected.set(id, result);
         for (const l of family) {
             const {binders} = result.bucket.programConfigurations.get(l.id);
             for (const [key, binder] of Object.entries(binders)) {
@@ -166,6 +179,22 @@ function reference(rows) {
                     columns.set(perLayer(l.id, key), bytes(binder.paintVertexArray));
                 }
             }
+        }
+    }
+    if (!direct) return;
+    // Replay the independent GL JS ranges in guest bucket order. A row
+    // survives until the next hit unless a dashed bucket discards it.
+    const resident = new Set();
+    loads = expectedLoads = 0;
+    for (const layer of layers) {
+        const ref = expected.get(layer.id);
+        if (!ref) continue;
+        const features = rows.get(layer['source-layer']);
+        for (const [i] of ref.ranges) {
+            const row = features[i];
+            if (!resident.has(row)) expectedLoads++;
+            if (active === 'reread' && ref.atlas) resident.delete(row);
+            else resident.add(row);
         }
     }
 }
@@ -194,13 +223,15 @@ const {instance} = await WebAssembly.instantiate(binary, {worker: {
         counts = {buckets: 0, ranges: 0, vertices: 0, layoutBytes: 0, columns: 0, paintBytes: 0, clips: 0, dashBytes: 0};
     },
     begin(i, mode) {
-        if (peakSamples) peak = new GeometryPeak(snapshot);
+        active = modes[mode];
+        if (checking && peakVisits) peak = new GeometryPeak(() => 0);
+        if (peakSamples) peak = new GeometryPeak(snapshot, peakVisits?.[active][i]);
         if (payloads) payload = [];
         last = i === tiles.length - 1;
-        lastUse = modes[mode] === 'lastUse';
-        direct = lastUse || modes[mode] === 'direct';
+        lastUse = active === 'lastUse' || active === 'stream' || active === 'reread';
+        direct = lastUse || active === 'direct';
         cached = indexBytes = 0;
-        const shared = direct || modes[mode] === 'shared';
+        const shared = direct || active === 'shared';
         output = [];
         pbf = shared ? new PbfReader(tiles[i]) : null;
         rows = shared ? new Map() : decode(tiles[i]);
@@ -244,8 +275,7 @@ const {instance} = await WebAssembly.instantiate(binary, {worker: {
             if (keep) {
                 cache[j] = feature;
                 if (checking && peakCachedRows) {
-                    const key = lastUse ? 'lastUse' : 'direct';
-                    peakCachedRows[key] = Math.max(peakCachedRows[key], ++cached);
+                    peakCachedRows[active] = Math.max(peakCachedRows[active], ++cached);
                 }
             }
             return feature;
@@ -257,7 +287,7 @@ const {instance} = await WebAssembly.instantiate(binary, {worker: {
         const features = rows.get(layers[i]['source-layer']);
         const ids = new Uint32Array(memory(), idPtr, len);
         const ends = new Uint32Array(memory(), endPtr, len);
-        const result = direct ? buildDirect(family, zoom, features, ids, ends, peak) :
+        const result = direct ? buildDirect(family, zoom, features, ids, ends, peak, active) :
             build(family, zoom, Array.from(ids, pbf ? features : j => features[j]), ends);
         const {bucket, loads: built} = result;
         output.push(bucket);
@@ -307,7 +337,12 @@ const {instance} = await WebAssembly.instantiate(binary, {worker: {
     },
     finish() {
         if (peak) {
-            peakSamples.push(peak.finish(lastUse));
+            const stats = peak.finish(lastUse);
+            if (checking) peakVisits[active].push(peak.peakVisit);
+            else {
+                if (peakVisits) assert.equal(peak.peakVisit, peak.sampleVisit, 'Peak visit changed on replay');
+                peakSamples.push(stats);
+            }
             peak = undefined;
         }
         if (payload) {
@@ -319,10 +354,10 @@ const {instance} = await WebAssembly.instantiate(binary, {worker: {
             assert.deepEqual([...expected.keys()], [], 'Missing buckets');
             assert.deepEqual([...columns.keys()], [], 'Missing paint');
             if (direct) {
-                assert.equal(loads, unique.size, 'Expected one geometry load per distinct source row');
+                assert.equal(loads, expectedLoads, active + ' geometry loads');
                 if (!lastUse) directLoads += loads;
-                if (peakCachedRows) assert.equal(cached, lastUse ? 0 : unique.size, 'Live rows at tile end');
-                unique = null;
+                if (geometryLoads) geometryLoads[active] += loads;
+                if (peakCachedRows) assert.equal(cached, lastUse ? 0 : expectedLoads, 'Live rows at tile end');
             }
             if (last) {
                 assert(counts.buckets > 0);
@@ -385,10 +420,13 @@ const results = stages.map((name, i) => {
     } else if (experiment === 2) {
         result.directVsReuse = delta(values[0], values[1]);
         result.lastUseVsDirect = delta(values[1], values[2]);
+    } else if (experiment === 3) {
+        result.streamVsLastUse = delta(values[0], values[1]);
+        result.rereadVsStream = delta(values[1], values[2]);
     }
     return result;
 });
 console.log(JSON.stringify({tiles: files.length, layers: layers.length, warmup, rounds,
-    ...baseline, directLoads, peakCachedRows, allocations, msPerTile: results,
+    ...baseline, directLoads, geometryLoads, peakCachedRows, allocations, msPerTile: results,
     retainedInputBytes: profileHeap ? summaries(heap) : undefined,
     geometryPeak: profilePeak ? summaries(peaks) : undefined, workerTransfer}));

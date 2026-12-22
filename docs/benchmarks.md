@@ -400,3 +400,10 @@ through tessellation and samples JS heap after collection. With
 `WORKER_TRANSFER=1`, a Node worker sends the used buffers of each tile to
 the parent by structured clone and by transfer list. Both diagnostics run
 after the traversal timings and Wasm allocation counts.
+
+Use [`--dashes`](measurements/worker-dashes.md) to compare staging an
+entire dashed family, drawing one feature at a time with the same cache,
+and rereading rows after a dashed use. With `WORKER_PEAK=1` and
+`node --expose-gc` this also samples the feature with the highest live
+point count. The reference checks include atlas pixels and both zoom
+directions of each dash buffer.

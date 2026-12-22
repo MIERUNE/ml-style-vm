@@ -7,12 +7,18 @@ import {measureTransfer} from '../benches/support/worker-transfer.mjs';
 const live = process.env.ML_GL_JS_ROOT && process.env.ML_STYLE_SPEC;
 
 test('single-use geometry counts while active even with an empty cache', () => {
-    const snapshots = [100, 140, 110];
-    const peak = new GeometryPeak(() => snapshots.shift());
-    for (const n of [7, 2]) {
-        peak.load([new Array(n)], true, true, false);
-        peak.endBucket();
+    function visit(peak) {
+        for (const n of [2, 7]) {
+            peak.load([new Array(n)], true, true, false);
+            peak.endBucket();
+        }
     }
+    const first = new GeometryPeak(() => 0);
+    visit(first);
+    assert.equal(first.peakVisit, 2);
+    const snapshots = [100, 115, 140, 110];
+    const peak = new GeometryPeak(() => snapshots.shift(), first.peakVisit);
+    visit(peak);
     assert.deepEqual(peak.finish(true), {rows: 1, points: 7, pendingRows: 0, pendingPoints: 0, heapUsed: 40});
 });
 
@@ -43,12 +49,23 @@ test('Worker delivers every buffer in order and handles sparse tiles', async () 
     }
 });
 
-test('shared MVT inputs preserve dynamic lines, both dash buffers and clipped distances', {
-    skip: !live && 'Set ML_GL_JS_ROOT and ML_STYLE_SPEC to run the Wasm worker fixture',
-}, async () => {
+const skip = !live && 'Set ML_GL_JS_ROOT and ML_STYLE_SPEC to run the Wasm worker fixture';
+const line = (id, tags, geometry) => ({id, type: 2, tags, geometry});
+
+function run(input, mode, style = 'worker-lines') {
+    const profile = mode === '--cache' ? '1' : '0';
+    return JSON.parse(execFileSync(process.execPath, [
+        '--expose-gc', 'benches/worker-vertices.mjs', ...(mode ? [mode] : []), `tests/compatibility/${style}.json`, '-',
+    ], {
+        input, encoding: 'utf8',
+        env: {...process.env, WARMUP: '0', ROUNDS: '1',
+            WORKER_HEAP: profile, WORKER_PEAK: mode === '--dashes' ? '1' : profile, WORKER_TRANSFER: profile},
+    }));
+}
+
+test('shared MVT inputs preserve dynamic lines, both dash buffers and clipped distances', {skip}, async () => {
     const {requireGL} = await import('./worker-gl-js.mjs');
     const {fromGeojsonVt} = requireGL('@maplibre/vt-pbf');
-    const line = (id, tags, geometry) => ({id, type: 2, tags, geometry});
     // Repeated IDs, zero and a missing ID must still refer to distinct rows.
     // Only the waterway layer has clip keys. Its layout and paint are fixed.
     const tile = fromGeojsonVt({
@@ -64,18 +81,8 @@ test('shared MVT inputs preserve dynamic lines, both dash buffers and clipped di
             line(0, {geojsonvt_clip_start: 0}, [[[0, 0], [50, 90]]]),
         ]},
     }, {extent: 2048, version: 2});
-    function run(...args) {
-        const profile = args.includes('--cache') ? '1' : '0';
-        return JSON.parse(execFileSync(process.execPath, [
-            '--expose-gc', 'benches/worker-vertices.mjs', ...args, 'tests/compatibility/worker-lines.json', '-',
-        ], {
-            input: tile, encoding: 'utf8',
-            env: {...process.env, WARMUP: '0', ROUNDS: '1',
-                WORKER_HEAP: profile, WORKER_PEAK: profile, WORKER_TRANSFER: profile},
-        }));
-    }
-    const pipeline = run('--pipeline');
-    const cache = run('--cache');
+    const pipeline = run(tile, '--pipeline');
+    const cache = run(tile, '--cache');
     assert.equal(pipeline.directLoads, 6);
     assert.equal(cache.directLoads, 6);
     assert.deepEqual(cache.peakCachedRows, {direct: 6, lastUse: 4});
@@ -93,12 +100,25 @@ test('shared MVT inputs preserve dynamic lines, both dash buffers and clipped di
     }
     assert.equal(cache.workerTransfer.bytes, 5056);
     assert.equal(cache.workerTransfer.samplesPerMethod, 1);
+    const dashes = run(tile, '--dashes');
+    assert.deepEqual(dashes.geometryLoads, {lastUse: 6, stream: 6, reread: 10});
+    assert.deepEqual(dashes.peakCachedRows, {lastUse: 4, stream: 4, reread: 0});
+    const {stream, reread} = dashes.geometryPeak;
+    assert.equal(dashes.geometryPeak.lastUse.pendingPoints.max, 13);
+    for (const mode of [stream, reread]) {
+        assert.equal(mode.pendingRows.max, 0);
+        assert.equal(mode.pendingPoints.max, 0);
+    }
+    // Streaming alone retains the four road geometries for the next family.
+    assert.equal(stream.points.max, 13);
+    assert.equal(reread.rows.max, 1);
+    assert.equal(reread.points.max, 4);
     // Seven spans and IDs, two offset tables (6 + 3 entries), eleven tag pairs.
     const copied = 7 * (12 + 8) + (6 + 3) * 4 + 11 * 8;
     assert.equal(cache.retainedInputBytes.reuse.indexBytes.median, 0);
     assert.equal(cache.retainedInputBytes.direct.indexBytes.median, copied);
     assert.equal(cache.retainedInputBytes.lastUse.indexBytes.median, copied);
-    for (const result of [pipeline, cache, run()]) {
+    for (const result of [pipeline, cache, dashes, run(tile)]) {
         assert.equal(result.buckets, 3);
         assert.equal(result.ranges, 10);
         assert.equal(result.clips, 1);
@@ -108,4 +128,26 @@ test('shared MVT inputs preserve dynamic lines, both dash buffers and clipped di
         assert.equal(result.paintBytes, 192);
         assert.equal(result.dashBytes, 3072);
     }
+});
+
+test('streamed dashes preserve atlas order across empty ranges and share later solid rows', {skip}, async () => {
+    const {requireGL} = await import('./worker-gl-js.mjs');
+    const {fromGeojsonVt} = requireGL('@maplibre/vt-pbf');
+    // Two dashed siblings have numeric layer IDs in reverse numeric order.
+    // The first row adds two atlas entries despite emitting no vertices.
+    // The two solid families should share one additional load per row.
+    const tile = fromGeojsonVt({
+        transportation: {features: [
+            line(1, {empty: true}, [[[8, 9], [8, 9]]]),
+            line(1, {}, [[[0, 0], [50, 40]]]),
+            line(2, {}, [[[8, 9], [18, 19]]]),
+        ]},
+    }, {extent: 4096, version: 2});
+    const mixed = run(tile, '--dashes', 'worker-dash-order');
+    assert.equal(mixed.buckets, 3);
+    assert.equal(mixed.ranges, 9);
+    assert.equal(mixed.vertices, 32);
+    assert.equal(mixed.dashBytes, 1024);
+    assert.deepEqual(mixed.geometryLoads, {lastUse: 3, stream: 3, reread: 6});
+    assert.equal(mixed.peakCachedRows.reread, 3);
 });

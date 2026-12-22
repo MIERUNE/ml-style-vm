@@ -26,6 +26,9 @@ and a measurement of the JS input retained at tile completion.
 The [geometry and worker transfer experiment](../measurements/worker-transfer.md)
 counts active and pending coordinates, samples live JS heap during
 tessellation and checks tile buffers sent by a Node worker.
+The [dash streaming experiment](../measurements/worker-dashes.md)
+resolves entries in a bucket-local atlas as each feature arrives.
+It separates removing the pending list from evicting shared coordinates.
 
 The [cold filter replay](../measurements/cold-bind/README.md) measures
 initial binding and warm matching separately on a 21-view Americana path.
@@ -44,6 +47,9 @@ on a longer traversal.
 - Measure the renderer's full worker message, including packing, metadata
   and a shared dash atlas. Track backing stores and GPU uploads alongside
   JS heap before drawing conclusions about frame time.
+- Check whether a bounded cache can keep the most expensive lines across
+  styled passes while limiting peak geometry. Include an asynchronous
+  shared atlas, where positions may be unavailable at tessellation time.
 - Confirm redistribution rights and pin fixtures before enabling scheduled CI.
   Keep renderer-wide claims separate from style evaluation measurements.
 
