@@ -10,7 +10,7 @@ fn reused_scans_match_scalar_through_dictionary_and_zoom_round_trips() {
         let Tiles { layers, a, b } = Tiles::new(distinct);
         let groups = layers.filter_groups();
         let group = groups[0].as_ref().unwrap();
-        let plan = layers[0].prepare_properties(PAINT).unwrap();
+        let plan = layers[0].try_property_plan(PAINT).unwrap();
         for (display, filter) in [(Z, Z), (12.75, 12.), (13., 12.), (13., 13.), (Z, Z)] {
             let env = Environment::at_zoom(display).with_filter_zoom(filter);
             let mut scan = plan.scan(&env);
@@ -60,7 +60,7 @@ fn warm_scan_avoids_rebuilding_the_plan_and_owning_rows() {
     let groups = layers.filter_groups();
     let group = groups[0].as_ref().unwrap();
     let env = Environment::at_zoom(Z);
-    let plan = layers[0].prepare_properties(PAINT).unwrap();
+    let plan = layers[0].try_property_plan(PAINT).unwrap();
     let mut scan = plan.scan(&env);
     let mut run = |rows: &[ml_style_vm::Feature]| {
         take();

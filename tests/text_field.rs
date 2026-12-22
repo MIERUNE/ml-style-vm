@@ -123,9 +123,9 @@ fn property_plan_caches_formatted_text_fields_and_invalidates_on_dictionary_chan
             }
         ]
     }));
-    let road_plan = doc.layers()[0].prepare_properties([Layout::TextField]).unwrap();
-    let poi_plan = doc.layers()[1].prepare_properties([Layout::TextField]).unwrap();
-    let camera_plan = doc.layers()[2].prepare_properties([Layout::TextField]).unwrap();
+    let road_plan = doc.layers()[0].try_property_plan([Layout::TextField]).unwrap();
+    let poi_plan = doc.layers()[1].try_property_plan([Layout::TextField]).unwrap();
+    let camera_plan = doc.layers()[2].try_property_plan([Layout::TextField]).unwrap();
 
     let table = |en: &str, local: &str| {
         Arc::new(TagTable::new(

@@ -11,7 +11,7 @@ fn incomplete_line_reference_declines_all_fast_paths() {
     let spec = json!({"paint_line":{"line-width":{"type":"number","default":1}}});
     let (layers, issues) = LayerCompiler::with_spec(&style, &spec).compile_with_diagnostics();
     assert!(issues.is_empty(), "{issues:?}");
-    assert!(layers[0].prepare_properties([Paint::LineColor]).is_none());
+    assert!(layers[0].try_property_plan([Paint::LineColor]).is_err());
 }
 
 #[test]
@@ -38,7 +38,7 @@ fn every_subset_of_line_properties_is_safe_for_planning() {
         assert!(diagnostics.is_empty(), "{mask}: {diagnostics:?}");
         let layer = &layers[0];
         let all = mask == complete;
-        assert_eq!(layer.prepare_properties(keys).is_some(), all);
+        assert_eq!(layer.try_property_plan(keys).is_ok(), all);
         assert_eq!(LayerPlan::new(&layers, keys).is_ok(), all);
         let filtered = compiler.compile_filtered();
         assert_eq!(LayerPlan::new(filtered.iter().map(|l| l.layer()), keys).is_ok(), all);
@@ -75,7 +75,7 @@ fn property_scan_uses_custom_defaults_for_null_declarations() {
         Feature::new(Properties::Object(o))
     };
     let plan = layer
-        .prepare_properties([
+        .try_property_plan([
             Paint::LineOpacity,
             Paint::LineWidth,
             Paint::LineGapWidth,

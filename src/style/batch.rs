@@ -2,7 +2,7 @@
 mod grouped;
 mod layer;
 pub(crate) mod matcher;
-mod property;
+pub(crate) mod property;
 mod selection;
 mod tiles;
 

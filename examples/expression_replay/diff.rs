@@ -10,7 +10,10 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
+type Numbers = fn(f64, f64, bool) -> bool;
+
 pub struct Oracle {
+    pub(super) numbers: Numbers,
     child: Child,
     output: BufReader<ChildStdout>,
 }
@@ -26,7 +29,7 @@ impl Oracle {
         let mut child =
             Command::new("node").arg(script).arg(package).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
         let output = BufReader::new(child.stdout.take().unwrap());
-        Ok(Self { child, output })
+        Ok(Self { child, output, numbers: strict })
     }
 
     pub(super) fn query(&mut self, request: &J) -> Result<J> {
@@ -48,7 +51,7 @@ impl Oracle {
         };
         let rust = wire::evaluate(request)?;
         let js = self.query(request)?;
-        let result = compare(&rust, &js, request["cases"].as_array().unwrap().len())?;
+        let result = compare_with(&rust, &js, request["cases"].as_array().unwrap().len(), self.numbers)?;
         if !assert_true || matches!(result, Comparison::Difference(_)) {
             return Ok(result);
         }
@@ -96,20 +99,23 @@ pub struct Difference {
 }
 
 // Negative zero, infinities and NaNs have their own tags. Positive zero must match exactly.
-fn equivalent(a: &J, b: &J, color: bool) -> bool {
+fn strict(x: f64, y: f64, color: bool) -> bool {
+    x.to_bits() == y.to_bits()
+        || (x != 0.
+            && y != 0.
+            && x.is_sign_negative() == y.is_sign_negative()
+            && x.to_bits().abs_diff(y.to_bits()) <= if color { 64 } else { 4 })
+}
+
+pub(super) fn equivalent(a: &J, b: &J, color: bool, numbers: Numbers) -> bool {
     match (a, b) {
-        (J::Number(x), J::Number(y)) => {
-            let (x, y) = (x.as_f64().unwrap(), y.as_f64().unwrap());
-            x.to_bits() == y.to_bits()
-                || (x != 0.
-                    && y != 0.
-                    && x.is_sign_negative() == y.is_sign_negative()
-                    && x.to_bits().abs_diff(y.to_bits()) <= if color { 64 } else { 4 })
+        (J::Number(x), J::Number(y)) => numbers(x.as_f64().unwrap(), y.as_f64().unwrap(), color),
+        (J::Array(x), J::Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(x, y)| equivalent(x, y, color, numbers))
         }
-        (J::Array(x), J::Array(y)) => x.len() == y.len() && x.iter().zip(y).all(|(x, y)| equivalent(x, y, color)),
         (J::Object(x), J::Object(y)) => {
             let color = color || a["t"] == "color";
-            x.len() == y.len() && x.iter().all(|(k, v)| y.get(k).is_some_and(|w| equivalent(v, w, color)))
+            x.len() == y.len() && x.iter().all(|(k, v)| y.get(k).is_some_and(|w| equivalent(v, w, color, numbers)))
         }
         _ => a == b,
     }
@@ -123,7 +129,12 @@ fn unsupported(v: &J) -> bool {
     }
 }
 
+#[cfg(test)]
 pub(super) fn compare(rust: &J, js: &J, count: usize) -> Result<Comparison> {
+    compare_with(rust, js, count, strict)
+}
+
+fn compare_with(rust: &J, js: &J, count: usize, numbers: Numbers) -> Result<Comparison> {
     use Comparison::{BothRejected, Match};
     let failure =
         |kind, case, r: &J, j: &J| Comparison::Difference(Difference { kind, case, rust: r.clone(), js: j.clone() });
@@ -153,7 +164,7 @@ pub(super) fn compare(rust: &J, js: &J, count: usize) -> Result<Comparison> {
         }
         match (a.get("ok"), b.get("ok")) {
             (Some(x), Some(y)) => {
-                if !equivalent(x, y, false) {
+                if !equivalent(x, y, false, numbers) {
                     return Ok(failure("value", Some(i), a, b));
                 }
             }
@@ -338,12 +349,12 @@ mod tests {
     #[test]
     fn strict_numeric_bounds_and_distinct_outcomes() {
         let n = |ulps| json!({"t":"num","v":f64::from_bits(1.0_f64.to_bits()+ulps)});
-        assert!(equivalent(&n(0), &n(4), false));
-        assert!(!equivalent(&n(0), &n(5), false));
-        assert!(equivalent(&n(0), &n(64), true));
-        assert!(!equivalent(&n(0), &n(65), true));
-        assert!(!equivalent(&json!({"t":"null"}), &json!({"t":"undefined"}), false));
-        assert!(!equivalent(&json!({"t":"-0"}), &json!({"t":"num","v":0}), false));
+        assert!(equivalent(&n(0), &n(4), false, strict));
+        assert!(!equivalent(&n(0), &n(5), false, strict));
+        assert!(equivalent(&n(0), &n(64), true, strict));
+        assert!(!equivalent(&n(0), &n(65), true, strict));
+        assert!(!equivalent(&json!({"t":"null"}), &json!({"t":"undefined"}), false, strict));
+        assert!(!equivalent(&json!({"t":"-0"}), &json!({"t":"num","v":0}), false, strict));
         let a = json!({"status":"ok","results":[{"runtime_error":"invalid"}]});
         let b = json!({"status":"ok","results":[{"ok":{"t":"null"}}]});
         assert!(matches!(compare(&a, &b, 1).unwrap(), Comparison::Difference(Difference { kind: "runtime", .. })));

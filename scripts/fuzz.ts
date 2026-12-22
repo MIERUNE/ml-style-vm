@@ -4,10 +4,11 @@ import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 
 const target = process.env.FUZZ_TARGET ?? 'expression';
-if (target !== 'expression' && target !== 'style' && target !== 'archive') {
-    throw new Error('FUZZ_TARGET must be expression, style or archive.');
+if (target !== 'expression' && target !== 'style' && target !== 'archive' && target !== 'document') {
+    throw new Error('FUZZ_TARGET must be expression, style, document or archive.');
 }
-const mutator = target === 'archive' ? 'raw' : (process.env.FUZZ_MUTATOR ?? 'typed');
+const binaryInput = target === 'archive' || target === 'document';
+const mutator = binaryInput ? 'raw' : (process.env.FUZZ_MUTATOR ?? 'typed');
 if (!['typed', 'mixed', 'raw'].includes(mutator)) throw new Error('FUZZ_MUTATOR must be typed, mixed or raw.');
 const root = join(process.env.CARGO_TARGET_DIR ?? 'target', 'fuzz');
 const out = target === 'expression' ? root : join(root, target);
@@ -15,14 +16,14 @@ const corpus = join(out, 'corpus');
 const binary = join(out, target);
 const args = process.argv.slice(2);
 const testMutator = args.length === 1 && args[0] === '--test-mutator';
-const archive = target === 'archive' && !testMutator;
+const archive = binaryInput && !testMutator;
 const features = archive ? 'archive' : 'internal-verify-vm,internal-testing';
 const runtime = process.env.LIBFUZZER;
 if (!runtime && !testMutator) throw new Error('Set LIBFUZZER to the LLVM libclang_rt.fuzzer archive (see docs/development.md).');
 
 const messages = execFileSync('cargo', [
-    // Share the instrumented evaluator between the expression and style harnesses.
-    'rustc', '--locked', '--release', '--target-dir', archive ? out : root, '--lib', '--features', features,
+    // Share one instrumented build per feature set. Keep each input corpus separate.
+    'rustc', '--locked', '--release', '--target-dir', archive ? join(root, 'archive') : root, '--lib', '--features', features,
     '--message-format=json-render-diagnostics', '--', '-Cpasses=sancov-module',
     '-Cllvm-args=-sanitizer-coverage-level=3', '-Cllvm-args=-sanitizer-coverage-inline-8bit-counters',
     '-Cllvm-args=-sanitizer-coverage-pc-table', '-Cllvm-args=-sanitizer-coverage-trace-compares',
@@ -62,6 +63,7 @@ if (testMutator) {
 const symbol = process.platform === 'darwin' ? '_LLVMFuzzerCustomMutator' : 'LLVMFuzzerCustomMutator';
 execFileSync('rustc', [
     '--edition=2024', '-O', '-Cpanic=abort', ...link,
+    ...(archive ? ['--cfg', 'feature="archive"'] : []),
     ...(mutator === 'raw' ? ['--cfg', 'fuzz_raw'] : ['-Clink-arg=-Wl,-u,' + symbol]),
     ...(mutator === 'typed' ? ['--cfg', 'fuzz_typed'] : []), ...deps, ...externs,
     `fuzz/${target}.rs`, '-o', binary,
@@ -74,6 +76,12 @@ if (args.every(arg => arg.startsWith('-'))) {
         const seeds = join(out, 'seeds');
         mkdirSync(seeds, {recursive: true});
         env.ARCHIVE_SEED_DIR = seeds;
+        args.push(corpus, seeds);
+    } else if (target === 'document') {
+        const seeds = join(out, 'seeds');
+        mkdirSync(seeds, {recursive: true});
+        writeFileSync(join(seeds, 'minimal'), Buffer.from([0]));
+        writeFileSync(join(seeds, 'forward-refs'), Buffer.from([2, 2, 0, 1, 0, 4, 3, 8, 24, 40, 7, 3]));
         args.push(corpus, seeds);
     } else {
         const fixtures = JSON.parse(readFileSync('tests/expressions.json', 'utf8'));
@@ -106,7 +114,7 @@ if (args.every(arg => arg.startsWith('-'))) {
 }
 const run = spawnSync(
     binary,
-    ['-artifact_prefix=' + out + '/', '-max_len=4096', '-timeout=5', '-rss_limit_mb=512', ...args],
+    ['-artifact_prefix=' + out + '/', target === 'document' ? '-max_len=12' : '-max_len=4096', '-timeout=5', '-rss_limit_mb=512', ...args],
     {stdio: 'inherit', env},
 );
 if (run.error) throw run.error;

@@ -1,0 +1,80 @@
+// Run from the repository root with a built GL JS checkout and its dev dependencies.
+// The comparison ends at the tile filter, before sorting, shaping or geometry work.
+import {ok, strictEqual} from 'node:assert';
+import {readFileSync} from 'node:fs';
+import {createRequire} from 'node:module';
+import {resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
+
+const {ML_GL_JS_ROOT: root, ML_STYLE_SPEC: spec} = process.env;
+ok(root && spec, 'Set ML_GL_JS_ROOT and ML_STYLE_SPEC');
+const load = path => JSON.parse(readFileSync(path, 'utf8'));
+strictEqual(load(resolve(spec, 'package.json')).version, load('reference/style-spec.json').version);
+const requireGL = createRequire(resolve(root, 'package.json'));
+const {VectorTile} = requireGL('@mapbox/vector-tile');
+const {PbfReader} = requireGL('pbf');
+const {rolldown} = await import(pathToFileURL(requireGL.resolve('rolldown')));
+const specModule = resolve(spec, 'dist/index.mjs');
+const {derefLayers} = await import(pathToFileURL(specModule));
+
+// Bundle the worker's real TypeScript implementation, including generated
+// property tables. Resolve its Style Spec imports to the same pinned package.
+const bundle = await rolldown({
+    input: resolve(root, 'src/style/style_layer_index.ts'),
+    platform: 'node',
+    resolve: {alias: {'@maplibre/maplibre-gl-style-spec': specModule}},
+    onLog(level, log, forward) {
+        if (log.code !== 'CIRCULAR_DEPENDENCY') forward(level, log);
+    },
+});
+const {output} = await bundle.generate({format: 'es'});
+await bundle.close();
+strictEqual(output.length, 1);
+const {StyleLayerIndex} = await import('data:text/javascript;base64,' + Buffer.from(output[0].code).toString('base64'));
+
+function worker(style, source, zoom) {
+    ok(Number.isInteger(zoom) && zoom >= 0);
+    ok(style.sources[source]?.type === 'vector', 'Expected a vector source');
+    ok(!style.state && !style.sources[source].promoteId, 'State and promoted IDs are outside this comparison');
+    const layers = derefLayers(style.layers).filter(l => l.source === source);
+    // WorkerTile floors minzoom for bucket construction. The VM checks display zoom.
+    ok(layers.every(l => Number.isInteger(l.minzoom ?? 0)), 'Fractional minzoom needs host rounding');
+    const index = new StyleLayerIndex(layers);
+    const families = index.familiesBySource[source];
+    ok(families, 'No worker layers for ' + source);
+    return features => {
+        const results = Object.create(null);
+        for (const [name, groups] of Object.entries(families)) {
+            const rows = features(name);
+            if (!rows?.length) continue;
+            for (const family of groups) {
+                const head = family[0];
+                if (head.isHidden(zoom, true)) continue;
+                const filter = head.getTileFilter();
+                ok(!filter.needGeometry && !head._featureFilter.needCamera, 'Unsupported filter in ' + head.id);
+                const hits = [];
+                for (const [i, feature] of rows.entries()) {
+                    if (filter.filter({zoom}, feature)) hits.push(i);
+                }
+                (results[name] ??= []).push({ids: family.map(l => l.id), hits});
+            }
+        }
+        return results;
+    };
+}
+
+const [stylePath, source, z, ...files] = process.argv.slice(2);
+if (stylePath === '--fixture') {
+    const {style, source, zoom, features} = load('tests/compatibility/worker-tiles.json');
+    console.log(JSON.stringify(worker(style, source, zoom)(name => features[name])));
+} else {
+    ok(files.length, 'Expected STYLE SOURCE ZOOM TILE.mvt ...');
+    const evaluate = worker(load(stylePath), source, Number(z));
+    for (const path of files) {
+        const tile = new VectorTile(new PbfReader(readFileSync(path)));
+        console.log(JSON.stringify(evaluate(name => {
+            const layer = tile.layers[name];
+            return layer && Array.from({length: layer.length}, (_, i) => layer.feature(i));
+        })));
+    }
+}

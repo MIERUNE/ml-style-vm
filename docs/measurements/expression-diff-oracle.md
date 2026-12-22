@@ -1,16 +1,47 @@
-# Typed expression differential proptest, spec invariants, and persistent Style Spec oracle (2026-12-22)
+# Typed expression differential proptest and spec invariants (2026-12-22)
 
 `tests/expression_properties.rs` pairs typed recursive expression generators (`number`, `string`,
 `boolean`, `color`, `string[]`, `number[]`, `formatted`, `resolvedImage`) and specification
-invariant proptests with a persistent JSON-Lines Node oracle (`scripts/expression-oracle.mjs`)
-backed by `@maplibre/maplibre-gl-style-spec`.
+invariant proptests with the persistent JSON-Lines Node oracle of the
+[expression replay example](expression-replay/README.md)
+(`examples/expression_replay/oracle.mjs`), backed by `@maplibre/maplibre-gl-style-spec`.
 
-## Design
+The original `scripts/expression-oracle.mjs` now imports the replay oracle for callers
+using the old JSONL entry point. The request format stays the same. Responses also include
+straight `rgba` color channels, `numberArray`/`colorArray` tags, UTF-16 strings and runtime
+error paths. The findings and throughput below were recorded with the former implementation.
 
-- **Lossless wire schema**: distinguishes `NaN`, `-0`, `+Inf`, `-Inf`, `undefined` vs `null`,
+The replay example covers the same `number`/`string`/`boolean`/`color` families through its own
+generators (`--generator typed|basic`). This suite adds the array, `formatted` and
+`resolvedImage` families, `collator` comparisons, VM vs tree and bound vs runtime `global-state`
+checks, and invariants that need no Node.
+
+## Shared replay support
+
+The property tests now use the [replay adapter and classifier](expression-replay/README.md#separating-known-differences).
+The tests retain the
+numeric bound `1e-9 * max(1, |a|, |b|)`. The replay CLI retains its ULP
+limits. With seed 20261222, the expression `cos(tan(round(ln2)))` gave
+0.01338820214867596 in Rust and 0.013388202148675738 in JS on macOS arm64.
+The difference passes the property bound and exceeds the replay bound.
+Live locale comparisons use the ICU feature. Offline tests still exercise
+the fallback collator when ICU is disabled.
+
+Set `PKG` to the local directory of the built Style Spec 27.6.0 package
+containing `dist/index.mjs` to reproduce the combined run.
+
+```sh
+PROPTEST_RNG_SEED=20261222 PROPTEST_CASES=256 ML_STYLE_SPEC="$PKG" \
+  cargo test --locked --release --all-features --test expression_properties \
+  --example expression_replay -- --include-ignored
+```
+
+## Original design
+
+- **Wire schema** (shared with `examples/expression_replay/wire.rs`): distinguishes `NaN`, `-0`, `+Inf`, `-Inf`, `undefined` vs `null`,
   `Color`, `Formatted`, `ResolvedImage`, `Padding`, `ProjectionDefinition`, `ParseError`,
   `ParseException`, `RuntimeError`, and uncaught JS `Exception` (`TypeError`, `RangeError`, etc.).
-- **No per-case process spawn**: spawns `node scripts/expression-oracle.mjs` once per test binary
+- **No per-case process spawn**: spawns `node examples/expression_replay/oracle.mjs` once per test binary
   and streams one JSON-Lines request/response per generated expression (4 evaluation cases each).
 - **Dual-mode**:
   - Without `ML_STYLE_SPEC`: verifies internal equivalence (`try_evaluate` vs `evaluate_tree`,
@@ -49,7 +80,7 @@ and guarded in `tests/expression_properties.rs`):
 9. **Zero `ml-style-vm` bugs found**:
    - All 16 tests (8 differential expression families, 6 spec-invariant suites, targeted edge cases, and prototype-key regression guards) pass with zero mismatches against `ml-style-vm` VM vs tree, bound vs unbound `global-state`, and Style Spec 27.6.0.
 
-## Throughput (Apple Silicon, Style Spec 27.6.0)
+## Throughput (Apple Silicon, Style Spec 27.6.0, former `scripts/expression-oracle.mjs`)
 
 | Mode | Cases / family | Tests | Wall time |
 |---|---:|---:|---:|

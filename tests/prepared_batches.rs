@@ -35,7 +35,7 @@ fn prepared_properties_and_filters_agree_with_fixed_zoom_batches() {
         let keys = [LineOpacity, LineWidth, LineGapWidth, LineOffset, LineBlur];
         let mut numbers = keys.map(|key| layer.paint(key).scan());
         let mut color = layer.paint(LineColor).scan();
-        let plan = layer.prepare_properties(keys.into_iter().chain([LineColor])).unwrap();
+        let plan = layer.try_property_plan(keys.into_iter().chain([LineColor])).unwrap();
         let mut batch = plan.scan(ctx.environment());
         for (feature, row) in features.iter().zip(rows.chunks_exact(filters.len())) {
             ctx.set_feature(feature);

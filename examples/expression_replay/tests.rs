@@ -211,22 +211,34 @@ fn extended_controls_replay_without_suppressing_numeric_text() {
 
 #[test]
 #[ignore = "requires ML_STYLE_SPEC pointing at the pinned JS package"]
-fn known_causes_are_confirmed_and_new_cases_stay_visible() {
+fn known_cases_are_checked_and_new_cases_remain_visible() {
     let path = std::path::PathBuf::from(std::env::var_os("ML_STYLE_SPEC").expect("set ML_STYLE_SPEC"));
     let mut js = Oracle::start(&path).unwrap();
     for op in ["get", "has"] {
         let req = json!({"expression":[op,"constructor"],"cases":[{}]});
         let Comparison::Difference(d) = js.check(&req).unwrap() else { panic!("expected inherited property") };
-        assert_eq!(super::classify(&mut js, &req, d, false).unwrap()["known"], "inherited-property");
+        let r = super::known::classify(&mut js, &req, d, false).unwrap();
+        assert_eq!(r["known"], "inherited-property");
         let own = json!({"expression":[op,"constructor"],"cases":[{"feature":{"properties":{"constructor":"rail"}}}]});
         assert_eq!(js.check(&own).unwrap(), Comparison::Match);
     }
-    // The second case differs for an unrelated reason. The known first case must not hide it.
-    let req = json!({"expression":["case",["has","first"],["to-boolean",["get","__proto__"]],["==",["tan",["tan",1.5]],27.962463501397636]],
-        "cases":[{"feature":{"properties":{"first":true}}},{}]});
+    for (expr, label) in [
+        (json!(["to-string", ["feature-state", "constructor"]]), "inherited-property"),
+        (json!(["to-color", ["get", "color"]]), "rgba-array"),
+        (json!(["to-color", ["literal", [255, 0, 0, 0.5]]]), "rgba-array"),
+    ] {
+        let req = json!({"expression": expr, "cases":[{"feature":{"properties":{"color":[255,0,0,0.5]}}}]});
+        let Comparison::Difference(d) = js.check(&req).unwrap() else { panic!("no difference: {req}") };
+        let report = super::known::classify(&mut js, &req, d, true).unwrap();
+        assert_eq!(report["known"], label, "{report}");
+    }
+    // The second context has an unrelated Unicode difference. The first must not mask it.
+    let req = json!({"expression":["case",["has","first"],["to-boolean",["get","__proto__"]],
+        ["==",["length",["split","😀",""]],1]],"cases":[{"feature":{"properties":{"first":true}}},{}]});
     for new_only in [false, true] {
         let Comparison::Difference(d) = js.check(&req).unwrap() else { panic!("no difference") };
-        let report = super::classify(&mut js, &req, d, new_only).unwrap();
-        assert_eq!(report.get("known").is_none(), new_only, "{report}");
+        let r = super::known::classify(&mut js, &req, d, new_only).unwrap();
+        assert_eq!(r.get("known").is_none(), new_only);
+        assert_eq!(r["rust"]["ok"]["v"], new_only);
     }
 }

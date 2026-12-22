@@ -187,15 +187,20 @@ records the GL JS revision used for the render and query styles.
 
 The [expression property tests](measurements/expression-diff-oracle.md)
 check eight expression families and specification invariants offline.
-Set `ML_STYLE_SPEC` to run the same suite against a persistent Node process.
+Set `ML_STYLE_SPEC` to run the same suite against the persistent Node oracle
+of the expression replay example (`examples/expression_replay/oracle.mjs`).
 
 ```sh
-ML_STYLE_SPEC="$PKG" PROPTEST_CASES=256 cargo test --locked --release --all-features --test expression_properties
+ML_STYLE_SPEC="$PKG" PROPTEST_CASES=256 cargo test --locked --release --all-features \
+  --test expression_properties --example expression_replay -- --include-ignored
 ```
 
 The [expression replay example](measurements/expression-replay/README.md)
 compares parsing, values and runtime errors with Style Spec JS. It reduces
 disagreements to JSONL inputs that can be replayed with the same runner.
+Use `--compare --new-only` to report only differences that the
+[shared classifier](measurements/expression-replay/README.md#separating-known-differences)
+cannot explain. The default comparison reports known differences too.
 The [extended comparison](measurements/expression-differential.md) covers
 typed and basic generators and shows how to interpret the reports.
 
@@ -207,6 +212,15 @@ This starts Node once per generated case.
 ```sh
 ML_STYLE_SPEC="$PKG" PROPTEST_CASES=256 cargo test --locked --all-features --test matcher_properties
 ```
+
+### GL JS worker tiles
+
+`cargo test --locked --all-features --test worker_tiles` checks a small
+[fixture](../tests/compatibility/worker-tiles.json) offline. For a live
+comparison, supply the GL JS checkout, Style Spec package, local style
+and uncompressed vector tiles as described in
+[worker tile comparisons](measurements/worker-tiles.md). This checks
+ordered layer IDs and matching feature indices within each source layer.
 
 ### GL JS integration styles
 
@@ -225,11 +239,21 @@ ML_STYLE_SPEC="$PKG" ML_GL_JS_STYLES="$GL_JS_STYLES" ML_GL_JS_STYLES_MIN=1900 \
   cargo test --locked --release --all-features --test upstream_corpus -- --nocapture
 ```
 
-The scheduled **Upstream Oracle** workflow (`.github/workflows/upstream-oracle.yml`) runs both checks daily and on manual dispatch, caching the pinned `@maplibre/maplibre-gl-style-spec` package and the extracted MapLibre GL JS `style.json` corpus so pull-request CI stays offline and fast. It also verifies that the checked-in JS oracle fixtures (`named-colors.json`, `color-spaces.json`, `migrate.json`, `layout-groups.json` and `filter-results.json`) have not drifted from the pinned package.
+Add `ML_STYLE_SPEC` to compare validation, layout groups, raw and defaulted
+values, and mixed layout/paint scans against the pinned Style Spec JS package.
+Add `ML_GL_JS_ROOT` to compare text and icon substitution with GL JS's
+`src/util/resolve_tokens.ts` using Node 26. See the
+[corpus measurements and setup](measurements/strict-corpus-oracle.md#layout-groups-property-scans-and-symbols).
+
+The [symbol fixture](../tests/compatibility/symbol-scan.json) runs offline with
+`cargo test --locked --test upstream_corpus symbol_scan`. The scheduled
+**Upstream Oracle** workflow runs the full comparisons daily and on manual
+dispatch. It also regenerates the symbol fixture and checks the existing
+color, migration, layout and filter fixtures for drift.
 
 ## Fuzzing
 
-On pull requests and pushes to main, CI runs all three libFuzzer targets on
+On pull requests and pushes to main, CI runs all four libFuzzer targets on
 Ubuntu. To replay a failure, download the `fuzz-input` artifact, extract the
 input and set `LIBFUZZER` to the LLVM compiler-rt fuzzer archive.
 
@@ -238,6 +262,7 @@ input and set `LIBFUZZER` to the LLVM compiler-rt fuzzer archive.
 | Expression | 50,000 | `node scripts/fuzz.ts /path/to/expression` |
 | Style | 10,000 | `FUZZ_TARGET=style node scripts/fuzz.ts /path/to/style` |
 | Archive | 10,000 | `FUZZ_TARGET=archive node scripts/fuzz.ts /path/to/archive` |
+| Document | 1,000 | `FUZZ_TARGET=document node scripts/fuzz.ts /path/to/document` |
 
 Use Node.js with TypeScript support. The expression and style targets share
 one instrumented evaluator build with `internal-verify-vm` and `internal-testing`.
@@ -263,7 +288,9 @@ Invalid syntax and type errors remain part of the search.
 
 Set `FUZZ_MUTATOR=mixed` to combine unrestricted JSON edits and libFuzzer, or
 `FUZZ_MUTATOR=raw` for libFuzzer alone. All modes share JSON corpus and replay formats.
-The archive target ignores `FUZZ_MUTATOR` and keeps its byte mutations.
+The archive and document targets ignore `FUZZ_MUTATOR`. Both mutate bytes
+and share an instrumented build with the `archive` feature. Each target
+keeps a separate corpus.
 Run `node scripts/fuzz.ts --test-mutator` to test the edit rules. With `LIBFUZZER`
 set, this also verifies output types using the actual compiler on generated examples
 and integration seeds. See the [CPU and coverage comparison](measurements/fuzz-seeds.md#typed-mutations).
@@ -292,6 +319,16 @@ Set `FUZZ_TARGET=style` to fuzz the paths that evaluate many features or rewrite
 
 ```sh
 FUZZ_TARGET=style node scripts/fuzz.ts -max_total_time=600
+```
+
+Set `FUZZ_TARGET=document` to generate [complete style revisions](measurements/fuzz-seeds.md#generated-style-revisions).
+Each input describes line layers, their `ref` relationships and edits. The
+same generator runs under proptest, which shrinks the input while preserving
+valid references. Use the document target to replay the binary artifact.
+
+```sh
+FUZZ_TARGET=document node scripts/fuzz.ts -runs=1000
+cargo test --locked --all-features --test document_properties
 ```
 
 The archive target uses the archive feature and starts with a separate corpus

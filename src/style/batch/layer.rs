@@ -34,7 +34,7 @@ pub enum LayerPlanErrorKind {
 pub struct LayerPlanError {
     /// Why the output cannot be evaluated per feature.
     pub kind: LayerPlanErrorKind,
-    /// Zero-based index in the input to the constructor.
+    /// Zero-based index in the input to the constructor, or zero for [`crate::style::Layer::try_property_plan`].
     pub layer_index: usize,
     /// ID of the layer that lacks the property.
     pub layer_id: String,

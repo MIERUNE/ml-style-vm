@@ -159,7 +159,7 @@ fn layer_scans_do_not_reuse_results_across_non_property_inputs() {
             let compile = || CompiledLayers::compile(&style).0;
             let layers = compile();
             let layer = &layers[0];
-            let properties = layer.prepare_properties(keys).unwrap();
+            let properties = layer.try_property_plan(keys).unwrap();
             for (zoom, state) in contexts() {
                 let state = if dynamic { state } else { json!({}) };
                 let mut scan = properties.scan(ctx(zoom, &state, &features[0]).environment());
