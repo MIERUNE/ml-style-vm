@@ -43,5 +43,8 @@ thickens strokes by 5–8%.
 - Options are per renderer. Applications choose them.
 - At first only the Rust API has `TextQuality`. The JavaScript, Node.js,
   Python and Swift bindings do not expose it yet.
-- Linear 2x encoding for host and declared-font glyphs is a candidate
-  for a later option.
+- [ml2drender #313](https://github.com/MIERUNE/ml2drender/pull/313) extends
+  `TextQuality::Sharp` to encode glyphs drawn from `font-faces`
+  declarations with linear coverage, without the 1/2.2 exponent. Switching
+  the quality redraws them. Host-supplied glyphs (`LocalGlyphs`) keep the
+  encoding of their source.
