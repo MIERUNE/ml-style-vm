@@ -10,6 +10,7 @@ see [how CI compares revisions](#pull-request-comparisons) and
 | Which expressions run in the VM at a given zoom? | [Inspect a style](#inspect-a-styles-execution-paths) |
 | Does a change affect allocation or repeated scans? | [Allocation checks](#allocation-regression-checks) and [tile replay](measurements/tile-replay.md#local-runs) |
 | How much time goes to decoding, geometry and transfer? | [Renderer workloads](#renderer-style-tile-evaluation) |
+| How much does paint evaluation affect a complete CPU draw? | [Rendered line frames](#rendered-line-frames) |
 | Where are the results and reproduction steps for a past experiment? | [Measurement index](measurements/README.md) and [historical filter zoom comparison](measurements/filter-zoom-migration.md) |
 
 ## Run locally
@@ -311,8 +312,13 @@ skipped cases so a missing result cannot silently pass.
 
 ## Renderer-style tile evaluation
 
-Compare GL JS Style Spec and Wasm SIMD on [decoded vector tiles](measurements/renderer.md)
-or measure [MVT decoding through delivery of typed arrays](measurements/boundary.md).
+To reproduce the [README comparison](../README.md#performance), run
+[Liberty, Positron and Americana on 129 tiles](measurements/renderer.md#reproduce-the-traversal).
+The same driver compares the MapLibre GL JS style evaluator and Wasm SIMD
+on [one decoded tile](measurements/renderer.md#reproduction) or several
+tiles at the same zoom.
+Use the [MVT to typed arrays benchmark](measurements/boundary.md) to include
+decoding and delivery to JavaScript.
 Both Node runners enable `internal-testing` to access the internal matcher.
 For [filter timings and counters](measurements/filter-profile.md#reproduction),
 the Wasm runner also selects the feature automatically. With Cargo, pass
@@ -336,3 +342,20 @@ through tessellation and samples JS heap after collection. With
 `WORKER_TRANSFER=1`, a Node worker sends the used buffers of each tile to
 the parent by structured clone and by transfer list. Both diagnostics run
 after the traversal timings and Wasm allocation counts.
+
+## Rendered line frames
+
+The [Chicago replay](measurements/typed-paint-frames/README.md) compares
+streaming rows with two ways to fill paint columns. Each timed sample covers
+21 frames, including tile decoding, geometry and CPU drawing. An untimed
+pass checks feature order, paint values and pixels.
+
+To recompute the paired results from the eight recorded CSV files, run
+this command from the repository root with Python 3.9 or later.
+
+```sh
+python3 docs/measurements/typed-paint-frames/summarize.py
+```
+
+To collect new timings on native and Wasm SIMD, see the
+[renderer checkout and Chicago fixtures](measurements/typed-paint-frames/README.md#reproduction).

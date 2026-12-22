@@ -28,20 +28,22 @@ numbers across runs. The [open issues](../issues/README.md) track follow-up work
 
 ## Tiles and renderer integration
 
-See [typed paint in rendered frames](typed-paint-frames/README.md) for the
-cost of evaluating and consuming line attributes during a pan and zoom.
-
 | Record | What it measures |
 | --- | --- |
 | [Tile replay](tile-replay.md) | Native and Wasm work counts and timings for dictionary and zoom changes, including [borrowed inputs](tile-replay.md#borrowed-matcher-inputs) and [compact bytecode](tile-replay.md#compact-bytecode-and-filter-dispatch) |
 | [Filter zoom migration](filter-zoom-migration.md) | Native and Wasm rendering of 235 Tokyo views before and after switching to general scans |
 | [Property scan caching](property-scan-cache.md) | Row reuse, short scans, dictionary changes and a [render regression check](property-scan-cache.md#render-regression-check) |
-| [Decoded tiles](renderer.md) | Ordered matches and selected properties after tile decoding |
+| [Decoded tiles](renderer.md) | MapLibre GL JS and Wasm SIMD style evaluation across [129 OpenMapTiles tiles](renderer.md#openmaptiles-traversal) and on individual tiles |
 | [MVT bytes to JS arrays](boundary.md) | Decoding, evaluation and delivery of typed output to JavaScript |
 | [Composite endpoints](composite-endpoints.md) | Typed paint columns, paired zooms, JS delivery and scan reuse across tile buckets |
+| [Typed paint in rendered frames](typed-paint-frames/README.md) | Streaming rows and two ways to fill f64 columns over 21 Chicago frames on native and Wasm SIMD, with [recorded CSVs and replay instructions](typed-paint-frames/README.md#reproduction) |
 | [Line paint row cache](line-paint-cache/README.md) | Seven-attribute selections, paint row reuse, full frame timings and two-key controls |
 
 ## Worker geometry and transfer
+
+Start with the [offline checks](worker-tiles.md#offline-checks). For a live
+comparison, follow the [GL JS setup](worker-tiles.md#gl-js-setup). All five
+records use the same [style snapshots and 129 tiles](worker-tiles.md#traversal-inputs).
 
 | Record | What it measures |
 | --- | --- |

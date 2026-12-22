@@ -21,15 +21,24 @@ paths, then alternates execution order for 20 pairs. Report the two
 medians and the median of the per-pair ratios minus one. This measures
 single colors on native hardware. It does not estimate whole-frame speed.
 
-For a fresh checkout, copy the [driver](direct-color.rs) into examples
-so Cargo can use the local library and its dev dependencies.
+## Reproduction
+
+Run from the repository root. Commit `f195b98` adds the direct color API
+and [driver](direct-color.rs) to `3ac914f`. Build that revision in a
+temporary directory so an existing example cannot affect the run.
 
 ```sh
-mkdir -p examples
-cp -n docs/measurements/direct-color.rs examples/direct-color.rs
-cargo run --release --example direct-color
-cargo test --test allocations scalar_color_ramps -- --nocapture
-cargo test --all-features --test color_ramp
+(
+    set -eu
+    work=$(mktemp -d)
+    git archive f195b98 | tar -xf - -C "$work"
+    cd "$work"
+    cp docs/measurements/direct-color.rs examples/direct-color.rs
+    export CARGO_TARGET_DIR="$work/target"
+    cargo run --locked --release --example direct-color
+    cargo test --locked --test allocations scalar_color_ramps -- --nocapture
+    cargo test --locked --all-features --test color_ramp
+)
 ```
 
 The allocation test uses the counting allocator with the default features.
@@ -44,7 +53,7 @@ returned Value. Both endpoints share literals. For known numeric inputs,
 ## Existing call sites
 
 For a local smoke check, build the unchanged evaluate, feature_ops and
-color benches separately at 3ac914f and with this patch. Use release
+color benches separately at `3ac914f` and `f195b98`. Use release
 builds in separate target directories with `ML_STYLE_BENCH_SAMPLE=1`.
 Run each executable with `--bench`, alternating checkout order for 12
 pairs. Exclude compile timings. The median of the 78 per-case median

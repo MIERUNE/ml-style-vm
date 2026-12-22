@@ -43,16 +43,17 @@ compile in both states.
 ## Reproduction
 
 Set `ASSETS` to the absolute path of a directory with the two local style JSON
-files identified by [their SHA-256 hashes](styles.sha256). From the repository
-root, run the probe in a disposable checkout.
+files identified by [their SHA-256 hashes](styles.sha256). The table predates
+the merge of #85. To run the probe against the merged API, use `51da3e4`
+from the repository root. Substitute `HEAD` to measure the latest commit.
 
 ```sh
-set -e
+set -eu
 D="$PWD/docs/measurements/layer-edits"
 (cd "$ASSETS" && shasum -a 256 -c "$D/styles.sha256")
 work=$(mktemp -d)
-git archive HEAD | tar -xf - -C "$work"
+git archive 51da3e4 | tar -xf - -C "$work"
 cp "$D/layer_edit_probe.rs" "$work/examples/"
-(cd "$work" && cargo run --locked --release -p ml-style-vm \
+(cd "$work" && cargo run --locked --release --target-dir target -p ml-style-vm \
   --example layer_edit_probe -- "$ASSETS")
 ```

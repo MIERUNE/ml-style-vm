@@ -1,7 +1,196 @@
-# Decoded tile evaluation, 2026-12-20
+# Decoded tile evaluation
+
+## OpenMapTiles traversal
+
+On 2026-12-23 we compared ml-style-vm compiled to WebAssembly with SIMD
+and the MapLibre GL JS style evaluator on the same
+[129 OpenMapTiles tiles](poi-z14.sha256) at zoom 14. The set covers Tokyo (65 tiles) and
+Berlin (64 tiles). We tested Liberty, Positron and Americana. This run
+uses the full Liberty style file, including its symbol layers.
+The [earlier single-tile comparison](#single-tile-measurements) used a Liberty subset.
+
+### Results
+
+Each time is the median in milliseconds for **all 129 tiles** in one Node.js
+process. The columns for each engine give filtering, property evaluation
+and their combined time. Each process ran five warmup pairs followed by
+15 measured pairs, alternating engine order. Speedup is the median of
+the paired GL JS / Wasm total time ratios.
+
+| Style | Run | GL JS filter / property / total (ms) | Wasm SIMD filter / property / total (ms) | Speedup |
+| --- | ---: | ---: | ---: | ---: |
+| Americana | 1 | 1454.076 / 85.927 / 1540.971 | 15.099 / 36.356 / 51.507 | 29.947× |
+| Americana | 2 | 1456.275 / 92.322 / 1550.333 | 15.188 / 36.478 / 51.675 | 29.657× |
+| Americana | 3 | 1480.970 / 100.172 / 1581.097 | 15.311 / 36.723 / 52.046 | 30.282× |
+| Liberty | 1 | 180.910 / 3.404 / 184.225 | 6.310 / 5.066 / 11.376 | 16.083× |
+| Liberty | 2 | 177.982 / 3.289 / 181.558 | 6.236 / 5.050 / 11.256 | 16.254× |
+| Liberty | 3 | 182.816 / 4.041 / 186.308 | 6.483 / 5.171 / 11.633 | 16.090× |
+| Positron | 1 | 36.245 / 2.092 / 38.477 | 3.950 / 2.750 / 6.696 | 5.720× |
+| Positron | 2 | 37.047 / 2.101 / 39.039 | 4.028 / 2.855 / 6.913 | 5.688× |
+| Positron | 3 | 36.484 / 2.028 / 38.829 | 4.093 / 2.828 / 6.920 | 5.626× |
+
+The [README](../../README.md#performance) reports the median of the three
+process medians for each column. Independent medians need not add up or
+divide to the reported ratio. Most of the difference came from filtering.
+GL JS evaluated properties faster for Positron and Liberty in all three runs.
+
+### What the traversal measures
+
+The [Node driver](../../benches/renderer.ts) uses `featureFilter` and
+`normalizePropertyExpression` from `@maplibre/maplibre-gl-style-spec` 27.6.0
+with its own scheduling. The JS path evaluates each distinct filter once
+per feature in its source layer. The [Wasm driver](../../benches/renderer.rs)
+builds one matcher per source layer before each traversal. It can share
+work across filters and reuse results across tiles within that traversal.
+Both engines compile the style once, select visible `openmaptiles` layers
+and visit the same decoded tiles in manifest order.
+
+Before timing, the driver verified ordered feature indices per layer and
+the selected numeric, color and formatted paint and layout values using
+the [comparison rules below](#scope). Americana and Liberty triggered GL JS
+fallback warnings for missing attributes. The returned values agreed.
+
+| Style | Features in selected source layers | Layer matches | Property outputs |
+| --- | ---: | ---: | ---: |
+| Americana | 336,483 | 124,614 | 429,250 |
+| Liberty | 336,364 | 152,625 | 61,196 |
+| Positron | 120,187 | 97,852 | 22,956 |
+
+Times sum the evaluation intervals for each tile. JS writes results to a
+reusable array and checks them after each traversal. Wasm passes result
+slices to `black_box`. The benchmark excludes style compilation, MVT
+decoding, JS/Wasm data transfer, geometry, placement and drawing. For
+other stages see [typed array delivery](boundary.md) and the
+[worker vertex benchmark](worker-vertices.md). These results describe
+these three styles and this tileset sample.
+
+### Reproduce the traversal
+
+The [README comparison](../../README.md#performance) used macOS arm64,
+Rust 1.100.1 with the `wasm32-unknown-unknown` target and Node 26.13.0.
+The commands below combine the multi-tile driver in this checkout with
+the library at `fc0a758` (same sources and lockfile as `fb120f8`).
+
+Set three absolute paths before running the commands from the repository root.
+
+- `SPEC` points to the installed `@maplibre/maplibre-gl-style-spec` 27.6.0
+  package directory. The [installation commands](#reproduction) set this variable.
+- `STYLES` contains `americana.json` and `liberty.json` from the
+  [benchmark snapshots](../../benches/styles.sha256) and
+  [`positron.json`](https://github.com/openmaptiles/positron-gl-style/blob/bed9a6349dfb431bd8a6646101d0977b59c591dd/style.json).
+  Save the linked Positron file under that name. The script preserves its
+  layers, supplies a local vector source and checks the resulting file.
+- `TILES` contains the 129 uncompressed `z-x-y.mvt` files in the
+  [manifest](poi-z14.sha256). These are cached snapshots of
+  `tiles.openstreetmap.us/vector/openmaptiles/{z}/{x}/{y}.mvt`.
+  The live tiles may have changed since the run.
+
+```bash
+(
+  set -e
+  prepare=(positron)
+  runs=(positron positron positron)
+  manifest="$PWD/docs/measurements/poi-z14.sha256"
+  (cd "$TILES" && shasum -a 256 -c "$manifest")
+  awk '$2 == "americana.json" || $2 == "liberty.json"' benches/styles.sha256 |
+    (cd "$STYLES" && shasum -a 256 -c -)
+  tiles=()
+  while read -r hash tile; do tiles+=("$TILES/$tile"); done < "$manifest"
+  test "${#tiles[@]}" -eq 129
+
+  work=$(mktemp -d)
+  git archive fc0a758 | tar -xf - -C "$work"
+  cp benches/renderer.rs benches/renderer.ts "$work/benches/"
+  cd "$work"
+  export CARGO_TARGET_DIR="$work/target"
+  for style in "${prepare[@]}"; do
+    node -e '
+      const {layers} = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"))
+      const openmaptiles = {type: "vector", tiles: ["local://tiles/{z}/{x}/{y}"]}
+      console.log(JSON.stringify({version: 8, sources: {openmaptiles}, layers}))
+    ' "$STYLES/$style.json" > "$style.json"
+  done
+  echo 'a9e7290c0ec2653093513fec93e60ccebae40d1ea405cfdb2fefc9949ee70267  positron.json' | shasum -a 256 -c -
+
+  for style in americana liberty liberty americana americana liberty; do
+    echo "$style"
+    node benches/renderer.ts "$SPEC" "$STYLES/$style.json" openmaptiles 14 "${tiles[@]}"
+  done
+  for style in "${runs[@]}"; do
+    echo "$style"
+    node benches/renderer.ts "$SPEC" "$style.json" openmaptiles 14 "${tiles[@]}"
+  done
+)
+```
+
+Check `features`, `matches` and `outputs` against the
+[workload counts](#what-the-traversal-measures) before comparing times.
+For each style, take the median of the three `Total` values for each engine
+and the median of the three `Paired speedup` values.
+
+To measure the working tree instead, run the Node command from the
+repository root with the same inputs. Passing just one tile preserves
+the single-tile warmup, sample count and ms/tile output.
+
+### Reproduction check
+
+We repeated the [three-style commands](#reproduce-the-traversal) on 2026-12-23.
+All nine processes passed the ordered match and property checks and reproduced
+the [workload counts](#what-the-traversal-measures). The table gives median
+total times across the three processes and each process's paired speedup.
+
+| Style | GL JS (ms) | Wasm SIMD (ms) | Paired speedups | Median speedup |
+| --- | ---: | ---: | --- | ---: |
+| Liberty | 711.892 | 43.529 | 14.978×, 13.972×, 17.437× | 14.978× |
+| Positron | 187.023 | 15.699 | 5.728×, 11.700×, 6.248× | 6.248× |
+| Americana | 6544.697 | 214.658 | 31.111×, 32.516×, 31.992× | 31.992× |
+
+Both engines took longer in this repeat. Filtering still accounted for
+most of the difference. For Positron, Wasm evaluated properties faster
+in two of the three processes. The README reports the [original runs](#results)
+separately from this check.
+
+### How the style affects the result
+
+We also ran MapTiler Basic and OSM Bright on the same 129 tiles with the
+same driver and settings. All five styles passed the ordered match and
+property checks. Times and speedups are medians of three process medians.
+
+| Style | Layers at z14 | Distinct `transportation` filters | Per-feature property outputs | GL JS (ms) | Wasm SIMD (ms) | Speedup |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [MapTiler Basic](https://github.com/openmaptiles/maptiler-basic-gl-style/blob/65b58c5d715b470f8f381a6c519a554653e89d98/style.json) | 43 | 15 | 0 | 45.546 | 10.983 | 4.151× |
+| [Positron](https://github.com/openmaptiles/positron-gl-style/blob/bed9a6349dfb431bd8a6646101d0977b59c591dd/style.json) | 31 | 9 | 12,682 | 38.829 | 6.913 | 5.688× |
+| [OSM Bright](https://github.com/openmaptiles/osm-bright-gl-style/blob/563b249f7ae71528b1f1e327cb9c019d0dda4c50/style.json) | 120 | 42 | 0 | 137.134 | 21.492 | 6.381× |
+| Liberty | 96 | 38 | 33,130 | 184.225 | 11.376 | 16.090× |
+| Americana | 367 | 282 | 348,200 | 1550.333 | 51.675 | 29.947× |
+
+The layer count includes each visible `openmaptiles` layer once. The filter
+count uses the driver's `JSON.stringify` keys for the `transportation`
+source layer. Americana alone has 311 layers targeting that source layer.
+Filter count alone does not predict speedup, as OSM Bright and Liberty show.
+
+Per-feature outputs sum the driver's `dynamicOutputs` across the traversal.
+Positron evaluates label expressions for each matching feature. OSM Bright
+and MapTiler Basic use label templates such as `{name:latin}`. The driver
+treats these as constants and leaves template expansion to the renderer.
+Both styles still exercise filtering and fixed or zoom-dependent properties.
+
+To include the two additional styles in the original run order, save the
+linked MapTiler Basic and OSM Bright files as `basic.json` and `bright.json`
+in `$STYLES`. Replace the two arrays at the start of the
+[traversal commands](#reproduce-the-traversal) with the following.
+
+```bash
+prepare=(basic positron bright)
+runs=(bright basic positron positron basic bright basic bright positron)
+```
+
+## Single-tile measurements
+
+The following runs took place on 2026-12-20.
 
 The original tables below used the harness in `25a65d8`. See the
-[revised measurements](#revised-output-consumption) for the current runner.
+[revised measurements](#revised-output-consumption) for the later output checks.
 
 Prototype on 2eeec0f, macOS arm64, Rust 1.100, Node 26.13.0,
 V8 14.6.202.34-node.40, MapLibre Style Spec 27.6.0. One process per row pair.
@@ -63,12 +252,17 @@ Set STYLES and TILES to directories containing the snapshots below.
 ```sh
 deps=$(mktemp -d)
 npm install --prefix "$deps" --ignore-scripts @maplibre/maplibre-gl-style-spec@27.6.0
-spec="$deps/node_modules/@maplibre/maplibre-gl-style-spec"
+SPEC="$deps/node_modules/@maplibre/maplibre-gl-style-spec"
+```
+
+For the single-tile runs, use the Liberty subset identified below.
+
+```sh
 export RUSTUP_TOOLCHAIN=1.100
 for tile in 14-8803-5377 14-14554-6452; do
-    node benches/renderer.ts "$spec" "$STYLES/americana.json" openmaptiles 14 "$TILES/$tile.mvt"
+    node benches/renderer.ts "$SPEC" "$STYLES/americana.json" openmaptiles 14 "$TILES/$tile.mvt"
 done
-node benches/renderer.ts "$spec" "$STYLES/liberty.json" openmaptiles 14 "$TILES/14-8803-5377.mvt"
+node benches/renderer.ts "$SPEC" "$STYLES/liberty.json" openmaptiles 14 "$TILES/14-8803-5377.mvt"
 ```
 
 Americana matches benches/styles.sha256. The local Liberty subset differs.
