@@ -610,21 +610,23 @@ impl Properties {
 
     // Text sections use an empty string for missing and null fields.
     // Leave all other conversions to the expression evaluator.
-    pub(crate) fn string_or_empty(&self, key: &str) -> Option<&str> {
-        match self {
-            Self::Object(o) => {
-                // For short lists, compare the stored keys directly without hashing.
-                let value =
-                    if o.len() <= 4 { o.iter().find(|(k, _)| k.as_ref() == key).map(|(_, v)| v) } else { o.get(key) };
-                match value {
-                    None | Some(Value::Null) => Some(""),
-                    Some(v) => v.as_str(),
-                }
+    pub(crate) fn string_or_empty(&self, key: &crate::value::ObjectKey) -> Option<&str> {
+        let value = match self {
+            Self::Object(o) if o.len() <= 4 => {
+                // A short scan avoids probing the index for a few contiguous entries.
+                o.iter().find(|(k, _)| k.as_ref() == key.name()).map(|(_, v)| v)
             }
-            Self::Tags(tags) => match tags.get(key).map(TagValue::as_property_ref) {
-                None | Some(PropertyRef::Null) => Some(""),
-                Some(v) => v.as_str(),
+            Self::Object(o) => key.lookup(o),
+            Self::Tags(tags) => match tags.get(key.name()) {
+                None | Some(TagValue::Null) => return Some(""),
+                Some(TagValue::String(s)) => return Some(s),
+                Some(TagValue::Other(v)) => Some(v.as_ref()),
+                _ => return None,
             },
+        };
+        match value {
+            None | Some(Value::Null) => Some(""),
+            Some(v) => v.as_str(),
         }
     }
 
