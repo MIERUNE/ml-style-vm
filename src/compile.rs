@@ -115,6 +115,22 @@ fn find_zoom_curve(expr: &Expr) -> ZoomCurve<'_> {
     }
 }
 
+/// Compile an expression or legacy function from JSON text with a stack-safe nesting check.
+///
+/// Rejects JSON nested deeper than 127 containers before invoking `serde_json`, preventing stack
+/// overflows on untrusted input in low-stack environments such as `wasm32`.
+///
+/// Pass a [`GlobalState`] to bind a snapshot or `None` to read the evaluation context.
+pub fn compile_property_expression_str(
+    json: &str,
+    spec: &J,
+    global_state: Option<&GlobalState>,
+) -> Result<Expression, ParseErrors> {
+    let input = parse_json_str(json, MAX_JSON_TEXT_DEPTH)
+        .map_err(|message| ParseErrors::from(vec![ParseError { path: String::new(), message }]))?;
+    compile_property_expression(&input, spec, global_state)
+}
+
 /// Compile an expression or legacy function against a property's JSON declaration.
 ///
 /// A non-null `spec.default` must be a valid fallback for the declared type.
@@ -133,6 +149,22 @@ pub fn compile_property_expression(
     create(input, spec, global_state.map(|s| s.0.clone()), true).map_err(Into::into)
 }
 
+/// Compile an expression or legacy function from JSON text with a stack-safe nesting check.
+///
+/// Rejects JSON nested deeper than 127 containers before invoking `serde_json`, preventing stack
+/// overflows on untrusted input in low-stack environments such as `wasm32`.
+///
+/// Pass a [`GlobalState`] to bind a snapshot or `None` to read the evaluation context.
+pub fn compile_expression_str(
+    json: &str,
+    spec: &J,
+    global_state: Option<&GlobalState>,
+) -> Result<Expression, ParseErrors> {
+    let input = parse_json_str(json, MAX_JSON_TEXT_DEPTH)
+        .map_err(|message| ParseErrors::from(vec![ParseError { path: String::new(), message }]))?;
+    compile_expression(&input, spec, global_state)
+}
+
 /// Compile against a result type without applying the property-specific camera restrictions.
 /// The same fallback checks apply as in [`compile_property_expression`].
 /// Legacy functions use the same conversion rules as [`compile_property_expression`].
@@ -140,6 +172,19 @@ pub fn compile_property_expression(
 /// Pass a [`GlobalState`] to bind a snapshot or `None` to read the evaluation context.
 pub fn compile_expression(input: &J, spec: &J, global_state: Option<&GlobalState>) -> Result<Expression, ParseErrors> {
     create(input, spec, global_state.map(|s| s.0.clone()), false).map_err(Into::into)
+}
+
+/// Compile a boolean expression from JSON text without translating legacy filter syntax,
+/// rejecting nesting deeper than 127 containers before invoking `serde_json`.
+///
+/// Pass a [`GlobalState`] to bind a snapshot or `None` to read the evaluation context.
+pub fn compile_filter_expression_str(
+    json: &str,
+    global_state: Option<&GlobalState>,
+) -> Result<Expression, ParseErrors> {
+    let input = parse_json_str(json, MAX_JSON_TEXT_DEPTH)
+        .map_err(|message| ParseErrors::from(vec![ParseError { path: String::new(), message }]))?;
+    compile_filter_expression(&input, global_state)
 }
 
 /// Compile a boolean expression without translating legacy filter syntax.
@@ -275,6 +320,41 @@ pub(crate) fn check_expression_depth(input: &J) -> Result<(), Vec<ParseError>> {
 }
 
 pub(crate) const MAX_JSON_DEPTH: usize = 128;
+// `serde_json`'s default recursion limit rejects leaf values inside 128 nested containers,
+// so text entry points enforce 127 nested containers before deserializing.
+pub(crate) const MAX_JSON_TEXT_DEPTH: usize = MAX_JSON_DEPTH - 1;
+
+// Iterative O(1)-stack pre-scan enforcing `max_depth` before `serde_json::from_str`
+// recurses or constructs a nested `Value` tree whose `Drop` could overflow small stacks.
+pub(crate) fn parse_json_str(text: &str, max_depth: usize) -> Result<J, String> {
+    let mut depth = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    for &byte in text.as_bytes() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == b'"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match byte {
+            b'"' => in_string = true,
+            b'[' | b'{' => {
+                depth += 1;
+                if depth > max_depth {
+                    return Err(format!("JSON exceeds ml-style-vm's limit of {max_depth} levels of nesting."));
+                }
+            }
+            b']' | b'}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    serde_json::from_str(text).map_err(|error| format!("Invalid JSON: {error}"))
+}
 
 pub(crate) fn check_depth(input: &J, enclosing: usize) -> Result<(), Vec<ParseError>> {
     fn within(value: &J, remaining: usize) -> bool {
