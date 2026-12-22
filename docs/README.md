@@ -1,5 +1,8 @@
 # ml-style-vm documentation
 
+[How it works](how-it-works.md) introduces the bytecode VM and the stages of
+processing a style.
+
 ## Use the library or CLI
 
 | Task | Guide |

@@ -1,0 +1,122 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 412" width="960" height="412" role="img" aria-labelledby="t d">
+  <title id="t">Prepare, once per zoom or tile</title>
+  <desc id="d">Three steps at zoom 12. Pick layers: water and roads are visible, paths and buildings are not. Settle the zoom: only the part of a rule for zoom 10 to 14 is kept, which shortens the program from 14 instructions to 7. Match names: class in the tile goes to slot 0, width goes to slot 1, and name and surface are not needed.</desc>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 16px; fill: #1f2937; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 15px; }
+    .h { font-size: 18px; font-weight: 700; }
+    .b { font-weight: 700; }
+    .s { font-size: 14.5px; }
+    .mid { text-anchor: middle; }
+    .end { text-anchor: end; }
+    .mute { fill: #64748b; }
+    .data { fill: #0f766e; }
+    .ans { fill: #b4500b; }
+    .w { fill: #ffffff; }
+    .paper { fill: #ffffff; stroke: #d0d7de; }
+    .c-data { fill: #e6f7f4; stroke: #7cc9bd; stroke-width: 1.5; }
+    .c-ans { fill: #fff2e6; stroke: #f0b482; stroke-width: 1.5; }
+    .c-plain { fill: #f6f8fa; stroke: #d0d7de; stroke-width: 1.5; }
+    .line { fill: none; stroke: #64748b; stroke-width: 2.5; }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#64748b"/></marker>
+  </defs>
+  <rect class="paper" x="0.5" y="0.5" width="959" height="411" rx="14"/>
+  <rect class="c-plain" x="24" y="20" width="288" height="372" rx="14"/>
+  <circle cx="50" cy="46" r="13" fill="#475569"/>
+  <text x="50" y="51.5" class="mid b w">1</text>
+  <text x="72" y="52" class="h">Pick layers</text>
+  <text x="40" y="82" class="s mute">Which layers are visible at zoom 12?</text>
+  <text x="54" y="114" class="s mid mute">4</text>
+  <text x="110.8" y="114" class="s mid mute">8</text>
+  <text x="167.6" y="114" class="s mid b">12</text>
+  <text x="224.39999999999998" y="114" class="s mid mute">16</text>
+  <text x="281.2" y="114" class="s mid mute">20</text>
+  <text x="40" y="144" class="s b">water</text>
+  <text x="296" y="144" class="s end data b">keep</text>
+  <rect x="54" y="151" width="227.2" height="9" rx="4.5" fill="#0f766e"/>
+  <text x="40" y="190" class="s b">roads</text>
+  <text x="296" y="190" class="s end data b">keep</text>
+  <rect x="82.4" y="197" width="198.8" height="9" rx="4.5" fill="#0f766e"/>
+  <text x="40" y="236" class="s mute">paths</text>
+  <text x="296" y="236" class="s end mute">leave out</text>
+  <rect x="196" y="243" width="85.2" height="9" rx="4.5" fill="#cbd5e1"/>
+  <text x="40" y="282" class="s mute">buildings</text>
+  <text x="296" y="282" class="s end mute">leave out</text>
+  <rect x="210.2" y="289" width="71" height="9" rx="4.5" fill="#cbd5e1"/>
+  <path d="M167.6 120V312" stroke="#b4500b" stroke-width="2" stroke-dasharray="5 4"/>
+  <text x="168" y="346" class="s mid">Your renderer does this,</text>
+  <text x="168" y="366" class="s mid">from each layer’s zoom range.</text>
+  <rect class="c-plain" x="336" y="20" width="288" height="372" rx="14"/>
+  <circle cx="362" cy="46" r="13" fill="#475569"/>
+  <text x="362" y="51.5" class="mid b w">2</text>
+  <text x="384" y="52" class="h">Settle the zoom</text>
+  <text x="352" y="82" class="s mute">Which part applies at zoom 12?</text>
+  <rect class="paper" x="352" y="98" width="256" height="36" rx="8"/>
+  <text x="366" y="121" class="s mute">up to 10</text>
+  <text x="446" y="121" class="s mute">use 1</text>
+  <rect class="c-ans" x="352" y="142" width="256" height="36" rx="8"/>
+  <text x="366" y="165" class="s b ans">10 to 14</text>
+  <text x="446" y="165" class="s b">blend from 1 to width</text>
+  <rect class="paper" x="352" y="186" width="256" height="36" rx="8"/>
+  <text x="366" y="209" class="s mute">14 and up</text>
+  <text x="446" y="209" class="s mute">use width</text>
+  <rect x="372" y="312" width="68" height="4" rx="2" fill="#334155"/>
+  <rect x="372" y="306" width="68" height="4" rx="2" fill="#334155"/>
+  <rect x="372" y="300" width="68" height="4" rx="2" fill="#334155"/>
+  <rect x="372" y="294" width="68" height="4" rx="2" fill="#334155"/>
+  <rect x="372" y="288" width="68" height="4" rx="2" fill="#334155"/>
+  <rect x="372" y="282" width="68" height="4" rx="2" fill="#334155"/>
+  <rect x="372" y="276" width="68" height="4" rx="2" fill="#334155"/>
+  <rect x="372" y="270" width="68" height="4" rx="2" fill="#334155"/>
+  <rect x="372" y="264" width="68" height="4" rx="2" fill="#334155"/>
+  <rect x="372" y="258" width="68" height="4" rx="2" fill="#334155"/>
+  <rect x="372" y="252" width="68" height="4" rx="2" fill="#334155"/>
+  <rect x="372" y="246" width="68" height="4" rx="2" fill="#334155"/>
+  <rect x="372" y="240" width="68" height="4" rx="2" fill="#334155"/>
+  <rect x="372" y="234" width="68" height="4" rx="2" fill="#334155"/>
+  <text x="450" y="316" class="b">14</text>
+  <path class="line" d="M474 290H500" marker-end="url(#arrow)"/>
+  <rect x="510" y="312" width="68" height="4" rx="2" fill="#334155"/>
+  <rect x="510" y="306" width="68" height="4" rx="2" fill="#334155"/>
+  <rect x="510" y="300" width="68" height="4" rx="2" fill="#334155"/>
+  <rect x="510" y="294" width="68" height="4" rx="2" fill="#334155"/>
+  <rect x="510" y="288" width="68" height="4" rx="2" fill="#334155"/>
+  <rect x="510" y="282" width="68" height="4" rx="2" fill="#334155"/>
+  <rect x="510" y="276" width="68" height="4" rx="2" fill="#334155"/>
+  <text x="588" y="316" class="b">7</text>
+  <text x="480" y="346" class="s mid">The program for this zoom has</text>
+  <text x="480" y="366" class="s mid">7 instructions instead of 14.</text>
+  <rect class="c-plain" x="648" y="20" width="288" height="372" rx="14"/>
+  <circle cx="674" cy="46" r="13" fill="#475569"/>
+  <text x="674" y="51.5" class="mid b w">3</text>
+  <text x="696" y="52" class="h">Match names</text>
+  <text x="664" y="82" class="s mute">Where does this tile keep each name?</text>
+  <text x="672" y="112" class="s b">names in the tile</text>
+  <text x="912" y="112" class="s b end">slot</text>
+  <rect class="paper" x="664" y="124" width="112" height="36" rx="8"/>
+  <text x="678" y="147" class="s mute">0</text>
+  <text x="700" y="147" class="mono mute">name</text>
+  <text x="920" y="147" class="s mute end">not needed</text>
+  <rect class="c-data" x="664" y="170" width="112" height="36" rx="8"/>
+  <text x="678" y="193" class="s mute">1</text>
+  <text x="700" y="193" class="mono">class</text>
+  <path class="line" d="M776 188H838" marker-end="url(#arrow)"/>
+  <rect class="c-data" x="844" y="170" width="76" height="36" rx="8"/>
+  <text x="882" y="193" class="mono mid">slot 0</text>
+  <rect class="paper" x="664" y="216" width="112" height="36" rx="8"/>
+  <text x="678" y="239" class="s mute">2</text>
+  <text x="700" y="239" class="mono mute">surface</text>
+  <text x="920" y="239" class="s mute end">not needed</text>
+  <rect class="c-data" x="664" y="262" width="112" height="36" rx="8"/>
+  <text x="678" y="285" class="s mute">3</text>
+  <text x="700" y="285" class="mono">width</text>
+  <path class="line" d="M776 280H838" marker-end="url(#arrow)"/>
+  <rect class="c-data" x="844" y="262" width="76" height="36" rx="8"/>
+  <text x="882" y="285" class="mono mid">slot 1</text>
+  <text x="792" y="346" class="s mid">No feature in this tile has to</text>
+  <text x="792" y="366" class="s mid">search for a name again.</text>
+  <path class="line" d="M312 206H333" marker-end="url(#arrow)"/>
+  <path class="line" d="M624 206H645" marker-end="url(#arrow)"/>
+</svg>

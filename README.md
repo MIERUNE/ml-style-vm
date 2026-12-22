@@ -75,6 +75,7 @@ The `internal-testing` and `internal-verify-vm` features and their APIs are outs
 
 ## Documentation
 
+- [How it works](docs/how-it-works.md), an illustrated introduction for beginners
 - [Documentation index](docs/README.md), including design decisions, open questions and measurements
 - [Usage and batch evaluation](docs/usage.md)
 - [Validation, linting, migration, optimization and the CLI](docs/style-tools.md)

@@ -34,7 +34,7 @@ impl CompiledLayers {
     /// unsupported inputs have no group. Evaluate these separately.
     ///
     /// Evaluate one [`FilterGroup`] per distinct [`FilterGroup::index`] for each
-    /// input tile. Read the result for each member with `matches.features(group.slot())`.
+    /// input tile. Read the result for each member with [`Matches::features_for`].
     pub fn filter_groups(&self) -> Vec<Option<FilterGroup>> {
         let mut groups = HashMap::default();
         for (i, l) in self.iter().enumerate() {
