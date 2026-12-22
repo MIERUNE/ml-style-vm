@@ -581,3 +581,50 @@ fn cluster_properties_survive_archive_restore() {
         assert_eq!(b.reduce.evaluate(&ctx).to_json(), a.reduce.evaluate(&ctx).to_json());
     }
 }
+
+#[test]
+fn dynamic_alpha_color_ramp_survives_archive_restore() {
+    let wrap = |inner: serde_json::Value, alpha: serde_json::Value| {
+        json!([
+            "let",
+            "c",
+            ["to-rgba", inner],
+            ["rgba", ["at", 0, ["var", "c"]], ["at", 1, ["var", "c"]], ["at", 2, ["var", "c"]], alpha]
+        ])
+    };
+    let expr = Arc::new(
+        ml_style_vm::compile_expression(
+            &json!([
+                "interpolate",
+                ["linear"],
+                ["zoom"],
+                4,
+                wrap(
+                    json!(["match", ["get", "k"], "a", "rgba(200, 100, 50, 0.8)", "red"]),
+                    json!(["*", ["at", 3, ["var", "c"]], 0.5])
+                ),
+                12,
+                wrap(
+                    json!(["match", ["get", "k"], "a", "rgba(50, 150, 250, 0.8)", "blue"]),
+                    json!(["*", ["at", 3, ["var", "c"]], ["case", ["==", ["get", "dim"], true], 0.25, 1.0]])
+                )
+            ]),
+            &json!({"type": "color"}),
+            None,
+        )
+        .unwrap(),
+    );
+    let mut builder = ArchiveBuilder::default();
+    builder.expression(&expr).unwrap();
+    let restored = round_trip(builder.finish()).restore().unwrap();
+    let copy = &restored.expressions[0];
+    assert_eq!(copy.explain().execution, expr.explain().execution);
+    for zoom in [4., 8., 12.] {
+        for data in [json!({"k": "a", "dim": true}), json!({"k": "a", "dim": false}), json!({"k": "x", "dim": true})] {
+            let Value::Object(props) = Value::from_json(&data) else { unreachable!() };
+            let f = Feature::new(Properties::Object(props));
+            let ctx = EvalContext::at_zoom(zoom).with_feature(&f);
+            assert_eq!(copy.try_evaluate(&ctx).unwrap().to_json(), expr.try_evaluate(&ctx).unwrap().to_json());
+        }
+    }
+}

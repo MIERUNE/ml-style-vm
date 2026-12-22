@@ -158,7 +158,15 @@ impl Lowering<'_> {
             // An explicit image reads availability after selection.
             Node::Image(name) if k == Image && name.ty == Type::String => self.lower(name, Choice)?,
             Node::Var { bound, .. } => self.lower(bound, k)?,
-            Node::Let { result, .. } => self.lower(result, k)?,
+            Node::Let { result, .. } => {
+                if k == Choice
+                    && e.ty == Type::Color
+                    && let Some(id) = self.alpha_color(e)
+                {
+                    return Some(id);
+                }
+                self.lower(result, k)?
+            }
             Node::Coercion { .. } | Node::Assertion { .. } => self.conversion(e, k)?,
             Node::Length { input, .. } if k == Number => {
                 let InputSource::Field(InputField::Property(key)) = get(input)? else { return None };
@@ -196,7 +204,7 @@ impl Lowering<'_> {
                 // An object or array needle is an error even for an empty list.
                 self.arena.guard(self.arena.cmp(CmpOp::Le, ty, self.arena.lit(STR)), result)
             }
-            Node::Coalesce(_) | Node::Case { .. } | Node::Match { .. } => self.selection(e, k)?,
+            Node::Coalesce(_) | Node::Case { .. } | Node::Match { .. } => self.selection(e, k, on_error)?,
             Node::Comparison { op, lhs, rhs, collator: None, .. } if k == Boolean => {
                 self.comparison(*op, lhs, rhs, on_error)?
             }
