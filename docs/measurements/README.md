@@ -29,6 +29,7 @@ numbers across runs. The [open issues](../issues/README.md) track follow-up work
 | [Composite endpoints](composite-endpoints.md) | Extra work to evaluate composite paint at the next zoom |
 | [Feature state](state-update.md) | Cost of updating paint after a state change |
 | [Layer edits](layer-edits/README.md) | Recompilation and layout sharing after a batch of edits |
+| [Reactive map updates](reactive-map/README.md) | JS snapshot comparison, Wasm update calls and bytes, and bounded edit replay after cache expiry |
 
 ## Filters and dictionaries
 
