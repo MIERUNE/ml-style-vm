@@ -500,7 +500,7 @@ When working with a full compiled layer list, call `CompiledLayers::filter_group
 once before transferring the layers to a renderer. This returns one optional group
 handle per layer. For each tile, evaluate one handle per distinct `group.index()`
 with `group.evaluate_many(&env, &features, parts)`, supplying only the features
-of that source and source layer. Read each member with `hits.features(group.slot())`.
+of that source and source layer. Read each member with `hits.features_for(&group)`.
 Slots remain stable across zooms and hidden members have empty results.
 Use the normal unfiltered or full-feature path for layers without a handle.
 
