@@ -13,6 +13,11 @@ also compares six properties per ordered hit and across [sorted GL JS line
 vertex ranges](../measurements/worker-tiles.md#line-bucket-vertex-ranges).
 A shared line fixture covers sparse state edits against full evaluation.
 
+The [cold filter replay](../measurements/cold-bind/README.md) measures
+initial binding and warm matching separately on a 21-view Americana path.
+Check the cost of string membership tables on styles with fewer repeated
+predicates and sparse string IDs.
+
 - Compare independently generated geometry and bucket contents with GL JS.
   Extend the attribute check to other layer types and cross-faded patterns.
   Check fractional minimum zooms and promoted IDs, and include a complete
