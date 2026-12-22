@@ -353,7 +353,7 @@ The analysis handles direct zoom comparisons, zoom steps, property equality, num
 Use `FilterPlan` when many features share the same set of filters. Select layers for one source layer first. The plan shares ownership of the expressions via `Arc` and can outlive the document. Reuse the plan and the output buffer across features and tiles.
 
 ```rust
-use ml_style_vm::{Environment, Feature, plan::FilterPlan, Properties, Value, compile_filter};
+use ml_style_vm::{Environment, Feature, Object, plan::FilterPlan, Value, compile_filter};
 use serde_json::json;
 use std::sync::Arc;
 
@@ -362,8 +362,7 @@ let filters = ["primary", "path"].map(|class| {
     Arc::new(compile_filter(&json!(["==", ["get", "class"], class]), None).unwrap())
 });
 let features = ["path", "primary"].map(|class| {
-    let Value::Object(props) = Value::from_json(&json!({"class": class})) else { unreachable!() };
-    Feature::new(Properties::Object(props))
+    Feature::from_properties(Object::from_iter([("class".into(), Value::from(class))]))
 });
 let plan = FilterPlan::new(&filters);
 let env = Environment::at_zoom(zoom);
@@ -372,13 +371,15 @@ let env = Environment::at_zoom(zoom);
 let mut scan = plan.scan(&env);
 let mut results = vec![false; filters.len()];
 for feature in &features {
-    scan.evaluate(feature, &mut results);
+    let stats = scan.evaluate(feature, &mut results);
+    assert!(stats.decided_without_evaluation <= filters.len());
     assert_eq!(results.iter().filter(|&&hit| hit).count(), 1);
 }
 
 // Or evaluate all features with the same context, one row per feature.
 let mut rows = vec![false; features.len() * filters.len()];
-scan.evaluate_many(&features, &mut rows);
+let stats = scan.evaluate_many(&features, &mut rows);
+assert_eq!(stats.copied_rows, 0); // These features use object properties.
 assert_eq!(rows, [false, true, true, false]);
 ```
 
@@ -760,10 +761,35 @@ families in document order. A URL string becomes one face with an empty
 Unicode range list. Use `Style::into_parts()` to take ownership of these
 fields.
 
-With the optional `archive` feature, include `archive::format_key()` in the
-cache key alongside the input and compilation options. The renderer API
-changes bump the format from 18 to 19. Recompile older cached styles from
-the original JSON when the format key changes.
+## Cache compiled styles and expressions
+
+Enable the experimental `archive` feature to save a compiled style or expression
+across runs. Only load archives from trusted sources. Limit the input size
+before decoding. Combine
+[`archive::format_key()`](../src/archive/mod.rs) with a digest of the input
+and compilation options to identify a cache entry. The key includes the
+format version, schema, math backend and crate release. Keep the original
+JSON and recompile if the key changes or restoration fails.
+
+```rust
+# #[cfg(feature = "archive")]
+# {
+use ml_style_vm::{archive::Archive, style::Style};
+
+let json = r#"{"version":8,"sources":{},"layers":[{"id":"sky","type":"background"}]}"#;
+let style = Style::parse_str(json).unwrap();
+let bytes = style.to_archive().unwrap().to_bytes().unwrap();
+
+let archive = Archive::from_bytes(&bytes).unwrap();
+let restored = Style::from_archive(archive).unwrap();
+assert_eq!(restored.layers()[0].id(), "sky");
+# }
+```
+
+For a standalone expression, use `Expression::to_archive` and
+`Expression::from_archive`. To store filter plans or property keys alongside
+a style, use `ArchiveBuilder` and keep the returned IDs. A restored filter
+plan [specializes on its first scan for each zoom interval](../tests/archive.rs).
 
 ## Evaluate map-wide properties
 
@@ -983,7 +1009,7 @@ Changing the feature requires rebuilding cached archives. The feature leaves
 - String comparison approximates search collation, with specific rules for German umlauts and Swedish letter order. Results can differ from the full locale data used by `Intl.Collator`.
 - For a property that may be absent, use `layer.paint_properties().get(name)`. Calling `layer.paint(name)` with an unknown key panics.
 - Internal hash tables use a fixed seed for reproducibility. They do not resist inputs crafted to cause hash collisions.
-- Math functions such as `sin` and `cos` use `libm` with or without `std`. Results can differ from JavaScript’s `Math` functions in the last bits.
+- With `std`, expressions such as `sin` and `cos` use Rust's `f64` methods. With `no_std`, they use [`libm`](../src/math.rs). Results can differ in the last bits between builds and from JavaScript's `Math` functions.
 - With an empty delimiter, `split` returns one string per Unicode scalar value. For example, `["split", "😀", ""]` yields `["😀"]`. JavaScript splits the same input into two UTF-16 surrogate halves, which Rust strings cannot represent separately.
 - Number formatting uses US grouping and decimal separators for all locales. The `number-format` expression checks three-letter currency codes, simple and compound unit identifiers, and the basic structure of locale tags. It does not canonicalize locales or fully validate Unicode extension contents. Invalid constant options fail compilation. Invalid dynamic options produce evaluation errors.
 

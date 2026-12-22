@@ -13,6 +13,7 @@ or [How it works](how-it-works.md) for an illustrated tour of the bytecode VM.
 | Prepare tile data | [Source metadata](usage.md#read-source-metadata), [tile coordinates](usage.md#supply-tile-coordinates) and [required properties](usage.md#find-the-feature-properties-a-style-reads) |
 | Decide what to reevaluate | [Evaluation inputs](usage.md#inspect-evaluation-inputs), [global state](usage.md#select-updates-by-global-state-key) and [feature state](usage.md#select-updates-by-feature-state-key) |
 | Update a style | [Apply layer edits](usage.md#apply-a-batch-of-layer-edits) or [compile successive revisions](usage.md#compile-successive-revisions) |
+| Reuse compiled styles between runs | [Archive a style and handle cache invalidation](usage.md#cache-compiled-styles-and-expressions) |
 | Inspect, lint, migrate or optimize JSON | [Style tools and the `ml-style` CLI](style-tools.md) |
 | Check behavior across implementations | [MapLibre compatibility](compatibility.md) and [evaluation limits](usage.md#compatibility-and-limits) |
 | Configure a build | [Locale support](usage.md#locale-sensitive-comparisons) and [`no_std` with `alloc`](usage.md#using-no_std-with-alloc) |

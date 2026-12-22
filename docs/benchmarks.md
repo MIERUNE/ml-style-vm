@@ -141,15 +141,23 @@ Timing starts with parsed JSON and excludes file access, input preparation and d
 
 ### Allocation regression checks
 
-Run `cargo test --release --test allocations -- --nocapture` to count requests
-to the system allocator on the test thread. After a warmup, each case
-alternates two features for 10,000 rows. The direct filter, filter scan,
+Run the [allocation tests](../tests/allocations.rs) on a native `std` build
+with `internal-verify-vm` off. Enable `internal-testing` to include
+[paint scan reuse](measurements/composite-endpoints.md#reusing-a-paint-scan-across-buckets)
+and [borrowed matcher inputs](measurements/tile-replay.md#borrowed-matcher-inputs).
+
+```sh
+cargo test --locked --release --features internal-testing --test allocations -- --nocapture
+```
+
+The counter tracks requests to the system allocator on the test thread.
+Reallocation counts as one request for the new size. The warmed feature
+test alternates two features for 10,000 rows. The direct filter, filter scan,
 `FilterScan::evaluate_many` and paint scan must allocate zero times with
-both object and MVT tag inputs.
-Layer compilation and label concatenation have diagnostic counts only.
-Reallocation counts as one request for the new size. The test runs on
-native std builds without the reference evaluator (`internal-verify-vm`).
-See [local measurements](measurements/performance-guards.md).
+both object and MVT tag inputs. Layer compilation and label concatenation
+have diagnostic counts only. Separate tests check selected text fields and
+[direct color evaluation](measurements/direct-color.md).
+See the [original allocation counts](measurements/performance-guards.md).
 
 ### Inspect a style's execution paths
 
@@ -246,7 +254,11 @@ Use the default build for performance measurements. The comparison runs (`intern
 
 ### Style edits and layer groups
 
+Use the `styles` directory from [Real styles](#real-styles). The last two
+commands also use the uncompressed `tile` from [Local vector tiles](#local-vector-tiles).
+
 ```sh
+style="$styles/americana.json"
 cargo bench --bench plans -- "$style"
 cargo bench --bench plans -- --mvt 14 openmaptiles "$tile" "$style"
 node benches/wasm.ts --plans --mvt 14 openmaptiles "$tile" "$style"
@@ -291,8 +303,14 @@ skipped cases so a missing result cannot silently pass.
 
 ## Renderer-style tile evaluation
 
-See the [prototype results and reproduction steps](measurements/renderer.md)
-for a comparison of GL JS Style Spec and Wasm SIMD on decoded vector tiles.
+Compare GL JS Style Spec and Wasm SIMD on [decoded vector tiles](measurements/renderer.md)
+or measure [MVT decoding through delivery of typed arrays](measurements/boundary.md).
+Both Node runners enable `internal-testing` to access the internal matcher.
+For [filter timings and counters](measurements/filter-profile.md#reproduction),
+the Wasm runner also selects the feature automatically. With Cargo, pass
+`--features internal-testing` for timings or `--features internal-filter-profile`
+for counts.
+
 The [worker vertex benchmark](measurements/worker-vertices.md) starts with
 MVT bytes and compares fresh and reused paint scans through delivery of
 line and fill buffers to JS. It reports timings and Wasm allocation requests

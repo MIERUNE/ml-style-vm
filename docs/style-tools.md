@@ -1,6 +1,10 @@
 # Style tools
 
-The Rust API takes parsed JSON. The separate `ml-style` package reads a file or standard input (`-`) and prints JSON. All checks run offline.
+The Rust functions `validate`, `lint`, `migrate` and `optimize` take parsed JSON.
+To validate and compile a style from JSON text, use
+[`Style::parse_str`](usage.md#choose-a-json-entry-point).
+The separate `ml-style` CLI reads a file or standard input (`-`) and prints
+JSON. All checks run offline.
 
 ```sh
 cargo install --path cli --locked

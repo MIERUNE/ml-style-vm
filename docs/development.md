@@ -16,6 +16,10 @@ behavior you want to verify.
 
 ## Documentation checks
 
+Run `cargo test --locked --doc --all-features` to check the Rust examples
+in the README, [usage guide](usage.md), [style tools](style-tools.md) and
+library documentation.
+
 Run `node --test scripts/docs.test.mjs` from the repository root after staging
 new files. CI checks relative inline links and heading fragments in the README,
 changelog and Markdown under `docs/` against the files tracked by Git.
@@ -168,7 +172,11 @@ The `internal-testing` feature exposes evaluator controls, inspection methods an
 
 With `internal-testing`, `internal_testing::backend(&expression)` reports the compile-time backend. Only `Backend::Vm` includes an instruction count.
 
-Both testing features and the APIs they expose are outside the crate’s SemVer guarantees. Style diagnostics (`Diagnostic`, `Compilation::diagnostics` and `CompiledLayers::compile`) are available without either feature.
+`internal-filter-profile` enables `internal-testing` and adds per-thread
+[filter and tile counters](measurements/vm-profile/README.md#what-the-counters-measure).
+Collect counts separately from timings.
+
+All three internal features and their APIs are outside the crate’s SemVer guarantees. Style diagnostics (`Diagnostic`, `Compilation::diagnostics` and `CompiledLayers::compile`) are available without them.
 
 ### Property tests
 
