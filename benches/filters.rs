@@ -8,7 +8,7 @@ mod runner;
 #[path = "support/timing.rs"]
 mod timing;
 
-use ml_style_vm::{EvalContext, Value, plan::Matcher, style::Style};
+use ml_style_vm::{EvalContext, Value, internal_testing::Matcher, style::Style};
 use timing::report;
 
 fn main() {

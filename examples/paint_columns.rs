@@ -11,8 +11,9 @@ mod wasm;
 
 use ml_style_vm::{
     Environment, Feature, Value,
+    internal_testing::Matcher,
     internal_testing::{PaintColumn, PaintMode, write_paint_rows},
-    plan::{Matcher, PropertyPlan},
+    plan::PropertyPlan,
     style::Style,
 };
 use std::hint::black_box;

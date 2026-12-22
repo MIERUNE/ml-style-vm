@@ -8,11 +8,7 @@ mod mvt;
 #[cfg(target_arch = "wasm32")]
 mod wasm {
     use super::mvt;
-    use ml_style_vm::{
-        EvalContext, Value,
-        plan::{Matcher, PropertyPlan},
-        style::Style,
-    };
+    use ml_style_vm::{EvalContext, Value, internal_testing::Matcher, plan::PropertyPlan, style::Style};
     use serde_json::Value as J;
 
     #[link(wasm_import_module = "bench")]
