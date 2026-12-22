@@ -34,6 +34,7 @@ numbers across runs. The [open issues](../issues/README.md) track follow-up work
 | [Composite endpoints](composite-endpoints.md) | Typed paint columns, paired zooms, JS delivery and scan reuse across tile buckets |
 | [Feature state](state-update.md) | Cost of updating paint after a state change |
 | [Layer edits](layer-edits/README.md) | Recompilation and layout sharing after a batch of edits |
+| [Structural edits](structural-edits/README.md) | Where a retained `StyleCompiler` spends time when one layer or source is added, removed or moved |
 | [Reactive map updates](reactive-map/README.md) | JS snapshot comparison, Wasm update calls and bytes, and bounded edit replay after cache expiry |
 
 ## Filters and dictionaries
