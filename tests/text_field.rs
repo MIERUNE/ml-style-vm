@@ -320,3 +320,158 @@ fn section_scans_preserve_retained_labels_and_recover_after_fallback() {
         assert!(row.structural_eq(&expected));
     }
 }
+
+#[test]
+fn formatted_sections_preserve_styles_and_empty_runs_through_selection() {
+    let rich = json!(["format",
+        ["get", "title"], {"font-scale": 1.25},
+        " / ", {"text-color": "#4070a0"},
+        ["to-string", ["get", "rank"]], {"font-scale": 0.75, "text-color": "red"},
+        ["coalesce", ["get", "note"], ""], {}
+    ]);
+    let expr = compile_expression(
+        &json!([
+            "step",
+            ["zoom"],
+            ["get", "title"],
+            10,
+            ["match", ["get", "kind"], "station", ["case", ["has", "rank"], rich, ["get", "title"]], "other"]
+        ]),
+        &json!({"type": "formatted"}),
+        None,
+    )
+    .unwrap();
+    assert_eq!(expr.explain().execution, ExecutionPath::Compiled);
+    for (data, title, rank, note) in [
+        (json!({"kind":"station","title":"駅","rank":2,"note":"!"}), "駅", "2", "!"),
+        (json!({"kind":"station","title":null,"rank":false}), "", "false", ""),
+        (json!({"kind":"station","rank":null,"note":null}), "", "", ""),
+    ] {
+        for f in [object_feature(&data), tag_feature(&data)] {
+            let low = expr.try_evaluate(&EvalContext::at_zoom(9.99).with_feature(&f)).unwrap();
+            assert_eq!(formatted_text(&low), title);
+            let high = expr.try_evaluate(&EvalContext::at_zoom(10.).with_feature(&f)).unwrap();
+            let sections = &high.as_formatted().unwrap().sections;
+            assert_eq!(sections.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(), [title, " / ", rank, note]);
+            assert_eq!(sections.iter().map(|s| s.scale).collect::<Vec<_>>(), [Some(1.25), None, Some(0.75), None]);
+            assert_eq!(sections[0].text_color, None);
+            assert_eq!(sections[1].text_color.unwrap().rgba(), [64. / 255., 112. / 255., 160. / 255., 1.]);
+            assert_eq!(sections[2].text_color.unwrap().rgba(), [1., 0., 0., 1.]);
+            assert!(sections[3].text_color.is_none());
+            assert!(sections.iter().all(|s| s.image.is_none() && s.font_stack.is_none() && s.vertical_align.is_none()));
+        }
+    }
+    for (data, expected) in
+        [(json!({"kind":"station","title":"local"}), "local"), (json!({"kind":"else","rank":2}), "other")]
+    {
+        let f = object_feature(&data);
+        assert_eq!(formatted_text(&expr.try_evaluate(&EvalContext::at_zoom(11.).with_feature(&f)).unwrap()), expected);
+    }
+}
+
+#[test]
+fn numeric_matches_select_text_sections_and_images_without_coercion() {
+    let text = compile_expression(
+        &json!(["match", ["get", "code"], [0, 1], ["format", ["get", "name"], {}, "!", {}], -2, "other", "none"]),
+        &json!({"type":"formatted"}),
+        None,
+    )
+    .unwrap();
+    let icon = compile_expression(
+        &json!(["match", ["get", "code"], [0, 1], ["image", "hit"], -2, ["image", "other"], ["image", "none"]]),
+        &Json::Null,
+        None,
+    )
+    .unwrap();
+    assert_eq!(text.explain().execution, ExecutionPath::Compiled);
+    assert_eq!(icon.explain().execution, ExecutionPath::Compiled);
+    for (data, expected, name) in [
+        (json!({"code":-0.0, "name":"Z"}), "Z!", "hit"),
+        (json!({"code":1, "name":"X"}), "X!", "hit"),
+        (json!({"code":-2}), "other", "other"),
+        (json!({"code":"1"}), "none", "none"),
+        (json!({"code":0.5}), "none", "none"),
+        (json!({"code":null}), "none", "none"),
+        (json!({}), "none", "none"),
+    ] {
+        for f in [object_feature(&data), tag_feature(&data)] {
+            let ctx = EvalContext::new(&f);
+            let value = text.try_evaluate(&ctx).unwrap();
+            assert_eq!(value.to_js_string(), expected);
+            assert_eq!(value.as_formatted().unwrap().sections.len(), if name == "hit" { 2 } else { 1 });
+            let Value::ResolvedImage(image) = icon.try_evaluate(&ctx).unwrap() else { panic!() };
+            assert_eq!(image.name, name);
+        }
+    }
+}
+
+#[test]
+fn formatted_sections_keep_independent_text_limits_and_exact_conversion_errors() {
+    let expr = compile_expression(
+        &json!(["format", ["get", "a"], {}, ["to-string", ["get", "b"]], {}]),
+        &json!({"type":"formatted"}),
+        None,
+    )
+    .unwrap();
+    assert_eq!(expr.explain().execution, ExecutionPath::Compiled);
+    let large = "x".repeat(MAX_BUILT_STRING);
+    let f = object_feature(&json!({"a":large,"b":large}));
+    let result = expr.try_evaluate(&EvalContext::new(&f)).unwrap();
+    let s = &result.as_formatted().unwrap().sections;
+    assert_eq!((s.len(), s[0].text.len(), s[1].text.len()), (2, MAX_BUILT_STRING, MAX_BUILT_STRING));
+    let over = object_feature(&json!({"a":"a","b":[large]}));
+    let err = expr.try_evaluate(&EvalContext::new(&over)).unwrap_err();
+    assert!(err.message.contains("to-string"));
+    assert_eq!(err.path, "[1]");
+}
+
+#[test]
+fn formatted_sections_defer_dynamic_styles_and_image_resolution_to_the_tree() {
+    for input in [
+        json!(["format", ["get","title"], {"font-scale":["get","scale"]}, "!", {}]),
+        json!(["format", ["get","title"], {"text-color":["get","color"]}, "!", {}]),
+        json!(["format", ["get", "title"], {}, ["image", "pin"], {}]),
+    ] {
+        let expr = compile_expression(&input, &json!({"type":"formatted"}), None).unwrap();
+        assert_eq!(expr.explain().execution, ExecutionPath::Interpreted);
+    }
+    let f = object_feature(&json!({"title":"Station"}));
+    let calls = AtomicUsize::new(0);
+    let lookup = |key: &str| {
+        assert_eq!(key, "pin");
+        calls.fetch_add(1, Ordering::Relaxed);
+        true
+    };
+    let e = compile_expression(
+        &json!(["format", ["get", "title"], {}, ["image", "pin"], {}]),
+        &json!({"type":"formatted"}),
+        None,
+    )
+    .unwrap();
+    let value = e.try_evaluate(&EvalContext::new(&f).with_image_lookup(&lookup)).unwrap();
+    assert!(value.as_formatted().unwrap().sections[1].image.as_ref().unwrap().available);
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn colored_section_scan_updates_text_and_recovers_from_a_failed_conversion() {
+    let input = json!(["format", ["get","a"], {"text-color":"red"},
+        ["to-string",["get","b"]], {"font-scale":0.75}]);
+    let expr = compile_expression(&input, &json!({"type":"formatted"}), None).unwrap();
+    assert_eq!(expr.explain().execution, ExecutionPath::Compiled);
+    let mut scan = expr.scan();
+    for row in [
+        json!({"a":"North","b":1}),
+        json!({"a":"西","b":false}),
+        json!({"a":"Long","b":["x".repeat(MAX_BUILT_STRING)]}),
+        json!({"a":"South","b":"3"}),
+        json!({}),
+    ] {
+        let feature = object_feature(&row);
+        let ctx = EvalContext::new(&feature);
+        match expr.try_evaluate(&ctx) {
+            Ok(expected) => assert!(scan.try_evaluate(&ctx).unwrap().structural_eq(&expected)),
+            Err(error) => assert_eq!(scan.try_evaluate(&ctx).unwrap_err(), error),
+        }
+    }
+}
