@@ -2,6 +2,14 @@
 
 Proposed on 2026-12-22, revised on 2026-12-23
 
+## Current API
+
+[`LayerEditor::apply_edits`](../usage.md#apply-a-batch-of-layer-edits) accepts
+changes to properties, filters, zoom ranges, drawing order and simple state defaults.
+For unsupported changes, compile the complete document with a retained
+[`StyleCompiler`](../usage.md#compile-successive-revisions). Check
+`Compilation::into_result()` before replacing the last valid style.
+
 ## Prototype scope
 
 The first implementation covers moves within a fixed set of layers, including
@@ -27,8 +35,8 @@ remain proposals.
 
 ## Context
 
-[ADR 0002](0002-reactive-state-and-control-api.md) recommends a retained
-`StyleCompiler` for structural changes. That compiler already reuses the
+[ADR 0002](0002-reactive-state-and-control-api.md#choosing-an-incremental-path)
+describes when to choose each path. The compiler already reuses the
 compiled data of unchanged layers. It still has to prove that each of them is
 unchanged. On Americana (384 layers), adding one overlay layer and source
 costs about 5.3 ms of thread CPU. The same revision without the overlay costs
@@ -46,7 +54,7 @@ moving a single base layer left only 10 of 384 captured references intact.
 Changing just the overlay anchor or a declared default sent the entire
 style to the backend, including 1 MiB of unchanged inline GeoJSON.
 
-## Decision
+## Proposed operations
 
 Keep `MapSession`, `MapSnapshot` and scoped overlays declarative.
 The [session](https://github.com/MIERUNE/ml2drender/blob/250562fbb50d22fe93c270d33fda1ef7008c672f/docs/interactive-map-api.md)
@@ -84,8 +92,9 @@ would turn it into a removal. Legacy public edits retain their null semantics.
 
 ### VM operations
 
-Extend `LayerEdit` with operations on declarations. The following
-signatures illustrate the data the editor needs.
+The following signatures illustrate the proposed additions to
+[`LayerEdit`](../../src/style/edits.rs) alongside existing move and default operations.
+Here `J` stands for `serde_json::Value`.
 
 ```rust
 LayerEdit::AddLayer { layer: J, before: Option<&str> }
@@ -214,7 +223,7 @@ operation per key for cache expiry and drops removals of keys absent from
 the original document. Changes to records with fields beyond `default`
 still use complete replacement.
 
-## Consequences
+## Integration and acceptance criteria
 
 - Prototype a single move through the session, both bindings and renderer
   before expanding the VM operations. Compare a direct reorder and an
