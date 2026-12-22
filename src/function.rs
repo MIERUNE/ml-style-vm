@@ -305,9 +305,16 @@ impl LegacyFunction {
         match self.output_type.as_str() {
             "color" => Color::parse(value.as_str()?).map(Value::color),
             "formatted" => Some(Value::Formatted(Arc::new(Formatted::from(js_to_string(value))))),
+            // `ResolvedImage.fromString` returns null for an empty name, and `coalesce` keeps
+            // that null instead of the function default. A null input throws in GL JS, and
+            // the specification default, which is absent, applies. Both mean no image.
             "resolvedImage" => {
                 let name = js_to_string(value);
-                (!name.is_empty()).then(|| Value::ResolvedImage(Arc::new(ResolvedImage { name, available: false })))
+                Some(if name.is_empty() || value.is_null() {
+                    Value::Null
+                } else {
+                    Value::ResolvedImage(Arc::new(ResolvedImage { name, available: false }))
+                })
             }
             ty @ ("padding" | "numberArray" | "colorArray") => expr::convert_property_array(ty, value),
             "enum" => {
@@ -354,12 +361,21 @@ fn interpolate(spec_type: &str, a: &Value, b: &Value, t: f64, space: ColorSpace)
         ("colorArray", Value::ColorArray(x), Value::ColorArray(y)) if x.len() == y.len() => {
             Value::ColorArray(x.iter().zip(y.iter()).map(|(p, q)| Color::interpolate(p, q, t, space)).collect())
         }
-        ("array", Value::Array(x), Value::Array(y)) => Value::Array(
-            x.iter()
-                .zip(y.iter())
-                .map(|(p, q)| Value::Number(lerp(p.as_f64().unwrap_or(f64::NAN), q.as_f64().unwrap_or(f64::NAN))))
-                .collect(),
-        ),
+        // GL JS blends over the lower array, as `zip` does here when the upper one is at
+        // least as long. Strings and a shorter upper array give unusable values in GL JS,
+        // such as `["ANaN"]` or a trailing NaN. Keep the lower stop, as the converted `step`
+        // expression does.
+        ("array", Value::Array(x), Value::Array(y))
+            if x.len() <= y.len()
+                && x.iter().zip(y.iter()).all(|(p, q)| p.as_f64().is_some() && q.as_f64().is_some()) =>
+        {
+            Value::Array(
+                x.iter()
+                    .zip(y.iter())
+                    .map(|(p, q)| Value::Number(lerp(p.as_f64().unwrap(), q.as_f64().unwrap())))
+                    .collect(),
+            )
+        }
         _ => a.clone(),
     }
 }
