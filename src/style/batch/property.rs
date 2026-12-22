@@ -350,12 +350,16 @@ struct RowCache {
 }
 
 impl RowCache {
+    fn clear(&mut self) {
+        self.offsets.clear();
+        self.values.clear();
+        self.seen = 0;
+        self.reused = false;
+    }
+
     fn key(&mut self, changed: bool, tags: &[Option<u32>]) -> Option<RowKey> {
         if changed {
-            self.offsets.clear();
-            self.values.clear();
-            self.seen = 0;
-            self.reused = false;
+            self.clear();
         }
         // Avoid allocations for very short scans and stop probing if the
         // first 16 cached rows had no repeats.

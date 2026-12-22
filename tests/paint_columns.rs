@@ -2,7 +2,8 @@
 
 use ml_style_vm::{
     CanonicalTileId, Environment, Feature, GeometryType, Properties, TagTable, Value,
-    internal_testing::{PaintColumn, PaintMode, write_paint_columns, write_paint_rows},
+    internal_testing::{PaintColumn, PaintMode, PaintScan, write_paint_columns, write_paint_rows},
+    plan::PropertyPlan,
     style::{CompiledLayers, Paint},
 };
 use serde_json::json;
@@ -80,10 +81,10 @@ fn bucket_rows_borrow_geometry_at_the_supplied_tile() {
         .with_geometry_type(GeometryType::LineString)
         .with_geometry(vec![vec![[4096., 4096.], [5000., 4096.]]]);
     let mut width = [[0.]; 1];
+    let env = Environment::at_zoom(1.5);
+    let mut scan = PaintScan::new(&plan, &env);
     for (tile, expected) in [(CanonicalTileId { z: 0, x: 0, y: 0 }, 7.), (CanonicalTileId { z: 1, x: 1, y: 0 }, 2.)] {
-        write_paint_rows(
-            &plan,
-            &Environment::at_zoom(1.5),
+        scan.write(
             Some(tile),
             std::iter::once((&feature, None)),
             PaintMode::Direct,
@@ -178,8 +179,7 @@ fn direct_vm_respects_failed_guards_defaults_and_prepared_colors() {
     }
 }
 
-#[test]
-fn cached_pairs_do_not_cross_tag_tables() {
+fn paired_plan() -> PropertyPlan {
     let (layers, diagnostics) = CompiledLayers::compile(&json!({"layers":[{
         "id":"a", "type":"line", "source":"s", "paint":{
             "line-width":["step",["zoom"],["+",["number",["get","w"]],["match",["get","k"],"A",1,2]],
@@ -189,7 +189,12 @@ fn cached_pairs_do_not_cross_tag_tables() {
         }
     }]}));
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    let plan = layers[0].property_plan([Paint::LineWidth, Paint::LineColor]);
+    layers[0].property_plan([Paint::LineWidth, Paint::LineColor])
+}
+
+#[test]
+fn cached_pairs_do_not_cross_tag_tables() {
+    let plan = paired_plan();
     // The table-local tag IDs are identical. Repeat past the admission
     // threshold of each row cache, then switch tables and return.
     let features = [tagged(3., "A"), tagged(7., "B")];
@@ -217,6 +222,69 @@ fn cached_pairs_do_not_cross_tag_tables() {
     assert_eq!(widths[14], [4., 9.]);
     assert_ne!(colors[4], colors[9]);
     assert_eq!(colors[4], colors[14]);
+}
+
+#[test]
+fn reused_scan_rebinds_dictionaries_and_never_reads_a_previous_buffer() {
+    let plan = paired_plan();
+    let env = Environment::at_zoom(14.);
+    let mut scan = PaintScan::new(&plan, &env);
+    let a = tagged(3., "A");
+    let b = tagged(7., "B");
+    // The third repeated row is the first reusable offset. A second call
+    // with a shorter buffer must neither read that offset nor retain its key.
+    for (feature, n, mode) in [
+        (&a, 6, PaintMode::Direct),
+        (&a, 0, PaintMode::Direct),
+        (&a, 1, PaintMode::Values),
+        (&b, 4, PaintMode::Direct),
+        (&a, 3, PaintMode::Direct),
+        (&a, 1, PaintMode::Direct),
+    ] {
+        let mut widths = vec![[f64::NAN; 2]; n];
+        let mut colors = vec![[[f64::NAN; 4]; 2]; n];
+        scan.write(
+            None,
+            std::iter::repeat_n((feature, None), n),
+            mode,
+            &mut [PaintColumn::Number(&mut widths), PaintColumn::Color(&mut colors)],
+        );
+        for end in 0..2 {
+            let mut reference = plan.scan(&Environment::at_zoom(14. + end as f64));
+            let row = reference.evaluate(feature);
+            for i in 0..n {
+                assert_eq!(widths[i][end], row[0].as_f64().unwrap());
+                assert_eq!(colors[i][end], row[1].as_color().unwrap().premultiplied_rgba());
+            }
+        }
+    }
+}
+
+#[test]
+fn reused_scan_applies_each_buckets_state_to_shared_outputs() {
+    let (layers, errors) = CompiledLayers::compile(&json!({"layers":[{
+        "id":"a","type":"line","source":"s","paint":{
+            "line-width":["+",["number",["get","w"]],["number",["feature-state","delta"],0]]
+        }
+    }]}));
+    assert!(errors.is_empty(), "{errors:?}");
+    let plan = layers[0].property_plan([Paint::LineWidth, Paint::LineWidth]);
+    let env = Environment::at_zoom(14.);
+    let mut scan = PaintScan::new(&plan, &env);
+    let feature = tagged(3., "A");
+    for delta in [Some(1.), None, Some(2.)] {
+        let state = delta.map(|n| ml_style_vm::Object::from_iter([("delta".into(), Value::Number(n))]));
+        let mut first = [[f64::NAN]; 1];
+        let mut second = first;
+        scan.write(
+            None,
+            std::iter::once((&feature, state.as_ref())),
+            PaintMode::Direct,
+            &mut [PaintColumn::Number(&mut first), PaintColumn::Number(&mut second)],
+        );
+        assert_eq!(first, [[3. + delta.unwrap_or(0.)]]);
+        assert_eq!(second, first);
+    }
 }
 
 #[test]
