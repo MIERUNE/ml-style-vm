@@ -1,9 +1,13 @@
-//! Native comparison of matched number and color paint outputs.
+//! Native and Wasm comparison of matched number and color paint outputs.
 //! Run with --release --features internal-testing --example paint_columns -- STYLE.json TILE.mvt
+#[cfg(not(target_arch = "wasm32"))]
 #[path = "../tests/support/allocations.rs"]
 mod allocations;
 #[path = "../benches/support/mvt.rs"]
 mod mvt;
+#[cfg(target_arch = "wasm32")]
+#[path = "paint_columns/wasm.rs"]
+mod wasm;
 
 use ml_style_vm::{
     Environment, Feature, Value,
@@ -11,7 +15,9 @@ use ml_style_vm::{
     plan::{Matcher, PropertyPlan},
     style::Style,
 };
-use std::{fs, hint::black_box, time::Instant};
+use std::hint::black_box;
+#[cfg(not(target_arch = "wasm32"))]
+use std::{fs, time::Instant};
 
 enum Buffer<const N: usize> {
     Number(Vec<[f32; N]>),
@@ -89,7 +95,16 @@ struct Job<'a, const N: usize> {
     columns: Vec<PaintColumn<'a, N>>,
 }
 
-impl<const N: usize> Job<'_, N> {
+impl<'a, const N: usize> Job<'a, N> {
+    fn new(s: &'a mut Selection<'_, N>) -> Self {
+        Self {
+            plan: &s.plan,
+            features: s.features,
+            ids: &s.ids,
+            columns: s.buffers.iter_mut().map(Buffer::column).collect(),
+        }
+    }
+
     fn scan<const PACK: bool>(&mut self, endpoints: &[Environment<'_>; N]) {
         for (end, env) in endpoints.iter().enumerate() {
             let mut scan = self.plan.scan(env);
@@ -131,22 +146,16 @@ impl<const N: usize> Job<'_, N> {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn median(mut values: Vec<f64>) -> f64 {
     values.sort_by(f64::total_cmp);
     values[values.len() / 2]
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn compare<const N: usize>(style: &Style, tile: &mvt::Input) {
     let mut selected = select::<N>(style, tile);
-    let mut jobs: Vec<_> = selected
-        .iter_mut()
-        .map(|s| Job {
-            plan: &s.plan,
-            features: s.features,
-            ids: &s.ids,
-            columns: s.buffers.iter_mut().map(Buffer::column).collect(),
-        })
-        .collect();
+    let mut jobs: Vec<_> = selected.iter_mut().map(Job::new).collect();
     let endpoints = std::array::from_fn(|i| Environment::at_zoom(tile.zoom + i as f64));
     let mut outputs = 0;
     let mut bytes = 0;
@@ -197,6 +206,10 @@ fn compare<const N: usize>(style: &Style, tile: &mvt::Input) {
     );
 }
 
+#[cfg(target_arch = "wasm32")]
+fn main() {}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn main() {
     let args: Vec<_> = std::env::args().collect();
     assert_eq!(args.len(), 3, "expected STYLE.json TILE.mvt");

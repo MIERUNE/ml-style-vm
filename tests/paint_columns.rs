@@ -1,8 +1,8 @@
 #![cfg(feature = "internal-testing")]
 
 use ml_style_vm::{
-    Environment, Feature, Properties, TagTable, Value,
-    internal_testing::{PaintColumn, write_paint_columns},
+    CanonicalTileId, Environment, Feature, GeometryType, Properties, TagTable, Value,
+    internal_testing::{PaintColumn, write_paint_columns, write_paint_rows},
     style::{CompiledLayers, Paint},
 };
 use serde_json::json;
@@ -65,6 +65,68 @@ fn both_endpoints_match_scans_across_dictionaries_and_state_changes() {
             assert_eq!(opacity[row][end], values[3].as_f64().unwrap() as f32);
         }
     }
+}
+
+#[test]
+fn bucket_rows_borrow_geometry_at_the_supplied_tile() {
+    let (layers, diagnostics) = CompiledLayers::compile(&json!({"layers":[{
+        "id":"roads", "type":"line", "source":"s", "paint":{
+            "line-width":["case", ["<", ["distance", {"type":"Point","coordinates":[0,0]}], 1000], 7, 2]
+        }
+    }]}));
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let plan = layers[0].property_plan([Paint::LineWidth]);
+    let feature = Feature::default()
+        .with_geometry_type(GeometryType::LineString)
+        .with_geometry(vec![vec![[4096., 4096.], [5000., 4096.]]]);
+    let mut width = [[0.]; 1];
+    for (tile, expected) in [(CanonicalTileId { z: 0, x: 0, y: 0 }, 7.), (CanonicalTileId { z: 1, x: 1, y: 0 }, 2.)] {
+        write_paint_rows(
+            &plan,
+            &Environment::at_zoom(1.5),
+            Some(tile),
+            std::iter::once((&feature, None)),
+            &mut [PaintColumn::Number(&mut width)],
+        );
+        assert_eq!(width, [[expected]]);
+    }
+}
+
+#[test]
+fn preserve_line_precision_until_the_renderer_applies_opacity() {
+    let (layers, diagnostics) = CompiledLayers::compile(&json!({"layers":[{
+        "id":"a","type":"line","source":"s","paint":{
+            "line-width":["interpolate",["linear"],["zoom"],12,["number",["get","w"],1],16,4.1],
+            "line-opacity":["case",["==",["get","k"],"A"],0.65,0.45],
+            "line-color":["interpolate",["linear"],["number",["get","w"],0],0,"#335577",4,"rgba(170,102,34,0.5)"]
+        }
+    }]}));
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let plan = layers[0].property_plan([Paint::LineWidth, Paint::LineOpacity, Paint::LineColor]);
+    let features = [tagged(1.2, "A"), tagged(2.75, "B"), Feature::default()];
+    let mut width = [[0_f64; 2]; 3];
+    let mut opacity = [[0_f64; 2]; 3];
+    let mut color = [[[0_f64; 4]; 2]; 3];
+    write_paint_rows(
+        &plan,
+        &Environment::at_zoom(14.25),
+        None,
+        features.iter().map(|f| (f, None)),
+        &mut [PaintColumn::Number(&mut width), PaintColumn::Number(&mut opacity), PaintColumn::Color(&mut color)],
+    );
+    for end in 0..2 {
+        let mut scan = plan.scan(&Environment::at_zoom(14.25 + end as f64));
+        for (i, f) in features.iter().enumerate() {
+            let expected = scan.evaluate(f);
+            assert_eq!(width[i][end].to_bits(), expected[0].as_f64().unwrap().to_bits());
+            assert_eq!(opacity[i][end].to_bits(), expected[1].as_f64().unwrap().to_bits());
+            assert_eq!(
+                color[i][end].map(f64::to_bits),
+                expected[2].as_color().unwrap().premultiplied_rgba().map(f64::to_bits)
+            );
+        }
+    }
+    assert_ne!(opacity[0][0], f64::from(opacity[0][0] as f32));
 }
 
 #[test]

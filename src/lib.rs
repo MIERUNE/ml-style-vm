@@ -124,7 +124,9 @@ pub mod internal_testing {
         tile_inputs::STRATEGY,
     };
     #[cfg(feature = "internal-testing")]
-    pub use crate::style::batch::property::columns::{PaintColumn, write_paint_columns};
+    pub use crate::style::batch::property::columns::{
+        PaintColumn, PaintComponent, write_paint_columns, write_paint_rows,
+    };
 }
 mod compound;
 mod convert;

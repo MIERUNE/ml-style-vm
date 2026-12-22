@@ -1,17 +1,36 @@
 //! Experiment for matched paint rows. Only built with internal-testing.
 use super::{Environment, EvalContext, Feature, MAX_ROWS, Output, PropertyPlan, PropertyRows, RowCache, Value};
-use crate::Object;
+use crate::{CanonicalTileId, Object};
 use alloc::sync::Arc;
 
-/// One caller-owned column. Each row holds either z or the pair (z, z + 1).
-pub enum PaintColumn<'a, const N: usize> {
-    /// One numeric paint value per zoom endpoint, in selection order.
-    Number(&'a mut [[f32; N]]),
-    /// Premultiplied sRGB channels followed by alpha.
-    Color(&'a mut [[[f32; 4]; N]]),
+/// Component precision of caller-owned paint buffers.
+pub trait PaintComponent: Copy {
+    /// Convert at the consumer's precision boundary.
+    fn from_paint(value: f64) -> Self;
 }
 
-impl<const N: usize> PaintColumn<'_, N> {
+impl PaintComponent for f32 {
+    fn from_paint(value: f64) -> Self {
+        value as f32
+    }
+}
+
+impl PaintComponent for f64 {
+    fn from_paint(value: f64) -> Self {
+        value
+    }
+}
+
+/// One caller-owned column. Each row holds either z or the pair (z, z + 1).
+/// Keep f64 if the consumer applies opacity or computes geometry before rounding.
+pub enum PaintColumn<'a, const N: usize, T = f32> {
+    /// One numeric paint value per zoom endpoint, in selection order.
+    Number(&'a mut [[T; N]]),
+    /// Premultiplied sRGB channels followed by alpha.
+    Color(&'a mut [[[T; 4]; N]]),
+}
+
+impl<const N: usize, T: PaintComponent> PaintColumn<'_, N, T> {
     fn len(&self) -> usize {
         match self {
             Self::Number(rows) => rows.len(),
@@ -21,9 +40,9 @@ impl<const N: usize> PaintColumn<'_, N> {
 
     fn write(&mut self, row: usize, end: usize, value: &Value) {
         match self {
-            Self::Number(rows) => rows[row][end] = value.as_f64().expect("numeric paint") as f32,
+            Self::Number(rows) => rows[row][end] = T::from_paint(value.as_f64().expect("numeric paint")),
             Self::Color(rows) => {
-                rows[row][end] = value.as_color().expect("color paint").premultiplied_rgba().map(|v| v as f32);
+                rows[row][end] = value.as_color().expect("color paint").premultiplied_rgba().map(T::from_paint);
             }
         }
     }
@@ -48,20 +67,34 @@ pub fn write_paint_columns<'a, const N: usize>(
     mut state: impl FnMut(usize) -> Option<&'a Object>,
     columns: &mut [PaintColumn<'_, N>],
 ) {
+    let rows = indices.iter().map(|&id| (&features[id], state(id)));
+    write_paint_rows(plan, env, None, rows, columns);
+}
+
+/// Evaluate already selected features held in a renderer bucket. Each row
+/// borrows the feature and any state, and geometry uses the supplied fallback tile.
+/// As in [`write_paint_columns`], the output buffers must match the plan and row count.
+pub fn write_paint_rows<'a, const N: usize, T: PaintComponent>(
+    plan: &PropertyPlan,
+    env: &Environment<'_>,
+    tile: Option<CanonicalTileId>,
+    rows: impl ExactSizeIterator<Item = (&'a Feature, Option<&'a Object>)>,
+    columns: &mut [PaintColumn<'_, N, T>],
+) {
     assert!(matches!(N, 1 | 2) && env.globals.zoom.is_finite());
     assert_eq!(columns.len(), plan.output_count());
-    assert!(columns.iter().all(|column| column.len() == indices.len()));
-    if indices.is_empty() || columns.is_empty() {
+    assert!(columns.iter().all(|column| column.len() == rows.len()));
+    if rows.len() == 0 || columns.is_empty() {
         return;
     }
     let z = env.globals.zoom;
     let mut endpoints: [_; N] = core::array::from_fn(|i| plan.scan_with_width(z + i as f64, 0));
     let mut ctx = env.context();
+    ctx.canonical = tile;
     let mut cache = RowCache::default();
-    for (row, &id) in indices.iter().enumerate() {
-        let feature = &features[id];
+    for (row, (feature, state)) in rows.enumerate() {
         ctx.set_feature(feature);
-        ctx.set_feature_state(state(id));
+        ctx.set_feature_state(state);
 
         // Property slots are plan-wide. The prepared bytecode bindings and
         // cached results are zoom-specific, so keep those separate.
@@ -108,13 +141,13 @@ pub fn write_paint_columns<'a, const N: usize>(
 
 impl PropertyRows<'_> {
     // Consume each result immediately, without staging a row of Values.
-    fn write_columns<const N: usize>(
+    fn write_columns<const N: usize, T: PaintComponent>(
         &mut self,
         ctx: &EvalContext<'_>,
         bound: bool,
         row: usize,
         end: usize,
-        columns: &mut [PaintColumn<'_, N>],
+        columns: &mut [PaintColumn<'_, N, T>],
     ) {
         for (column, &output) in columns.iter_mut().zip(&self.plan.outputs) {
             let i = match output {
