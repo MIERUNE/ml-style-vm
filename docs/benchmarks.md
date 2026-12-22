@@ -407,3 +407,12 @@ and rereading rows after a dashed use. With `WORKER_PEAK=1` and
 `node --expose-gc` this also samples the feature with the highest live
 point count. The reference checks include atlas pixels and both zoom
 directions of each dash buffer.
+
+Use [`--bounded`](measurements/worker-bounded.md) to compare streaming with
+unlimited reuse, caching rows as they fit and giving longer rows priority.
+`WORKER_CACHE_POINTS` sets the number of projected points the two bounded
+caches may retain across all source layers of one tile. The default is
+2,048. Set it to zero to reload every row. The report separates retained
+points from the total number of points decoded during the traversal.
+Add `WORKER_PEAK=1` and `node --expose-gc` to include the current feature
+in the live point count and sample JS heap.

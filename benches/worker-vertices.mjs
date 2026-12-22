@@ -4,18 +4,23 @@ import {strict as assert} from 'node:assert';
 import {readFileSync} from 'node:fs';
 import {buildBenchmark} from './support/build.ts';
 import {GeometryPeak} from './support/worker-peak.mjs';
+import {PointCache, replayCache} from './support/worker-cache.mjs';
 import {decodeTile, derefLayers, load, requireGL, workerModule} from '../scripts/worker-gl-js.mjs';
 
-const experiment = ['--pipeline', '--cache', '--dashes'].indexOf(process.argv[2]) + 1;
+const experiment = ['--pipeline', '--cache', '--dashes', '--bounded'].indexOf(process.argv[2]) + 1;
+const bounded = experiment === 4;
+const budget = process.env.WORKER_CACHE_POINTS ?? '2048';
+const pointBudget = bounded ? Number(budget) : undefined;
+if (bounded) assert(budget.trim() && Number.isSafeInteger(pointBudget) && pointBudget >= 0, 'Invalid WORKER_CACHE_POINTS');
 const profileHeap = process.env.WORKER_HEAP === '1';
 const profilePeak = process.env.WORKER_PEAK === '1';
 const profileTransfer = process.env.WORKER_TRANSFER === '1';
-if (profilePeak) assert(experiment >= 2, 'WORKER_PEAK requires --cache or --dashes');
+if (profilePeak) assert(experiment >= 2, 'WORKER_PEAK requires --cache, --dashes or --bounded');
 if (profileTransfer) assert(experiment === 2, 'WORKER_TRANSFER requires --cache');
 if (profilePeak) assert(global.gc, 'WORKER_PEAK=1 requires node --expose-gc');
 if (profileHeap) assert(global.gc, 'WORKER_HEAP=1 requires node --expose-gc');
 const [styleFile, ...files] = process.argv.slice(experiment ? 3 : 2);
-assert(files.length, 'Usage: node benches/worker-vertices.mjs [--pipeline|--cache|--dashes] STYLE.json Z14.mvt ...');
+assert(files.length, 'Usage: node benches/worker-vertices.mjs [--pipeline|--cache|--dashes|--bounded] STYLE.json Z14.mvt ...');
 const {VectorTileFeature} = requireGL('@mapbox/vector-tile');
 const {PbfReader} = requireGL('pbf');
 const warmup = Number(process.env.WARMUP ?? 4);
@@ -76,9 +81,10 @@ const dashBinder = (bucket, layer) => bucket.programConfigurations.get(layer.id)
 const perLayer = (id, key) => id + '/' + key;
 const stages = ['decode', 'select', 'geometry', 'paint', 'total'];
 // Keep these indices in sync with Mode in worker_vertices.rs.
-const modes = ['fresh', 'reuse', 'shared', 'direct', 'lastUse', 'stream', 'reread'];
+const modes = ['fresh', 'reuse', 'shared', 'direct', 'lastUse', 'stream', 'reread', 'firstFit', 'longest'];
 const variants = [
     ['fresh', 'reuse'], ['reuse', 'shared', 'direct'], ['reuse', 'direct', 'lastUse'], ['lastUse', 'stream', 'reread'],
+    ['stream', 'firstFit', 'longest'],
 ][experiment];
 const times = Object.fromEntries(variants.map(k => [k, []]));
 const allocations = Object.fromEntries(variants.map(k => [k, {}]));
@@ -86,16 +92,19 @@ const heap = {};
 const peaks = {};
 // In the streaming modes even the largest line may live for just one
 // iteration. Locate the peak during verification and sample it on replay.
-const peakVisits = profilePeak && experiment === 3 ? Object.fromEntries(variants.map(k => [k, []])) : undefined;
+const peakVisits = profilePeak && experiment >= 3 ? Object.fromEntries(variants.map(k => [k, []])) : undefined;
 let peakSamples, peak, payloads, payload;
 let samples, indexBytes;
 const empty = [];
 let rows, pbf, direct, output, checking, expected, columns, last, counts, baseline;
 let loads, expectedLoads, originalRows;
 let directLoads = experiment === 1 || experiment === 2 ? 0 : undefined;
-let active, lastUse, cached;
-const geometryLoads = experiment === 3 ? {lastUse: 0, stream: 0, reread: 0} : undefined;
-const peakCachedRows = experiment === 3 ? {...geometryLoads} : experiment === 2 ? {direct: 0, lastUse: 0} : undefined;
+let active, lastUse, cached, pointCache, expectedCache;
+const counters = () => Object.fromEntries(variants.map(k => [k, 0]));
+const geometryLoads = experiment >= 3 ? counters() : undefined;
+const peakCachedRows = experiment >= 3 ? counters() : experiment === 2 ? {direct: 0, lastUse: 0} : undefined;
+const pointLoads = bounded ? counters() : undefined;
+const peakCachedPoints = bounded ? counters() : undefined;
 
 function snapshot() {
     global.gc();
@@ -185,6 +194,7 @@ function reference(rows) {
     // Replay the independent GL JS ranges in guest bucket order. A row
     // survives until the next hit unless a dashed bucket discards it.
     const resident = new Set();
+    const visits = bounded ? [] : undefined;
     loads = expectedLoads = 0;
     for (const layer of layers) {
         const ref = expected.get(layer.id);
@@ -192,11 +202,32 @@ function reference(rows) {
         const features = rows.get(layer['source-layer']);
         for (const [i] of ref.ranges) {
             const row = features[i];
+            if (bounded) {
+                visits.push(row);
+                continue;
+            }
             if (!resident.has(row)) expectedLoads++;
             if (active === 'reread' && ref.atlas) resident.delete(row);
             else resident.add(row);
         }
     }
+    if (bounded) {
+        expectedCache = replayCache(visits, active, pointBudget);
+        expectedLoads = expectedCache.loads;
+    }
+}
+
+function verifyCache(stats) {
+    const retained = pointCache?.peakPoints ?? peak.streamPeak;
+    assert.deepEqual({loads, pointLoads: peak.loadedPoints, peakCachedPoints: retained, peakPoints: stats.points},
+        expectedCache, active + ' geometry replay');
+    pointLoads[active] += peak.loadedPoints;
+    peakCachedPoints[active] = Math.max(peakCachedPoints[active], retained);
+    if (!pointCache) return;
+    assert(retained <= pointBudget);
+    assert.equal(pointCache.points, 0);
+    assert.equal(pointCache.rows, 0);
+    peakCachedRows[active] = Math.max(peakCachedRows[active], pointCache.peakRows);
 }
 
 const {instance} = await WebAssembly.instantiate(binary, {worker: {
@@ -224,11 +255,12 @@ const {instance} = await WebAssembly.instantiate(binary, {worker: {
     },
     begin(i, mode) {
         active = modes[mode];
-        if (checking && peakVisits) peak = new GeometryPeak(() => 0);
+        if (checking && (peakVisits || bounded)) peak = new GeometryPeak(() => 0);
         if (peakSamples) peak = new GeometryPeak(snapshot, peakVisits?.[active][i]);
+        if (bounded && active !== 'stream') pointCache = new PointCache(pointBudget, active === 'longest', peak);
         if (payloads) payload = [];
         last = i === tiles.length - 1;
-        lastUse = active === 'lastUse' || active === 'stream' || active === 'reread';
+        lastUse = bounded || active === 'lastUse' || active === 'stream' || active === 'reread';
         direct = lastUse || active === 'direct';
         cached = indexBytes = 0;
         const shared = direct || active === 'shared';
@@ -244,22 +276,12 @@ const {instance} = await WebAssembly.instantiate(binary, {worker: {
         // A later memory.grow can detach the guest's buffer. Own the offsets
         // and open just the geometry field when a selected row first appears.
         const spans = new Uint32Array(memory(), ptr, len * 3).slice();
-        const cache = new Array(len);
         const name = layers[i]['source-layer'];
         const attach = n && attributes(dict, n, numbers, count, tags, words, len);
         // Count the exact copies retained on the JS side. V8 accounts for
         // freed backing stores asynchronously across garbage collections.
         if (samples) indexBytes += spans.byteLength + (n ? len * 8 + words * 4 : 0);
-        rows.set(name, (j, final) => {
-            const keep = !lastUse || !final;
-            if (cache[j]) {
-                const feature = cache[j];
-                if (!keep) {
-                    cache[j] = undefined;
-                    if (checking) cached--;
-                }
-                return feature;
-            }
+        function read(j) {
             const k = 3 * j;
             pbf.pos = spans[k];
             const feature = new VectorTileFeature(pbf, spans[k + 1], extent, empty, empty);
@@ -272,6 +294,24 @@ const {instance} = await WebAssembly.instantiate(binary, {worker: {
                     assert.deepEqual(feature.properties, original.properties, name + ' properties');
                 }
             }
+            return feature;
+        }
+        if (pointCache) {
+            rows.set(name, pointCache.layer(len, read));
+            return;
+        }
+        const cache = new Array(len);
+        rows.set(name, (j, final) => {
+            const keep = !lastUse || !final;
+            if (cache[j]) {
+                const feature = cache[j];
+                if (!keep) {
+                    cache[j] = undefined;
+                    if (checking) cached--;
+                }
+                return feature;
+            }
+            const feature = read(j);
             if (keep) {
                 cache[j] = feature;
                 if (checking && peakCachedRows) {
@@ -338,8 +378,10 @@ const {instance} = await WebAssembly.instantiate(binary, {worker: {
     finish() {
         if (peak) {
             const stats = peak.finish(lastUse);
-            if (checking) peakVisits[active].push(peak.peakVisit);
-            else {
+            if (checking) {
+                peakVisits?.[active].push(peak.peakVisit);
+                if (bounded) verifyCache(stats);
+            } else {
                 if (peakVisits) assert.equal(peak.peakVisit, peak.sampleVisit, 'Peak visit changed on replay');
                 peakSamples.push(stats);
             }
@@ -372,7 +414,7 @@ const {instance} = await WebAssembly.instantiate(binary, {worker: {
             rows = pbf = null;
             samples.push({heapUsed: before - snapshot(), indexBytes});
         }
-        rows = output = pbf = originalRows = null;
+        rows = output = pbf = originalRows = pointCache = null;
     },
     allocated(mode, stage, calls, bytes) {
         allocations[modes[mode]][stages[stage]] = {calls, bytes};
@@ -423,10 +465,14 @@ const results = stages.map((name, i) => {
     } else if (experiment === 3) {
         result.streamVsLastUse = delta(values[0], values[1]);
         result.rereadVsStream = delta(values[1], values[2]);
+    } else if (bounded) {
+        result.firstFitVsStream = delta(values[0], values[1]);
+        result.longestVsFirstFit = delta(values[1], values[2]);
     }
     return result;
 });
 console.log(JSON.stringify({tiles: files.length, layers: layers.length, warmup, rounds,
-    ...baseline, directLoads, geometryLoads, peakCachedRows, allocations, msPerTile: results,
+    ...baseline, directLoads, geometryLoads, peakCachedRows, pointBudget, peakCachedPoints, pointLoads,
+    allocations, msPerTile: results,
     retainedInputBytes: profileHeap ? summaries(heap) : undefined,
     geometryPeak: profilePeak ? summaries(peaks) : undefined, workerTransfer}));

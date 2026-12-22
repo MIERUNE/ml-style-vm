@@ -2,9 +2,90 @@ import {strict as assert} from 'node:assert';
 import {execFileSync} from 'node:child_process';
 import {test} from 'node:test';
 import {GeometryPeak} from '../benches/support/worker-peak.mjs';
+import {PointCache, replayCache} from '../benches/support/worker-cache.mjs';
 import {measureTransfer} from '../benches/support/worker-transfer.mjs';
 
 const live = process.env.ML_GL_JS_ROOT && process.env.ML_STYLE_SPEC;
+
+test('one point budget covers all layers and admits longer multipart rows atomically', () => {
+    const cache = new PointCache(10, true);
+    const a = cache.layer(4, () => ({}));
+    const b = cache.layer(4, () => ({}));
+    const add = (lookup, index, ...sizes) => {
+        const feature = lookup(index, false);
+        feature.geometry = sizes.map(n => new Array(n));
+        lookup.retain(index, feature);
+        return feature;
+    };
+    const short = add(a, 0, 2);
+    const large = add(b, 0, 6);
+    const later = add(a, 1, 2);
+    // A five-point row cannot displace the six-point row. Keep both short rows too.
+    add(a, 2, 5);
+    add(b, 1, 11);
+    assert.equal(cache.points, 10);
+    assert.equal(a(0, false), short);
+    assert.equal(a(1, false), later);
+    assert.equal(b(0, false), large);
+    const longer = add(b, 2, 2, 2);
+    assert.notEqual(a(0, false), short);
+    assert.notEqual(a(1, false), later);
+    assert.equal(b(2, true), longer);
+    assert.equal(b(0, true), large);
+    assert.equal(cache.rows, 0);
+    assert.equal(cache.points, 0);
+    assert.equal(cache.peakPoints, 10);
+});
+
+test('equal costs keep older rows and a final hit frees space', () => {
+    const cache = new PointCache(7, true);
+    const layer = cache.layer(4, () => ({geometry: [new Array(3)]}));
+    const first = layer(0, false), second = layer(1, false);
+    layer.retain(0, first);
+    layer.retain(1, second);
+    layer.retain(2, {geometry: [new Array(4)]});
+    assert.notEqual(layer(1, false), second);
+    assert.equal(layer(0, true), first);
+    const next = layer(3, false);
+    layer.retain(3, next);
+    assert.equal(layer(3, true), next);
+    assert.equal(cache.points, 4);
+    for (const invalid of [-1, 1.2, NaN, Infinity]) assert.throws(() => new PointCache(invalid, true));
+});
+
+test('bounded caches agree with independent replay over repeated visits across layers', () => {
+    const rows = [0, 3, 5, 3, 1, 4, 9, 2].map((n, i) => ({
+        layer: i % 2, index: i >> 1, loadGeometry: () => [new Array(n)],
+    }));
+    const visits = [0, 1, 2, 3, 4, 5, 6, 1, 0, 2, 4, 3, 7, 5, 6, 0, 3, 1, 4, 2].map(i => rows[i]);
+    for (const mode of ['firstFit', 'longest']) {
+        for (let limit = 0; limit <= 27; limit++) {
+            const peak = new GeometryPeak(() => 0);
+            const cache = new PointCache(limit, mode === 'longest', peak);
+            const layers = [0, 1].map(() => cache.layer(4, () => ({})));
+            let loads = 0;
+            for (const [i, row] of visits.entries()) {
+                const final = i === visits.lastIndexOf(row);
+                const lookup = layers[row.layer];
+                const feature = lookup(row.index, final);
+                const fresh = !feature.geometry;
+                if (fresh) {
+                    feature.geometry = row.loadGeometry();
+                    loads++;
+                }
+                peak.load(feature.geometry, fresh, final, false);
+                if (fresh && !final) lookup.retain(row.index, feature);
+                assert(cache.points <= limit);
+                assert.equal(peak.points, cache.points);
+                assert.equal(peak.rows, cache.rows);
+            }
+            const peakPoints = peak.finish(true).points;
+            assert.deepEqual({loads, pointLoads: peak.loadedPoints, peakCachedPoints: cache.peakPoints, peakPoints},
+                replayCache(visits, mode, limit));
+        }
+    }
+    assert.equal(replayCache(visits, 'stream', 0).loads, rows.length);
+});
 
 test('single-use geometry counts while active even with an empty cache', () => {
     function visit(peak) {
@@ -52,14 +133,15 @@ test('Worker delivers every buffer in order and handles sparse tiles', async () 
 const skip = !live && 'Set ML_GL_JS_ROOT and ML_STYLE_SPEC to run the Wasm worker fixture';
 const line = (id, tags, geometry) => ({id, type: 2, tags, geometry});
 
-function run(input, mode, style = 'worker-lines') {
+function run(input, mode, style = 'worker-lines', limit = 4) {
     const profile = mode === '--cache' ? '1' : '0';
     return JSON.parse(execFileSync(process.execPath, [
         '--expose-gc', 'benches/worker-vertices.mjs', ...(mode ? [mode] : []), `tests/compatibility/${style}.json`, '-',
     ], {
         input, encoding: 'utf8',
         env: {...process.env, WARMUP: '0', ROUNDS: '1',
-            WORKER_HEAP: profile, WORKER_PEAK: mode === '--dashes' ? '1' : profile, WORKER_TRANSFER: profile},
+            WORKER_HEAP: profile, WORKER_PEAK: ['--dashes', '--bounded'].includes(mode) ? '1' : profile,
+            WORKER_TRANSFER: profile, WORKER_CACHE_POINTS: String(limit)},
     }));
 }
 
@@ -113,12 +195,26 @@ test('shared MVT inputs preserve dynamic lines, both dash buffers and clipped di
     assert.equal(stream.points.max, 13);
     assert.equal(reread.rows.max, 1);
     assert.equal(reread.points.max, 4);
+    const bounded = run(tile, '--bounded');
+    assert.equal(bounded.pointBudget, 4);
+    assert.deepEqual(bounded.peakCachedPoints, {stream: 13, firstFit: 3, longest: 4});
+    assert.deepEqual(bounded.geometryLoads, {stream: 6, firstFit: 9, longest: 9});
+    assert.deepEqual(bounded.pointLoads, {stream: 18, firstFit: 28, longest: 27});
+    assert.deepEqual(bounded.allocations.firstFit, bounded.allocations.stream);
+    assert.deepEqual(bounded.allocations.longest, bounded.allocations.stream);
+    // The newly loaded geometry coexists with the cache until admission.
+    assert.equal(bounded.geometryPeak.longest.points.max, 7);
+    const zero = run(tile, '--bounded', 'worker-lines', 0);
+    assert.deepEqual(zero.peakCachedPoints, {stream: 13, firstFit: 0, longest: 0});
+    assert.deepEqual(zero.geometryLoads, {stream: 6, firstFit: 10, longest: 10});
+    const full = run(tile, '--bounded', 'worker-lines', 13);
+    assert.deepEqual(full.pointLoads, {stream: 18, firstFit: 18, longest: 18});
     // Seven spans and IDs, two offset tables (6 + 3 entries), eleven tag pairs.
     const copied = 7 * (12 + 8) + (6 + 3) * 4 + 11 * 8;
     assert.equal(cache.retainedInputBytes.reuse.indexBytes.median, 0);
     assert.equal(cache.retainedInputBytes.direct.indexBytes.median, copied);
     assert.equal(cache.retainedInputBytes.lastUse.indexBytes.median, copied);
-    for (const result of [pipeline, cache, dashes, run(tile)]) {
+    for (const result of [pipeline, cache, dashes, bounded, zero, full, run(tile)]) {
         assert.equal(result.buckets, 3);
         assert.equal(result.ranges, 10);
         assert.equal(result.clips, 1);
@@ -150,4 +246,8 @@ test('streamed dashes preserve atlas order across empty ranges and share later s
     assert.equal(mixed.dashBytes, 1024);
     assert.deepEqual(mixed.geometryLoads, {lastUse: 3, stream: 3, reread: 6});
     assert.equal(mixed.peakCachedRows.reread, 3);
+    const bounded = run(tile, '--bounded', 'worker-dash-order', 2);
+    assert.deepEqual(bounded.geometryLoads, {stream: 3, firstFit: 7, longest: 7});
+    assert.equal(bounded.dashBytes, mixed.dashBytes);
+    assert.equal(bounded.vertices, mixed.vertices);
 });
