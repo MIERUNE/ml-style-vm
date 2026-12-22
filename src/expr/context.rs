@@ -84,9 +84,9 @@ pub struct Environment<'a> {
     /// Image names used when no lookup callback is supplied.
     pub available_images: Option<&'a [String]>,
     /// Query an existing sprite dictionary. Takes precedence over `available_images`.
-    pub image_lookup: Option<&'a dyn Fn(&str) -> bool>,
+    pub image_lookup: Option<&'a (dyn Fn(&str) -> bool + Sync)>,
     /// Host text shaping support for `is-supported-script`. Defaults to accepting all text.
-    pub supported_script: Option<&'a dyn Fn(&str) -> bool>,
+    pub supported_script: Option<&'a (dyn Fn(&str) -> bool + Sync)>,
 }
 
 impl<'a> Environment<'a> {
@@ -159,14 +159,16 @@ impl<'a> Environment<'a> {
     /// Query an existing sprite dictionary. Takes precedence over the available images.
     /// Each image availability check calls the lookup, including repeated
     /// checks of the same name during a batch. Skipped branches make no calls.
-    pub fn with_image_lookup(mut self, lookup: &'a dyn Fn(&str) -> bool) -> Self {
+    /// The lookup must be `Sync` so the environment can be shared across threads.
+    pub fn with_image_lookup(mut self, lookup: &'a (dyn Fn(&str) -> bool + Sync)) -> Self {
         self.image_lookup = Some(lookup);
         self
     }
 
     /// Ask the host whether it can render the entire input string legibly.
     /// Without a callback, `is-supported-script` returns true.
-    pub fn with_supported_script(mut self, check: &'a dyn Fn(&str) -> bool) -> Self {
+    /// The callback must be `Sync` so the environment can be shared across threads.
+    pub fn with_supported_script(mut self, check: &'a (dyn Fn(&str) -> bool + Sync)) -> Self {
         self.supported_script = Some(check);
         self
     }
@@ -380,14 +382,14 @@ impl<'a> EvalContext<'a> {
     /// Query an existing sprite dictionary. Takes precedence over the available images.
     /// Each image availability check calls the lookup, including repeated
     /// checks of the same name during a batch. Skipped branches make no calls.
-    pub fn with_image_lookup(mut self, lookup: &'a dyn Fn(&str) -> bool) -> Self {
+    pub fn with_image_lookup(mut self, lookup: &'a (dyn Fn(&str) -> bool + Sync)) -> Self {
         self.environment.image_lookup = Some(lookup);
         self
     }
 
     /// Ask the host whether it can render the entire input string legibly.
     /// Without a callback, `is-supported-script` returns true.
-    pub fn with_supported_script(mut self, check: &'a dyn Fn(&str) -> bool) -> Self {
+    pub fn with_supported_script(mut self, check: &'a (dyn Fn(&str) -> bool + Sync)) -> Self {
         self.environment.supported_script = Some(check);
         self
     }

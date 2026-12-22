@@ -520,7 +520,7 @@ impl NonInterferenceHarness {
             .with_distance_from_camera(if p(D::DISTANCE_FROM_CAMERA) { 2.5 } else { 0.5 })
             .with_global_state(if p(D::GLOBAL_STATE) { self.global_b.clone() } else { self.global_a.clone() });
 
-        let script_fn: &dyn Fn(&str) -> bool = if p(D::SUPPORTED_SCRIPT) { &|_| false } else { &|_| true };
+        let script_fn: &(dyn Fn(&str) -> bool + Sync) = if p(D::SUPPORTED_SCRIPT) { &|_| false } else { &|_| true };
         let env = Environment::new(globals)
             .with_available_images(if p(D::AVAILABLE_IMAGES) { &self.images_b } else { &self.images_a })
             .with_supported_script(script_fn);

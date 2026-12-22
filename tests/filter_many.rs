@@ -179,11 +179,12 @@ fn image_availability_can_change_between_rows() {
         filters([json!(["==", ["to-string", ["coalesce", ["image", "first"], ["image", "fallback"]]], "first"])]);
     let plan = FilterPlan::new(&[filter]);
     let features = features(vec![Value::Number(1.)], 64);
-    let available = std::cell::Cell::new(false);
+    let available = std::sync::atomic::AtomicBool::new(false);
     let lookup = |name: &str| {
         if name == "first" {
-            available.set(!available.get());
-            available.get()
+            available
+                .store(!available.load(std::sync::atomic::Ordering::Relaxed), std::sync::atomic::Ordering::Relaxed);
+            available.load(std::sync::atomic::Ordering::Relaxed)
         } else {
             name == "fallback"
         }
@@ -229,20 +230,20 @@ fn image_lookups_before_a_rejection_are_observable_by_later_filters() {
     let test = json!(["==", ["to-string", ["coalesce", ["image", "first"], ["image", "fallback"]]], "first"]);
     let expressions = filters([json!(["all", test, false]), test]);
     let plan = FilterPlan::new(&expressions);
-    let calls = std::cell::Cell::new(0);
+    let calls = std::sync::atomic::AtomicUsize::new(0);
     let lookup = |name: &str| {
         if name != "first" {
             return true;
         }
-        calls.set(calls.get() + 1);
-        calls.get() == 1
+        calls.store(calls.load(std::sync::atomic::Ordering::Relaxed) + 1, std::sync::atomic::Ordering::Relaxed);
+        calls.load(std::sync::atomic::Ordering::Relaxed) == 1
     };
     let f = Feature::default();
     let ctx = EvalContext::new(&f).with_image_lookup(&lookup);
     let mut row = [false; 2];
     plan.evaluate(&ctx, &mut row);
     assert_eq!(row, [false, false]);
-    assert_eq!(calls.get(), 2);
+    assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 2);
 }
 
 #[test]
@@ -321,16 +322,16 @@ fn script_support_is_checked_on_each_matching_path() {
     let plan = FilterPlan::new(&[filter]);
     let mut batch = features(vec![Value::from("दिल्ली")], 64);
     batch.push(Feature::default());
-    let calls = std::cell::Cell::new(0);
+    let calls = std::sync::atomic::AtomicUsize::new(0);
     let check = |text: &str| {
         assert_eq!(text, "दिल्ली");
-        calls.set(calls.get() + 1);
-        calls.get() % 2 == 1
+        calls.store(calls.load(std::sync::atomic::Ordering::Relaxed) + 1, std::sync::atomic::Ordering::Relaxed);
+        calls.load(std::sync::atomic::Ordering::Relaxed) % 2 == 1
     };
     let ctx = EvalContext::default().with_supported_script(&check);
     let mut rows = [false; 65];
     plan.evaluate_many(&ctx, &batch, &mut rows);
-    assert_eq!(calls.get(), 64);
+    assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 64);
     assert_eq!(rows, std::array::from_fn(|i| i < 64 && i % 2 == 0));
     plan.evaluate_many(&EvalContext::default(), &batch, &mut rows);
     assert_eq!(rows, std::array::from_fn(|i| i < 64));
@@ -352,15 +353,15 @@ fn interleaved_masks_keep_row_positions_and_image_order() {
     let plan = FilterPlan::new(&expressions);
     let batch = features(vec![Value::Number(1.), Value::Number(33.), Value::Number(69.)], 80);
     check(&plan, &expressions, &batch, 14.);
-    let calls = std::cell::RefCell::new(Vec::new());
+    let calls = std::sync::Mutex::new(Vec::new());
     let lookup = |name: &str| {
-        calls.borrow_mut().push(name.to_owned());
+        calls.lock().unwrap().push(name.to_owned());
         true
     };
     let ctx = EvalContext::new(&batch[0]).with_image_lookup(&lookup);
     let mut row = vec![false; expressions.len()];
     plan.evaluate(&ctx, &mut row);
-    assert_eq!(*calls.borrow(), ["z", "a", "last"]);
+    assert_eq!(*calls.lock().unwrap(), ["z", "a", "last"]);
     assert!(row[0] && row[45] && row[72]);
     assert!(!row[2]);
 }

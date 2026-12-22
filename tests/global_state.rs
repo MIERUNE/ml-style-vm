@@ -75,17 +75,17 @@ fn style_respects_state_overrides_and_live_image_lookups() {
         "id":"icons","type":"symbol","layout":{"icon-image":["image",["string",["global-state","icon"]]]}
     }]});
     let doc = ml_style_vm::style::Style::parse_lenient(style);
-    let available = std::cell::Cell::new(false);
+    let available = std::sync::atomic::AtomicBool::new(false);
     let lookup = |name: &str| {
         assert_eq!(name, "other");
-        available.get()
+        available.load(std::sync::atomic::Ordering::Relaxed)
     };
     let ctx = EvalContext::at_zoom(12.)
         .with_image_lookup(&lookup)
         .with_global_state(GlobalState::from_values(&json!({"icon":"other"})).unwrap());
     let mut icon = doc.layers()[0].layout("icon-image").scan();
     for expected in [false, true] {
-        available.set(expected);
+        available.store(expected, std::sync::atomic::Ordering::Relaxed);
         let Value::ResolvedImage(image) = icon.evaluate(&ctx) else { panic!() };
         assert_eq!(image.available, expected);
     }

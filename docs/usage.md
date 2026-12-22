@@ -51,6 +51,9 @@ assert_eq!(expr.evaluate(&EvalContext::from(&env)).to_json(), json!(false));
 
 For direct evaluation, `EvalContext::with_supported_script` accepts the same
 callback. If the renderer caches labels, invalidate them when support changes.
+Callbacks for script support and image lookup must be `Sync`, so environments,
+contexts and scans can move between worker threads. Borrow shared data such as
+an image map rather than state behind a `RefCell`.
 
 Set sample inputs (`line_progress`, `heatmap_density`, `elevation` and
 `accumulated`) on the individual context or property scan before each sample.

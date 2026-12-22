@@ -23,9 +23,9 @@ fn verify(plan: &FilterPlan, filters: &[Arc<Expression>], ctx: &mut EvalContext)
 
 #[test]
 fn script_support_receives_each_features_text_in_direct_and_planned_filters() {
-    let asked = std::cell::RefCell::new(Vec::new());
+    let asked = std::sync::Mutex::new(Vec::new());
     let ascii = |text: &str| {
-        asked.borrow_mut().push(text.to_owned());
+        asked.lock().unwrap().push(text.to_owned());
         text.is_ascii()
     };
     let filters = [Arc::new(filter(json!(["is-supported-script", ["get", "name"]])))];
@@ -38,7 +38,7 @@ fn script_support_receives_each_features_text_in_direct_and_planned_filters() {
         plan.evaluate(&ctx, &mut out);
         assert_eq!(out, [expected]);
     }
-    assert_eq!(*asked.borrow(), ["Tokyo", "Tokyo", "東京", "東京"]);
+    assert_eq!(*asked.lock().unwrap(), ["Tokyo", "Tokyo", "東京", "東京"]);
 }
 
 #[test]
