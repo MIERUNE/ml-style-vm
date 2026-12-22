@@ -11,7 +11,18 @@ including sparse tiles. The test retains the compiled groups across tiles.
 The [line paint check](../measurements/worker-tiles.md#line-paint-attributes)
 also compares six properties per ordered hit and across [sorted GL JS line
 vertex ranges](../measurements/worker-tiles.md#line-bucket-vertex-ranges).
-A shared line fixture covers sparse state edits against full evaluation.
+The [fill check](../measurements/worker-tiles.md#fill-bucket-vertex-ranges)
+adds three properties, outline fallback and a building sort test. Both
+bucket fixtures cover sparse state edits against full evaluation.
+
+The [vertex benchmark](../measurements/worker-vertices.md) measures three
+processes per style with persistent filter groups, GL JS geometry and
+Wasm paint buffers copied to JS. It checks both scan lifetimes against
+the original GL JS buckets before timing. The [shared decoder measurement](../measurements/worker-pipeline.md)
+covers the same output with one pass over selected feature tags and one
+coordinate load per distinct source row. The [line and cache experiment](../measurements/worker-cache.md)
+adds feature-dependent line layouts, cross-faded dash arrays, clip metadata
+and a measurement of the JS input retained at tile completion.
 
 The [cold filter replay](../measurements/cold-bind/README.md) measures
 initial binding and warm matching separately on a 21-view Americana path.
@@ -27,8 +38,9 @@ on a longer traversal.
   Extend the attribute check to other layer types and cross-faded patterns.
   Check fractional minimum zooms and promoted IDs, and include a complete
   Liberty snapshot.
-- Time a multi-tile traversal with persistent plans. Check warmup convergence
-  across processes and report dispersion.
+- Measure peak memory during tessellation, including pending dashed features.
+  Include worker transfer, a renderer-owned dash atlas and GPU uploads before
+  drawing conclusions about frame time.
 - Confirm redistribution rights and pin fixtures before enabling scheduled CI.
   Keep renderer-wide claims separate from style evaluation measurements.
 

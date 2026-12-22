@@ -40,6 +40,12 @@ unsafe impl GlobalAlloc for Counter {
     }
 }
 
+/// Sample the active request counter without ending the measurement.
+#[cfg(target_arch = "wasm32")]
+pub fn snapshot() -> (usize, usize) {
+    COUNTS.get().unwrap_or_default()
+}
+
 pub fn measure(name: &str, mut f: impl FnMut()) -> (usize, usize) {
     f();
     COUNTS.set(Some((0, 0)));

@@ -1,47 +1,21 @@
 //! One attribute sample per ordered hit. GL JS supplies the actual vertex buffers.
+#[path = "../../benches/support/worker_paint.rs"]
+mod shared;
 use ml_style_vm::{
     Environment, Feature, Value,
-    internal_testing::{PaintColumn, PaintMode, write_paint_rows},
-    style::{Key, Layer, Layout, Paint},
+    internal_testing::{PaintMode, write_paint_rows},
+    style::{Key, Layer},
 };
 use serde_json::{Value as Json, json};
+use shared::{Buffer, Plan};
+pub(super) use shared::{draw_order, input_key};
 use std::collections::BTreeMap;
-
-const PROPERTIES: [Paint; 6] =
-    [Paint::LineWidth, Paint::LineOpacity, Paint::LineGapWidth, Paint::LineOffset, Paint::LineBlur, Paint::LineColor];
-
-// packUint8ToFloat floors and clamps each premultiplied channel before packing.
-// Keep f64 until this step: an earlier f32 conversion can cross a byte boundary.
-fn pack([r, g, b, a]: [f64; 4]) -> [u32; 2] {
-    assert!([r, g, b, a].into_iter().all(f64::is_finite), "invalid color or unwritten row");
-    let byte = |v: f64| (255. * v).floor().clamp(0., 255.) as u32;
-    let pair = |x, y| ((256 * byte(x) + byte(y)) as f32).to_bits();
-    [pair(r, g), pair(b, a)]
-}
 
 type Columns = BTreeMap<&'static str, Json>;
 
-pub(super) fn draw_order(layer: &Layer, env: &Environment, features: &[Feature], hits: &[usize]) -> Vec<usize> {
-    let key = layer.layout(Layout::LineSortKey);
-    assert!(!key.needs_geometry(), "{} line-sort-key needs coordinates", layer.id());
-    if key.is_feature_constant() {
-        return hits.to_vec();
-    }
-    let mut rows: Vec<_> = hits
-        .iter()
-        .map(|&i| {
-            let rank = key.evaluate(&env.context().with_feature(&features[i])).as_f64().unwrap();
-            (i, rank)
-        })
-        .collect();
-    // Like Array.sort, retain tile order for ties, including signed zero.
-    rows.sort_by(|a, b| a.1.partial_cmp(&b.1).expect("finite line-sort-key"));
-    rows.into_iter().map(|(i, _)| i).collect()
-}
-
 pub(super) fn check_order(order: &Json, ranges: &Json, label: &str) {
     let layers = order.as_object().unwrap();
-    assert_eq!(layers.len(), ranges.as_object().unwrap().len(), "{label} layers with line ranges");
+    assert_eq!(layers.len(), ranges.as_object().unwrap().len(), "{label} layers with vertex ranges");
     for (id, rows) in layers {
         let spans = ranges[id].as_array().unwrap_or_else(|| panic!("{label} missing ranges for {id}"));
         let rows = rows.as_array().unwrap();
@@ -68,34 +42,11 @@ fn write<const N: usize>(
     states: &[Value],
     out: &mut Columns,
 ) {
-    let keys: Vec<_> = PROPERTIES
-        .into_iter()
-        .filter(|&key| {
-            let p = layer.paint(key);
-            assert!(!p.needs_geometry(), "{} {} needs coordinates", layer.id(), key.name());
-            !p.is_feature_constant() && p.is_zoom_constant() == (N == 1)
-        })
-        .collect();
-    if keys.is_empty() {
-        return;
-    }
-    let plan = layer.property_plan(keys.iter().copied());
-    let mut buffers: Vec<_> = keys
-        .iter()
-        .map(|key| match key {
-            Paint::LineColor => Buffer::Color(vec![[[f64::NAN; 4]; N]; hits.len()]),
-            _ => Buffer::Number(vec![[f64::NAN; N]; hits.len()]),
-        })
-        .collect();
-    let mut columns: Vec<_> = buffers
-        .iter_mut()
-        .map(|buffer| match buffer {
-            Buffer::Number(v) => PaintColumn::Number(v),
-            Buffer::Color(v) => PaintColumn::Color(v),
-        })
-        .collect();
+    let Some(plan) = Plan::<N>::new(layer) else { return };
+    let mut buffers = plan.buffers(hits.len());
+    let mut columns: Vec<_> = buffers.iter_mut().map(Buffer::column).collect();
     write_paint_rows(
-        &plan,
+        &plan.properties,
         &Environment::at_zoom(zoom),
         None,
         hits.iter().map(|&i| (&features[i], states.get(i).and_then(Value::as_object))),
@@ -103,24 +54,15 @@ fn write<const N: usize>(
         &mut columns,
     );
     let kind = if N == 1 { "source" } else { "composite" };
-    for (key, buffer) in keys.into_iter().zip(buffers) {
-        let bits: Vec<_> = match buffer {
-            Buffer::Number(v) => v.into_iter().flatten().map(|x| (x as f32).to_bits()).collect(),
-            Buffer::Color(v) => v.into_iter().flatten().flat_map(pack).collect(),
-        };
-        out.insert(key.name(), json!({"kind":kind, "bits":bits}));
+    for (key, buffer) in plan.keys.into_iter().zip(buffers) {
+        out.insert(key.name(), json!({"kind":kind, "bits":buffer.bits()}));
     }
-}
-
-enum Buffer<const N: usize> {
-    Number(Vec<[f64; N]>),
-    Color(Vec<[[f64; 4]; N]>),
 }
 
 pub(super) fn compare(actual: &Json, expected: &Json, label: &str) {
     let a = actual.as_object().unwrap();
     let b = expected.as_object().unwrap();
-    assert_eq!(a.len(), b.len(), "{label} dynamic line layers");
+    assert_eq!(a.len(), b.len(), "{label} dynamic paint layers");
     for (id, columns) in b {
         let got = a.get(id).unwrap_or_else(|| panic!("{label} missing paint for {id}")).as_object().unwrap();
         let want = columns.as_object().unwrap();
@@ -132,7 +74,7 @@ pub(super) fn compare(actual: &Json, expected: &Json, label: &str) {
             let expected = column["bits"].as_array().unwrap();
             assert_eq!(actual.len(), expected.len(), "{label} {id} {key} attribute length");
             let endpoints = if column["kind"] == "source" { 1 } else { 2 };
-            let channels = if key == "line-color" { 2 } else { 1 };
+            let channels = if key.ends_with("-color") { 2 } else { 1 };
             for (i, (a, b)) in actual.iter().zip(expected).enumerate() {
                 let row = i / channels / endpoints;
                 let end = i / channels % endpoints;
@@ -143,6 +85,12 @@ pub(super) fn compare(actual: &Json, expected: &Json, label: &str) {
 }
 
 pub(super) fn report(tiles: &[Json]) {
+    for kind in ["line", "fill"] {
+        report_type(tiles, kind);
+    }
+}
+
+fn report_type(tiles: &[Json], kind: &str) {
     let mut layers = 0;
     let mut columns = 0;
     let mut words = 0;
@@ -154,18 +102,22 @@ pub(super) fn report(tiles: &[Json]) {
     let mut sorted = 0;
     for tile in tiles {
         for (id, layer) in tile["paint"].as_object().unwrap() {
+            let columns_by_key = layer.as_object().unwrap();
+            if !columns_by_key.keys().any(|key| key.starts_with(kind)) {
+                continue;
+            }
             layers += 1;
             let spans = tile["ranges"][id].as_array().unwrap();
             ranges += spans.len();
             let count = spans.last().unwrap()[1].as_u64().unwrap() as usize;
             vertices += count;
             sorted += usize::from(!spans.iter().map(|s| s[0].as_u64().unwrap()).is_sorted());
-            for (key, column) in layer.as_object().unwrap() {
+            for (key, column) in columns_by_key {
                 columns += 1;
                 let len = column["bits"].as_array().unwrap().len();
                 words += len;
                 vertex_words += count * (len / spans.len());
-                let samples = if key == "line-color" { len / 2 } else { len };
+                let samples = if key.ends_with("-color") { len / 2 } else { len };
                 match column["kind"].as_str().unwrap() {
                     "source" => source += samples,
                     "composite" => composite += samples / 2,
@@ -175,7 +127,7 @@ pub(super) fn report(tiles: &[Json]) {
         }
     }
     println!(
-        "line_paint: layers={layers} columns={columns} source_rows={source} composite_rows={composite} words={words}"
+        "{kind}_paint: layers={layers} columns={columns} source_rows={source} composite_rows={composite} words={words}"
     );
-    println!("line_buckets: reordered={sorted} ranges={ranges} vertices={vertices} words={vertex_words}");
+    println!("{kind}_buckets: reordered={sorted} ranges={ranges} vertices={vertices} words={vertex_words}");
 }

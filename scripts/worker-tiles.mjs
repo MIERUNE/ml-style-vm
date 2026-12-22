@@ -1,43 +1,16 @@
 // Run from the repository root with a built GL JS checkout and its dev dependencies.
 // --line-paint also checks line attributes before sorting or geometry work.
-// --line-buckets adds real vertex ranges, or replays state changes with --fixture.
+// --buckets checks line and fill ranges. Select a single bucket type for a state fixture.
 import {ok, strictEqual} from 'node:assert';
 import {readFileSync} from 'node:fs';
-import {createRequire} from 'node:module';
-import {resolve} from 'node:path';
-import {pathToFileURL} from 'node:url';
+import {decodeTile, derefLayers, load, requireGL, workerModule} from './worker-gl-js.mjs';
 
-const {ML_GL_JS_ROOT: root, ML_STYLE_SPEC: spec} = process.env;
-ok(root && spec, 'Set ML_GL_JS_ROOT and ML_STYLE_SPEC');
-const load = path => JSON.parse(readFileSync(path, 'utf8'));
-strictEqual(load(resolve(spec, 'package.json')).version, load('reference/style-spec.json').version);
-const requireGL = createRequire(resolve(root, 'package.json'));
-const {VectorTile} = requireGL('@mapbox/vector-tile');
-const {PbfReader} = requireGL('pbf');
-const {rolldown} = await import(pathToFileURL(requireGL.resolve('rolldown')));
-const specModule = resolve(spec, 'dist/index.mjs');
-const {derefLayers} = await import(pathToFileURL(specModule));
-const buckets = process.argv[2] === '--line-buckets';
-const paint = buckets || process.argv[2] === '--line-paint';
+const mode = process.argv[2];
+const buckets = ['--buckets', '--line-buckets', '--fill-buckets'].includes(mode);
+const paint = buckets || mode === '--line-paint';
+const types = mode === '--buckets' ? ['line', 'fill'] : [mode === '--fill-buckets' ? 'fill' : 'line'];
 
-// Bundle the worker's real TypeScript implementation, including generated
-// property tables. Resolve its Style Spec imports to the same pinned package.
-const bundle = await rolldown({
-    input: buckets ? 'scripts/worker-line-buckets.mjs' :
-        paint ? 'scripts/worker-line-paint.mjs' : resolve(root, 'src/style/style_layer_index.ts'),
-    platform: 'node',
-    resolve: {alias: {'@maplibre/maplibre-gl-style-spec': specModule, 'gl-js': resolve(root, 'src')}},
-    onLog(level, log, forward) {
-        if (log.code !== 'CIRCULAR_DEPENDENCY') forward(level, log);
-    },
-});
-const {output} = await bundle.generate({format: 'es'});
-await bundle.close();
-strictEqual(output.length, 1);
-// Keep assertion messages visible when Node prints a stack from the bundle.
-const code = output[0].code + '\n//# sourceURL=gl-js-worker-bundle.mjs\n';
-const {StyleLayerIndex, linePaint, lineRanges, stateFrames} = await import(
-    'data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
+const {StyleLayerIndex, paintSamples, bucketRanges, stateFrames} = await workerModule({paint, buckets});
 
 function worker(style, source, zoom) {
     ok(Number.isInteger(zoom) && zoom >= 0);
@@ -66,13 +39,13 @@ function worker(style, source, zoom) {
                     if (filter.filter({zoom}, feature)) hits.push(i);
                 }
                 (results[name] ??= []).push({ids: family.map(l => l.id), hits});
-                if (paint && head.type === 'line' && hits.length) {
+                if (paint && types.includes(head.type) && hits.length) {
                     for (const layer of family) {
-                        const values = linePaint(layer, zoom, rows, hits);
+                        const values = paintSamples(layer, zoom, rows, hits);
                         if (Object.keys(values).length) columns[layer.id] = values;
                     }
                     if (buckets && family.some(l => columns[l.id])) {
-                        const spans = lineRanges(family, zoom, rows, hits, columns);
+                        const spans = bucketRanges(family, zoom, rows, hits, columns);
                         for (const layer of family) if (columns[layer.id]) ranges[layer.id] = spans;
                     }
                 }
@@ -85,11 +58,12 @@ function worker(style, source, zoom) {
 
 const [stylePath, source, z, ...files] = process.argv.slice(paint ? 3 : 2);
 if (buckets && stylePath === '--fixture') {
-    const {style, zoom, features, updates} = load('tests/compatibility/line-bucket.json');
+    strictEqual(types.length, 1, 'Choose --line-buckets or --fill-buckets with --fixture');
+    const {style, zoom, features, updates} = load(`tests/compatibility/${types[0]}-bucket.json`);
     const {default: Point} = requireGL('@mapbox/point-geometry');
-    const rows = features.map(({id, properties, lines}) => ({
-        id, properties, type: 2, extent: 8192,
-        loadGeometry: () => lines.map(line => line.map(([x, y]) => new Point(x, y))),
+    const rows = features.map(({id, properties, lines, rings}) => ({
+        id, properties, type: rings ? 3 : 2, extent: 8192,
+        loadGeometry: () => (rings ?? lines).map(path => path.map(([x, y]) => new Point(x, y))),
     }));
     console.log(JSON.stringify(stateFrames(derefLayers(style.layers), zoom, rows, updates)));
 } else if (stylePath === '--fixture') {
@@ -99,7 +73,7 @@ if (buckets && stylePath === '--fixture') {
     ok(files.length, 'Expected STYLE SOURCE ZOOM TILE.mvt ...');
     const evaluate = worker(load(stylePath), source, Number(z));
     for (const path of files) {
-        const tile = new VectorTile(new PbfReader(readFileSync(path)));
+        const tile = decodeTile(readFileSync(path));
         console.log(JSON.stringify(evaluate(name => {
             const layer = tile.layers[name];
             return layer && Array.from({length: layer.length}, (_, i) => layer.feature(i));

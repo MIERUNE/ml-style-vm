@@ -56,7 +56,7 @@ plus the line paint test, with the toolchain and inputs above.
 | Americana | 3,886 | 10,119 | 6,258 | 191,129 | 470,419 |
 | Liberty subset | 0 | 0 | 0 | 0 | 0 |
 
-The [GL JS adapter](../../scripts/worker-line-paint.mjs) recalculates
+The [GL JS adapter](../../scripts/worker-paint.mjs) recalculates
 each matched line layer and uses its `ProgramConfiguration.populatePaintArrays`
 to write one vertex per ordered filter hit. It reads the used portion of
 each attribute buffer as 32-bit words. The [Rust test](../../tests/worker_tiles/paint.rs)
@@ -80,7 +80,7 @@ the two width endpoints and removing one word each failed independently.
 
 ## Line bucket vertex ranges
 
-On 2026-12-22 the [bucket adapter](../../scripts/worker-line-buckets.mjs)
+On 2026-12-22 the [bucket adapter](../../scripts/worker-buckets.mjs)
 ran GL JS 6.23.0's `LineBucketBuilder` on the same tiles. The VM at
 `16960ac` plus this test matched GL JS in both compiled and archive-restored
 form. The counts cover layers with at least one hit and a dynamic column
@@ -104,6 +104,28 @@ GL JS supplies the geometry and vertex counts. The test uses overscaling 1
 and disables subdivision. It does not compare tessellators, query indexes,
 pattern or dash attributes, symbol placement or pixels. Paint and sort keys
 that require coordinates are unsupported.
+
+## Fill bucket vertex ranges
+
+On 2026-12-22 the same comparison on `b3faa7b` plus the fill test used GL JS
+`FillBucketBuilder` for `fill-color`, `fill-outline-color` and `fill-opacity`.
+Both freshly compiled and archive-restored programs matched every word.
+Rust evaluates `fill-sort-key` and uses `PropertyMap::fallback_key` for
+an omitted outline. GL JS gives that outline its own attribute buffer.
+The test assumes non-polar tiles with no corner rounding or subdivision.
+
+| Style | Tiles | Dynamic layer and tile pairs | Reordered | Ranges | Vertices | Float32 words |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Americana | 129 | 123 | 0 | 1,567 | 31,630 | 63,260 |
+| Liberty subset | 129 | 0 | 0 | 0 | 0 | 0 |
+| [Building test style](../../tests/compatibility/fill-buildings.json) | 2 | 4 | 4 | 432 | 118,140 | 649,770 |
+
+Only Americana's water color contributed dynamic fill attributes in the
+two original styles. The building test orders 216 features by decreasing
+height on two real tiles. Its two layers share geometry. The first writes
+composite fill and inherited outline colors plus source opacity. The second
+writes an explicit source outline. Counts include shared ranges once per
+layer. The original line totals above were unchanged.
 
 ## Sparse feature state updates
 
@@ -138,6 +160,17 @@ attribute on changed rows each failed. Flipping a bit in the second vertex
 of the GL JS width buffer also failed before the adapter reduced the range
 to one sample.
 
+The [fill fixture](../../tests/compatibility/fill-bucket.json) uses the
+same update sequence with opacity in place of width. Its [GL JS frames](../../tests/compatibility/fill-bucket.expected.json)
+cover 24 vertices and 16 triangles. ID 7 has two ranges of eight vertices,
+one for a polygon with a hole and one for two disjoint polygons. The
+initial frame writes 312 words. The updates write 176, 216, zero and 56
+words respectively, including both endpoints of the inherited outline.
+Reversing the hole's winding left all paint words unchanged but reduced
+the triangle count to 12. Changing one duplicate ID, adding an explicit
+outline to the first layer and dropping the sort key each changed the
+live replay independently.
+
 ## Reproduction
 
 Use a local GL JS 6.23.0 checkout with development dependencies and generated
@@ -165,16 +198,20 @@ for style in americana liberty; do
     ML_WORKER_STYLE="$STYLES/$style.json" \
       cargo test --locked --release --all-features --test worker_tiles -- --nocapture || exit 1
 done
+ML_WORKER_STYLE=tests/compatibility/fill-buildings.json \
+  ML_WORKER_TILES="$TILES/14-8803-5377.mvt:$TILES/14-14554-6452.mvt" \
+  cargo test --locked --release --all-features --test worker_tiles -- --nocapture
 ```
 
 To replay a single tile, set `ML_WORKER_TILES` to that file. With
 `internal-testing` the live test checks the [ordered hit expectations](../../tests/compatibility/worker-tiles.json)
 against `node scripts/worker-tiles.mjs --line-paint --fixture` and runs
-`--line-buckets` on the tiles. Default Cargo features cover families and
+`--buckets` on the tiles. Default Cargo features cover families and
 ordered hits only.
 
 In a clean shell, `cargo test --locked --all-features --test worker_tiles`
-replays both fixtures offline. With just `ML_GL_JS_ROOT` and `ML_STYLE_SPEC`
+replays all three fixtures offline. With just `ML_GL_JS_ROOT` and `ML_STYLE_SPEC`
 set, the same command also checks the recorded state frames against live
 GL JS. To inspect those frames without tile files, run
-`node scripts/worker-tiles.mjs --line-buckets --fixture`.
+`node scripts/worker-tiles.mjs --line-buckets --fixture` or
+`node scripts/worker-tiles.mjs --fill-buckets --fixture`.

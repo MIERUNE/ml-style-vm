@@ -383,3 +383,13 @@ print(len(after), sum(bool(h) for _, h in after.values()))
 
 See the [prototype results and reproduction steps](measurements/renderer.md)
 for a comparison of GL JS Style Spec and Wasm SIMD on decoded vector tiles.
+The [worker vertex benchmark](measurements/worker-vertices.md) starts with
+MVT bytes and compares fresh and reused paint scans through delivery of
+line and fill buffers to JS. It reports timings and Wasm allocation requests
+separately for each stage. Add [`--pipeline`](measurements/worker-pipeline.md)
+to compare dual MVT decoding, shared decoding and direct geometry construction
+with the same retained scans.
+Use [`--cache`](measurements/worker-cache.md) to compare retaining projected
+coordinates through tile completion with releasing them after their final
+use. Set `WORKER_HEAP=1` and use `node --expose-gc` for an extra untimed
+pass that measures retained input memory.

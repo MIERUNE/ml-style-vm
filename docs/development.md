@@ -235,11 +235,12 @@ comparison, supply the GL JS checkout, Style Spec package, local style
 and uncompressed vector tiles as described in
 [worker tile comparisons](measurements/worker-tiles.md). This checks
 ordered layer IDs and matching feature indices within each source layer.
-With `internal-testing` it also checks [line paint attributes](measurements/worker-tiles.md#line-paint-attributes)
-for each hit and across the [sorted vertex ranges](measurements/worker-tiles.md#line-bucket-vertex-ranges)
-emitted by GL JS. A second offline fixture compares [sparse state updates](measurements/worker-tiles.md#sparse-feature-state-updates)
-with full evaluation. Set just `ML_GL_JS_ROOT` and `ML_STYLE_SPEC` to
-check its recorded frames against GL JS without external tiles.
+With `internal-testing` it also checks each hit across the sorted vertex
+ranges emitted by GL JS for [lines](measurements/worker-tiles.md#line-bucket-vertex-ranges)
+and [fills](measurements/worker-tiles.md#fill-bucket-vertex-ranges). Both
+bucket types have offline fixtures for [sparse state updates](measurements/worker-tiles.md#sparse-feature-state-updates).
+Set just `ML_GL_JS_ROOT` and `ML_STYLE_SPEC` to check their recorded
+frames against GL JS without external tiles.
 
 ### GL JS integration styles
 

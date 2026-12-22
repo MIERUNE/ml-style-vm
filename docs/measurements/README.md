@@ -25,7 +25,10 @@ numbers across runs. The [open issues](../issues/README.md) track follow-up work
 | --- | --- |
 | [Tile replay](tile-replay.md) | Native and Wasm work counts and timings for dictionary and zoom changes, compared with the PR base or a fixed weekly baseline |
 | [Decoded tiles](renderer.md) | Ordered matches and selected properties after tile decoding |
-| [GL JS worker tiles](worker-tiles.md) | Layout families, filter hits and sorted line attributes on 129 OpenMapTiles tiles, plus a feature state fixture |
+| [GL JS worker tiles](worker-tiles.md) | Layout families, filter hits and sorted line and fill attributes on 129 OpenMapTiles tiles, plus sparse state updates |
+| [Worker vertex buffers](worker-vertices.md) | MVT decoding, filter groups, GL JS geometry and paint delivery with fresh and retained scans |
+| [Shared MVT decoding](worker-pipeline.md) | Selected source layers, one geometry load per distinct row and time to deliver the same line and fill buffers |
+| [Dynamic lines and cache lifetime](worker-cache.md) | GL JS line layouts, clipped distances, both dash buffers and the JS heap retained by tile inputs |
 | [Line paint row cache](line-paint-cache/README.md) | Seven-attribute selections, paint row reuse, full frame timings and two-key controls |
 | [MVT bytes to JS arrays](boundary.md) | Decoding, evaluation and delivery of typed output to JavaScript |
 | [Composite endpoints](composite-endpoints.md) | Typed paint columns, paired zooms, JS delivery and scan reuse across tile buckets |

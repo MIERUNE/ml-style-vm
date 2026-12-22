@@ -23,17 +23,17 @@ struct Layer {
 }
 
 #[derive(Message)]
-struct Row {
+pub(super) struct Row {
     #[prost(uint64, optional, tag = "1")]
     id: Option<u64>,
     #[prost(uint32, repeated, packed = "true", tag = "2")]
     tags: Vec<u32>,
     #[prost(uint32, tag = "3")]
-    kind: u32,
+    pub(super) kind: u32,
 }
 
 #[derive(Message)]
-struct Attribute {
+pub(super) struct Attribute {
     #[prost(oneof = "Scalar", tags = "1, 2, 3, 4, 5, 6, 7")]
     scalar: Option<Scalar>,
 }
@@ -86,41 +86,41 @@ impl Input {
         decoded();
         let mut layers = BTreeMap::new();
         for layer in tile.layers {
-            let keys: Vec<_> = layer.keys.into_iter().map(Into::into).collect();
-            let values: Vec<_> = layer.values.into_iter().map(Value::from).collect();
-            let mut indices = Vec::new();
-            for f in &layer.features {
-                let (pairs, remainder) = f.tags.as_chunks::<2>();
-                assert!(
-                    remainder.is_empty()
-                        && pairs
-                            .iter()
-                            .all(|pair| (pair[0] as usize) < keys.len() && (pair[1] as usize) < values.len()),
-                    "Invalid MVT tags in {}",
-                    layer.name
-                );
-                indices.extend_from_slice(&f.tags);
-            }
-            let table = Arc::new(TagTable::new(keys, values, indices));
-            let mut end = 0u32;
-            let features = layer
-                .features
-                .into_iter()
-                .map(|f| {
-                    let start = end;
-                    end = end.checked_add(f.tags.len().try_into().unwrap()).unwrap();
-                    let kind = GeometryType::from_mvt(f.kind).unwrap_or(GeometryType::Unknown);
-                    {
-                        let mut input = Feature::new(Properties::tags(table.clone(), start..end));
-                        input.id = f.id.map(|id| Value::Number(id as f64));
-                        input.geometry_type = Some(kind);
-                        input
-                    }
-                })
-                .collect();
+            let features = features(&layer.name, layer.keys, layer.values, layer.features);
             assert!(layers.insert(layer.name, features).is_none(), "Duplicate MVT layer name");
         }
         assert!(!layers.is_empty(), "No layers in MVT");
         Self { source, zoom, layers }
     }
+}
+
+pub(super) fn features(name: &str, keys: Vec<String>, values: Vec<Attribute>, rows: Vec<Row>) -> Vec<Feature> {
+    let keys: Vec<_> = keys.into_iter().map(Into::into).collect();
+    let values: Vec<_> = values.into_iter().map(Value::from).collect();
+    let mut indices = Vec::new();
+    for f in &rows {
+        let (pairs, remainder) = f.tags.as_chunks::<2>();
+        assert!(
+            remainder.is_empty()
+                && pairs.iter().all(|pair| (pair[0] as usize) < keys.len() && (pair[1] as usize) < values.len()),
+            "Invalid MVT tags in {}",
+            name
+        );
+        indices.extend_from_slice(&f.tags);
+    }
+    let table = Arc::new(TagTable::new(keys, values, indices));
+    let mut end = 0u32;
+    rows.into_iter()
+        .map(|f| {
+            let start = end;
+            end = end.checked_add(f.tags.len().try_into().unwrap()).unwrap();
+            let kind = GeometryType::from_mvt(f.kind).unwrap_or(GeometryType::Unknown);
+            {
+                let mut input = Feature::new(Properties::tags(table.clone(), start..end));
+                input.id = f.id.map(|id| Value::Number(id as f64));
+                input.geometry_type = Some(kind);
+                input
+            }
+        })
+        .collect()
 }
