@@ -12,7 +12,16 @@ pub(super) struct Bounds {
 }
 
 impl Bounds {
-    fn allows(&self, value: Option<&Value>) -> bool {
+    #[cfg(test)]
+    pub(super) fn from_parts(
+        present: Option<bool>,
+        numbers: Option<RangeInclusive<f64>>,
+        excluded: Vec<Value>,
+    ) -> Self {
+        Self { present, numbers, excluded }
+    }
+
+    pub(super) fn allows(&self, value: Option<&Value>) -> bool {
         self.present.is_none_or(|p| p == value.is_some())
             && self
                 .numbers
