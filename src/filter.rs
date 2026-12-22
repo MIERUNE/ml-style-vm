@@ -12,9 +12,7 @@ use serde_json::Value as Json;
 ///
 /// Pass a [`GlobalState`] to bind a snapshot or `None` to read the evaluation context.
 pub fn compile_filter_str(json: &str, global_state: Option<&GlobalState>) -> Result<Expression, crate::ParseErrors> {
-    let input = crate::compile::parse_json_str(json, crate::compile::MAX_JSON_TEXT_DEPTH).map_err(|message| {
-        crate::ParseErrors::from(vec![ParseError { path: alloc::string::String::new(), message }])
-    })?;
+    let input = crate::compile::parse_expression_json(json)?;
     compile_filter(&input, global_state)
 }
 
