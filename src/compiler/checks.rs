@@ -658,14 +658,19 @@ mod properties;
 
 #[test]
 fn string_array_lookups_preserve_positions_types_and_errors() {
-    for count in [16, 23, 24, 64] {
+    for count in [7, 8, 9, 15, 16, 23, 24, 64] {
         let mut labels: Vec<_> = (0..count).map(|i| format!("key-{i}")).collect();
         labels[count - 1] = labels[1].clone();
-        for (op, ty) in [("in", "boolean"), ("index-of", "number")] {
+        for (op, ty, threshold) in [("in", "boolean", 8), ("index-of", "number", 16)] {
             let input = json!([op, ["get", "x"], ["literal", labels]]);
             let [tree, ir, vm] = expressions(&input, ty);
-            assert!(vm_instructions(&vm).is_some_and(|n| n < count));
+            let Code::Tree(ops, ..) = &ir.compiled.as_ref().unwrap().function.code else { unreachable!() };
+            assert_eq!(ops.iter().any(|op| matches!(op, Op::Lookup(..))), count >= threshold, "{op} {count}");
+            if count >= threshold {
+                assert!(vm_instructions(&vm).is_some_and(|n| n < count));
+            }
             for props in [
+                json!({"x":"key-0"}),
                 json!({"x":"key-1"}),
                 json!({"x":format!("key-{}", count-2)}),
                 json!({"x":"other"}),
