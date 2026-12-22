@@ -187,3 +187,41 @@ measurements above apply to consumers that already store f32 columns.
 The [paint column tests](../../tests/paint_columns.rs) compare both zoom
 endpoints against scans at the original precision and exercise tile-dependent
 geometry. Run them with `cargo test --locked --features internal-testing --test paint_columns`.
+
+## Direct VM output
+
+2026-12-22, `4d8f8c8`, same machine, fixtures and toolchain. Both drivers
+now also time **Direct**. It takes numbers and premultiplied colors from the
+VM for unshared results that need no memoization. This avoids wrapping a
+number in `Value` or acquiring a shared color handle. Repeated outputs,
+camera values and dictionary hits still use the existing caches. Unsupported
+expressions and failed VM guards use tree evaluation and property defaults.
+The tests cover invalid and missing values as well as prepared colors.
+
+Run the [native commands](#run-the-comparison) and
+[JS commands](#reproduce-js-delivery) at this revision. Both compare the
+outputs with Packed bit for bit before timing. Native rotates four paths
+and Wasm rotates three producers in each delivery mode. All comparisons
+passed. The allocation counts and bytes for Direct matched Typed for
+every input. Use the ratios within this run to isolate the effect of
+direct writes. The earlier runs used a different binary and fewer paths.
+
+Composite paint time in µs/tile, five process medians with 101 paired
+rounds each. Native includes packing. Wasm also includes JS delivery.
+Each percentage is the median of five within-process paired changes.
+
+| Tile | Consumer | Packed | Typed | Direct | Direct vs Typed | Range vs Typed | Direct vs Packed |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Americana A | Native | 164.58 | 155.25 | 134.79 | −13.3% | −13.9% to −13.1% | −18.4% |
+| Americana B | Native | 216.71 | 203.00 | 174.62 | −14.1% | −14.3% to −13.7% | −19.5% |
+| Americana A | JS view | 209.04 | 192.29 | 182.50 | −5.1% | −5.8% to −5.0% | −12.4% |
+| Americana B | JS view | 274.63 | 254.04 | 242.13 | −4.9% | −6.0% to −4.8% | −12.2% |
+| Americana A | JS copy | 215.83 | 199.58 | 190.38 | −4.9% | −5.4% to −4.8% | −11.9% |
+| Americana B | JS copy | 285.46 | 263.54 | 252.42 | −4.6% | −5.9% to −4.6% | −11.7% |
+
+For source paint, Direct saved 6.7–10.7% over Typed on native Americana
+and 1.2–2.1% with JS delivery. On the Liberty subset the incremental
+change was within 0.1% in all three modes. The Wasm composite savings
+over Packed amount to about 25–33 µs on the two Americana tiles.
+Keep the writer behind `internal-testing` until full drawing workloads
+demonstrate a benefit.

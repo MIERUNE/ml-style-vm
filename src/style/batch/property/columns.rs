@@ -1,7 +1,17 @@
 //! Experiment for matched paint rows. Only built with internal-testing.
-use super::{Environment, EvalContext, Feature, MAX_ROWS, Output, PropertyPlan, PropertyRows, RowCache, Value};
+use super::{Environment, EvalContext, Feature, MAX_ROWS, Memo, Output, PropertyPlan, PropertyRows, RowCache, Value};
+use crate::compiler::PaintSample;
 use crate::{CanonicalTileId, Object};
 use alloc::sync::Arc;
+
+/// How the benchmark obtains each scalar before writing its destination column.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PaintMode {
+    /// Use the same Value results as a property scan.
+    Values,
+    /// Write unshared VM numbers and colors without constructing a Value.
+    Direct,
+}
 
 /// Component precision of caller-owned paint buffers.
 pub trait PaintComponent: Copy {
@@ -58,7 +68,7 @@ impl<const N: usize, T: PaintComponent> PaintColumn<'_, N, T> {
 /// Write one or two endpoints for the same selected feature indices, in selection order.
 /// Choose N=1 for source paint and N=2 for composite paint. The caller supplies
 /// non-null numeric or color properties and an output column per property.
-/// The matcher has already selected features at the tile zoom.
+/// The matcher has already selected features at the tile zoom. This uses [`PaintMode::Direct`].
 pub fn write_paint_columns<'a, const N: usize>(
     plan: &PropertyPlan,
     env: &Environment<'_>,
@@ -68,7 +78,7 @@ pub fn write_paint_columns<'a, const N: usize>(
     columns: &mut [PaintColumn<'_, N>],
 ) {
     let rows = indices.iter().map(|&id| (&features[id], state(id)));
-    write_paint_rows(plan, env, None, rows, columns);
+    write_paint_rows(plan, env, None, rows, PaintMode::Direct, columns);
 }
 
 /// Evaluate already selected features held in a renderer bucket. Each row
@@ -79,6 +89,7 @@ pub fn write_paint_rows<'a, const N: usize, T: PaintComponent>(
     env: &Environment<'_>,
     tile: Option<CanonicalTileId>,
     rows: impl ExactSizeIterator<Item = (&'a Feature, Option<&'a Object>)>,
+    mode: PaintMode,
     columns: &mut [PaintColumn<'_, N, T>],
 ) {
     assert!(matches!(N, 1 | 2) && env.globals.zoom.is_finite());
@@ -134,7 +145,7 @@ pub fn write_paint_rows<'a, const N: usize, T: PaintComponent>(
         }
         for (end, rows) in endpoints.iter_mut().enumerate() {
             ctx.set_zoom(z + end as f64);
-            rows.write_columns(&ctx, bound, row, end, columns);
+            rows.write_columns(&ctx, bound, row, end, mode, columns);
         }
     }
 }
@@ -147,6 +158,7 @@ impl PropertyRows<'_> {
         bound: bool,
         row: usize,
         end: usize,
+        mode: PaintMode,
         columns: &mut [PaintColumn<'_, N, T>],
     ) {
         for (column, &output) in columns.iter_mut().zip(&self.plan.outputs) {
@@ -165,6 +177,31 @@ impl PropertyRows<'_> {
                 continue;
             }
             let state = &mut self.states[i];
+            // Shared outputs and memoized programs still need their cache entry.
+            let cached = match program.memo {
+                Memo::None => false,
+                Memo::Tag(_) => bound,
+                Memo::Camera => true,
+            };
+            if mode == PaintMode::Direct && program.shared.is_none() && !cached {
+                match self.programs[i].paint_sample(ctx, &mut state.bindings) {
+                    Some(PaintSample::Number(n)) => {
+                        let PaintColumn::Number(v) = column else { panic!("color paint") };
+                        v[row][end] = T::from_paint(n);
+                    }
+                    Some(PaintSample::Color(c)) => {
+                        let PaintColumn::Color(v) = column else { panic!("numeric paint") };
+                        v[row][end] = c.map(T::from_paint);
+                    }
+                    None => {
+                        // An unsupported expression or a failed VM guard takes
+                        // the usual tree/default path without retrying the VM.
+                        let value = program.expr.with_default(program.expr.eval_tree(ctx));
+                        column.write(row, end, &value);
+                    }
+                }
+                continue;
+            }
             let value = program.value(&self.programs[i], state, ctx, bound, &self.tags);
             column.write(row, end, &value);
             if let Some(slot) = program.shared {

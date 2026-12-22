@@ -48,9 +48,9 @@ const {instance} = await WebAssembly.instantiate(binary, {bench: {
         }
         return end;
     },
-    sample(n: number, round: number, typed: number, copy: number, evaluation: number, output: number) {
+    sample(n: number, round: number, mode: number, copy: number, evaluation: number, output: number) {
         if (round < 0) return;
-        const key = [n, copy, typed].join('/');
+        const key = [n, copy, mode].join('/');
         const samples = timings.get(key) ?? [];
         assert.equal(samples.length, round);
         samples.push({eval: evaluation * 1000, output: output * 1000, total: (evaluation + output) * 1000});
@@ -65,17 +65,21 @@ assert.ok(reference.size, 'no matched numeric or color paint');
 const median = (a: number[]) => Number(a.sort((x, y) => x - y)[a.length >> 1].toFixed(3));
 for (const [n, columns] of reference) {
     for (const copy of [0, 1]) {
-        const [packed, typed] = [0, 1].map(t => timings.get([n, copy, t].join('/'))!);
-        assert.equal(packed.length, rounds);
-        assert.equal(typed.length, rounds);
+        const [packed, typed, direct] = [0, 1, 2].map(mode => {
+            const samples = timings.get([n, copy, mode].join('/'))!;
+            assert.equal(samples.length, rounds);
+            return samples;
+        });
         const summarize = (samples: Timing[]) => ({
             eval: median(samples.map(x => x.eval)),
             output: median(samples.map(x => x.output)),
             total: median(samples.map(x => x.total)),
         });
-        const change = (k: keyof Timing) => median(typed.map((v, i) => (v[k] / packed[i][k] - 1) * 100));
+        const change = (a: Timing[], b: Timing[], k: keyof Timing) => median(a.map((v, i) => (v[k] / b[i][k] - 1) * 100));
         console.log(JSON.stringify({endpoints: n, mode: copy ? 'copy' : 'view', columns: columns.length,
             bytes: columns.reduce((total, c) => total + c.byteLength, 0), pairs: rounds,
-            packedUs: summarize(packed), typedUs: summarize(typed), evalPct: change('eval'), totalPct: change('total')}));
+            packedUs: summarize(packed), typedUs: summarize(typed), directUs: summarize(direct),
+            evalPct: change(typed, packed, 'eval'), totalPct: change(typed, packed, 'total'),
+            directVsTypedPct: change(direct, typed, 'total'), directVsPackedPct: change(direct, packed, 'total')}));
     }
 }

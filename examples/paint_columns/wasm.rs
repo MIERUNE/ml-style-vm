@@ -1,12 +1,12 @@
 //! Wasm driver for benches/paint-delivery.ts. All views expire at the end of receive.
-use super::{Environment, Job, PaintColumn, Style, mvt, select};
+use super::{Environment, Job, PaintColumn, PaintMode, Style, mvt, select};
 
 #[link(wasm_import_module = "bench")]
 unsafe extern "C" {
     fn read(ptr: *mut u8, len: usize);
     fn now() -> f64;
     fn receive(table: *const u32, len: usize, n: usize, copy: bool) -> f64;
-    fn sample(n: usize, round: i32, typed: bool, copy: bool, eval: f64, output: f64);
+    fn sample(n: usize, round: i32, mode: i32, copy: bool, eval: f64, output: f64);
 }
 
 #[unsafe(no_mangle)]
@@ -28,25 +28,23 @@ fn compare<const N: usize>(style: &Style, tile: &mvt::Input, warmup: i32, rounds
     }
     let endpoints = std::array::from_fn(|i| Environment::at_zoom(tile.zoom + i as f64));
     for job in &mut jobs {
-        job.scan::<true>(&endpoints);
-        let expected = job.take_bits();
-        job.typed(&endpoints[0]);
-        assert_eq!(job.take_bits(), expected);
+        job.verify(&endpoints);
     }
 
     let mut table = Vec::new();
     let clock = || unsafe { now() };
     for round in -warmup..rounds {
-        // Alternate both the delivery order and the order of the two producers.
+        // Alternate delivery order. Rotate producers and reverse them on odd rounds.
         for copy in [round & 1 != 0, round & 1 == 0] {
-            let typed_first = (round & 2 != 0) ^ copy;
-            for typed in [typed_first, !typed_first] {
+            for i in 0..3 {
+                let forward = (round & 1 == 0) ^ copy;
+                let mode = (round + warmup + if forward { i } else { 2 - i }) % 3;
                 let start = clock();
                 for job in &mut jobs {
-                    if typed {
-                        job.typed(&endpoints[0]);
-                    } else {
-                        job.scan::<true>(&endpoints);
+                    match mode {
+                        0 => job.scan::<true>(&endpoints),
+                        1 => job.typed(&endpoints[0], PaintMode::Values),
+                        _ => job.typed(&endpoints[0], PaintMode::Direct),
                     }
                 }
                 let evaluated = clock();
@@ -61,7 +59,7 @@ fn compare<const N: usize>(style: &Style, tile: &mvt::Input, warmup: i32, rounds
                 // SAFETY: one synchronous call per tile. The host reads only the
                 // advertised ranges and retains no view into the guest's memory.
                 let end = unsafe { receive(table.as_ptr(), table.len(), N, copy) };
-                unsafe { sample(N, round, typed, copy, evaluated - start, end - evaluated) };
+                unsafe { sample(N, round, mode, copy, evaluated - start, end - evaluated) };
             }
         }
     }

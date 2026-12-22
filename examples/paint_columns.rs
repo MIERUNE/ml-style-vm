@@ -11,7 +11,7 @@ mod wasm;
 
 use ml_style_vm::{
     Environment, Feature, Value,
-    internal_testing::{PaintColumn, write_paint_columns},
+    internal_testing::{PaintColumn, PaintMode, write_paint_rows},
     plan::{Matcher, PropertyPlan},
     style::Style,
 };
@@ -127,8 +127,19 @@ impl<'a, const N: usize> Job<'a, N> {
         }
     }
 
-    fn typed(&mut self, env: &Environment<'_>) {
-        write_paint_columns(self.plan, env, self.features, self.ids, |_| None, &mut self.columns);
+    fn typed(&mut self, env: &Environment<'_>, mode: PaintMode) {
+        let rows = self.ids.iter().map(|&id| (&self.features[id], None));
+        write_paint_rows(self.plan, env, None, rows, mode, &mut self.columns);
+    }
+
+    fn verify(&mut self, endpoints: &[Environment<'_>; N]) -> usize {
+        self.scan::<true>(endpoints);
+        let expected = self.take_bits();
+        for mode in [PaintMode::Values, PaintMode::Direct] {
+            self.typed(&endpoints[0], mode);
+            assert_eq!(self.take_bits(), expected);
+        }
+        expected.len() * size_of::<f32>()
     }
 
     // Read all f32 bits in column order and poison the buffers before the next pass.
@@ -160,12 +171,8 @@ fn compare<const N: usize>(style: &Style, tile: &mvt::Input) {
     let mut outputs = 0;
     let mut bytes = 0;
     for job in &mut jobs {
-        job.scan::<true>(&endpoints);
-        let expected = job.take_bits();
-        job.typed(&endpoints[0]);
-        assert_eq!(job.take_bits(), expected);
+        bytes += job.verify(&endpoints);
         outputs += job.ids.len() * job.columns.len();
-        bytes += expected.len() * size_of::<f32>();
     }
     println!("{N} endpoint(s), {outputs} matched outputs per endpoint, {bytes} bytes checked");
     if jobs.is_empty() {
@@ -177,19 +184,20 @@ fn compare<const N: usize>(style: &Style, tile: &mvt::Input) {
             match mode {
                 0 => job.scan::<false>(&endpoints),
                 1 => job.scan::<true>(&endpoints),
-                _ => job.typed(&endpoints[0]),
+                2 => job.typed(&endpoints[0], PaintMode::Values),
+                _ => job.typed(&endpoints[0], PaintMode::Direct),
             }
             black_box(&job.columns);
         }
     };
-    for (mode, name) in ["values", "packed", "typed"].into_iter().enumerate() {
+    for (mode, name) in ["values", "packed", "typed", "direct"].into_iter().enumerate() {
         allocations::measure(name, || run(mode));
     }
     let mut samples = Vec::new();
     for r in 0..121 {
-        let mut sample = [0.; 3];
-        for i in 0..3 {
-            let mode = (i + r) % 3;
+        let mut sample = [0.; 4];
+        for i in 0..4 {
+            let mode = (i + r) % 4;
             let start = Instant::now();
             run(mode);
             sample[mode] = start.elapsed().as_secs_f64() * 1e6;
@@ -198,11 +206,17 @@ fn compare<const N: usize>(style: &Style, tile: &mvt::Input) {
             samples.push(sample);
         }
     }
-    let times = [0, 1, 2].map(|i| median(samples.iter().map(|s| s[i]).collect()));
-    let change = median(samples.iter().map(|s| 100. * (s[2] / s[1] - 1.)).collect());
+    let times = [0, 1, 2, 3].map(|i| median(samples.iter().map(|s| s[i]).collect()));
+    let change = |i: usize, j: usize| median(samples.iter().map(|s| 100. * (s[i] / s[j] - 1.)).collect());
     println!(
-        "us/tile: values {:.2}, packed {:.2}, typed {:.2}, paired typed vs packed {change:+.1}%",
-        times[0], times[1], times[2]
+        "us/tile: values {:.2}, packed {:.2}, typed {:.2}, direct {:.2}, paired typed vs packed {:+.1}%, direct vs typed {:+.1}%, direct vs packed {:+.1}%",
+        times[0],
+        times[1],
+        times[2],
+        times[3],
+        change(2, 1),
+        change(3, 2),
+        change(3, 1)
     );
 }
 

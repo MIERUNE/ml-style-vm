@@ -2,7 +2,7 @@
 
 use ml_style_vm::{
     CanonicalTileId, Environment, Feature, GeometryType, Properties, TagTable, Value,
-    internal_testing::{PaintColumn, write_paint_columns, write_paint_rows},
+    internal_testing::{PaintColumn, PaintMode, write_paint_columns, write_paint_rows},
     style::{CompiledLayers, Paint},
 };
 use serde_json::json;
@@ -86,6 +86,7 @@ fn bucket_rows_borrow_geometry_at_the_supplied_tile() {
             &Environment::at_zoom(1.5),
             Some(tile),
             std::iter::once((&feature, None)),
+            PaintMode::Direct,
             &mut [PaintColumn::Number(&mut width)],
         );
         assert_eq!(width, [[expected]]);
@@ -112,6 +113,7 @@ fn preserve_line_precision_until_the_renderer_applies_opacity() {
         &Environment::at_zoom(14.25),
         None,
         features.iter().map(|f| (f, None)),
+        PaintMode::Direct,
         &mut [PaintColumn::Number(&mut width), PaintColumn::Number(&mut opacity), PaintColumn::Color(&mut color)],
     );
     for end in 0..2 {
@@ -127,6 +129,53 @@ fn preserve_line_precision_until_the_renderer_applies_opacity() {
         }
     }
     assert_ne!(opacity[0][0], f64::from(opacity[0][0] as f32));
+}
+
+#[test]
+fn direct_vm_respects_failed_guards_defaults_and_prepared_colors() {
+    let (layers, diagnostics) = CompiledLayers::compile(&json!({"layers":[{
+        "id":"a","type":"line","source":"s","paint":{
+            "line-width":["number",["get","w"]],
+            "line-color":["interpolate",["linear"],["zoom"],
+                12,["match",["get","k"],"A","red","blue"],
+                16,["match",["get","k"],"A","rgba(3,9,12,0.5)","green"]]
+        }
+    }]}));
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let plan = layers[0].property_plan([Paint::LineWidth, Paint::LineColor]);
+    // Object properties exercise the scalar path even for a single-key program.
+    let features = [json!({"w":-0.0,"k":"A"}), json!({"w":"bad","k":"B"}), json!({}), json!({"w":2.25})].map(|obj| {
+        let Value::Object(props) = Value::from_json(&obj) else { unreachable!() };
+        Feature::new(Properties::Object(props))
+    });
+    for mode in [PaintMode::Values, PaintMode::Direct] {
+        let mut width = [[f64::NAN; 2]; 4];
+        let mut color = [[[f64::NAN; 4]; 2]; 4];
+        ml_style_vm::internal_testing::counts();
+        write_paint_rows(
+            &plan,
+            &Environment::at_zoom(14.25),
+            None,
+            features.iter().map(|f| (f, None)),
+            mode,
+            &mut [PaintColumn::Number(&mut width), PaintColumn::Color(&mut color)],
+        );
+        let [_, _, _, fast, fallback] = ml_style_vm::internal_testing::counts();
+        assert!(fast > 0 && fallback > 0, "{fast} fast, {fallback} fallbacks");
+        assert_eq!(width[1], [1.; 2]);
+        assert_eq!(width[2], [1.; 2]);
+        for end in 0..2 {
+            let mut scan = plan.scan(&Environment::at_zoom(14.25 + end as f64));
+            for (i, feature) in features.iter().enumerate() {
+                let expected = scan.evaluate(feature);
+                assert_eq!(width[i][end].to_bits(), expected[0].as_f64().unwrap().to_bits());
+                assert_eq!(
+                    color[i][end].map(f64::to_bits),
+                    expected[1].as_color().unwrap().premultiplied_rgba().map(f64::to_bits)
+                );
+            }
+        }
+    }
 }
 
 #[test]
