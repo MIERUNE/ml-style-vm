@@ -422,3 +422,12 @@ cache policies with a shared GL JS dash atlas on a separate Node worker.
 It accepts `WORKER_CACHE_POINTS` and reports the ranges and output buffers
 kept until each reply. This diagnostic runs once per tile and policy.
 Leave the heap, peak and transfer flags off. Use `--bounded` for timings.
+
+Use [`--concurrent`](measurements/worker-concurrent.md) to build tiles on
+separate Node workers with a shared atlas and first-fit geometry caching.
+`WORKER_IN_FLIGHT` sets the maximum batch size (default 4) and
+`WORKER_CACHE_POINTS` sets the point limit per tile. The driver compares
+cloning packed buffers, transferring packed buffers and transferring the
+original backing stores. It reports preparation and delivery separately.
+Six rounds cover all delivery orders. Add `WORKER_HEAP=1` and
+`node --expose-gc` for heap snapshots outside the timed intervals.

@@ -74,6 +74,28 @@ if (workerData === 'dash-atlas') {
     });
 }
 
+// GL JS visits families in source-layer order. The VM can emit them in
+// a different order, notably with integer layer IDs.
+export function dashRequest(tile, families) {
+    const dependencies = {};
+    let bytes = 0, ranges = 0;
+    for (const id of families.keys()) {
+        const item = tile.buckets.get(id);
+        if (!item) continue;
+        const {runs, dashDependencies} = item.result;
+        Object.assign(dependencies, dashDependencies);
+        ranges += runs.ranges;
+        bytes += runs.bytes;
+    }
+    return {dependencies, bytes, ranges};
+}
+
+export function bufferSizes(views) {
+    const stores = new Set(views.map(view => view.buffer));
+    const size = (n, buffer) => n + buffer.byteLength;
+    return {used: views.reduce(size, 0), capacity: [...stores].reduce(size, 0)};
+}
+
 // Each policy starts cold. Process one tile at a time so the benchmark
 // never queues an entire traversal of buffers while waiting for replies.
 export async function replayAtlas(atlas, families, tileCount, build, check) {
@@ -89,18 +111,8 @@ export async function replayAtlas(atlas, families, tileCount, build, check) {
         for (let i = 0; i < tileCount; i++) {
             const tile = {index: i, atlas, positions: {}, pendingRows: 0, pendingPoints: 0, buckets: new Map(), buffers: []};
             build(tile);
-            // GL JS visits families in source-layer order. The VM can emit
-            // them in a different order, notably with integer layer IDs.
-            const dependencies = {};
-            let bytes = 0;
-            for (const id of families.keys()) {
-                const item = tile.buckets.get(id);
-                if (!item) continue;
-                const {runs, dashDependencies} = item.result;
-                Object.assign(dependencies, dashDependencies);
-                stats.ranges += runs.ranges;
-                bytes += runs.bytes;
-            }
+            const {dependencies, bytes, ranges} = dashRequest(tile, families);
+            stats.ranges += ranges;
             const keys = Object.keys(dependencies);
             assert.deepEqual(keys, Object.keys(tile.positions), 'Shared atlas request order');
             if (!keys.length) {
@@ -117,10 +129,9 @@ export async function replayAtlas(atlas, families, tileCount, build, check) {
             const positions = await request(dependencies);
             // Keep all ordinary layout and paint buffers through the wait.
             // GL JS can reserve more capacity than the live vertex ranges.
-            const stores = new Set(tile.buffers.map(view => view.buffer));
-            const size = (n, buffer) => n + buffer.byteLength;
-            stats.peakOutputBytes = Math.max(stats.peakOutputBytes, tile.buffers.reduce(size, 0));
-            stats.peakBackingBytes = Math.max(stats.peakBackingBytes, [...stores].reduce(size, 0));
+            const {used, capacity} = bufferSizes(tile.buffers);
+            stats.peakOutputBytes = Math.max(stats.peakOutputBytes, used);
+            stats.peakBackingBytes = Math.max(stats.peakBackingBytes, capacity);
             assert.deepEqual(positions, tile.positions, 'Shared dash positions');
             for (const [id, {result, ref}] of tile.buckets) {
                 result.runs.paint(positions);
