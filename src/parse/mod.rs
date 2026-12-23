@@ -85,12 +85,7 @@ pub struct ParseCtx<'a> {
 pub fn is_expression_name(name: &str) -> bool {
     matches!(
         name,
-        "==" | "!="
-            | ">"
-            | "<"
-            | ">="
-            | "<="
-            | "array"
+        "array"
             | "at"
             | "boolean"
             | "case"
@@ -124,7 +119,8 @@ pub fn is_expression_name(name: &str) -> bool {
             | "within"
             | "distance"
             | "global-state"
-    ) || compound::definition(name).is_some()
+    ) || CmpOp::parse(name).is_some()
+        || compound::definition(name).is_some()
 }
 
 fn js_typeof(v: &J) -> &'static str {
@@ -245,7 +241,6 @@ impl ParseCtx<'_> {
     fn parse_form(&self, op: &str, args: &[J]) -> Option<Expr> {
         match op {
             "literal" => self.parse_literal(args),
-            "==" | "!=" | ">" | "<" | ">=" | "<=" => self.parse_comparison(op, args),
             "array" | "boolean" | "number" | "object" | "string" => self.parse_assertion(op, args),
             "to-boolean" | "to-color" | "to-number" | "to-string" => self.parse_coercion(op, args),
             "at" => self.parse_array_index(args),
@@ -267,7 +262,10 @@ impl ParseCtx<'_> {
             "within" => self.parse_within(args),
             "distance" => self.parse_distance(args),
             "global-state" => self.parse_global_state(args),
-            _ => self.parse_compound(op, args),
+            _ => match CmpOp::parse(op) {
+                Some(cmp) => self.parse_comparison(cmp, args),
+                None => self.parse_compound(op, args),
+            },
         }
     }
 
@@ -385,15 +383,7 @@ impl ParseCtx<'_> {
         Some(Expr { ty, node: Node::Coercion { args: parsed, key: self.argument_path() } })
     }
 
-    fn parse_comparison(&self, op: &str, args: &[J]) -> Option<Expr> {
-        let op = match op {
-            "==" => CmpOp::Eq,
-            "!=" => CmpOp::Ne,
-            "<" => CmpOp::Lt,
-            ">" => CmpOp::Gt,
-            "<=" => CmpOp::Le,
-            _ => CmpOp::Ge,
-        };
+    fn parse_comparison(&self, op: CmpOp, args: &[J]) -> Option<Expr> {
         if args.len() != 3 && args.len() != 4 {
             return self.fail("Expected two or three arguments.", &[]);
         }
