@@ -142,7 +142,7 @@ fn check(input: Json, stop: f64, n: i8, x: i8) -> Result<(), TestCaseError> {
             }
             for f in &features {
                 for state in states.iter().chain(states.first()) {
-                    let ctx = EvalContext::from(&env).with_feature_with_state(f, state);
+                    let ctx = EvalContext::from(&env).with_feature_and_state(f, state);
                     let expected = tree.evaluate_tree(&ctx).map(|v| bits(&v));
                     // The style-spec default for line-offset on evaluation error is +0.
                     let value = expected.as_ref().copied().unwrap_or(0);

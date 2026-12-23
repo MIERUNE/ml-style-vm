@@ -407,7 +407,11 @@ impl Style {
 
     /// Compile with defaults for invalid properties and no filter for invalid filters.
     /// Skips validation. Use [`Self::parse`] to reject invalid styles.
-    pub fn parse_lenient(style: J) -> Style {
+    ///
+    /// Accepts an owned `serde_json::Value` to move `sources` and `metadata` without
+    /// copying large inline GeoJSON documents, or `&serde_json::Value` to keep the input.
+    pub fn parse_lenient<'a>(style: impl StyleInput<'a>) -> Style {
+        let style = style.into_cow();
         let compiler = LayerCompiler::new(&style);
         let compiled = CompiledStyle {
             geojson: geojson_options(&style, |_, _, _| {}),
@@ -415,21 +419,22 @@ impl Style {
             layers: compiler.compile(),
             global_state: compiler.global_state().clone(),
         };
-        Self::assemble_owned(style, compiled)
+        Self::assemble_cow(style, compiled)
     }
 
     /// Like [`Self::parse_lenient`], also returning a [`LayerEditor`] sharing the initial
     /// compiled layers when the layer declarations are editable (unique string IDs, valid
-    /// types and direct references). Moves `sources` and `metadata` into the returned [`Style`]
-    /// without cloning large inline GeoJSON documents.
-    pub fn parse_lenient_with_editor(style: J) -> (Style, Option<LayerEditor>) {
+    /// types and direct references). Passing an owned value moves `sources` and `metadata`
+    /// into the returned [`Style`] without cloning large inline GeoJSON documents.
+    pub fn parse_lenient_with_editor<'a>(style: impl StyleInput<'a>) -> (Style, Option<LayerEditor>) {
+        let style = style.into_cow();
         let compiler = LayerCompiler::new(&style);
         let geojson = geojson_options(&style, |_, _, _| {});
         let sections = root::sections(&style, &compiler.global_state().0, &mut |_, _, _| {});
         let global_state = compiler.global_state().clone();
         let (layers, editor) = LayerEditor::compile_lenient(&style, compiler);
         let compiled = CompiledStyle { geojson, sections, layers, global_state };
-        (Self::assemble_owned(style, compiled), editor)
+        (Self::assemble_cow(style, compiled), editor)
     }
 
     /// Parse JSON text with a stack-safe nesting check (at most 127 nested containers) and
@@ -487,12 +492,16 @@ impl Style {
         if diagnostics.iter().any(|d| d.severity == Severity::Error) {
             return Err(diagnostics.into());
         }
-        Ok(match style {
+        Ok(Self::assemble_cow(style, compiled))
+    }
+
+    fn assemble_cow(style: Cow<'_, J>, compiled: CompiledStyle) -> Style {
+        match style {
             Cow::Owned(owned) => Self::assemble_owned(owned, compiled),
             Cow::Borrowed(input) => {
                 Self::assemble(input, input.get("sources").cloned(), input.get("metadata").cloned(), compiled)
             }
-        })
+        }
     }
 
     fn assemble_owned(mut style: J, compiled: CompiledStyle) -> Style {

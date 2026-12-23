@@ -377,9 +377,9 @@ fn edit_and_document_checks_report_the_same_zoom_and_raster_errors() {
     invalid["layers"][0]["paint"]["resampling"] = json!("linear");
     let mut editor = LayerEditor::new(&invalid).unwrap();
     editor.set_paint_property("r", "raster-opacity", 0.5).unwrap();
-    editor.set_layer_zoom_range("r", Some(0.), Some(24.)).unwrap();
-    editor.set_layer_zoom_range("r", None, None).unwrap();
-    assert!(editor.set_layer_zoom_range("r", Some(f64::NAN), None).is_err());
+    editor.set_zoom_range("r", Some(0.), Some(24.)).unwrap();
+    editor.set_zoom_range("r", None, None).unwrap();
+    assert!(editor.set_zoom_range("r", Some(f64::NAN), None).is_err());
 }
 
 #[test]
@@ -665,7 +665,7 @@ fn single_edits_accept_typed_keys_and_json_names_and_preserve_the_revision_on_er
     assert_eq!(editor.set_paint_property("a", "line-width", json!(5)).unwrap(), LayerChanges::default());
     assert_eq!(editor.set_layout_property("a", Layout::Visibility, json!("none")).unwrap().layout_edited, [1]);
     assert_eq!(editor.set_filter("a", json!(false)).unwrap().filter_edited, [1]);
-    assert_eq!(editor.set_layer_zoom_range("a", Some(2.), Some(8.)).unwrap().zoom_edited, [1]);
+    assert_eq!(editor.set_zoom_range("a", Some(2.), Some(8.)).unwrap().zoom_edited, [1]);
 
     doc["layers"][1]["paint"] = json!({"line-width":5});
     doc["layers"][1]["layout"] = json!({"visibility":"none"});
@@ -675,13 +675,13 @@ fn single_edits_accept_typed_keys_and_json_names_and_preserve_the_revision_on_er
     assert!(editor.set_paint_property("a", Paint::FillColor, json!("red")).is_err());
     assert!(editor.set_layout_property("a", "visibility", json!("invalid")).is_err());
     assert!(editor.set_filter("missing", J::Null).is_err());
-    assert!(editor.set_layer_zoom_range("a", Some(-1.), None).is_err());
+    assert!(editor.set_zoom_range("a", Some(-1.), None).is_err());
     compare(&editor, &doc);
 
     editor.set_paint_property("a", "line-width", J::Null).unwrap();
     editor.set_layout_property("a", "visibility", J::Null).unwrap();
     editor.set_filter("a", J::Null).unwrap();
-    editor.set_layer_zoom_range("a", None, None).unwrap();
+    editor.set_zoom_range("a", None, None).unwrap();
     let mut cleared = sample();
     cleared["layers"][1].as_object_mut().unwrap().shift_remove("filter");
     compare(&editor, &cleared);
@@ -741,6 +741,10 @@ fn parse_lenient_with_editor_shares_layers_and_falls_back_on_uneditable_styles()
             {"id": "b", "ref": "a", "paint": {"line-color": "red"}}
         ]
     });
+    // Also accepts borrowed JSON via StyleInput without consuming the caller's value.
+    let (style, editor) = crate::style::Style::parse_lenient_with_editor(&inline);
+    assert_eq!(style.layers().len(), 2);
+    assert!(editor.is_some());
     let (style, editor) = crate::style::Style::parse_lenient_with_editor(inline);
     let mut editor = editor.expect("editable style returns LayerEditor");
     assert_eq!(style.layers().len(), 2);
@@ -800,9 +804,9 @@ fn typed_keys_literal_values_and_layer_lookup_ergonomics() {
         {"id":"roads-casing","type":"line","source":"s","paint":{"line-color":"gray","line-width":2}}
     ]});
     let mut editor = LayerEditor::new(&doc).unwrap();
-    assert_eq!(editor.index_of("roads"), Some(0));
-    assert_eq!(editor.index_of("roads-casing"), Some(1));
-    assert_eq!(editor.index_of("missing"), None);
+    assert_eq!(editor.layer_index("roads"), Some(0));
+    assert_eq!(editor.layer_index("roads-casing"), Some(1));
+    assert_eq!(editor.layer_index("missing"), None);
     assert_eq!(editor.layer("roads").map(|l| l.id()), Some("roads"));
     assert!(editor.layer("missing").is_none());
 
@@ -833,7 +837,7 @@ fn typed_keys_literal_values_and_layer_lookup_ergonomics() {
 
     editor.set_layout_property("roads", Layout::Visibility, J::Null).unwrap();
     editor.set_filter("roads", J::Null).unwrap();
-    editor.set_layer_zoom_range("roads", None, None).unwrap();
+    editor.set_zoom_range("roads", None, None).unwrap();
     assert_eq!(editor.layer("roads").unwrap().min_zoom(), f64::NEG_INFINITY);
 }
 

@@ -105,7 +105,7 @@ fn check(style: &Style, lines: &[Line], base: u8, stop: u8, path: &str) {
                 if let Some(value) = hover {
                     state.insert("hover".into(), Value::Bool(value));
                 }
-                let ctx = env.context().with_feature_with_state(&feature, &state);
+                let ctx = env.context().with_feature_and_state(&feature, &state);
                 let mut expected = Vec::new();
                 for (i, &(layer, line)) in visible.iter().enumerate() {
                     let hit = class == line.class;

@@ -35,7 +35,7 @@ fn measure(bytes: &[u8], tile: Option<&mvt::Input>) {
     let z = tile.zoom;
     assert_eq!(z.fract(), 0.);
     let ctx = EvalContext::at_zoom(z);
-    let style = Style::parse_lenient(serde_json::from_slice(bytes).unwrap());
+    let style = Style::parse_lenient(serde_json::from_slice::<serde_json::Value>(bytes).unwrap());
     let mut total = 0;
     for (name, features) in &tile.layers {
         let layers: Vec<_> = style

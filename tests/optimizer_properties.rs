@@ -41,7 +41,9 @@ fn check(labels: &[u8], string_keys: bool, negative: bool, n: u16) -> Result<(),
     prop_assert_eq!(&once, &style);
     let before = Style::parse_lenient(original);
     // A real consumer may read the serialized document in a fresh process.
-    let after = Style::parse_lenient(serde_json::from_slice(&serde_json::to_vec(&style).unwrap()).unwrap());
+    let after = Style::parse_lenient(
+        serde_json::from_slice::<serde_json::Value>(&serde_json::to_vec(&style).unwrap()).unwrap(),
+    );
     prop_assert_eq!(before.layers().len(), 4);
     prop_assert_eq!(after.layers().len(), 4);
     let features = (0..=2 * labels.len())

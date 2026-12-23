@@ -101,9 +101,10 @@ A failed property expression falls back to its default.
 | Preview a revision and inspect findings | [`StyleCompiler::compile`](#compile-successive-revisions) | A `Compilation` with both the fallback style and all diagnostics. |
 | Skip document checks | `Style::parse_lenient(input)` | A style with fallbacks. Use [layer diagnostics](#diagnose-layer-expressions) to see which expressions failed. |
 
-Call `Style::parse(&input)` to keep the JSON for later edits. Passing an
-owned value moves `sources` and `metadata` into the style, avoiding a copy
-of large inline GeoJSON. Moved collections keep their spare capacity.
+Call `Style::parse(&input)` (or `Style::parse_lenient(&input)`) to keep the
+JSON for later edits. Passing an owned value moves `sources` and `metadata`
+into the style, avoiding a copy of large inline GeoJSON. Moved collections
+keep their spare capacity.
 
 Replacing the [road style's](examples/roads.json) width expression with a
 legacy function produces a warning. Removing one operand from the filter
@@ -256,8 +257,8 @@ Use `EvalContext::at_zoom(z).with_feature(&feature)` to specify the camera zoom.
 Pass `f64::NAN` only when the zoom is unspecified.
 
 To supply per-feature state, use
-`EvalContext::at_zoom(z).with_feature_with_state(&feature, &state)`.
-In a loop, call `ctx.set_feature_with_state(&feature, &state)` for each pair.
+`EvalContext::at_zoom(z).with_feature_and_state(&feature, &state)`.
+In a loop, call `ctx.set_feature_and_state(&feature, &state)` for each pair.
 Selecting a feature with `with_feature` or `set_feature` clears prior feature state.
 
 Call `expression.scan()` or `property.scan()` once per worker. Pass the current
@@ -1001,7 +1002,7 @@ available and the editor is `None`. Later edits affect the editor's
 revision. Look up a layer with `editor.layer(id)` or `editor.layer_index(id)`.
 
 For one edit, call `add_layer`, `remove_layer`, `move_layer`, `set_paint_property`, `set_layout_property`,
-`set_filter` or `set_layer_zoom_range`. The property setters and `LayerEdit` constructors take
+`set_filter` or `set_zoom_range`. The property setters and `LayerEdit` constructors take
 a typed key or its JSON name. Pass literals directly and use `json!` for expressions.
 Each call returns the same `LayerChanges` as a one-item batch.
 
