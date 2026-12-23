@@ -31,7 +31,7 @@ fn replacing_global_overrides_preserves_the_feature_its_state_and_zoom() {
     let road = Feature::default();
     let other = Feature::default();
     let state = Object::from_iter([("extra".into(), Value::Number(2.))]);
-    let mut ctx = EvalContext::at_zoom(12.).with_feature_with_state(&road, &state);
+    let mut ctx = EvalContext::at_zoom(12.).with_feature_and_state(&road, &state);
     assert_eq!(width.evaluate(&ctx).as_f64(), Some(5.));
     ctx.set_global_state(GlobalState::default().with_value("base", 6.));
     assert_eq!(width.evaluate(&ctx).as_f64(), Some(8.));

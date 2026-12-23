@@ -116,7 +116,7 @@ impl PropertyValue {
     ///
     /// Literal properties clone their stored value; input-independent expressions
     /// evaluate once against a default [`EvalContext`].
-    pub fn constant_value(&self) -> Option<Value> {
+    pub fn input_independent_value(&self) -> Option<Value> {
         match &self.0 {
             PropertyRepr::Constant(value) => Some(value.clone()),
             PropertyRepr::Expr(expr) if expr.is_input_independent() => Some(expr.evaluate(&EvalContext::default())),
@@ -233,7 +233,7 @@ mod tests {
     #[test]
     fn property_value_helpers_forward_constant_step_and_ramp_metadata() {
         let lit = PropertyValue::from(Value::Number(4.0));
-        assert_eq!(lit.constant_value().and_then(|v| v.as_f64()), Some(4.0));
+        assert_eq!(lit.input_independent_value().and_then(|v| v.as_f64()), Some(4.0));
         assert!(!lit.is_step());
         assert!(lit.color_ramp().is_none());
         assert!(lit.interpolate_labels().is_none());
@@ -241,7 +241,7 @@ mod tests {
         let const_expr = PropertyValue::from(
             crate::compile_expression(&json!(["+", 1, 2]), &json!({"type": "number"}), None).unwrap(),
         );
-        assert_eq!(const_expr.constant_value().and_then(|v| v.as_f64()), Some(3.0));
+        assert_eq!(const_expr.input_independent_value().and_then(|v| v.as_f64()), Some(3.0));
 
         let zoom_expr = PropertyValue::from(
             crate::compile_expression(
@@ -251,7 +251,7 @@ mod tests {
             )
             .unwrap(),
         );
-        assert!(zoom_expr.constant_value().is_none());
+        assert!(zoom_expr.input_independent_value().is_none());
         assert!(zoom_expr.is_step());
 
         let ramp_expr = PropertyValue::from(

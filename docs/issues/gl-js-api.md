@@ -25,7 +25,7 @@ their old and new layout groups (paint-only edits leave layout groups unchanged)
 The four single-edit setters use the same validation and change reporting.
 Hosts can update one override with `GlobalState::with_value` or `without_key`
 and replace the snapshot with `EvalContext::set_global_state`. Pair each feature
-with its state using `with_feature_with_state` or `set_feature_with_state`.
+with its state using `with_feature_and_state` or `set_feature_and_state`.
 The renderer still owns resource requests, bucket invalidation, transition timing
 and frame boundaries. The [ADR 0004](../adr/0004-structural-layer-edits.md)
 prototype supports insertion, removal and reordering, and reports previous

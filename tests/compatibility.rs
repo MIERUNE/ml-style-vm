@@ -116,7 +116,7 @@ mod expressions {
                     feature_state.insert(key.into(), Value::from("selected"));
                 }
                 let feature = Feature::new(Properties::Object(Arc::new(properties)));
-                let ctx = EvalContext::default().with_feature_with_state(&feature, &feature_state);
+                let ctx = EvalContext::default().with_feature_and_state(&feature, &feature_state);
                 assert_eq!(has.try_evaluate(&ctx).unwrap().as_bool(), Some(input.is_some()), "{key}");
                 assert!(get.try_evaluate(&ctx).unwrap().structural_eq(input.as_ref().unwrap_or(&Value::Null)), "{key}");
                 let actual = state.try_evaluate(&ctx).unwrap();

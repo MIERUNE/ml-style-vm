@@ -220,7 +220,7 @@ pub(super) fn with_case(c: &J, eval: impl FnOnce(&EvalContext<'_>) -> J) -> Resu
         .transpose()
         .map_err(|_| "Expected image names")?
         .unwrap_or_default();
-    let ctx = EvalContext::at_zoom(z).with_feature_with_state(&feature, &fs).with_available_images(&images);
+    let ctx = EvalContext::at_zoom(z).with_feature_and_state(&feature, &fs).with_available_images(&images);
     Ok(eval(&ctx))
 }
 

@@ -254,8 +254,18 @@ impl Value {
     }
 
     /// Borrow a projection transition definition without coercion.
-    pub fn as_projection(&self) -> Option<&ProjectionDefinition> {
+    pub fn as_projection_definition(&self) -> Option<&ProjectionDefinition> {
         if let Value::ProjectionDefinition(p) = self { Some(p) } else { None }
+    }
+
+    /// Borrow a collator without coercion.
+    pub fn as_collator(&self) -> Option<&super::intl::Collator> {
+        if let Value::Collator(c) = self { Some(c) } else { None }
+    }
+
+    /// Borrow a variable anchor offset collection without coercion.
+    pub fn as_variable_anchor_offset_collection(&self) -> Option<&[Value]> {
+        if let Value::VariableAnchorOffsetCollection(items) = self { Some(items) } else { None }
     }
 
     /// Whether the value is null.
@@ -584,7 +594,13 @@ mod size_tests {
             to: "mercator".into(),
             transition: 0.5,
         }));
-        assert_eq!(proj.as_projection().map(|p| p.transition), Some(0.5));
+        assert_eq!(proj.as_projection_definition().map(|p| p.transition), Some(0.5));
+
+        let collator = Value::Collator(Arc::new(crate::Collator::default()));
+        assert!(collator.as_collator().is_some());
+
+        let offsets = Value::VariableAnchorOffsetCollection(Arc::from([Value::from("top"), Value::from(0.0)]));
+        assert_eq!(offsets.as_variable_anchor_offset_collection().map(|v| v.len()), Some(2));
 
         // Negative accessor checks on mismatched variants.
         assert!(Value::Null.as_bool().is_none());
@@ -596,7 +612,9 @@ mod size_tests {
         assert!(Value::Null.as_color_array().is_none());
         assert!(Value::Null.as_array().is_none());
         assert!(Value::Null.as_object().is_none());
-        assert!(Value::Null.as_projection().is_none());
+        assert!(Value::Null.as_projection_definition().is_none());
+        assert!(Value::Null.as_collator().is_none());
+        assert!(Value::Null.as_variable_anchor_offset_collection().is_none());
 
         // Structural equality across every variant, including mismatch and pointer-equality fast paths.
         assert!(Value::Null.structural_eq(&Value::Null));

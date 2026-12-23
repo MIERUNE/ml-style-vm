@@ -241,7 +241,8 @@ fn main() {}
 fn main() {
     let args: Vec<_> = std::env::args().collect();
     assert!(args.len() >= 3, "expected STYLE.json TILE.mvt [TILE.mvt ...]");
-    let style = Style::parse_lenient(serde_json::from_slice(&fs::read(&args[1]).unwrap()).unwrap());
+    let style =
+        Style::parse_lenient(serde_json::from_slice::<serde_json::Value>(&fs::read(&args[1]).unwrap()).unwrap());
     let tiles: Vec<_> =
         args[2..].iter().map(|path| mvt::Input::decode(&fs::read(path).unwrap(), "openmaptiles".into(), 14.)).collect();
     if let [tile] = tiles.as_slice() {
