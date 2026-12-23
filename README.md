@@ -74,10 +74,10 @@ For [JSON text](docs/usage.md#choose-a-json-entry-point), use `Style::parse_str`
 
 ### Updating a style
 
-- For paint, layout, filter, zoom or drawing order changes on a fixed set of layers, use
+- For layer edits, simple GeoJSON source declarations and state defaults, use
   [`LayerEditor::apply_edits`](docs/usage.md#apply-a-batch-of-layer-edits).
   It applies a batch atomically and reports which layers changed.
-- For changes to layer membership, sources or root defaults, keep a
+- For changes to other source or root settings, keep a
   [`StyleCompiler`](docs/usage.md#compile-successive-revisions) and call
   `compiler.compile(&json)` for each revision. It reuses unchanged programs
   and returns a `Compilation` with the style and diagnostics.

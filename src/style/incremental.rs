@@ -107,7 +107,7 @@ pub(super) struct Reuse<'a> {
 }
 
 impl<'a> Reuse<'a> {
-    // Layer edits cannot change the root state or replace its defaults.
+    // The editor supplies an empty previous cache when it replaces defaults.
     pub(super) fn fixed_state(previous: &'a StyleCompiler, next: &'a mut StyleCompiler) -> Self {
         Self { previous, next, same_state: true, keys: Vec::new() }
     }

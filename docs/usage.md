@@ -979,9 +979,9 @@ For a standalone expression, inspect `Expression::feature_state_keys()`.
 
 ### Apply a batch of layer edits
 
-Use `style::LayerEditor` for changes to paint, layout, filters, zoom bounds
-and drawing order on a fixed set of layers. For changes to layer IDs,
-source bindings or root defaults, [compile the next revision](#compile-successive-revisions).
+Use `style::LayerEditor` to add, remove, move or edit layers, change simple
+state defaults and register or unregister simple GeoJSON sources. For other
+source or root changes, [compile the next revision](#compile-successive-revisions).
 
 `LayerEditor::new` needs a `layers` array, unique string IDs and a type
 or valid direct reference for each layer. It uses the same fallbacks as
@@ -1000,7 +1000,7 @@ programs. If the declarations cannot be edited, the document is still
 available and the editor is `None`. Later edits affect the editor's
 revision. Look up a layer with `editor.layer(id)` or `editor.layer_index(id)`.
 
-For one edit, call `move_layer`, `set_paint_property`, `set_layout_property`,
+For one edit, call `add_layer`, `remove_layer`, `move_layer`, `set_paint_property`, `set_layout_property`,
 `set_filter` or `set_layer_zoom_range`. The property setters and `LayerEdit` constructors take
 a typed key or its JSON name. Pass literals directly and use `json!` for expressions.
 Each call returns the same `LayerChanges` as a one-item batch.
@@ -1046,25 +1046,43 @@ let moved = editor.move_layer("labels", Some("roads"))?;
 assert_eq!(moved.previous_indices, [1, 0]);
 assert_eq!(editor.layer_index("labels"), Some(0));
 assert!(moved.edited.is_empty());
+
+let defaults = editor.apply_edits([
+    LayerEdit::set_state_default("width", 5),
+    LayerEdit::paint("roads", Paint::LineWidth, json!(["global-state", "width"])),
+])?;
+assert_eq!(defaults.changed_defaults, ["width"]);
+assert_eq!(defaults.paint_edited, [1]);
+editor.remove_state_declaration("width")?;
 # Ok::<(), ml_style_vm::Errors<ml_style_vm::style::Diagnostic>>(())
 ```
 
 The editor checks targets and zoom bounds in input order. The last
 assignment to each field wins. It validates the final values of touched
 filters, layout and paint properties. An unrelated invalid declaration
-can keep its fallback while other edits succeed.
+can keep its fallback while other edits succeed. Inserted layers receive
+full declaration checks. A rejected batch leaves the previous revision usable.
 
 Pass [JSON `null`](compatibility.md#document-validation) to clear a filter,
 layout or paint declaration. Check floating-point inputs first because
 `serde_json` converts non-finite numbers to `null`. Use `None` to clear a
 zoom bound. In GL JS `setLayerZoomRange`, `null` keeps the existing bound.
 
+Use `editor.set_state_default(key, value)` for one declaration. A null
+value keeps the declaration. Use `remove_state_declaration` to delete it.
+The editor binds expressions to the final defaults of the batch. Runtime
+overrides stay in the evaluation environment and a null override reveals
+the current default. Refresh each root section with
+`section.rebind_state_defaults(editor.state_defaults())` if
+`changed_defaults` is nonempty. Keep the old section when this returns
+`None`. The original parsed document is unchanged.
+
 `LayerChanges` lists layer indices in drawing order. A batch with no net
 changes returns empty lists.
 
 | Field | Which layers it includes |
 | --- | --- |
-| `edited` | Layers whose declarations changed. Each is recompiled once per batch. |
+| `edited` | Layers whose declarations or bindings changed. Each is recompiled once per batch. |
 | `affected` | Edited layers and peers whose layout or zoom group may have changed. A paint-only edit adds no peers on its own. |
 | `filter_edited`, `layout_edited`, `paint_edited`, `zoom_edited` | Layers with changes to that part of the final revision. |
 
@@ -1076,7 +1094,40 @@ recompiling any layers. For each valid final index `i`, use
 group's first index can move even when the group's contents stay the same.
 Keep its cache identity separate from that index.
 
-Pass the edited indices for which `changes.is_paint_only(i)` is false to
+Insert a complete declaration before an existing ID or pass `None` to append
+it. The host can stage a validated inline GeoJSON payload and send its source
+metadata in the same batch. The editor checks the final set of sources even
+when the layer appears first. A source cannot be removed while a layer uses
+it. For new inherited layers, source options and other source types use a
+retained `StyleCompiler`.
+
+```rust
+use ml_style_vm::style::{LayerEditor, LayerEdit};
+use serde_json::json;
+
+let mut editor = LayerEditor::new(&json!({"sources": {}, "layers": []}))?;
+let dot = json!({"id":"dot", "source":"tool", "type":"circle"});
+let mounted = editor.apply_edits([
+    LayerEdit::add_layer(dot, None),
+    LayerEdit::AddGeoJsonSource { id: "tool", line_metrics: false },
+])?;
+assert_eq!(mounted.inserted, [0]);
+assert_eq!(mounted.previous_index(0), None);
+let unmounted = editor.apply_edits([
+    LayerEdit::RemoveGeoJsonSource { id: "tool" },
+    LayerEdit::remove_layer("dot"),
+])?;
+assert_eq!(unmounted.removed, [0]);
+# Ok::<(), ml_style_vm::Errors<ml_style_vm::style::Diagnostic>>(())
+```
+
+`removed` uses previous positions and `inserted` uses final positions.
+A removed and re-added name appears in both lists and has no predecessor.
+The corresponding source lists are `removed_sources` and `added_sources`.
+Release retired resources even when the final layer list is empty.
+
+Include inserted layers and surviving filter peers of removed layers when
+refreshing shared batches. Pass the edited indices for which `changes.is_paint_only(i)` is false to
 `editor.layers().filter_groups_for_layers(&indices)`. Replace every returned
 handle, including peers and entries that are now `None`. A paint-only edit
 can keep its filter but still require new feature attributes, coordinates or

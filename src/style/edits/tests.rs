@@ -42,6 +42,105 @@ fn compare(editor: &LayerEditor, doc: &J) {
 }
 
 #[test]
+fn default_edits_rebind_only_consumers_and_survive_moves_and_overrides() {
+    let mut doc = json!({"version":8,"state":{
+        "ink":{"default":"red"},"show":{"default":"visible"},"keep":{"default":true}
+    },"layers":[
+        {"id":"a","type":"line","source":"s","filter":["global-state","keep"],
+            "layout":{"visibility":["global-state","show"]},"paint":{"line-color":["global-state","ink"]}},
+        {"id":"b","type":"line","source":"s","paint":{"line-width":2}}
+    ]});
+    let mut editor = LayerEditor::new(&doc).unwrap();
+    let old = editor.clone();
+    let changes = editor.set_state_default("ink", "blue").unwrap();
+    assert_eq!(changes.changed_defaults, ["ink"]);
+    assert_eq!(changes.edited, [0]);
+    assert!(changes.is_paint_only(0));
+    assert!(Arc::ptr_eq(&old.layers()[1].data, &editor.layers()[1].data));
+    assert!(Arc::ptr_eq(old.layers()[0].filter().unwrap(), editor.layers()[0].filter().unwrap()));
+    compare(&old, &doc);
+    doc["state"]["ink"]["default"] = json!("blue");
+    compare(&editor, &doc);
+    let overrides = crate::GlobalState::from_values(&json!({"ink":"lime"})).unwrap();
+    let ctx = EvalContext::at_zoom(0.).with_global_state(overrides);
+    let paint = |e: &LayerEditor| e.layers()[0].paint(Paint::LineColor).evaluate(&ctx).to_json();
+    assert_eq!(paint(&editor), paint(&old));
+    let changed = editor
+        .apply_edits([
+            LayerEdit::set_state_default("show", "visible"),
+            LayerEdit::move_layer("a", None),
+            LayerEdit::set_state_default("show", "none"),
+            LayerEdit::set_state_default("keep", false),
+            LayerEdit::paint("a", Paint::LineWidth, 4),
+        ])
+        .unwrap();
+    assert_eq!(changed.changed_defaults, ["keep", "show"]);
+    assert_eq!(changed.edited, [1]);
+    assert_eq!(changed.filter_edited, [1]);
+    assert_eq!(changed.layout_edited, [1]);
+    assert_eq!(changed.paint_edited, [1]);
+    doc["state"]["keep"]["default"] = json!(false);
+    doc["state"]["show"]["default"] = json!("none");
+    doc["layers"][0]["paint"]["line-width"] = json!(4);
+    doc["layers"].as_array_mut().unwrap().reverse();
+    compare(&editor, &doc);
+    assert_eq!(editor.set_state_default("ink", "red").unwrap().edited, [1]);
+    doc["state"]["ink"]["default"] = json!("red");
+    compare(&editor, &doc);
+}
+
+#[test]
+fn default_edits_clear_cached_programs_even_without_current_readers() {
+    let mut doc = sample();
+    let mut editor = LayerEditor::new(&doc).unwrap();
+    let expression = json!(["global-state", "show"]);
+    editor.set_layout_property("a", Layout::Visibility, expression.clone()).unwrap();
+    editor.set_layout_property("a", Layout::Visibility, "visible").unwrap();
+    assert!(editor.cache.is_some());
+    let change = editor.set_state_default("show", "visible").unwrap();
+    assert_eq!(change.changed_defaults, ["show"]);
+    assert!(change.edited.is_empty());
+    assert!(editor.cache.is_none());
+    editor.set_layout_property("b", Layout::Visibility, expression.clone()).unwrap();
+    doc["layers"][1]["layout"] = json!({"visibility":"visible"});
+    doc["layers"][3]["layout"] = json!({"visibility":expression});
+    doc["state"]["show"]["default"] = json!("visible");
+    compare(&editor, &doc);
+    assert!(
+        editor
+            .apply_edits([LayerEdit::set_state_default("show", "none"), LayerEdit::filter("b", json!(["=="])),])
+            .is_err()
+    );
+    assert_eq!(editor.state_defaults().values().get("show").unwrap().as_str(), Some("visible"));
+    compare(&editor, &doc);
+}
+
+#[test]
+fn declared_null_removal_last_write_and_bounded_literals() {
+    let mut editor = LayerEditor::new(&sample()).unwrap();
+    let set = editor.set_state_default("k", J::Null).unwrap();
+    assert_eq!(set.changed_defaults, ["k"]);
+    assert!(editor.state_defaults().values().contains_key("k"));
+    let noop = editor
+        .apply_edits([LayerEdit::remove_state_declaration("k"), LayerEdit::set_state_default("k", J::Null)])
+        .unwrap();
+    assert_eq!(noop, LayerChanges::default());
+    assert_eq!(editor.remove_state_declaration("k").unwrap().changed_defaults, ["k"]);
+    assert!(!editor.state_defaults().values().contains_key("k"));
+    assert_eq!(editor.remove_state_declaration("k").unwrap(), LayerChanges::default());
+    let nested = json!({"a":[1,2]});
+    editor.set_state_default("obj", nested.clone()).unwrap();
+    assert_eq!(editor.set_state_default("obj", nested).unwrap(), LayerChanges::default());
+    let deep = (0..200).fold(J::Null, |v, _| J::Array(vec![v]));
+    assert!(
+        editor
+            .apply_edits([LayerEdit::set_state_default("bad", deep), LayerEdit::remove_state_declaration("obj")])
+            .is_err()
+    );
+    assert!(editor.state_defaults().values().contains_key("obj"));
+}
+
+#[test]
 fn moving_layers_keeps_programs_and_recomputes_both_leaders() {
     let mut doc = sample();
     let mut editor = LayerEditor::new(&doc).unwrap();
@@ -736,4 +835,175 @@ fn typed_keys_literal_values_and_layer_lookup_ergonomics() {
     editor.set_filter("roads", J::Null).unwrap();
     editor.set_layer_zoom_range("roads", None, None).unwrap();
     assert_eq!(editor.layer("roads").unwrap().min_zoom(), f64::NEG_INFINITY);
+}
+
+#[test]
+fn membership_uses_final_sources_and_defaults_and_tracks_replacements() {
+    let mut doc = json!({"version":8,"sources":{},"layers":[{"id":"base","type":"background"}]});
+    let mut editor = LayerEditor::new(&doc).unwrap();
+    let old = editor.clone();
+    let dot = json!({"id":"dot","type":"circle","source":"local",
+        "paint":{"circle-radius":["global-state","size"]}});
+    let delta = editor
+        .apply_edits([
+            LayerEdit::add_layer(dot.clone(), Some("base")),
+            LayerEdit::add_layer(json!({"id":"gone","type":"background"}), Some("dot")),
+            LayerEdit::paint("dot", "circle-color", "red"),
+            LayerEdit::remove_layer("gone"),
+            LayerEdit::AddGeoJsonSource { id: "local", line_metrics: false },
+            LayerEdit::set_state_default("size", 9),
+        ])
+        .unwrap();
+    assert_eq!(delta.inserted, [0]);
+    assert_eq!(delta.added_sources, ["local"]);
+    assert_eq!(delta.previous_index(0), None);
+    assert_eq!(delta.previous_index(1), Some(0));
+    assert!(Arc::ptr_eq(&old.layers()[0].data, &editor.layers()[1].data));
+    doc["layers"].as_array_mut().unwrap().insert(0, dot.clone());
+    doc["layers"][0]["paint"]["circle-color"] = json!("red");
+    doc["sources"]["local"] = json!({"type":"geojson","data":{"type":"FeatureCollection","features":[]}});
+    doc["state"]["size"] = json!({"default":9});
+    compare(&editor, &doc);
+    assert!(editor.apply_edits([LayerEdit::RemoveGeoJsonSource { id: "local" }]).is_err());
+    let delta = editor
+        .apply_edits([
+            LayerEdit::paint("dot", "circle-color", "blue"),
+            LayerEdit::remove_layer("dot"),
+            LayerEdit::add_layer(dot, None),
+            LayerEdit::set_state_default("size", 5),
+        ])
+        .unwrap();
+    assert_eq!(delta.removed, [0]);
+    assert_eq!(delta.inserted, [1]);
+    assert_eq!(delta.previous_index(1), None);
+    assert_eq!(editor.layer_index("dot"), Some(1));
+    doc["layers"].as_array_mut().unwrap().reverse();
+    doc["layers"][1]["paint"].as_object_mut().unwrap().shift_remove("circle-color");
+    doc["state"]["size"]["default"] = json!(5);
+    compare(&editor, &doc);
+    let delta = editor
+        .apply_edits([
+            LayerEdit::RemoveGeoJsonSource { id: "local" },
+            LayerEdit::remove_layer("dot"),
+            LayerEdit::remove_layer("base"),
+            LayerEdit::remove_state_declaration("size"),
+        ])
+        .unwrap();
+    assert_eq!(delta.removed, [0, 1]);
+    assert_eq!(delta.removed_sources, ["local"]);
+    assert!(
+        editor.layers().is_empty() && editor.ids.is_empty() && editor.readers.is_empty() && editor.members.is_empty()
+    );
+    editor.add_layer(json!({"id":"base","type":"background"}), None).unwrap();
+    assert_eq!(editor.layer_index("base"), Some(0));
+}
+
+#[test]
+fn insert_validation_matches_full_document_and_rolls_back_all_operations() {
+    let doc = json!({"version":8,"sources":{"s":{"type":"vector","tiles":["tile"]},
+        "g":{"type":"geojson","data":{"type":"Point","coordinates":[0,0]}}},
+        "layers":[{"id":"base","type":"background"}]});
+    let mut editor = LayerEditor::new(&doc).unwrap();
+    for bad in [
+        json!({"id":"new","type":"line","source":"s"}),
+        json!({"id":"new","type":"circle","source":"missing"}),
+        json!({"id":"new","type":"hillshade","source":"g"}),
+        json!({"id":"new","type":"circle","source":"g","minzoom":-1}),
+        json!({"id":"new","type":"circle","source":"g","paint":{"circle-radius":-1}}),
+        json!({"id":"new","type":"line","source":"g","paint":{"line-gradient":["interpolate",["linear"],["line-progress"],0,"red",1,"blue"]}}),
+        json!({"id":"new","type":"circle","source":"g","filter":["==",["feature-state","on"],true]}),
+        json!({"id":"new","type":"background","paint":{"background-color":["wat",false]}}),
+    ] {
+        let mut full = doc.clone();
+        full["layers"][0] = bad.clone();
+        let expected: Vec<_> =
+            validation::validate(&full).into_iter().filter(|d| d.severity == Severity::Error).collect();
+        assert!(!expected.is_empty(), "{bad}");
+        let errors = editor
+            .apply_edits([
+                LayerEdit::set_state_default("k", true),
+                LayerEdit::remove_layer("base"),
+                LayerEdit::AddGeoJsonSource { id: "temp", line_metrics: false },
+                LayerEdit::add_layer(bad.clone(), None),
+            ])
+            .unwrap_err();
+        assert!(expected.iter().all(|d| errors.iter().any(|e| e == d)), "{bad} {expected:?} {errors:?}");
+        assert!(!editor.sources.contains_key("temp") && editor.state_defaults().values().get("k").is_none());
+        compare(&editor, &doc);
+    }
+    assert!(editor.add_layer(doc["layers"][0].clone(), None).is_err());
+    assert!(editor.add_layer(json!({"id":"x","ref":"base"}), None).is_err());
+    assert!(
+        editor
+            .apply_edits([
+                LayerEdit::remove_layer("base"),
+                LayerEdit::add_layer(doc["layers"][0].clone(), Some("base"))
+            ])
+            .is_err()
+    );
+    compare(&editor, &doc);
+}
+
+#[test]
+fn repeated_membership_changes_match_fresh_groups_and_lookups() {
+    let mut doc = sample();
+    doc["sources"] = json!({"s":{"type":"geojson"},"t":{"type":"geojson"}});
+    let mut editor = LayerEditor::new(&doc).unwrap();
+    let mut state = 3581u32;
+    let mut choose = |n: usize| {
+        state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+        (state >> 10) as usize % n
+    };
+    for turn in 0..180 {
+        let layers = doc["layers"].as_array_mut().unwrap();
+        let n = layers.len();
+        let i = choose(n);
+        let id = layers[i]["id"].as_str().unwrap().to_owned();
+        let old: Vec<_> = editor.layers.iter().map(|l| l.id().to_owned()).collect();
+        let delta = match choose(5) {
+            0 if n > 1 => {
+                layers.remove(i);
+                editor.remove_layer(&id).unwrap()
+            }
+            1 if n < 20 => {
+                let layer = json!({"id":format!("new-{turn}"),"type":"line","source":"s","filter":choose(2)==1,"minzoom":choose(3)});
+                layers.insert(i, layer.clone());
+                editor.add_layer(layer, Some(&id)).unwrap()
+            }
+            2 if layers[i]["type"] == "line" => {
+                layers[i]["filter"] = json!(choose(2) == 1);
+                editor.set_filter(&id, layers[i]["filter"].clone()).unwrap()
+            }
+            _ => {
+                let layer = layers.remove(i);
+                let j = choose(n);
+                let delta = editor.move_layer(&id, layers.get(j).and_then(|l| l["id"].as_str())).unwrap();
+                layers.insert(j, layer);
+                delta
+            }
+        };
+        for (i, l) in editor.layers.iter().enumerate() {
+            assert_eq!(editor.layer_index(l.id()), Some(i));
+            assert_eq!(delta.previous_index(i), old.iter().position(|s| s == l.id()));
+        }
+        compare(&editor, &doc);
+    }
+}
+
+#[test]
+fn source_metadata_tracks_generations_without_retaining_payloads() {
+    let mut editor =
+        LayerEditor::new(&json!({"sources":{"g":{"type":"geojson","data":{"large":"payload"}}},"layers":[]})).unwrap();
+    assert!(editor.sources["g"].get("data").is_none());
+    let changes = editor
+        .apply_edits([
+            LayerEdit::AddGeoJsonSource { id: "temp", line_metrics: false },
+            LayerEdit::RemoveGeoJsonSource { id: "temp" },
+            LayerEdit::RemoveGeoJsonSource { id: "g" },
+            LayerEdit::AddGeoJsonSource { id: "g", line_metrics: true },
+        ])
+        .unwrap();
+    assert_eq!(changes.added_sources, ["g"]);
+    assert_eq!(changes.removed_sources, ["g"]);
+    assert!(editor.sources["g"]["lineMetrics"] == true);
 }
