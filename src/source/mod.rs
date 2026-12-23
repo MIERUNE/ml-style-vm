@@ -11,6 +11,27 @@ pub use tiled::{DemEncoding, PromoteId, TileEncoding, TileJson, TiledSource, Vec
 
 use serde_json::{Map, Value as Json};
 
+/// Source information needed to validate layers in a [`crate::style::LayerEdit`] batch.
+/// The host keeps the source payload and compiled expressions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SourceMetadata {
+    /// Vector tiles with named source layers.
+    Vector,
+    /// Raster image tiles.
+    Raster,
+    /// Raster elevation tiles.
+    RasterDem,
+    /// A georeferenced image.
+    Image,
+    /// Inline or remote GeoJSON.
+    #[non_exhaustive]
+    GeoJson {
+        /// Whether the source provides line metrics for gradients.
+        line_metrics: bool,
+    },
+}
+
 /// A source declared in the style's `sources` object.
 #[derive(Debug)]
 #[non_exhaustive]

@@ -1,3 +1,9 @@
+---
+type: Issue
+title: MapLibre GL JS evaluation calls and VM API coverage
+status: draft
+---
+
 # MapLibre GL JS evaluation calls and VM API coverage
 
 Source audit, 2026-12-20. The VM coverage below includes subsequent
@@ -32,12 +38,7 @@ prototype supports insertion, removal and reordering, and reports previous
 positions for every surviving layer. The renderer can replace existing inline GeoJSON
 [without recompiling layers](../measurements/structural-edits/session.md#inline-geojson-prototype-2026-12-23).
 Simple state defaults and their removal now share the editor's atomic batch.
-Projection, sky and light programs can be rebound independently of the layer
-list. The [membership probe](../measurements/structural-edits/README.md#overlay-membership-2026-12-23)
-covers a new layer and inline GeoJSON source. Remote and clustered source
-membership, source option changes, inherited layers and richer state
-declarations remain open.
-See the [native measurements](../measurements/layer-edits/README.md).
+Projection, sky and light programs can be rebound independently of the layer list. The [membership probe](../measurements/structural-edits/README.md#overlay-membership-2026-12-23) covers a new layer and inline GeoJSON source. [ml2drender #335](https://github.com/MIERUNE/ml2drender/pull/335) added remote and clustered sources to session edits. Use `LayerEdit::add_source` and `LayerEdit::remove_source` for every supported type. Existing source option changes, inherited layers and richer state declarations remain open. See the [native measurements](../measurements/layer-edits/README.md).
 
 The [Wasm replay check](../measurements/reactive-map/README.md#bounded-replay)
 found that reapplying the entire edit history made cache expiry depend on

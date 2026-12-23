@@ -103,10 +103,8 @@ The prototype adds these declaration operations to
 LayerEdit::AddLayer { layer: J, before: Option<&str> }
 LayerEdit::RemoveLayer { id: &str }
 LayerEdit::MoveLayer { id: &str, before: Option<&str> }
-LayerEdit::AddSource { id: &str, source_type: &str, line_metrics: bool }
-LayerEdit::RemoveSource { id: &str }
-LayerEdit::AddGeoJsonSource { id: &str, line_metrics: bool }
-LayerEdit::RemoveGeoJsonSource { id: &str }
+LayerEdit::add_source(id: &str, source: &Source) -> Option<LayerEdit>
+LayerEdit::remove_source(id: &str) -> LayerEdit
 LayerEdit::SetStateDefault { key: &str, value: J }
 LayerEdit::RemoveStateDeclaration { key: &str }
 ```
@@ -139,8 +137,8 @@ Keep the existing indices in `LayerChanges` relative to the final layer list.
 
 - `removed` records previous indices of layers that no longer exist.
 - `inserted` records final indices of added layers.
-- `previous_index(index) -> Option<usize>` maps a surviving layer to its
-  previous position. Insertions, including replacements, have no predecessor.
+- `order_changed()` reports a net change in layer identities or order, including removal of every layer. Source edits alone leave the order unchanged.
+- `previous_index(index) -> Option<usize>` maps a surviving layer to its previous position. Insertions, including replacements, have no predecessor. The editor keeps the mapping and its insertion sentinel private.
 - Report removed, added and replaced source IDs, changed defaults and every
   layer whose bindings changed, including layers with unchanged syntax.
 
@@ -168,7 +166,7 @@ placement and picking even when geometry survives.
 
 Use [`Source::parse(id, input)`](../../src/source/mod.rs) to validate an owned source declaration before staging a new source. The standalone and full style paths share source checks and expression compilation. The ID identifies diagnostics. Errors include warnings in document order. Warnings alone allow parsing to succeed, so valid video and custom sources yield `Source::Unsupported`. The host decides whether it can use them. The VM checks the shape of the GeoJSON `data` field and limits expression depth. It leaves feature geometry validation to the host and moves inline data into the result without walking or copying the feature collection.
 
-The host owns the resulting source, including compiled filters and cluster properties. It can consume the data when building an index. [`LayerEdit::add_source(id, &source)`](../../src/style/edits.rs) copies the supported source type and the GeoJSON `lineMetrics` flag into an edit. The edit borrows only the ID. Unsupported types yield `None`. The editor retains no source payload or compiled source expressions. The renderer can replace its temporary document validation with this API without a second expression compilation.
+The host owns the resulting source, including compiled filters and cluster properties. It can consume the data when building an index. [`LayerEdit::add_source(id, &source)`](../../src/style/edits.rs) copies [`SourceMetadata`](../../src/source/mod.rs) into a non-exhaustive edit variant. Only GeoJSON carries `line_metrics`. The host can release the source before applying the edit. The edit borrows only the ID. Unsupported types yield `None`. The editor retains no source payload or compiled source expressions. The renderer uses the compiled expressions directly. The host checks any type-specific removal policy before issuing `LayerEdit::remove_source`.
 
 The editor checks each inserted layer against the final source metadata and rejects a removal that would leave a layer without its source. Publish staged sources only after the entire batch succeeds. The session separately validates suspended declarations and preserves its missing-source diagnostics.
 

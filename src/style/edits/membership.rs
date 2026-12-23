@@ -83,36 +83,37 @@ impl<'a> Membership<'a> {
         &self,
         batch: &mut EditBatch,
         id: &str,
-        ty: &str,
-        line_metrics: bool,
+        metadata: SourceMetadata,
     ) -> Result<(), Errors<Diagnostic>> {
-        let problem = |message| vec![error(DiagnosticCode::SourceType, format!("sources[{id:?}]"), message)];
-        if !matches!(ty, "vector" | "raster" | "raster-dem" | "image" | "geojson") {
-            return Err(problem("Unsupported source type.").into());
-        }
+        let (ty, line_metrics) = match metadata {
+            SourceMetadata::Vector => ("vector", false),
+            SourceMetadata::Raster => ("raster", false),
+            SourceMetadata::RasterDem => ("raster-dem", false),
+            SourceMetadata::Image => ("image", false),
+            SourceMetadata::GeoJson { line_metrics } => ("geojson", line_metrics),
+        };
         let sources = batch.sources.get_or_insert_with(|| (*self.editor.sources).clone());
         if sources.contains_key(id) {
-            return Err(problem("Source already exists.").into());
+            return Err(
+                vec![error(DiagnosticCode::SourceType, format!("sources[{id:?}]"), "Source already exists.")].into()
+            );
         }
         batch.touched_sources.insert(id.into());
         sources.insert(id.into(), serde_json::json!({"type":ty,"lineMetrics":line_metrics}));
         Ok(())
     }
 
-    pub(super) fn remove_source(
-        &self,
-        batch: &mut EditBatch,
-        id: &str,
-        geojson_only: bool,
-    ) -> Result<(), Errors<Diagnostic>> {
+    pub(super) fn remove_source(&self, batch: &mut EditBatch, id: &str) -> Result<(), Errors<Diagnostic>> {
         let sources = batch.sources.get_or_insert_with(|| (*self.editor.sources).clone());
-        if !sources.get(id).is_some_and(|s| !geojson_only || s["type"] == "geojson") {
-            let message =
-                if geojson_only { "Expected an existing GeoJSON source." } else { "Expected an existing source." };
-            return Err(vec![error(DiagnosticCode::SourceType, format!("sources[{id:?}]"), message)].into());
+        if sources.remove(id).is_none() {
+            return Err(vec![error(
+                DiagnosticCode::SourceType,
+                format!("sources[{id:?}]"),
+                "Expected an existing source.",
+            )]
+            .into());
         }
         batch.touched_sources.insert(id.into());
-        sources.remove(id);
         Ok(())
     }
 

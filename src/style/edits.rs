@@ -11,6 +11,7 @@ use super::{
 use crate::{
     Errors,
     hash::{HashMap, HashSet},
+    source::{Source, SourceMetadata},
 };
 use alloc::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 use alloc::string::{String, ToString};
@@ -81,29 +82,16 @@ pub enum LayerEdit<'a> {
         /// Current layer ID.
         id: &'a str,
     },
-    /// Register host-validated source metadata. The host owns data and resources.
+    /// Register metadata from a source using [`LayerEdit::add_source`].
+    #[non_exhaustive]
     AddSource {
         /// New source ID.
         id: &'a str,
-        /// One of `vector`, `raster`, `raster-dem`, `image` or `geojson`.
-        source_type: &'a str,
-        /// Whether the host enables line metrics for GeoJSON.
-        line_metrics: bool,
+        /// Information used to validate dependent layers.
+        metadata: SourceMetadata,
     },
     /// Unregister a source after removing its consumers in this batch.
     RemoveSource {
-        /// Current source ID.
-        id: &'a str,
-    },
-    /// Register source metadata for a host-validated inline GeoJSON payload.
-    AddGeoJsonSource {
-        /// New source ID.
-        id: &'a str,
-        /// Whether the host enables line metrics.
-        line_metrics: bool,
-    },
-    /// Unregister GeoJSON metadata after removing all its consumers in the same batch.
-    RemoveGeoJsonSource {
         /// Current source ID.
         id: &'a str,
     },
@@ -169,17 +157,21 @@ impl<'a> LayerEdit<'a> {
     /// Register metadata from a [`crate::source::Source`] without borrowing its payload
     /// for the lifetime of the edit. Returns `None` for unsupported source types.
     /// The host keeps the source and publishes it only after the batch succeeds.
-    pub fn add_source(id: &'a str, source: &crate::source::Source) -> Option<Self> {
-        use crate::source::Source;
-        let (source_type, line_metrics) = match source {
-            Source::Vector(_) => ("vector", false),
-            Source::Raster(_) => ("raster", false),
-            Source::RasterDem(_) => ("raster-dem", false),
-            Source::Image(_) => ("image", false),
-            Source::GeoJson(s) => ("geojson", s.options.line_metrics),
+    pub fn add_source(id: &'a str, source: &Source) -> Option<Self> {
+        let metadata = match source {
+            Source::Vector(_) => SourceMetadata::Vector,
+            Source::Raster(_) => SourceMetadata::Raster,
+            Source::RasterDem(_) => SourceMetadata::RasterDem,
+            Source::Image(_) => SourceMetadata::Image,
+            Source::GeoJson(s) => SourceMetadata::GeoJson { line_metrics: s.options.line_metrics },
             Source::Unsupported(_) => return None,
         };
-        Some(Self::AddSource { id, source_type, line_metrics })
+        Some(Self::AddSource { id, metadata })
+    }
+
+    /// Unregister a source of any type. No layer may reference it in the final revision.
+    pub fn remove_source(id: &'a str) -> Self {
+        Self::RemoveSource { id }
     }
 
     /// Insert a declaration before an existing layer, or at the top.
@@ -215,7 +207,7 @@ pub struct LayerChanges {
     /// Previous positions, with usize::MAX for insertions. Empty for an unchanged
     /// order or an empty result. Prefer [Self::previous_index] for lookup.
     /// A pure move changes no declaration. It can still change group leaders.
-    pub previous_indices: Vec<usize>,
+    previous_indices: Vec<usize>,
     /// Positions in the previous revision that lost their layer identity.
     pub removed: Vec<usize>,
     /// Positions in the final revision with a new layer identity.
@@ -248,9 +240,16 @@ pub struct LayerChanges {
 }
 
 impl LayerChanges {
+    /// Whether the final layer sequence differs by identity or drawing order.
+    /// Removing the last layer or replacing a layer under the same ID counts.
+    /// Source-only edits and moves that cancel each other do not count.
+    pub fn order_changed(&self) -> bool {
+        !self.previous_indices.is_empty() || !self.removed.is_empty()
+    }
+
     /// Map a valid final layer index to its position before the batch.
     pub fn previous_index(&self, index: usize) -> Option<usize> {
-        if self.previous_indices.is_empty() && self.removed.is_empty() {
+        if !self.order_changed() {
             Some(index)
         } else {
             self.previous_indices.get(index).copied().filter(|&old| old != usize::MAX)
@@ -618,7 +617,7 @@ impl LayerEditor {
             let compiled = self.compile_batch(&batch)?;
             self.commit_batch(batch, compiled)
         };
-        if !changes.previous_indices.is_empty() || !changes.removed.is_empty() {
+        if changes.order_changed() {
             self.reorder(&mut changes);
         }
         Ok(changes)
@@ -640,20 +639,12 @@ impl LayerEditor {
                     defaults.insert(key, None);
                     continue;
                 }
-                LayerEdit::AddGeoJsonSource { id, line_metrics } => {
-                    membership.add_source(&mut batch, id, "geojson", line_metrics)?;
-                    continue;
-                }
-                LayerEdit::AddSource { id, source_type, line_metrics } => {
-                    membership.add_source(&mut batch, id, source_type, line_metrics)?;
+                LayerEdit::AddSource { id, metadata } => {
+                    membership.add_source(&mut batch, id, metadata)?;
                     continue;
                 }
                 LayerEdit::RemoveSource { id } => {
-                    membership.remove_source(&mut batch, id, false)?;
-                    continue;
-                }
-                LayerEdit::RemoveGeoJsonSource { id } => {
-                    membership.remove_source(&mut batch, id, true)?;
+                    membership.remove_source(&mut batch, id)?;
                     continue;
                 }
                 LayerEdit::AddLayer { layer, before } => {
@@ -856,8 +847,6 @@ impl LayerEdit<'_> {
             | Self::RemoveLayer { .. }
             | Self::AddSource { .. }
             | Self::RemoveSource { .. }
-            | Self::AddGeoJsonSource { .. }
-            | Self::RemoveGeoJsonSource { .. }
             | Self::MoveLayer { .. }
             | Self::SetStateDefault { .. }
             | Self::RemoveStateDeclaration { .. } => {

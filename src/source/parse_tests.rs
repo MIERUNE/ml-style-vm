@@ -1,4 +1,4 @@
-use super::Source;
+use super::{Source, SourceMetadata};
 use crate::style::{LayerEdit, LayerEditor, Severity, Style, validate};
 use serde_json::{Value as J, json};
 
@@ -84,20 +84,24 @@ fn editor_uses_only_the_parsed_metadata_and_validates_the_final_batch() {
     for enabled in [false, true] {
         let source = Source::parse("g", json!({"type":"geojson","data":"roads.json","lineMetrics":enabled})).unwrap();
         let edit = LayerEdit::add_source("g", &source).unwrap();
+        assert!(
+            matches!(edit, LayerEdit::AddSource { metadata: SourceMetadata::GeoJson { line_metrics }, .. } if line_metrics == enabled)
+        );
         drop(source);
         let batch = [LayerEdit::add_layer(gradient.clone(), None), edit];
         assert_eq!(editor.apply_edits(batch).is_ok(), enabled);
         assert_eq!(editor.layer("line").is_some(), enabled);
     }
-    for (kind, input) in [
-        ("vector", json!({"type":"vector","url":"v"})),
-        ("raster", json!({"type":"raster","tiles":["r"]})),
-        ("raster-dem", json!({"type":"raster-dem","url":"dem"})),
-        ("image", json!({"type":"image","coordinates":[[0,1],[1,1],[1,0],[0,0]]})),
+    for (expected, input) in [
+        (SourceMetadata::Vector, json!({"type":"vector","url":"v"})),
+        (SourceMetadata::Raster, json!({"type":"raster","tiles":["r"]})),
+        (SourceMetadata::RasterDem, json!({"type":"raster-dem","url":"dem"})),
+        (SourceMetadata::Image, json!({"type":"image","coordinates":[[0,1],[1,1],[1,0],[0,0]]})),
     ] {
-        let source = Source::parse(kind, input).unwrap();
-        let edit = LayerEdit::add_source(kind, &source).unwrap();
-        assert!(matches!(edit, LayerEdit::AddSource { source_type, line_metrics:false, .. } if source_type == kind));
+        let kind = input["type"].as_str().unwrap().to_owned();
+        let source = Source::parse(&kind, input).unwrap();
+        let edit = LayerEdit::add_source(&kind, &source).unwrap();
+        assert!(matches!(edit, LayerEdit::AddSource { metadata, .. } if metadata == expected));
         editor.apply_edits([edit]).unwrap();
     }
 }
