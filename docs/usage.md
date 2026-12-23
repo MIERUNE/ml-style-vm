@@ -1094,12 +1094,7 @@ recompiling any layers. For each valid final index `i`, use
 group's first index can move even when the group's contents stay the same.
 Keep its cache identity separate from that index.
 
-Insert a complete declaration before an existing ID or pass `None` to append
-it. The host can stage a validated inline GeoJSON payload and send its source
-metadata in the same batch. The editor checks the final set of sources even
-when the layer appears first. A source cannot be removed while a layer uses
-it. For new inherited layers, source options and other source types use a
-retained `StyleCompiler`.
+Insert a complete declaration before an existing ID or pass `None` to append it. Stage the source payload in the host and register its metadata with `LayerEdit::AddSource { id, source_type, line_metrics }`. Supported types are `vector`, `raster`, `raster-dem`, `image` and `geojson`. Use `LayerEdit::RemoveSource { id }` to unregister it. The editor checks the final set of sources even when the layer appears first. A source cannot be removed while a layer uses it. For new inherited layers or changes to existing source options use a retained `StyleCompiler`. The GeoJSON-specific variants remain available.
 
 ```rust
 use ml_style_vm::style::{LayerEditor, LayerEdit};

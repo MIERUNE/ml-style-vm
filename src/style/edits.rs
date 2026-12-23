@@ -81,6 +81,20 @@ pub enum LayerEdit<'a> {
         /// Current layer ID.
         id: &'a str,
     },
+    /// Register host-validated source metadata. The host owns data and resources.
+    AddSource {
+        /// New source ID.
+        id: &'a str,
+        /// One of `vector`, `raster`, `raster-dem`, `image` or `geojson`.
+        source_type: &'a str,
+        /// Whether the host enables line metrics for GeoJSON.
+        line_metrics: bool,
+    },
+    /// Unregister a source after removing its consumers in this batch.
+    RemoveSource {
+        /// Current source ID.
+        id: &'a str,
+    },
     /// Register source metadata for a host-validated inline GeoJSON payload.
     AddGeoJsonSource {
         /// New source ID.
@@ -616,11 +630,19 @@ impl LayerEditor {
                     continue;
                 }
                 LayerEdit::AddGeoJsonSource { id, line_metrics } => {
-                    membership.source(&mut batch, id, Some(line_metrics))?;
+                    membership.add_source(&mut batch, id, "geojson", line_metrics)?;
+                    continue;
+                }
+                LayerEdit::AddSource { id, source_type, line_metrics } => {
+                    membership.add_source(&mut batch, id, source_type, line_metrics)?;
+                    continue;
+                }
+                LayerEdit::RemoveSource { id } => {
+                    membership.remove_source(&mut batch, id, false)?;
                     continue;
                 }
                 LayerEdit::RemoveGeoJsonSource { id } => {
-                    membership.source(&mut batch, id, None)?;
+                    membership.remove_source(&mut batch, id, true)?;
                     continue;
                 }
                 LayerEdit::AddLayer { layer, before } => {
@@ -821,6 +843,8 @@ impl LayerEdit<'_> {
         match self {
             Self::AddLayer { .. }
             | Self::RemoveLayer { .. }
+            | Self::AddSource { .. }
+            | Self::RemoveSource { .. }
             | Self::AddGeoJsonSource { .. }
             | Self::RemoveGeoJsonSource { .. }
             | Self::MoveLayer { .. }
