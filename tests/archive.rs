@@ -758,3 +758,84 @@ fn extended_label_select_name_expr_and_image_coalesce_survive_restore() {
         }
     }
 }
+
+#[test]
+fn asymmetric_precomputed_color_ramp_survives_restore() {
+    let swapped = Arc::new(
+        ml_style_vm::compile_expression(
+            &json!([
+                "interpolate",
+                ["linear"],
+                ["zoom"],
+                10,
+                [
+                    "match",
+                    ["global-state", "theme"],
+                    "dark",
+                    ["match", ["get", "k"], "a", "#112233", "#445566"],
+                    "#778899"
+                ],
+                14,
+                [
+                    "match",
+                    ["get", "k"],
+                    "a",
+                    ["match", ["global-state", "theme"], "dark", "#aabbcc", "#ddeeff"],
+                    "#001122"
+                ]
+            ]),
+            &json!({"type": "color"}),
+            None,
+        )
+        .unwrap(),
+    );
+    let guarded = Arc::new(
+        ml_style_vm::compile_expression(
+            &json!([
+                "interpolate",
+                ["linear"],
+                ["zoom"],
+                10,
+                [
+                    "match",
+                    ["get", "k"],
+                    "a",
+                    ["case", ["all", ["==", ["get", "f"], true], [">", ["get", "n"], 5]], "#112233", "#445566"],
+                    "#778899"
+                ],
+                14,
+                [
+                    "match",
+                    ["get", "k"],
+                    "a",
+                    ["case", ["all", ["==", ["get", "f"], true], [">", ["get", "n"], 10]], "#aabbcc", "#ddeeff"],
+                    "#001122"
+                ]
+            ]),
+            &json!({"type": "color"}),
+            None,
+        )
+        .unwrap(),
+    );
+    let mut builder = ArchiveBuilder::default();
+    let id1 = builder.expression(&swapped).unwrap() as usize;
+    let id2 = builder.expression(&guarded).unwrap() as usize;
+    let restored = round_trip(builder.finish()).restore().unwrap();
+    let gs = ml_style_vm::GlobalState::from_values(&json!({"theme": "dark"})).unwrap();
+    for (orig, copy) in [(&swapped, &restored.expressions[id1]), (&guarded, &restored.expressions[id2])] {
+        assert_eq!(copy.explain().execution, ml_style_vm::analysis::ExecutionPath::Compiled);
+        for zoom in [8., 10., 12., 14., 16.] {
+            for data in [
+                json!({"k": "a", "f": true, "n": 7}),
+                json!({"k": "a", "f": true, "n": 15}),
+                json!({"k": "a", "f": false, "n": "bad"}),
+                json!({"k": "b"}),
+            ] {
+                let Value::Object(props) = Value::from_json(&data) else { unreachable!() };
+                let f = Feature::new(Properties::Object(props));
+                let ctx = EvalContext::at_zoom(zoom).with_feature(&f).with_global_state(gs.clone());
+                assert_eq!(copy.try_evaluate(&ctx).unwrap().to_json(), orig.try_evaluate(&ctx).unwrap().to_json());
+            }
+        }
+    }
+}
