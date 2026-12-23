@@ -36,18 +36,103 @@ the overlay document, 6,203 samples in 8 seconds, attributed by top of stack:
 The SipHash frames come from `serde_json`'s `preserve_order` map, not from
 this crate's hashers.
 
-## Reproduction
+## Move prototype, 2026-12-23
 
-Use the two pinned styles from the [layer edit measurement](../layer-edits/styles.sha256).
+On the same pinned 384-layer Americana input, the prototype on fc0a758
+alternates the move between indices 5 and 378. Before timing, the probe
+checks layer IDs and both group indices against a fresh editor in each
+direction. Each value below is median thread CPU in microseconds for
+60 operations after 10 warmups, in a separate invocation of the probe.
+
+| Operation | Run 1 | Run 2 | Run 3 |
+| --- | ---: | ---: | ---: |
+| Retained `StyleCompiler` | 3,311 | 3,460 | 3,348 |
+| `LayerEditor::move_layer` | 4.79 | 4.71 | 4.79 |
+
+Compare rows within this run. These timings cover the VM only.
+The [session probe](session.md) covers the transfer to the renderer.
+On macOS arm64 with Rust 1.100.1 we used a separate release binary with
+LTO and the default VM features. From the patched VM checkout, with
+`ASSETS` pointing to the styles checked below, run
 
 ```sh
+bench=$(mktemp -d)
+cat > "$bench/Cargo.toml" <<EOF
+[package]
+name = "reactive-move-probe"
+version = "0.1.0"
+edition = "2024"
+[[bin]]
+name = "reactive-move-probe"
+path = "$PWD/docs/measurements/structural-edits/structural_probe.rs"
+[dependencies]
+ml-style-vm = { path = "$PWD" }
+serde_json = "=1.0.157"
+[profile.release]
+lto = true
+EOF
+cargo build --manifest-path "$bench/Cargo.toml" --release --target-dir "$bench/target"
+for pass in 1 2 3; do
+  "$bench/target/release/reactive-move-probe" "$ASSETS/americana.json"
+done
+```
+
+## State default prototype, 2026-12-23
+
+The same probe appends one circle layer and source to Americana's 384
+layers and binds `circle-radius` to `["global-state", "overlay-size"]`.
+It alternates the declared default between 6 and 7, keeping declarations,
+resources and overrides otherwise fixed. Before timing, it checks the
+resulting radius in both directions. Exactly one layer was refreshed.
+
+| Median thread CPU in µs | Run 1 | Run 2 | Run 3 |
+| --- | ---: | ---: | ---: |
+| Retained `StyleCompiler` | 3,383.62 | 2,947.33 | 2,882.04 |
+| `LayerEditor::set_state_default` | 2.62 | 6.25 | 2.62 |
+
+Use the release binary and three invocations in the move section above.
+Each invocation performs 10 warmups and 60 measured updates per method.
+The VM time depends on how many layers read the key and the complexity of
+their declarations. The [session probe](session.md) covers the binding.
+
+## Overlay membership, 2026-12-23
+
+Using the [move probe setup](#move-prototype-2026-12-23) and the pinned
+384-layer Americana input, alternate between the original document and
+one extra circle layer with a dedicated inline GeoJSON source. The
+editor receives only source metadata. Building a GeoJSON index and drawing
+are renderer costs. The probe first compares IDs and both layout group
+indices with a fresh editor in each direction. Each cell is median thread
+CPU in microseconds over 60 operations after 10 warmups.
+
+| Operation | Run 1 | Run 2 | Run 3 |
+| --- | ---: | ---: | ---: |
+| Retained `StyleCompiler` | 2,374 | 2,603 | 2,784 |
+| `LayerEditor` with source metadata | 19.96 | 19.62 | 19.12 |
+
+The three medians meet the 50 µs target for this workload. The [session
+probe](session.md#overlay-membership-2026-12-23) measures serialized
+payloads separately. The renderer also measures submission through render
+and tests mesh retention on 384 independently filtered layers.
+
+## Reproduction
+
+Set `ASSETS` to the absolute path of the directory with
+[`liberty.json` and `americana.json`](../layer-edits/styles.sha256).
+Run from the repository root. The probe comes from this checkout and
+the library from the measured revision. To measure the latest committed
+code, replace `93979e8` with `HEAD`.
+
+```sh
+set -eu
 checksums="$PWD/docs/measurements/layer-edits/styles.sha256"
 (cd "$ASSETS" && shasum -a 256 -c "$checksums")
 work=$(mktemp -d)
-git archive HEAD | tar -xf - -C "$work"
+git archive 93979e8 | tar -xf - -C "$work"
 cp docs/measurements/structural-edits/structural_probe.rs "$work/examples/"
 for style in liberty americana; do
-  (cd "$work" && cargo run --locked --release --example structural_probe -- "$ASSETS/$style.json")
+  (cd "$work" && cargo run --locked --release --target-dir target \
+    --example structural_probe -- "$ASSETS/$style.json")
 done
 ```
 

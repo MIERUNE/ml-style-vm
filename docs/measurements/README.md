@@ -21,6 +21,7 @@ numbers across runs. The [open issues](../issues/README.md) track follow-up work
 | [Expression replay](expression-replay/README.md) | How to generate requests, compare two evaluators and replay a reduced failure |
 | [Extended expression replay](expression-differential.md) | Typed and basic generators, parse differences, runtime errors and numeric precision |
 | [Legacy filter and function replay](legacy-replay/README.md) | Legacy filters and stop functions compared with `featureFilter`, `normalizePropertyExpression` and `convertFunction` |
+| [Style migration replay](style-replay/README.md) | Compare filters and paint before and after migrating 240 v8 styles with Rust and Style Spec JS |
 | [Expression compatibility](expression-replay/compatibility.md) | Inherited property names, match labels, RGBA conversion and precision checks |
 | [Fuzz seeds and typed mutations](fuzz-seeds.md) | Coverage, successful compilation and [generated style revisions](fuzz-seeds.md#generated-style-revisions) |
 | [Seeded mutations](mutation-check.md) | Which test layer detects 12 single-line bugs, and the fuzz runs needed for the rest |
@@ -28,20 +29,22 @@ numbers across runs. The [open issues](../issues/README.md) track follow-up work
 
 ## Tiles and renderer integration
 
-See [typed paint in rendered frames](typed-paint-frames/README.md) for the
-cost of evaluating and consuming line attributes during a pan and zoom.
-
 | Record | What it measures |
 | --- | --- |
 | [Tile replay](tile-replay.md) | Native and Wasm work counts and timings for dictionary and zoom changes, including [borrowed inputs](tile-replay.md#borrowed-matcher-inputs) and [compact bytecode](tile-replay.md#compact-bytecode-and-filter-dispatch) |
 | [Filter zoom migration](filter-zoom-migration.md) | Native and Wasm rendering of 235 Tokyo views before and after switching to general scans |
 | [Property scan caching](property-scan-cache.md) | Row reuse, short scans, dictionary changes and a [render regression check](property-scan-cache.md#render-regression-check) |
-| [Decoded tiles](renderer.md) | Ordered matches and selected properties after tile decoding |
+| [Decoded tiles](renderer.md) | MapLibre GL JS and Wasm SIMD style evaluation across [129 OpenMapTiles tiles](renderer.md#openmaptiles-traversal) and on individual tiles |
 | [MVT bytes to JS arrays](boundary.md) | Decoding, evaluation and delivery of typed output to JavaScript |
 | [Composite endpoints](composite-endpoints.md) | Typed paint columns, paired zooms, JS delivery and scan reuse across tile buckets |
+| [Typed paint in rendered frames](typed-paint-frames/README.md) | Streaming rows and two ways to fill f64 columns over 21 Chicago frames on native and Wasm SIMD, with [recorded CSVs and replay instructions](typed-paint-frames/README.md#reproduction) |
 | [Line paint row cache](line-paint-cache/README.md) | Seven-attribute selections, paint row reuse, full frame timings and two-key controls |
 
 ## Worker geometry and transfer
+
+Start with the [offline checks](worker-tiles.md#offline-checks). For a live
+comparison, follow the [GL JS setup](worker-tiles.md#gl-js-setup). These
+records use the same [style snapshots and 129 tiles](worker-tiles.md#traversal-inputs).
 
 | Record | What it measures |
 | --- | --- |
@@ -50,6 +53,11 @@ cost of evaluating and consuming line attributes during a pan and zoom.
 | [Shared MVT decoding](worker-pipeline.md) | Selected source layers, one geometry load per distinct row and time to deliver the same line and fill buffers |
 | [Dynamic lines and cache lifetime](worker-cache.md) | GL JS line layouts, clipped distances, both dash buffers and the JS heap retained by tile inputs |
 | [Geometry peaks and worker transfer](worker-transfer.md) | Live projected points including pending dashes, sampled JS heap and one-way delivery of tile buffers |
+| [Streaming dashed lines](worker-dashes.md) | Incremental atlas placement, row reuse, live coordinates and the time cost of rereading MVT rows |
+| [Bounded geometry caches](worker-bounded.md) | Per-tile point limits, first-fit and longest-first reuse, repeated coordinate loads and sampled JS heap |
+| [Shared dash atlas](worker-atlas.md) | Asynchronous dash placement, deferred paint ranges and buffer capacity while a tile waits for positions |
+| [Concurrent tile delivery](worker-concurrent.md) | Simultaneous buffer peaks, worker heap and Wasm memory, packing time and delivery with up to eight workers |
+| [Hybrid tile transfer](worker-hybrid.md) | How the packing threshold affects bytes copied, receiver capacity and delivery cost |
 
 ## Style and state updates
 
@@ -57,7 +65,8 @@ cost of evaluating and consuming line attributes during a pan and zoom.
 | --- | --- |
 | [Feature state](state-update.md) | Cost of updating paint after a state change |
 | [Layer edits](layer-edits/README.md) | Recompilation and layout sharing after a batch of edits |
-| [Structural edits](structural-edits/README.md) | Where a retained `StyleCompiler` spends time when one layer or source is added, removed or moved |
+| [Structural edits](structural-edits/README.md) | Retained compilation and incremental moves, default updates and overlay insertion or removal |
+| [Session updates](structural-edits/session.md) | TypeScript backend calls, JSON bytes and retained layer references when overlays, sources and layer order change |
 | [Reactive map updates](reactive-map/README.md) | JS snapshot comparison, Wasm update calls and bytes, and bounded edit replay after cache expiry |
 
 ## Filters and dictionaries
@@ -77,11 +86,12 @@ cost of evaluating and consuming line attributes during a pan and zoom.
 | Record | What it measures |
 | --- | --- |
 | [Performance checks](performance-guards.md) | Allocation counts and a same-revision timing comparison |
+| [Polygon containment](within.md) | Native and Wasm timings for point and line queries against 256 edges |
 | [VM fallback census](vm-fallback-census.md) | Static execution paths in five real styles |
 | [VM diagnostics and filter experiments](vm-profile/README.md) | Fallback causes, executed instructions, cache hits and the effect of two-key scans on rendering time |
 | [Value layout](value-size.md) | Native and Wasm value sizes and renderer heap use |
 | [Label expressions](let-split-text-field.md) | Evaluation of `let`, `split`, `join` and `at` in labels |
-| [Multi-section labels](multi-section-labels/README.md) | Four text sections with fixed scales, binding fallbacks and compressed Wasm size |
+| [Multi-section labels](multi-section-labels/README.md) | Four text sections with fixed scales, binding fallbacks, compressed Wasm size and [`match` compilation by key order](multi-section-labels/README.md#match-compilation) |
 | [Scalar color evaluation](direct-color.md) | Cost of returning colors directly |
 | [Wasm color interpolation](wasm-color-hue.md) | SIMD hue and sRGB conversion, numerical checks and paired color ramp timings |
 | [CSS color names](css-names.md) | Lookup strategies for named colors |

@@ -569,3 +569,79 @@ mod wire_schema {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Environment, EvalContext, Feature, Properties, PropertyRef, Value, compile_filter};
+    use serde_json::json;
+
+    #[test]
+    fn depth_two_dispatch_builds_and_evaluates_subgroups() {
+        // Three `class` buckets of 16 filters each (`road`, `water`, `land`)
+        // make `class` win depth-1 dispatch (worst-case 16 vs 36 for `subclass`),
+        // and inside `road` (16 filters) `subclass` wins depth-2 dispatch.
+        let mut filters = Vec::new();
+        for i in 0..16 {
+            let sub = format!("sub_{}", i % 4);
+            let expr = compile_filter(
+                &json!([
+                    "all",
+                    ["==", ["get", "class"], "road"],
+                    ["==", ["get", "subclass"], sub],
+                    [">=", ["get", "rank"], i]
+                ]),
+                None,
+            )
+            .unwrap();
+            filters.push(Arc::new(expr));
+        }
+        for (cls, attr) in [("water", "waterway"), ("land", "kind")] {
+            for i in 0..16 {
+                let val = format!("{cls}_{}", i % 4);
+                let expr = compile_filter(
+                    &json!([
+                        "all",
+                        ["==", ["get", "class"], cls],
+                        ["==", ["get", attr], val],
+                        [">=", ["get", "rank"], i]
+                    ]),
+                    None,
+                )
+                .unwrap();
+                filters.push(Arc::new(expr));
+            }
+        }
+
+        let plan = FilterPlan::from_vec(filters.clone());
+        let env = Environment::at_zoom(14.0);
+        let scan = plan.scan(&env);
+        let (key, groups) = scan.worker.filter_plan().dispatch.as_ref().expect("expected depth-1 dispatch");
+        assert_eq!(key, "class");
+        let road_key = PropertyRef::String(crate::PropertyString::Borrowed("road")).equality_key().unwrap();
+        let road = groups.get(&road_key).expect("expected road group");
+        let (sub_key, sub_groups) = road.sub.as_deref().expect("expected depth-2 dispatch on road group");
+        assert_eq!(sub_key, "subclass");
+        assert_eq!(sub_groups.len(), 4);
+        assert!(road.indices.is_empty());
+
+        let probes = [
+            json!({"class": "road", "subclass": "sub_0", "rank": 12}),
+            json!({"class": "road", "subclass": "sub_3", "rank": 7}),
+            json!({"class": "road", "subclass": "unknown", "rank": 100}),
+            json!({"class": "road", "rank": 100}),
+            json!({"class": "water", "waterway": "water_2", "rank": 10}),
+            json!({"class": "land", "kind": "land_1", "rank": 5}),
+            json!({"class": "park", "subclass": "sub_0", "rank": 100}),
+        ];
+        for raw in probes {
+            let Value::Object(values) = Value::from_json(&raw) else { unreachable!() };
+            let feature = Feature::new(Properties::Object(values));
+            let ctx = EvalContext::at_zoom(14.0).with_feature(&feature);
+            let mut got = vec![false; filters.len()];
+            plan.evaluate(&ctx, &mut got);
+            let expected: Vec<bool> = filters.iter().map(|f| matches!(f.evaluate(&ctx), Value::Bool(true))).collect();
+            assert_eq!(got, expected, "mismatch for probe {raw}");
+        }
+    }
+}

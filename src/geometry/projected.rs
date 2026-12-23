@@ -12,6 +12,14 @@ struct Block {
     end: usize,
 }
 
+impl Block {
+    fn overlaps(&self, query: BBox) -> bool {
+        let [left, top, right, bottom] = self.bounds;
+        // Include ties so that the exact boundary predicates still run.
+        !(bottom < query[1] || top > query[3] || right < query[0] || left > query[2])
+    }
+}
+
 #[derive(Debug)]
 pub(super) struct Polygon {
     vertices: Vec<P>,
@@ -44,16 +52,15 @@ impl Polygon {
     fn edges(&self, query: BBox) -> impl Iterator<Item = &[P]> {
         self.blocks
             .iter()
-            .filter(move |block| {
-                let [left, top, right, bottom] = block.bounds;
-                // Include ties so that the exact boundary predicates still run.
-                !(bottom < query[1] || top > query[3] || right < query[0] || left > query[2])
-            })
+            .filter(move |block| block.overlaps(query))
             .flat_map(|block| self.vertices[block.start..=block.end].windows(2))
     }
 
     pub(super) fn contains(&self, p: P) -> bool {
         let ray = [p[0], p[1], f64::INFINITY, p[1]];
+        if let [block] = self.blocks.as_slice() {
+            return block.overlaps(ray) && point_in_edges(p, self.vertices[block.start..=block.end].windows(2), false);
+        }
         point_in_edges(p, self.edges(ray), false)
     }
 
@@ -78,6 +85,22 @@ mod tests {
     use super::*;
     use crate::geometry::{EMPTY_BBOX, EXTENT, point_within_polygon};
     use core::f64::consts::TAU;
+
+    #[test]
+    fn single_block_ignores_isolated_vertices_and_excludes_boundaries() {
+        let square = vec![[-5., -5.], [5., -5.], [5., 5.], [-5., 5.], [-5., -5.]];
+        let rings = [vec![[20., 20.]], square, vec![], vec![[-20., -20.]]];
+        let mut extent = EMPTY_BBOX;
+        let poly = Polygon::project(&rings, EXTENT, &mut extent);
+        assert_eq!(poly.blocks.len(), 1);
+        let project = |p| tile_coordinates(p, EXTENT);
+        assert!(poly.contains(project([0., 0.])));
+        for p in [[-5., -5.], [5., 0.], [0., 5.], [-8., 0.], [8., 0.], [0., -8.]] {
+            assert!(!poly.contains(project(p)), "{p:?}");
+        }
+        assert!(poly.contains_line([[-1., 0.], [2., 3.]].into_iter().map(project)));
+        assert!(!poly.contains_line([[-1., 0.], [5., 3.]].into_iter().map(project)));
+    }
 
     #[test]
     fn blocks_match_full_scans_for_points_and_segments() {

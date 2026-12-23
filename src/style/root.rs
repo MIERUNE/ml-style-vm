@@ -52,7 +52,7 @@ pub trait RootKey: Section + Copy + Eq + core::fmt::Debug + for<'a> PropertyName
 ///     light.evaluate(Sky::SkyColor, &ml_style_vm::Environment::at_zoom(14.));
 /// }
 /// ```
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct RootProperties<K: RootKey> {
     values: Box<[Option<PropertyValue>]>,
     key: PhantomData<K>,
@@ -77,6 +77,29 @@ pub(super) fn sections(style: &J, state: &Arc<Object>, report: Report<'_>) -> Se
 }
 
 impl<K: RootKey> RootProperties<K> {
+    /// Return the section bound to new style defaults, or `None` if all of its
+    /// inputs still match. Runtime overrides remain in the evaluation environment.
+    /// Use the defaults from [`super::LayerEditor::state_defaults`] after a batch.
+    pub fn rebind_state_defaults(&self, defaults: &crate::GlobalState) -> Option<Self> {
+        let mut next = None;
+        for (i, value) in self.values.iter().enumerate() {
+            let Some(expr) = value.as_ref().and_then(PropertyValue::as_expression) else { continue };
+            let Some(old) = expr.dynamic_defaults.as_ref() else { continue };
+            if Arc::ptr_eq(old, &defaults.0)
+                || expr.all_global_state_keys(|key| {
+                    let previous = old.get(key).unwrap_or(&Value::Null);
+                    previous.cache_eq(defaults.values().get(key).unwrap_or(&Value::Null))
+                })
+            {
+                continue;
+            }
+            let mut bound = expr.clone();
+            bound.dynamic_defaults = Some(defaults.0.clone());
+            next.get_or_insert_with(|| self.clone()).values[i] = Some(PropertyValue::from(bound));
+        }
+        next
+    }
+
     /// Compile this section (for example `projection`) from a borrowed style, as
     /// [`Style::parse_lenient`](super::Style::parse_lenient) does: invalid properties take their
     /// defaults, and expressions read the style's declared global state. None if the section is

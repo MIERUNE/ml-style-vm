@@ -101,15 +101,23 @@ fn point_within_polygon(p: P, rings: &[Vec<P>], include_boundary: bool) -> bool 
     point_in_edges(p, rings.iter().flat_map(|ring| ring.windows(2)), include_boundary)
 }
 
-fn point_in_edges<'a>(p: P, edges: impl Iterator<Item = &'a [P]>, include_boundary: bool) -> bool {
-    let mut inside = false;
-    for edge in edges {
-        if point_on_boundary(p, edge[0], edge[1]) {
-            return include_boundary;
-        }
-        inside ^= ray_intersect(p, edge[0], edge[1]);
-    }
-    inside
+fn point_in_edges<'a>(p: P, mut edges: impl Iterator<Item = &'a [P]>, include_boundary: bool) -> bool {
+    // On Wasm, driving flat_map with next() avoids a large nested block loop.
+    #[cfg(target_arch = "wasm32")]
+    let mut edges = core::iter::from_fn(|| edges.next());
+    edges
+        .try_fold(false, |inside, edge| {
+            // Both endpoints strictly on the same side of the ray can neither
+            // cross it nor contain the point. Keep ties for the boundary test.
+            if (p[1] - edge[0][1]) * (p[1] - edge[1][1]) > 0. {
+                return Some(inside);
+            }
+            if point_on_boundary(p, edge[0], edge[1]) {
+                return None;
+            }
+            Some(inside ^ ray_intersect(p, edge[0], edge[1]))
+        })
+        .unwrap_or(include_boundary)
 }
 
 /// Wrap the feature point to a neighboring world when it brings the point closer to the polygon.
@@ -678,6 +686,31 @@ pub fn distance(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ray_prefilter_preserves_boundary_and_crossing_tests() {
+        let tiny = f64::from_bits(1);
+        let ordinates = [-f64::MAX, -1., -tiny, -0., 0., tiny, 1., f64::MAX, f64::INFINITY, f64::NAN];
+        for y in ordinates {
+            for a in ordinates {
+                for b in ordinates {
+                    for (x1, x2) in [(-1., 1.), (1., -1.), (0., 0.), (1., 1.), (-1., -1.)] {
+                        let p = [0., y];
+                        let edge = [[x1, a], [x2, b]];
+                        for include in [false, true] {
+                            let expected = if point_on_boundary(p, edge[0], edge[1]) {
+                                include
+                            } else {
+                                ray_intersect(p, edge[0], edge[1])
+                            };
+                            let actual = point_in_edges(p, core::iter::once(edge.as_slice()), include);
+                            assert_eq!(actual, expected, "p={p:?} edge={edge:?} include={include}");
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn longitude_wrap_keeps_signed_half_turns_and_handles_large_offsets() {

@@ -3,6 +3,7 @@ mod diff;
 #[cfg(not(target_arch = "wasm32"))]
 mod generate;
 mod known;
+mod style;
 #[cfg(test)]
 mod tests;
 mod wire;

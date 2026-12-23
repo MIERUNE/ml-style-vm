@@ -36,6 +36,9 @@ points under either policy. The [previous reduction in retained inputs](worker-c
 occurs largely after this work. Neither of the other styles had pending
 dash rows.
 
+The [streaming follow-up](worker-dashes.md) measures removing the pending
+list and releasing rows shared with later families separately.
+
 ## Sampled JS heap during geometry
 
 | Style | Direct median | Last use median | Direct p95 | Last use p95 | Change in median across runs |
@@ -101,28 +104,27 @@ so its process memory cannot be used to estimate memory per tile.
 
 ## Reproduction
 
-Use the [local worker inputs](worker-vertices.md#reproduction) on macOS
-arm64 with Node 26.13.0, Rust 1.100.1, Wasm SIMD, GL JS 6.23.0 at
-`af818e1b7`, Rolldown 1.3.4 and Style Spec 27.6.0. The two standalone
-tests run without a GL JS checkout. With the checkout and package set,
-the generated MVT fixture also checks 18 projected points, 13 pending
-points and 5,056 bytes delivered by each method.
+The run used macOS arm64 with Node 26.13.0, Rust 1.100.1 and Wasm SIMD.
+The three standalone Node tests run without GL JS. With the
+[GL JS setup](worker-tiles.md#gl-js-setup), the generated MVT fixture
+also checks 18 projected points, 13 pending points and 5,056 bytes
+delivered by each method.
 
 ```sh
-export ML_GL_JS_ROOT="$GL_JS" ML_STYLE_SPEC="$PKG"
 cargo test --locked --test mvt
 node --test scripts/worker-vertices.test.mjs
+```
 
-manifest="$PWD/docs/measurements/poi-z14.sha256"
-(cd "$TILES" && shasum -a 256 -c "$manifest") || exit 1
-set --
-while read -r hash tile; do set -- "$@" "$TILES/$tile"; done < "$manifest"
-test "$#" -eq 129 || exit 1
-export WARMUP=0
+For the full run, prepare the [traversal inputs](worker-tiles.md#traversal-inputs)
+in the same shell. Run the two diagnostics in separate Node processes.
+
+```sh
 for run in 1 2 3; do
     for style in "$STYLES/americana.json" "$STYLES/liberty.json" tests/compatibility/worker-lines.json; do
-        WORKER_PEAK=1 ROUNDS=1 node --expose-gc benches/worker-vertices.mjs --cache "$style" "$@" || exit 1
-        WORKER_TRANSFER=1 ROUNDS=2 node benches/worker-vertices.mjs --cache "$style" "$@" || exit 1
+        WORKER_PEAK=1 WARMUP=0 ROUNDS=1 \
+          node --expose-gc benches/worker-vertices.mjs --cache "$style" "$@" || exit 1
+        WORKER_TRANSFER=1 WARMUP=0 ROUNDS=2 \
+          node benches/worker-vertices.mjs --cache "$style" "$@" || exit 1
     done
 done
 ```
