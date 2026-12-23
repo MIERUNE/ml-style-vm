@@ -341,6 +341,8 @@ and, for spatial predicates, [coordinates](#supply-tile-coordinates).
 
 ### Read source metadata
 
+Use `Source::parse(id, input)` to validate an owned declaration and compile GeoJSON expressions in one pass. The source ID appears in diagnostics. Warnings alone are accepted. Valid video and custom declarations produce `Source::Unsupported`. The caller validates feature geometry and loads remote resources. Use `Source::from_json(input)` when you already trust the declaration and do not need diagnostics.
+
 When a style supplies both a TileJSON URL and tile templates, fetch the URL
 and apply the templates as overrides. See [source URLs](compatibility.md#source-urls).
 
@@ -350,10 +352,10 @@ For a vector source, `TiledSource::promote_id` preserves either a shared propert
 use ml_style_vm::source::Source;
 use serde_json::json;
 
-let source = Source::from_json(json!({
+let source = Source::parse("transport", json!({
     "type": "vector", "url": "tiles.json",
     "promoteId": {"roads": "road_id"}
-}));
+})).unwrap();
 let ids = source.tiled().unwrap().promote_id.as_ref().unwrap();
 assert_eq!(ids.property_for_layer("roads"), Some("road_id"));
 assert_eq!(ids.property_for_layer("water"), None);
@@ -1094,22 +1096,26 @@ recompiling any layers. For each valid final index `i`, use
 group's first index can move even when the group's contents stay the same.
 Keep its cache identity separate from that index.
 
-Insert a complete declaration before an existing ID or pass `None` to append it. Stage the source payload in the host and register its metadata with `LayerEdit::AddSource { id, source_type, line_metrics }`. Supported types are `vector`, `raster`, `raster-dem`, `image` and `geojson`. Use `LayerEdit::RemoveSource { id }` to unregister it. The editor checks the final set of sources even when the layer appears first. A source cannot be removed while a layer uses it. For new inherited layers or changes to existing source options use a retained `StyleCompiler`. The GeoJSON-specific variants remain available.
+Insert a complete declaration before an existing ID or pass `None` to append it. Stage the source in the host and use `LayerEdit::add_source` to register just its type and line metrics flag. The edit borrows the ID only. It returns `None` for unsupported source types. Publish the staged source after the batch succeeds. The editor checks the final set of sources even when the layer appears first. A source cannot be removed while a layer uses it. For new inherited layers or changes to existing source options use a retained `StyleCompiler`.
 
 ```rust
-use ml_style_vm::style::{LayerEditor, LayerEdit};
+use ml_style_vm::{source::Source, style::{LayerEditor, LayerEdit}};
 use serde_json::json;
 
 let mut editor = LayerEditor::new(&json!({"sources": {}, "layers": []}))?;
+let source = Source::parse("tool", json!({
+    "type": "geojson", "data": {"type": "FeatureCollection", "features": []}
+}))?;
+let register = LayerEdit::add_source("tool", &source).expect("supported source type");
 let dot = json!({"id":"dot", "source":"tool", "type":"circle"});
 let mounted = editor.apply_edits([
     LayerEdit::add_layer(dot, None),
-    LayerEdit::AddGeoJsonSource { id: "tool", line_metrics: false },
+    register,
 ])?;
 assert_eq!(mounted.inserted, [0]);
 assert_eq!(mounted.previous_index(0), None);
 let unmounted = editor.apply_edits([
-    LayerEdit::RemoveGeoJsonSource { id: "tool" },
+    LayerEdit::RemoveSource { id: "tool" },
     LayerEdit::remove_layer("dot"),
 ])?;
 assert_eq!(unmounted.removed, [0]);

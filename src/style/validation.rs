@@ -12,6 +12,7 @@ pub(super) fn descending_stop(previous: Option<f64>, current: f64) -> bool {
 }
 
 use super::{CompiledStyle, Layer, LayerCompiler, LayerType, inherited};
+use crate::source::GeoJsonOptions;
 use crate::sync::LazyLock;
 use crate::{Node, Value, spec::violated_limit};
 use alloc::collections::BTreeSet;
@@ -150,6 +151,12 @@ impl Report {
             path: path.into(),
             message: message.into(),
         });
+    }
+
+    fn geojson_options(&mut self, id: &str, source: &J) -> GeoJsonOptions {
+        GeoJsonOptions::compile(source, &mut |field, message| {
+            self.error(Compilation, format!("sources[{id:?}].{field}"), message);
+        })
     }
 
     fn source(&mut self, id: &str, source: &J) {
@@ -505,6 +512,17 @@ pub(super) fn check_edit(
     errors.extend(out.diagnostics.into_iter().filter(|d| d.severity == Severity::Error));
 }
 
+pub(crate) fn check_source(id: &str, source: &J) -> Result<Option<GeoJsonOptions>, crate::Errors<Diagnostic>> {
+    let mut out = Report { diagnostics: Vec::new(), lint: false };
+    out.source(id, source);
+    // As in a full style, report structural errors before expression errors.
+    let options = (source["type"] == "geojson").then(|| out.geojson_options(id, source));
+    if out.diagnostics.iter().any(|d| d.severity == Severity::Error) {
+        return Err(out.diagnostics.into());
+    }
+    Ok(options)
+}
+
 pub(super) fn check(style: &J, lint: bool) -> (CompiledStyle, Vec<Diagnostic>) {
     check_with_cache(style, lint, None)
 }
@@ -523,9 +541,7 @@ pub(super) fn check_with_cache<'a>(
     // Diagnostics use JSON indices. Sharing indices count only compiled layers.
     let mut source_indices = Vec::with_capacity(style["layers"].as_array().map_or(0, Vec::len));
     let (layers, issues) = compiler.compile_cached(reuse, |source| source_indices.push(source));
-    let geojson = super::geojson_options(style, |id, field, message| {
-        out.error(Compilation, format!("sources[{id:?}].{field}"), message);
-    });
+    let geojson = super::geojson_options(style, |id, source| out.geojson_options(id, source));
     let compiled = CompiledStyle { geojson, sections, layers, global_state: compiler.global_state().clone() };
     if lint && let Some(terrain) = style["terrain"].as_object() {
         if let Some(id) = terrain.get("source").and_then(J::as_str) {

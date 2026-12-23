@@ -1,6 +1,7 @@
 //! Read style source declarations. The caller supplies any remote TileJSON
 //! document and handles network access and data decoding.
 
+use crate::{Errors, style::Diagnostic};
 use alloc::string::String;
 mod geojson;
 mod tiled;
@@ -29,6 +30,29 @@ pub enum Source {
 }
 
 impl Source {
+    /// Validate one source declaration using the same checks as [`crate::style::Style::parse`].
+    /// The ID supplies the path for diagnostics. Errors include any warnings.
+    /// Warnings alone succeed, so valid video and custom sources become [`Self::Unsupported`].
+    ///
+    /// Compile GeoJSON filters and cluster properties once and move inline data into
+    /// the result. The host checks feature geometry and fetches remote resources.
+    /// Use [`crate::style::LayerEdit::add_source`] to register the metadata with an editor.
+    pub fn parse(id: &str, input: Json) -> Result<Self, Errors<Diagnostic>> {
+        let options = crate::style::check_source(id, &input)?;
+        Ok(Self::assemble(input, options))
+    }
+
+    // Both strict parsing paths already compiled the source expressions for diagnostics.
+    pub(crate) fn assemble(mut input: Json, options: Option<GeoJsonOptions>) -> Self {
+        match options {
+            Some(options) => Self::GeoJson(GeoJsonSource {
+                data: input.get_mut("data").map(Json::take).unwrap_or_default(),
+                options,
+            }),
+            None => Self::from_json(input),
+        }
+    }
+
     /// Read a source without validation. Unknown types become [Self::Unsupported].
     /// Take ownership so inline GeoJSON, URLs and tile lists can move into the source.
     pub fn from_json(input: Json) -> Self {
@@ -83,6 +107,9 @@ impl ImageSource {
         Self { url, coordinates }
     }
 }
+
+#[cfg(test)]
+mod parse_tests;
 
 #[cfg(test)]
 mod tests {

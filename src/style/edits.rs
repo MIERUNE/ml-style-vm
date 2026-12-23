@@ -166,6 +166,22 @@ impl<'a> LayerEdit<'a> {
         Self::ZoomRange { id, min, max }
     }
 
+    /// Register metadata from a [`crate::source::Source`] without borrowing its payload
+    /// for the lifetime of the edit. Returns `None` for unsupported source types.
+    /// The host keeps the source and publishes it only after the batch succeeds.
+    pub fn add_source(id: &'a str, source: &crate::source::Source) -> Option<Self> {
+        use crate::source::Source;
+        let (source_type, line_metrics) = match source {
+            Source::Vector(_) => ("vector", false),
+            Source::Raster(_) => ("raster", false),
+            Source::RasterDem(_) => ("raster-dem", false),
+            Source::Image(_) => ("image", false),
+            Source::GeoJson(s) => ("geojson", s.options.line_metrics),
+            Source::Unsupported(_) => return None,
+        };
+        Some(Self::AddSource { id, source_type, line_metrics })
+    }
+
     /// Insert a declaration before an existing layer, or at the top.
     pub fn add_layer(layer: J, before: Option<&'a str>) -> Self {
         Self::AddLayer { layer, before }

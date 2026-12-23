@@ -166,13 +166,11 @@ placement and picking even when geometry survives.
 
 ### Source data and validation
 
-The full validator and the editor share checks for source compatibility,
-`source-layer`, zoom bounds, properties and filter state. The editor checks
-each inserted declaration against the final sources. It rejects a removal
-that would leave a layer without its source. The host validates inline
-GeoJSON before registering its metadata, including when no layer is
-currently active. The session separately validates suspended declarations
-and preserves its missing-source diagnostics.
+Use [`Source::parse(id, input)`](../../src/source/mod.rs) to validate an owned source declaration before staging a new source. The standalone and full style paths share source checks and expression compilation. The ID identifies diagnostics. Errors include warnings in document order. Warnings alone allow parsing to succeed, so valid video and custom sources yield `Source::Unsupported`. The host decides whether it can use them. The VM checks the shape of the GeoJSON `data` field and limits expression depth. It leaves feature geometry validation to the host and moves inline data into the result without walking or copying the feature collection.
+
+The host owns the resulting source, including compiled filters and cluster properties. It can consume the data when building an index. [`LayerEdit::add_source(id, &source)`](../../src/style/edits.rs) copies the supported source type and the GeoJSON `lineMetrics` flag into an edit. The edit borrows only the ID. Unsupported types yield `None`. The editor retains no source payload or compiled source expressions. The renderer can replace its temporary document validation with this API without a second expression compilation.
+
+The editor checks each inserted layer against the final source metadata and rejects a removal that would leave a layer without its source. Publish staged sources only after the entire batch succeeds. The session separately validates suspended declarations and preserves its missing-source diagnostics.
 
 For a change confined to existing GeoJSON `data`, stage either a feature update or a complete replacement. A feature update preserves the order of surviving rows and invalidates tiles touching either the old or new bounds. The session keeps the latest complete capture for replay. A replacement reuses source configuration, filters and cluster expressions, rebuilds the index and invalidates that source's derived tiles, buckets and dependent placement. Accept late resource responses only for the current source and data generation, even when the URL repeats.
 
