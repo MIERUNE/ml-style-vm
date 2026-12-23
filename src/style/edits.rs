@@ -1,4 +1,4 @@
-//! Atomic edits to a fixed set of style layers.
+//! Atomic edits to style layers and their drawing order.
 use super::{
     CompiledLayers, Diagnostic, DiagnosticCode, Key, Layer, LayerCompiler, Layout, Paint, PropertyName, Severity,
     StyleCompiler,
@@ -18,6 +18,9 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use serde_json::Value as J;
 
+mod defaults;
+mod membership;
+mod order;
 #[cfg(test)]
 mod tests;
 
@@ -66,6 +69,50 @@ pub enum LayerEdit<'a> {
         /// Exclusive maximum zoom in `0..=24`. Use `None` to remove this bound.
         max: Option<f64>,
     },
+    /// Insert a complete, non-ref declaration. Validate it against final sources and defaults.
+    AddLayer {
+        /// Layer object with a unique string ID.
+        layer: J,
+        /// Existing anchor, or append at the top.
+        before: Option<&'a str>,
+    },
+    /// Remove a layer. Re-adding the same ID creates a new identity.
+    RemoveLayer {
+        /// Current layer ID.
+        id: &'a str,
+    },
+    /// Register source metadata for a host-validated inline GeoJSON payload.
+    AddGeoJsonSource {
+        /// New source ID.
+        id: &'a str,
+        /// Whether the host enables line metrics.
+        line_metrics: bool,
+    },
+    /// Unregister GeoJSON metadata after removing all its consumers in the same batch.
+    RemoveGeoJsonSource {
+        /// Current source ID.
+        id: &'a str,
+    },
+    /// Move an existing layer before another layer, or to the top.
+    /// Moving a layer before itself leaves it in place.
+    MoveLayer {
+        /// ID of the layer to move.
+        id: &'a str,
+        /// Anchor ID in the current batch order. `None` appends the layer.
+        before: Option<&'a str>,
+    },
+    /// Declare or replace a global state default, including an explicit JSON null.
+    SetStateDefault {
+        /// Global state key.
+        key: &'a str,
+        /// Literal value of the default.
+        value: J,
+    },
+    /// Remove the declaration, independently of any runtime override.
+    RemoveStateDeclaration {
+        /// Global state key.
+        key: &'a str,
+    },
 }
 
 fn resolve_property<'a, K: Key>(property: impl PropertyName<'a, K>) -> &'a str {
@@ -104,13 +151,54 @@ impl<'a> LayerEdit<'a> {
     pub fn zoom_range(id: &'a str, min: Option<f64>, max: Option<f64>) -> Self {
         Self::ZoomRange { id, min, max }
     }
+
+    /// Insert a declaration before an existing layer, or at the top.
+    pub fn add_layer(layer: J, before: Option<&'a str>) -> Self {
+        Self::AddLayer { layer, before }
+    }
+
+    /// Remove a layer by its current ID.
+    pub fn remove_layer(id: &'a str) -> Self {
+        Self::RemoveLayer { id }
+    }
+
+    /// Move a layer without recompiling its declarations.
+    pub fn move_layer(id: &'a str, before: Option<&'a str>) -> Self {
+        Self::MoveLayer { id, before }
+    }
+
+    /// Set a declared default. Use [`Self::remove_state_declaration`] to delete it.
+    pub fn set_state_default(key: &'a str, value: impl Into<J>) -> Self {
+        Self::SetStateDefault { key, value: value.into() }
+    }
+
+    /// Remove a declared default.
+    pub fn remove_state_declaration(key: &'a str) -> Self {
+        Self::RemoveStateDeclaration { key }
+    }
 }
 
-/// Indices into [`LayerEditor::layers`] in original drawing order, without duplicates.
+/// Layer lists contain unique indices in final drawing order.
 #[derive(Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct LayerChanges {
-    /// Declarations that changed and were recompiled.
+    /// Previous positions, with usize::MAX for insertions. Empty for an unchanged
+    /// order or an empty result. Prefer [Self::previous_index] for lookup.
+    /// A pure move changes no declaration. It can still change group leaders.
+    pub previous_indices: Vec<usize>,
+    /// Positions in the previous revision that lost their layer identity.
+    pub removed: Vec<usize>,
+    /// Positions in the final revision with a new layer identity.
+    pub inserted: Vec<usize>,
+    /// Source IDs introduced in this revision, sorted by name. A replacement
+    /// appears in both source lists even if its metadata is identical.
+    pub added_sources: Vec<String>,
+    /// Previous source IDs removed by this batch, sorted by name.
+    pub removed_sources: Vec<String>,
+    /// Added, changed or removed default keys, sorted by name. A declared null
+    /// is distinct from a missing declaration.
+    pub changed_defaults: Vec<String>,
+    /// Layers recompiled for declaration changes or a changed default binding.
     pub edited: Vec<usize>,
     /// Edited layers and any peers whose layout or zoom group may have changed.
     ///
@@ -119,17 +207,26 @@ pub struct LayerChanges {
     /// but a renderer may still need to rebuild shared geometry or attributes if the
     /// edited paint now depends on feature data.
     pub affected: Vec<usize>,
-    /// Edited layers whose filter declaration changed.
+    /// Layers whose filter declaration or default binding changed.
     pub filter_edited: Vec<usize>,
-    /// Edited layers whose layout declarations changed.
+    /// Layers whose layout declarations or default bindings changed.
     pub layout_edited: Vec<usize>,
-    /// Edited layers whose paint declarations changed.
+    /// Layers whose paint declarations or default bindings changed.
     pub paint_edited: Vec<usize>,
     /// Edited layers whose zoom range changed.
     pub zoom_edited: Vec<usize>,
 }
 
 impl LayerChanges {
+    /// Map a valid final layer index to its position before the batch.
+    pub fn previous_index(&self, index: usize) -> Option<usize> {
+        if self.previous_indices.is_empty() && self.removed.is_empty() {
+            Some(index)
+        } else {
+            self.previous_indices.get(index).copied().filter(|&old| old != usize::MAX)
+        }
+    }
+
     /// Whether `index` had only paint changes (no filter, layout or zoom range edits).
     pub fn is_paint_only(&self, index: usize) -> bool {
         self.paint_edited.binary_search(&index).is_ok()
@@ -137,11 +234,6 @@ impl LayerChanges {
             && self.layout_edited.binary_search(&index).is_err()
             && self.zoom_edited.binary_search(&index).is_err()
     }
-}
-
-struct Context {
-    ids: HashMap<String, usize>,
-    compiler: LayerCompiler<'static>,
 }
 
 #[derive(Clone)]
@@ -160,6 +252,10 @@ fn at(i: usize, field: &str, message: impl Into<String>) -> Errors<Diagnostic> {
 
 #[derive(Default)]
 pub(super) struct Touched {
+    // Refresh bindings without promoting existing lenient fallbacks into new errors.
+    pub(super) rebind_filter: bool,
+    pub(super) rebind_layout: bool,
+    pub(super) rebind_paint: bool,
     pub(super) filter: bool,
     pub(super) layout: BTreeSet<String>,
     pub(super) paint: BTreeSet<String>,
@@ -202,9 +298,9 @@ impl Definition {
     }
 }
 
-/// A compiled, fixed-order layer list with compact declarations for subsequent edits.
+/// A compiled, reorderable layer list with compact declarations for subsequent edits.
 /// Source data is never retained. Clones share programs and declarations until edited.
-/// Use [`StyleCompiler`] for document changes such as adding layers or changing state defaults.
+/// Use [`StyleCompiler`] for changing source options and inherited declarations.
 ///
 /// ```
 /// use ml_style_vm::style::{LayerEdit, LayerEditor};
@@ -225,7 +321,10 @@ impl Definition {
 /// ```
 #[derive(Clone)]
 pub struct LayerEditor {
-    context: Arc<Context>,
+    ids: Arc<HashMap<String, usize>>,
+    sources: Arc<HashMap<String, J>>,
+    compiler: Arc<LayerCompiler<'static>>,
+    readers: BTreeMap<usize, Option<crate::analysis::LayerGlobalStateKeys>>,
     definitions: Vec<Definition>,
     uncompiled: Vec<Uncompiled>,
     members: HashMap<u64, Vec<usize>>,
@@ -234,6 +333,7 @@ pub struct LayerEditor {
 }
 
 struct Prepared {
+    sources: HashMap<String, J>,
     ids: HashMap<String, usize>,
     definitions: Vec<Definition>,
     members: HashMap<u64, Vec<usize>>,
@@ -255,6 +355,9 @@ struct StagedLayer {
 
 #[derive(Default)]
 struct EditBatch {
+    sources: Option<HashMap<String, J>>,
+    touched_sources: BTreeSet<String>,
+    compiler: Option<LayerCompiler<'static>>,
     layers: BTreeMap<usize, StagedLayer>,
     regroup: HashSet<u64>,
     changes: LayerChanges,
@@ -369,13 +472,37 @@ impl LayerEditor {
             members.entry(def.fingerprint).or_default().push(i);
             definitions.push(def);
         }
-        Ok(Prepared { ids, definitions, members })
+        // The declaration checks only need these options. Never clone source payloads.
+        let mut sources = HashMap::default();
+        if let Some(declared) = style["sources"].as_object() {
+            for (id, source) in declared {
+                if !source.is_null() {
+                    sources.insert(
+                        id.clone(),
+                        serde_json::json!({
+                            "type":source["type"].as_str(), "lineMetrics":source["lineMetrics"] == true
+                        }),
+                    );
+                }
+            }
+        }
+        Ok(Prepared { sources, ids, definitions, members })
     }
 
     fn finish(compiler: LayerCompiler<'_>, prepared: Prepared) -> Self {
         let (layers, uncompiled) = compiler.compile_for_editor();
-        let context = Arc::new(Context { ids: prepared.ids, compiler: compiler.into_edit_context() });
-        Self { context, definitions: prepared.definitions, uncompiled, members: prepared.members, layers, cache: None }
+        let readers = layers.iter().enumerate().filter_map(|(i, layer)| Self::reader(layer).map(|r| (i, r))).collect();
+        Self {
+            readers,
+            ids: Arc::new(prepared.ids),
+            sources: Arc::new(prepared.sources),
+            compiler: Arc::new(compiler.into_edit_context()),
+            definitions: prepared.definitions,
+            uncompiled,
+            members: prepared.members,
+            layers,
+            cache: None,
+        }
     }
 
     /// Current programs and group indices. Rebuild derived filter groups after a change
@@ -386,7 +513,7 @@ impl LayerEditor {
 
     /// Index of the layer with the given ID in [`Self::layers`].
     pub fn layer_index(&self, id: &str) -> Option<usize> {
-        self.context.ids.get(id).copied()
+        self.ids.get(id).copied()
     }
 
     /// Borrow the compiled layer with the given ID.
@@ -436,6 +563,21 @@ impl LayerEditor {
         self.apply_edits([LayerEdit::zoom_range(id, min, max)])
     }
 
+    /// Insert a non-ref layer, validating the entire declaration.
+    pub fn add_layer(&mut self, layer: J, before: Option<&str>) -> Result<LayerChanges, Errors<Diagnostic>> {
+        self.apply_edits([LayerEdit::add_layer(layer, before)])
+    }
+
+    /// Remove a layer by ID.
+    pub fn remove_layer(&mut self, id: &str) -> Result<LayerChanges, Errors<Diagnostic>> {
+        self.apply_edits([LayerEdit::remove_layer(id)])
+    }
+
+    /// Move an existing layer immediately before an anchor or to the top with `None`.
+    pub fn move_layer(&mut self, id: &str, before: Option<&str>) -> Result<LayerChanges, Errors<Diagnostic>> {
+        self.apply_edits([LayerEdit::move_layer(id, before)])
+    }
+
     /// Apply operations in input order, validating and compiling each final declaration once.
     /// Later writes to the same field win. Invalid targets, properties or zoom bounds, or
     /// errors compiling the final layout, paint or filter, leave the entire revision unchanged.
@@ -445,20 +587,61 @@ impl LayerEditor {
         edits: impl IntoIterator<Item = LayerEdit<'a>>,
     ) -> Result<LayerChanges, Errors<Diagnostic>> {
         let batch = self.stage_edits(edits)?;
-        if batch.layers.is_empty() {
-            return Ok(LayerChanges::default());
+        let mut changes = if batch.layers.is_empty() && batch.compiler.is_none() && batch.sources.is_none() {
+            batch.changes
+        } else {
+            let compiled = self.compile_batch(&batch)?;
+            self.commit_batch(batch, compiled)
+        };
+        if !changes.previous_indices.is_empty() || !changes.removed.is_empty() {
+            self.reorder(&mut changes);
         }
-        let compiled = self.compile_batch(&batch)?;
-        Ok(self.commit_batch(batch, compiled))
+        Ok(changes)
     }
 
     fn stage_edits<'a>(&self, edits: impl IntoIterator<Item = LayerEdit<'a>>) -> Result<EditBatch, Errors<Diagnostic>> {
         let mut pending = BTreeMap::new();
+        let mut defaults = BTreeMap::new();
+        // Keep declaration edits keyed by the original slot until validation succeeds.
+        let mut membership = membership::Membership::new(self);
+        let mut batch = EditBatch::default();
         for edit in edits {
-            let id = edit.id();
-            let Some(i) = self.layer_index(id) else {
-                return Err(vec![error(DiagnosticCode::Structure, "layers", format!("Unknown layer {id:?}."))].into());
+            let id = match edit {
+                LayerEdit::SetStateDefault { key, value } => {
+                    defaults.insert(key, Some(value));
+                    continue;
+                }
+                LayerEdit::RemoveStateDeclaration { key } => {
+                    defaults.insert(key, None);
+                    continue;
+                }
+                LayerEdit::AddGeoJsonSource { id, line_metrics } => {
+                    membership.source(&mut batch, id, Some(line_metrics))?;
+                    continue;
+                }
+                LayerEdit::RemoveGeoJsonSource { id } => {
+                    membership.source(&mut batch, id, None)?;
+                    continue;
+                }
+                LayerEdit::AddLayer { layer, before } => {
+                    membership.add(layer, before, &mut pending)?;
+                    continue;
+                }
+                LayerEdit::RemoveLayer { id } => {
+                    pending.remove(&membership.remove(id)?);
+                    continue;
+                }
+                LayerEdit::MoveLayer { id, .. }
+                | LayerEdit::Layout { id, .. }
+                | LayerEdit::Paint { id, .. }
+                | LayerEdit::Filter { id, .. }
+                | LayerEdit::ZoomRange { id, .. } => id,
             };
+            let i = membership.lookup(id)?;
+            if let LayerEdit::MoveLayer { before, .. } = edit {
+                membership.move_layer(i, before)?;
+                continue;
+            }
             let layer = match pending.entry(i) {
                 Entry::Occupied(entry) => entry.into_mut(),
                 Entry::Vacant(entry) => {
@@ -466,18 +649,24 @@ impl LayerEditor {
                     entry.insert(PendingEdit { original: raw.clone(), raw, touched: Touched::default() })
                 }
             };
-            edit.apply(i, &self.layers[i], layer)?;
+            edit.apply(i, self.layers.get(i), layer)?;
         }
 
-        let mut batch = EditBatch::default();
+        membership.stage(&mut batch, &mut pending)?;
         for (i, edit) in pending {
             batch.stage(i, &self.definitions[i], edit)?;
+        }
+        if !defaults.is_empty() {
+            self.stage_defaults(defaults, &mut batch)?;
         }
         // Resolve splits and merges against the final declarations. Each bucket
         // is visited once and an edited layer always takes precedence over a peer.
         for key in &batch.regroup {
             if let Some(peers) = self.members.get(key) {
                 for &i in peers {
+                    if batch.changes.removed.binary_search(&i).is_ok() {
+                        continue;
+                    }
                     if let Entry::Vacant(entry) = batch.layers.entry(i) {
                         entry.insert(StagedLayer { raw: self.definitions[i].decode(i)?, edit: None });
                     }
@@ -493,19 +682,36 @@ impl LayerEditor {
         let mut next_cache = StyleCompiler::new();
         let empty = StyleCompiler::new();
         let mut programs = Programs::default();
-        programs.reuse = Some(Reuse::fixed_state(self.cache.as_deref().unwrap_or(&empty), &mut next_cache));
+        let compiler = batch.compiler.as_ref().unwrap_or(&self.compiler);
+        let cache = if batch.compiler.is_some() { &empty } else { self.cache.as_deref().unwrap_or(&empty) };
+        programs.reuse = Some(Reuse::fixed_state(cache, &mut next_cache));
         let mut groups = LayoutGroups::default();
         let mut next = Vec::with_capacity(batch.layers.len());
         for (&i, StagedLayer { raw, edit }) in &batch.layers {
+            if i >= self.layers.len() {
+                let index = batch.changes.inserted[i - self.layers.len()];
+                let (mut layer, failures) = compiler.compile_insert(raw, &mut programs, &mut |target, problem| {
+                    errors.push(error(
+                        DiagnosticCode::Compilation,
+                        format!("layers[{index}].{target}{}", problem.path),
+                        problem.message,
+                    ));
+                });
+                validation::check_insert(
+                    index,
+                    raw,
+                    &layer,
+                    batch.sources.as_ref().unwrap_or(&self.sources),
+                    &mut errors,
+                );
+                groups.assign(i, LayerInput::new(raw, None), &mut layer);
+                next.push((i, layer, failures));
+                continue;
+            }
             let old = &self.layers[i];
             let (mut layer, failures) = if let Some((_, mark)) = edit {
-                let (layer, failures) = self.context.compiler.compile_edit(
-                    raw,
-                    old,
-                    mark,
-                    self.uncompiled[i],
-                    &mut programs,
-                    &mut |target, problem| {
+                let (layer, failures) =
+                    compiler.compile_edit(raw, old, mark, self.uncompiled[i], &mut programs, &mut |target, problem| {
                         if mark.contains(target) {
                             errors.push(error(
                                 DiagnosticCode::Compilation,
@@ -513,8 +719,7 @@ impl LayerEditor {
                                 problem.message,
                             ));
                         }
-                    },
-                );
+                    });
                 validation::check_edit(i, raw, &layer, mark, &mut errors);
                 (layer, failures)
             } else {
@@ -538,15 +743,39 @@ impl LayerEditor {
 
     // This is the only phase that mutates the editor. Nothing here can reject the batch.
     fn commit_batch(&mut self, batch: EditBatch, compiled: CompiledBatch) -> LayerChanges {
+        if let Some(sources) = batch.sources {
+            self.sources = Arc::new(sources);
+        }
+        if let Some(compiler) = batch.compiler {
+            self.compiler = Arc::new(compiler);
+            self.cache = None;
+        }
         if compiled.cache.cached_expressions() > 0 {
             self.cache = Some(Arc::new(compiled.cache));
         }
         for (i, layer, failures) in compiled.layers {
-            self.layers.0[i] = layer;
-            self.uncompiled[i] = failures;
+            if batch.layers[&i].edit.is_some() {
+                if let Some(keys) = Self::reader(&layer) {
+                    self.readers.insert(i, keys);
+                } else {
+                    self.readers.remove(&i);
+                }
+            }
+            if i == self.layers.len() {
+                self.layers.0.push(layer);
+                self.uncompiled.push(failures);
+            } else {
+                self.layers.0[i] = layer;
+                self.uncompiled[i] = failures;
+            }
         }
         for (i, staged) in batch.layers {
             let Some((def, _)) = staged.edit else { continue };
+            if i == self.definitions.len() {
+                self.members.entry(def.fingerprint).or_default().push(i);
+                self.definitions.push(def);
+                continue;
+            }
             if self.definitions[i].fingerprint != def.fingerprint {
                 self.members.entry(def.fingerprint).or_default().push(i);
             }
@@ -565,15 +794,7 @@ impl LayerEditor {
 }
 
 impl LayerEdit<'_> {
-    fn id(&self) -> &str {
-        match self {
-            Self::Layout { id, .. } | Self::Paint { id, .. } | Self::Filter { id, .. } | Self::ZoomRange { id, .. } => {
-                id
-            }
-        }
-    }
-
-    fn apply(self, i: usize, layer: &Layer, pending: &mut PendingEdit) -> Result<(), Errors<Diagnostic>> {
+    fn apply(self, i: usize, layer: Option<&Layer>, pending: &mut PendingEdit) -> Result<(), Errors<Diagnostic>> {
         let PendingEdit { raw, touched, .. } = pending;
         fn set(obj: &mut J, key: &str, value: J) {
             if value.is_null() {
@@ -598,17 +819,27 @@ impl LayerEdit<'_> {
             Ok(())
         };
         match self {
+            Self::AddLayer { .. }
+            | Self::RemoveLayer { .. }
+            | Self::AddGeoJsonSource { .. }
+            | Self::RemoveGeoJsonSource { .. }
+            | Self::MoveLayer { .. }
+            | Self::SetStateDefault { .. }
+            | Self::RemoveStateDeclaration { .. } => {
+                unreachable!("order and state were staged separately")
+            }
             Self::Layout { property, value, .. } => {
-                if layer.layout_properties().get(property).is_none() {
+                if layer.is_some_and(|l| l.layout_properties().get(property).is_none()) {
                     return Err(at(i, "layout", format!("Unknown layout property {property:?}.")));
                 }
                 set_property(raw, "layout", property, value)?;
                 touched.layout.insert(property.into());
             }
             Self::Paint { property, value, .. } => {
-                if layer.paint_properties().get(property).is_none()
-                    && !validation::paint_transition(layer.layer_type().name(), property)
-                {
+                if layer.is_some_and(|l| {
+                    l.paint_properties().get(property).is_none()
+                        && !validation::paint_transition(l.layer_type().name(), property)
+                }) {
                     return Err(at(i, "paint", format!("Unknown paint property {property:?}.")));
                 }
                 set_property(raw, "paint", property, value)?;

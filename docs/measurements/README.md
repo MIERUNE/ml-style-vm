@@ -65,7 +65,8 @@ records use the same [style snapshots and 129 tiles](worker-tiles.md#traversal-i
 | --- | --- |
 | [Feature state](state-update.md) | Cost of updating paint after a state change |
 | [Layer edits](layer-edits/README.md) | Recompilation and layout sharing after a batch of edits |
-| [Structural edits](structural-edits/README.md) | Where a retained `StyleCompiler` spends time when one layer or source is added, removed or moved |
+| [Structural edits](structural-edits/README.md) | Retained compilation and incremental moves, default updates and overlay insertion or removal |
+| [Session updates](structural-edits/session.md) | TypeScript backend calls, JSON bytes and retained layer references when overlays, sources and layer order change |
 | [Reactive map updates](reactive-map/README.md) | JS snapshot comparison, Wasm update calls and bytes, and bounded edit replay after cache expiry |
 
 ## Filters and dictionaries
@@ -85,6 +86,7 @@ records use the same [style snapshots and 129 tiles](worker-tiles.md#traversal-i
 | Record | What it measures |
 | --- | --- |
 | [Performance checks](performance-guards.md) | Allocation counts and a same-revision timing comparison |
+| [Polygon containment](within.md) | Native and Wasm timings for point and line queries against 256 edges |
 | [VM fallback census](vm-fallback-census.md) | Static execution paths in five real styles |
 | [VM diagnostics and filter experiments](vm-profile/README.md) | Fallback causes, executed instructions, cache hits and the effect of two-key scans on rendering time |
 | [Value layout](value-size.md) | Native and Wasm value sizes and renderer heap use |

@@ -1,14 +1,46 @@
-# ADR 0004. Add and remove layers and sources through the layer editor
+# ADR 0004. Apply structural style changes from a map snapshot
 
-Proposed on 2026-12-22
+Proposed on 2026-12-22, revised on 2026-12-23
 
 ## Current API
 
 [`LayerEditor::apply_edits`](../usage.md#apply-a-batch-of-layer-edits) accepts
-paint, layout, filter and zoom-range changes on existing layers. For a
-different layer list or a change to a source, pass the complete document
-to a retained [`StyleCompiler`](../usage.md#compile-successive-revisions).
-Use `Compilation::into_result()` before replacing the last valid style.
+changes to layer membership, properties, filters, zoom ranges, drawing order,
+simple GeoJSON source declarations and state defaults.
+For unsupported changes, compile the complete document with a retained
+[`StyleCompiler`](../usage.md#compile-successive-revisions). Check
+`Compilation::into_result()` before replacing the last valid style.
+
+## Prototype scope
+
+The prototype adds, removes and moves non-ref layers in the same transaction
+as property and state edits. A host can also register and unregister simple
+inline GeoJSON sources. The VM receives only the source ID, type and
+`lineMetrics`. The renderer checks and indexes the actual payload and handles
+a string `promoteId` and boolean `generateId`. New URL sources, clustering,
+other options and changes to existing source options use the full path.
+
+Each surviving layer has a predecessor in the editor. Insertions and
+same-name replacements start a new generation. The renderer allocates
+monotonic IDs for layers and layout groups within the handle. A surviving
+member with unchanged filter and layout can transfer a group's ID. The
+renderer compares required inputs and frees retired buckets, transitions
+and source state. Its ID maps contain only live groups. New vector consumers
+can widen the attributes required by the decoder and force a tile reload.
+
+The renderer also handles `UpdateSourceData` for existing inline GeoJSON
+sources with unchanged options. It stages replacement indexes before
+applying any declaration edits. A data-only batch skips the layer editor.
+Source filters and cluster reducers still evaluate on the incoming data.
+The session retains the latest captured replacement per source for replay
+and keeps the previous frame's query results until presentation.
+URL changes and changes to source options still use a complete style.
+
+The [VM probe](../measurements/structural-edits/README.md) checks both move
+directions against a fresh compile. The [session probe](../measurements/structural-edits/session.md)
+measures patch sizes. The prototype now accepts simple default declarations
+and their removal in the same batch. The session falls back when entering
+or leaving scoped mode changes the encoding of reserved base names.
 
 ## Context
 
@@ -20,26 +52,66 @@ costs about 5.3 ms of thread CPU. The same revision without the overlay costs
 about the same. A `serde_json` equality pass over all layers alone takes
 2.2–2.6 ms. In a `sample` profile of repeated add and remove, JSON equality and
 its key lookups took about 66% of the samples. Hashing JSON for program keys
-took 10% and nesting checks took 8%. Compiling the overlay layer itself
-through `LayerEditor` takes 7 µs. See the [measurement](../measurements/structural-edits/README.md).
+took 10% and nesting checks took 8%. Changing one paint property on an
+existing overlay through `LayerEditor` took 7 µs in that run.
+See the [measurement](../measurements/structural-edits/README.md).
 
 Declarative bindings add and remove layers often. Svelte `{#if}` blocks,
 scoped overlays and drawing tools mount layers on top of a large base style.
-The renderer session already knows which layers are the same, because
-capture shares unchanged subtrees by reference. The VM should not need to
-compare them again.
+Sharing helps when array positions stay fixed. In the [session probe](../measurements/structural-edits/session.md),
+moving a single base layer left only 10 of 384 captured references intact.
+Changing just the overlay anchor or a declared default sent the entire
+style to the backend, including 1 MiB of unchanged inline GeoJSON.
 
 ## Proposed operations
 
-The proposed variants would extend [`LayerEdit`](../../src/style/edits.rs)
-with the following operations. Here `J` stands for `serde_json::Value`.
+Keep `MapSession`, `MapSnapshot` and scoped overlays declarative.
+The [session](https://github.com/MIERUNE/ml2drender/blob/250562fbb50d22fe93c270d33fda1ef7008c672f/docs/interactive-map-api.md)
+owns composition, anchor resolution, pending work and presentation.
+Compare the latest candidate with the last applied snapshot. Match unique
+layer IDs within each scope and overlay fragments by scope before comparing
+their fields. Preserve mutable input capture. A matching ID alone says
+nothing about the contents. Use the full path for ambiguous IDs or a
+change in escaping of base IDs that cannot be mapped safely.
+
+### One renderer transaction
+
+Both bindings send a renderer-owned `StyleEdit` batch with base and target
+style revisions. A view or runtime override can advance the session
+revision without changing the style revision on the handle. The renderer
+checks the base against the live handle, translates declarations into VM
+edits and stages validation, compilation, source indexes and cache changes.
+The session publishes the result together with the matching view and overrides.
+A data-only batch can skip layer compilation entirely.
+Keep the existing public `editLayers` calls working through an adapter.
+
+On a stale base, expired handle without an equivalent base, or unsupported
+operation, rebuild from the latest complete captured snapshot. A rejected
+edit leaves the previous revision intact. Never retry invalid input through
+a more permissive parser. Recheck that the candidate is still current after
+asynchronous work. Preserve the previous frame and its query index until a
+new frame is presented. Recovery must include current source data and order.
+The projection snapshot omits inline data and a last-write map of property
+edits cannot reconstruct structural changes.
+
+Use separate set and remove operations in the internal patch. A missing
+field removes its declaration. An explicit JSON null must pass through
+normal document validation. Keep the full path if the VM representation
+would turn it into a removal. Legacy public edits retain their null semantics.
+
+### VM operations
+
+The prototype adds these declaration operations to
+[`LayerEdit`](../../src/style/edits.rs). Here `J` stands for `serde_json::Value`.
 
 ```rust
 LayerEdit::AddLayer { layer: J, before: Option<&str> }
 LayerEdit::RemoveLayer { id: &str }
 LayerEdit::MoveLayer { id: &str, before: Option<&str> }
-LayerEdit::AddSource { id: &str, source: J }
-LayerEdit::RemoveSource { id: &str }
+LayerEdit::AddGeoJsonSource { id: &str, line_metrics: bool }
+LayerEdit::RemoveGeoJsonSource { id: &str }
+LayerEdit::SetStateDefault { key: &str, value: J }
+LayerEdit::RemoveStateDeclaration { key: &str }
 ```
 
 `before: None` places the layer on top. Operations apply in input order.
@@ -49,8 +121,6 @@ structural and property edits and still produces one revision.
 
 ### Reactive guarantees
 
-The extension would need to satisfy the following rules.
-
 1. The result evaluates exactly like a fresh compile of the final document.
    This includes `layout_group_index` and `layout_zoom_group_index`. It is the
    ADR 0002 contract, now including structure.
@@ -59,61 +129,135 @@ The extension would need to satisfy the following rules.
 3. Validation runs on the final state of the batch. Removing a source and
    the layers using it in one batch succeeds in either order. Adding a layer
    before its source in the same batch succeeds.
-4. Unsupported cases fail with a diagnostic and change nothing. The caller
-   falls back to `StyleCompiler`, which stays the general path. These cases
-   include a `ref` on an added layer, removing a layer that remaining `ref`
-   layers inherit from, and changes to state defaults, sprite, glyphs,
-   terrain or other root sections.
-5. Cost grows with the edited layers plus one integer pass over the layer
-   list. Unchanged layer declarations are not traversed.
+4. Distinguish unsupported changes from invalid ones. Use the full path for
+   unresolved inheritance through `ref`, unsupported state declarations,
+   sprite, glyphs, terrain and other unhandled root changes.
+5. Target one pass over the order plus work on edited declarations,
+   their dependent expressions and affected groups. Avoid walking
+   unchanged JSON trees. Account separately for source processing.
 
-### Indices and change reports
+### Drawing order and cache identity
 
-Indices in `LayerChanges` refer to the layer list after the batch.
-The proposal adds two fields and a lookup method.
+Keep the existing indices in `LayerChanges` relative to the final layer list.
 
-- `removed`: indices before the batch of layers that no longer exist.
-- `inserted`: indices after the batch of added layers.
-- `previous_index(index) -> Option<usize>`: the index before the batch, for
-  migrating renderer caches keyed by position. Keying by ID avoids the need.
+- `removed` records previous indices of layers that no longer exist.
+- `inserted` records final indices of added layers.
+- `previous_index(index) -> Option<usize>` maps a surviving layer to its
+  previous position. Insertions, including replacements, have no predecessor.
+- Report removed, added and replaced source IDs, changed defaults and every
+  layer whose bindings changed, including layers with unchanged syntax.
 
 Group indices name the first member in drawing order. Inserting, removing or
 moving a layer can change the first member of a group, or split or merge
 groups. `affected` includes the members of every such group. A shift in
-numbering alone does not mark a layer as affected.
+numbering alone does not mark a layer as affected. Both public group
+indices stay equal to the first matching index in a fresh compilation.
 
-### Validation
+The renderer owns stable layer and layout group IDs for the lifetime of a
+handle. Transfer layer identity through the predecessor map. Give a new
+generation to a removed and re-added layer or source, even with the same
+public name. Use the layer ID for transitions and the group ID for cached
+buckets. Rebuild small position-based lookup tables in drawing order.
+An anchor move alone must not rekey every tile.
 
-Move the per-layer part of `check_with_cache` into one function used by
-both full validation and the editor. That function covers source
-compatibility, `source-layer`, zoom bounds, properties and filter state.
-The editor runs it on added layers. Moved layers keep their diagnostics,
-because no layer check depends on position. The editor keeps source
-declarations without the `data` field, enough for layer checks such as
-`lineMetrics`. It still never retains source data. `RemoveSource` fails while
-a remaining layer uses the source, as in GL JS.
+If a group's first layer changes, carry its cache identity through a
+surviving member only when source generation, exact layout and required
+bucket inputs are compatible. Retain the existing projection, zoom, wrap
+and pixel-ratio distinctions. A hash match alone is insufficient. On splits
+and merges, discard ambiguous entries. Recompute order-dependent symbol
+placement and picking even when geometry survives.
+
+### Source data and validation
+
+The full validator and the editor share checks for source compatibility,
+`source-layer`, zoom bounds, properties and filter state. The editor checks
+each inserted declaration against the final sources. It rejects a removal
+that would leave a layer without its source. The host validates inline
+GeoJSON before registering its metadata, including when no layer is
+currently active. The session separately validates suspended declarations
+and preserves its missing-source diagnostics.
+
+For a change confined to existing GeoJSON `data`, the renderer stages
+`UpdateSourceData`. Retain the source configuration and reuse compiled
+filters and cluster expressions. Evaluate them on the new data as needed,
+rebuild the affected index, and invalidate that source's derived tiles,
+buckets and dependent placement. Accept late resource responses only for
+the current source and data generation, even when the URL repeats.
+Changing `promoteId`, `lineMetrics`, filters or cluster options takes the
+declaration path. Use full compilation for options the editor cannot
+validate and return. Track old and new feature identities when IDs are
+generated or promoted.
+
+For the prototype an unchanged source ID, type and options preserve
+runtime state by feature ID, matching complete replacement. The new
+index derives promoted IDs again and assigns generated IDs after filtering.
+Reordering features with generated IDs can attach an override to a
+different feature. Prefer explicit stable IDs or `promoteId` for selections.
+
+### State declarations and runtime overrides
+
+Translate a declaration of the form `{default: value}` and its removal
+to separate operations. A declared null remains distinct from deleting
+the declaration. Keep richer state records on the full path until they
+round-trip exactly. Runtime `globalState` overrides continue to use the
+existing evaluation path. A null or absent override reveals the default.
+
+Validate and bind against final defaults before compiling inserted layers.
+Rebind existing consumers of changed keys, even under a current override,
+so clearing the override reveals the new value. Include root readers such
+as projection. The editor's `Reuse::fixed_state` assumption only holds
+when defaults are unchanged. Use conservative invalidation for unknown
+dependencies and fall back when root readers cannot be refreshed.
+
+The prototype stages final writes by key. It compares declared values,
+including the presence of a key, and reports `LayerChanges::changed_defaults`.
+The editor indexes the layers that read defaults and refreshes filter,
+layout (including visibility) and paint sections separately. Incomplete
+layers refresh all three sections. A change to defaults starts a new
+program cache even when no current layer reads the changed keys. Otherwise
+a later edit could reuse a previously cached binding.
+
+The renderer rebinds root projection, sky and light expressions with
+`RootProperties::rebind_state_defaults` before publishing the new style.
+An explicit projected view retains precedence. The renderer continues to
+evaluate runtime overrides separately. The session records the final
+operation per key for cache expiry and drops removals of keys absent from
+the original document. Changes to records with fields beyond `default`
+still use complete replacement.
 
 ## Integration and acceptance criteria
 
-- The TypeScript session would translate insertions, removals and moves
-  into structural edits. It would still fall back to
-  `setStyle` for large reorders or unsupported changes. The ml2drender
-  binding needs serialized forms of the new operations.
-- Test random sequences of the new operations on Liberty, Americana and
-  synthetic styles with shared layouts. After each accepted batch, compare
-  layers and group indices with [`CompiledLayers::compile`](../../src/style/mod.rs)
-  on the final document. Check diagnostics for added layers against
-  `validate`. After each rejected batch, compare with the last accepted revision.
-- The target for adding or removing one overlay layer and its source on
-  Americana is under 50 µs of thread CPU. The [existing probe](../measurements/structural-edits/README.md)
-  measured about 5.3 ms for the full document and 7 µs for a paint edit.
-  The structural operation through the editor has yet to be measured.
+- The prototype covers moves, data replacement and a complete overlay
+  mount and unmount with a source and scoped default. The session keeps
+  the accepted order and live additions for expiry. Removing an added
+  layer drops its accumulated writes. Replacing an original name replays a
+  remove/add pair so no previous declaration leaks into the new generation.
+- Expand the synthetic differential tests to random sequences on
+  Liberty, Americana and synthetic styles with shared layouts. After each
+  accepted batch it compares layers and group indices with
+  `LayerCompiler::compile` on the final document. It also compares the
+  diagnostics of added layers with `validate`. After each rejected batch it
+  compares with the last accepted revision.
+- The [membership probe](../measurements/structural-edits/README.md#overlay-membership-2026-12-23)
+  measures the 50 µs VM thread CPU target on Americana. Session and rendering
+  measurements are separate.
+- With a warm renderer, require zero full replacements for supported edits,
+  zero unchanged GeoJSON bytes for a move, and zero unrelated bucket rebuilds
+  on an independent overlay insertion. Measure bytes across the binding,
+  source index builds, bucket reuse, submission and first-frame p50/p95.
+  Compare outputs with the same accepted declaration, view and resources.
+  For transitions, compare the same update history at fixed timestamps.
+- Exercise A → B → A with delayed responses, rejected mixed batches,
+  cache expiry, repeated IDs, a removed group leader and an override cleared
+  after a default change. Check frame pixels and scoped query results,
+  including the previous presentation during an outstanding update.
 
 ## Open questions
 
 - A GeoJSON source with `clusterProperties` compiles expressions into
   `CompiledStyle::geojson`. The editor returns only `CompiledLayers` today.
   Either expose compiled options for added sources from the editor, or
-  reject such sources until the renderer needs them.
-- Replacing a source with the same ID (`RemoveSource` then `AddSource`)
-  must invalidate renderer resources. The VM can only report it.
+  use full compilation for these sources until the editor supports them.
+- Which source replacements should keep feature state when the same textual
+  IDs acquire different meanings? Match full session behavior for supported
+  cases and fall back for ambiguous changes.

@@ -74,8 +74,13 @@ For [JSON text](docs/usage.md#choose-a-json-entry-point), use `Style::parse_str`
 
 ### Updating a style
 
-- For paint, layout, filter or zoom changes on a fixed set of layers, use [`LayerEditor::apply_edits`](docs/usage.md#apply-a-batch-of-layer-edits). It applies a batch atomically and reports which layers changed.
-- For changes to layer order, sources or root defaults, keep a [`StyleCompiler`](docs/usage.md#compile-successive-revisions) and call `compiler.compile(&json)` for each revision. It reuses unchanged programs and returns a `Compilation` with the style and diagnostics.
+- For layer edits, simple GeoJSON source declarations and state defaults, use
+  [`LayerEditor::apply_edits`](docs/usage.md#apply-a-batch-of-layer-edits).
+  It applies a batch atomically and reports which layers changed.
+- For changes to other source or root settings, keep a
+  [`StyleCompiler`](docs/usage.md#compile-successive-revisions) and call
+  `compiler.compile(&json)` for each revision. It reuses unchanged programs
+  and returns a `Compilation` with the style and diagnostics.
 
 Use `Compilation::into_result()` to reject errors. If you use the fallback style from `Compilation::style()` or `Style::parse_lenient`, an invalid filter can leave a layer unfiltered and an invalid property expression can use its default.
 
