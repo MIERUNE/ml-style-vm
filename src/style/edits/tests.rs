@@ -42,6 +42,100 @@ fn compare(editor: &LayerEditor, doc: &J) {
 }
 
 #[test]
+fn moving_layers_keeps_programs_and_recomputes_both_leaders() {
+    let mut doc = sample();
+    let mut editor = LayerEditor::new(&doc).unwrap();
+    let old = editor.clone();
+    let changes = editor
+        .apply_edits([
+            LayerEdit::move_layer("b", Some("a")),
+            LayerEdit::move_layer("d", Some("c")),
+            LayerEdit::move_layer("other", None),
+        ])
+        .unwrap();
+    assert_eq!(changes.previous_indices, [0, 3, 1, 5, 4, 2]);
+    assert_eq!(changes.affected, [1, 2, 3, 4]);
+    assert!(changes.edited.is_empty());
+    for (i, layer) in editor.layers().iter().enumerate() {
+        assert_eq!(editor.layer_index(layer.id()), Some(i));
+        let from = changes.previous_index(i).unwrap();
+        assert!(Arc::ptr_eq(&layer.data, &old.layers()[from].data));
+    }
+    compare(&old, &doc);
+    let base = doc["layers"].take();
+    doc["layers"] = J::Array(changes.previous_indices.iter().map(|&i| base[i].clone()).collect());
+    compare(&editor, &doc);
+    // A later split must find the relocated members, including the old leader.
+    editor.set_filter("b", false).unwrap();
+    doc["layers"][1]["filter"] = json!(false);
+    compare(&editor, &doc);
+}
+
+#[test]
+fn moves_are_atomic_and_report_property_changes_at_final_positions() {
+    let mut editor = LayerEditor::new(&sample()).unwrap();
+    let mut doc = sample();
+    for invalid in [
+        LayerEdit::move_layer("missing", None),
+        LayerEdit::move_layer("d", Some("missing")),
+        LayerEdit::paint("a", "not-a-property", 1),
+        LayerEdit::filter("b", json!(["=="])),
+    ] {
+        assert!(
+            editor
+                .apply_edits([LayerEdit::move_layer("d", Some("a")), LayerEdit::filter("a", false), invalid])
+                .is_err()
+        );
+        compare(&editor, &doc);
+        assert_eq!(editor.layer_index("a"), Some(1));
+    }
+    let unchanged = editor
+        .apply_edits([
+            LayerEdit::move_layer("d", Some("d")),
+            LayerEdit::move_layer("b", None),
+            LayerEdit::move_layer("b", Some("c")),
+        ])
+        .unwrap();
+    assert_eq!(unchanged, LayerChanges::default());
+    let delta = editor
+        .apply_edits([
+            LayerEdit::paint("a", "line-width", 3),
+            LayerEdit::move_layer("d", Some("a")),
+            LayerEdit::filter("d", true),
+        ])
+        .unwrap();
+    assert_eq!(delta.edited, [1, 2]);
+    assert_eq!(delta.filter_edited, [1]);
+    assert_eq!(delta.paint_edited, [2]);
+    let layers = doc["layers"].as_array_mut().unwrap();
+    let last = layers.pop().unwrap();
+    layers.insert(1, last);
+    layers[1]["filter"] = json!(true);
+    layers[2]["paint"] = json!({"line-width":3});
+    compare(&editor, &doc);
+}
+
+#[test]
+fn every_single_move_matches_fresh_groups() {
+    let doc = sample();
+    let base = LayerEditor::new(&doc).unwrap();
+    for from in 0..base.layers().len() {
+        for to in 0..=base.layers().len() {
+            let mut editor = base.clone();
+            let id = base.layers()[from].id();
+            let anchor = base.layers().get(to).map(|layer| layer.id());
+            let mut expected = doc.clone();
+            let layers = expected["layers"].as_array_mut().unwrap();
+            let moved = layers.remove(from);
+            layers.insert(to - usize::from(from < to), moved);
+            let delta = editor.move_layer(id, anchor).unwrap();
+            assert_eq!(delta.previous_indices.is_empty(), doc == expected);
+            compare(&editor, &expected);
+        }
+    }
+}
+
+#[test]
 fn simultaneous_splits_merges_and_repeated_writes_match_fresh_programs() {
     let mut doc = sample();
     let mut editor = LayerEditor::new(&doc).unwrap();

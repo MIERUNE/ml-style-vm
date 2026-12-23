@@ -40,7 +40,7 @@ five roads from the [illustrated walkthrough](how-it-works.md) to
 | [0001 · Bytecode VM](adr/0001-bytecode-vm.md) | Accepted | Native and WebAssembly builds share an evaluator. |
 | [0002 · Declarative map updates](adr/0002-reactive-state-and-control-api.md) | Proposed | Incremental updates should agree with a fresh compile. |
 | [0003 · Rendering quality](adr/0003-gl-js-compatible-defaults-and-quality-options.md) | Accepted | ml2drender follows GL JS defaults and offers opt-in quality settings. |
-| [0004 · Structural edits](adr/0004-structural-layer-edits.md) | Proposed | Extend the layer editor to add, remove and move layers and to add or remove sources. |
+| [0004 · Structural edits](adr/0004-structural-layer-edits.md) | Proposed | Use incremental moves and define the proposed operations for layer membership, sources and declared defaults. |
 
 The [issue index](issues/README.md) tracks open questions and the evidence
 behind them. For structural changes today, use a retained
