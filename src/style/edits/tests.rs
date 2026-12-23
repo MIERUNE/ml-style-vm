@@ -1035,3 +1035,25 @@ fn source_membership_validates_the_final_graph_and_rolls_back() {
     assert!(editor.apply_edits([remove()]).is_err());
     compare(&editor, &base);
 }
+
+#[test]
+fn stored_fields_match_the_compact_declaration_byte_for_byte() {
+    let raw = json!({
+        "metadata": {"note": "ignored"},
+        "paint": {"line-width": 2.0, "line-color": "#fff"},
+        "layout": null,
+        "filter": ["==", ["get", "name"], "橋\n\""],
+        "source-layer": "road",
+        "maxzoom": 19,
+        "source": "s",
+        "minzoom": 0,
+        "type": "line",
+        "id": "a",
+        "extension": true
+    });
+    let expected = json!({
+        "id": "a", "type": "line", "source": "s", "source-layer": "road",
+        "filter": raw["filter"], "layout": null, "paint": raw["paint"], "minzoom": 0, "maxzoom": 19
+    });
+    assert_eq!(&*Definition::new(0, &raw).unwrap().json, expected.to_string());
+}
