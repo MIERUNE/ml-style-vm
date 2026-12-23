@@ -1,5 +1,5 @@
 {
-  "version": "27.6.0",
+  "version": "27.7.0",
   "filter_features": [{"type":1,"properties":{}},{"type":1,"id":7,"properties":{"class":"stream","rank":2,"flag":true}},{"type":2,"properties":{"class":"canal","rank":0,"flag":false}},{"type":2,"properties":{"class":"road","rank":-1,"extra":null}},{"type":3,"properties":{"class":null,"rank":"2"}},{"type":3,"properties":{"class":["stream"],"rank":{"v":2}}},{"type":2,"id":3,"properties":{"class":2,"rank":10}}],
   "filters": [
     {"filter":["in","class","stream","canal"],"outputs":[false,true,true,false,false,false,false]},
