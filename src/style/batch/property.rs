@@ -10,7 +10,7 @@ use alloc::{
     vec::Vec,
 };
 
-#[cfg(feature = "internal-testing")]
+#[cfg(feature = "paint-columns")]
 pub(crate) mod columns;
 #[cfg(test)]
 mod tests;

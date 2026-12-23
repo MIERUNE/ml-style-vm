@@ -189,6 +189,11 @@ fn decode_function_output(json: &J, spec: &Spec<'_>) -> Option<Value> {
 }
 
 impl LegacyFunction {
+    #[cfg(feature = "paint-columns")]
+    pub(crate) fn output_type(&self) -> &str {
+        &self.output_type
+    }
+
     #[cfg(test)]
     pub(crate) fn new(params: &J, spec: &J) -> Option<Self> {
         Self::compile(params, &Spec::from_json(spec))

@@ -7,14 +7,14 @@ import sys
 from pathlib import Path
 
 
-def load(path):
+def load(path, expected_rows):
     with path.open(newline="") as source:
         rows = list(csv.DictReader(source))
     expected = [(layout, n) for layout in ("raw", "tess") for n in range(1, 31)]
     if [(r["layout"], int(r["round"])) for r in rows] != expected:
         raise ValueError(f"{path} has incomplete, duplicate or unordered rounds")
     for r in rows:
-        if (int(r["rows"]), int(r["requests"])) != (10669, 3):
+        if (int(r["rows"]), int(r["requests"])) != (expected_rows, 3):
             raise ValueError(f"{path} has different work counts")
         for field in ("scan_ms", "columns_values_ms", "columns_direct_ms"):
             r[field] = float(r[field])
@@ -33,9 +33,9 @@ def compare(groups, field, base):
           f"{wins}/{len(flat)} faster, process medians {per_run}")
 
 
-def main(directory):
+def main(directory, expected_rows):
     for engine in ("native", "wasm"):
-        runs = [load(directory / f"{engine}-{n}.csv") for n in range(1, 5)]
+        runs = [load(directory / f"{engine}-{n}.csv", expected_rows) for n in range(1, 5)]
         for layout in ("raw", "tess"):
             groups = [[r for r in run if r["layout"] == layout] for run in runs]
             times = [stats.median(r[key] for g in groups for r in g)
@@ -47,4 +47,5 @@ def main(directory):
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).parent)
+    main(Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).parent,
+         int(sys.argv[2]) if len(sys.argv) > 2 else 10669)

@@ -1,8 +1,8 @@
 #!/bin/sh
 # From the VM checkout, supply a local renderer checkout and the Chicago MVT directory.
 set -eu
-if [ "$#" -ne 2 ]; then
-    echo "usage: sh run.sh RENDERER_DIR CHICAGO_DIR" >&2
+if [ "$#" -lt 2 ] || [ "$#" -gt 3 ] || [ "${3-multi}" != multi ]; then
+    echo "usage: sh run.sh RENDERER_DIR CHICAGO_DIR [multi]" >&2
     exit 2
 fi
 here=$(cd "$(dirname "$0")" && pwd)
@@ -12,7 +12,13 @@ work=$(mktemp -d)
 work=$(cd "$work" && pwd)
 echo "Working directory: $work"
 mkdir "$work/frames" "$work/vm" "$work/results"
-git -C "$here/../../.." archive fc0a758aee414594edb06dd8f89197eb37bb89c4 \
+vm=fc0a758aee414594edb06dd8f89197eb37bb89c4
+rows=10669
+if [ "$#" -eq 3 ]; then
+    vm=HEAD
+    rows=32926
+fi
+git -C "$here/../../.." archive "$vm" \
     Cargo.toml Cargo.lock src cli reference tests examples benches README.md \
     docs/usage.md docs/style-tools.md > "$work/vm.tar"
 git -C "$renderer" archive 1387a0c1191f255c46ef1f8b16d7b633c7f01b40 \
@@ -22,7 +28,16 @@ tar xf "$work/renderer.tar" -C "$work/frames"
 cd "$work/frames"
 git apply "$here/renderer.patch"
 mkdir -p crates/core/src/bin
-cp "$here/paint_frame.rs" crates/core/src/bin/
+if [ "$vm" = HEAD ]; then
+    # Keep the same driver and timings, changing only the style.
+    {
+        sed '/^fn style/,$d' "$here/paint_frame.rs"
+        cat "$here/multilayer.rs"
+        sed -n '/^fn main/,$p' "$here/paint_frame.rs"
+    } > crates/core/src/bin/paint_frame.rs
+else
+    cp "$here/paint_frame.rs" crates/core/src/bin/
+fi
 cp "$here/paint_probe.rs" crates/core/src/
 export CARGO_TARGET_DIR="$work/frames/target"
 # Resolve the reduced workspace and local VM dependency before locking the builds.
@@ -42,4 +57,4 @@ for trial in 1 2 3 4; do
         fi
     done
 done
-python3 "$here/summarize.py" "$work/results"
+python3 "$here/summarize.py" "$work/results" "$rows"

@@ -294,7 +294,7 @@ impl Program {
         }
     }
 
-    #[cfg(feature = "internal-testing")]
+    #[cfg(feature = "paint-columns")]
     pub(crate) fn eval_paint(
         &self,
         ctx: &EvalContext,
@@ -360,7 +360,7 @@ impl Program {
     }
 }
 
-#[cfg(feature = "internal-testing")]
+#[cfg(feature = "paint-columns")]
 pub(crate) enum PaintSample {
     Number(f64),
     Color([f64; 4]),

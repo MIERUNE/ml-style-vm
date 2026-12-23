@@ -100,6 +100,8 @@ Build a `LayerPlan` once for a group of layers. Layer, property and filter plans
 
 ### Optional features
 
+Enable [`paint-columns`](docs/usage.md#write-typed-paint-columns) to evaluate numeric and color properties into caller-owned buffers at one or two zooms.
+
 The optional [`archive` feature](docs/usage.md#cache-compiled-styles-and-expressions) lets you cache compiled styles and expressions across runs. Enable [`intl-collator`](docs/usage.md#locale-sensitive-comparisons) for ICU4X string comparisons with bundled locale data.
 
 ## Compatibility and limits

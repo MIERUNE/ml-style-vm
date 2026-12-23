@@ -68,6 +68,8 @@ pub mod plan {
     pub use crate::compiler::fused::{FilterBatch, FilterResult, FilterSet, FilterSlot};
     pub use crate::compiler::fused::{FilterPlan, FilterScan, FilterStats};
     pub use crate::style::batch::matcher::{FilterGroup, Matches};
+    #[cfg(feature = "paint-columns")]
+    pub use crate::style::batch::property::columns::{PaintColumn, PaintComponent, PaintError, PaintScan, PaintType};
     pub use crate::style::batch::{
         LayerPlan, LayerPlanError, LayerPlanErrorKind, LayerScan, LayerScanError, PropertyPlan, PropertyScan,
     };
@@ -127,7 +129,7 @@ pub mod internal_testing {
     pub use crate::style::batch::matcher::{Matcher, MatcherError, MatcherScan};
     #[cfg(feature = "internal-testing")]
     pub use crate::style::batch::property::columns::{
-        PaintColumn, PaintComponent, PaintMode, PaintScan, write_paint_columns, write_paint_rows,
+        BenchmarkScan as PaintScan, PaintColumn, PaintComponent, PaintMode, write_paint_columns, write_paint_rows,
     };
 }
 mod compound;

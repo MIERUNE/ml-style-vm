@@ -18,7 +18,7 @@ include = [
 members = ["cli"]
 
 [package.metadata.docs.rs]
-features = ["archive"]
+features = ["archive", "paint-columns"]
 
 # Keep lint settings local when this crate is a path dependency of a workspace.
 [lints]
@@ -54,12 +54,13 @@ std = [
 ]
 intl-collator = ["dep:icu_collator", "dep:icu_locale"]
 archive = ["dep:crc32fast"]
+paint-columns = []
 
 # Internal testing and profiling features and their APIs are outside the SemVer guarantees.
 # Cross-check compiled expression results against the tree evaluator.
 internal-verify-vm = ["std"]
 # Backend switches, inspection and counters for tests and benchmarks.
-internal-testing = ["std"]
+internal-testing = ["std", "paint-columns"]
 # Per-thread filter and tile counters for profiling runs.
 internal-filter-profile = ["internal-testing"]
 

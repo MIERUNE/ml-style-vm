@@ -651,6 +651,57 @@ zoom, global state or host callbacks. Use `scan.evaluate_with_state(&feature, &s
 for per-feature state and `scan.set_tile(tile)` for unbound geometry. Set sample
 inputs such as `scan.line_progress` or `scan.distance_from_camera` before evaluating.
 
+### Write typed paint columns
+
+Enable the optional `paint-columns` Cargo feature to write into borrowed
+`f32` or `f64` slices. The feature works without `std`. This path is useful
+when a renderer already packs paint into column buffers. Use a regular
+`PropertyScan` for mixed or nullable results, or when drawing directly
+from one row at a time.
+
+Filter once at the tile zoom and pass the selected features in draw order.
+The iterator supplies a feature and its optional feature state per row.
+`PaintScan::<1>` evaluates at the environment's display zoom. Choose
+`PaintScan::<2>` to evaluate that zoom and the next zoom for the same rows.
+Supply an integer starting zoom if the consumer needs integer endpoints.
+Interpolate the endpoints in the renderer.
+
+```rust
+# #[cfg(feature = "paint-columns")]
+# {
+use ml_style_vm::{Environment, Feature, plan::{PaintColumn, PaintScan, PaintType}, style::{Paint, Style}};
+use serde_json::json;
+
+let doc = Style::parse(json!({"version":8,
+    "sources":{"map":{"type":"vector","url":"local://tilejson"}},
+    "layers":[{"id":"roads","type":"line","source":"map","source-layer":"road",
+        "paint":{"line-width":["step",["zoom"],1,15,2],"line-color":"red"}}]
+})).unwrap();
+let plan = doc.layers()[0].property_plan([Paint::LineWidth, Paint::LineColor]);
+assert_eq!(plan.paint_type(0), Some(PaintType::Number));
+assert_eq!(plan.paint_type(1), Some(PaintType::Color));
+let env = Environment::at_zoom(14.);
+let mut scan = PaintScan::<2>::new(&plan, &env)?;
+let features = [Feature::default()];
+let mut widths = [[0_f32; 2]; 1];
+let mut colors = [[[0_f32; 4]; 2]; 1];
+scan.write(None, features.iter().map(|f| (f, None)), &mut [
+    PaintColumn::Number(&mut widths),
+    PaintColumn::Color(&mut colors),
+])?;
+assert_eq!(widths[0], [1., 2.]);
+assert_eq!(colors[0][0], [1., 0., 0., 1.]);
+# }
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+Reuse the scan for other buckets at the same zoom. The first argument to
+`write` is an optional fallback tile for spatial expressions. Each column
+has one row per feature. Colors use premultiplied sRGB with alpha last.
+Keep `f64` if opacity or geometry calculations happen before rounding.
+Column count, type and length errors leave the buffers untouched. Discard
+the batch on a runtime value or iterator length error.
+
 ## Evaluate a group of layers
 
 Select the layers for one feature stream before building a `LayerPlan`.
