@@ -139,3 +139,8 @@ harness = false
 [[bench]]
 name = "tiles"
 harness = false
+
+[[bench]]
+name = "columnar"
+harness = false
+required-features = ["internal-testing"]

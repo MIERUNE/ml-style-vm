@@ -124,6 +124,8 @@ pub mod internal_testing {
         tile_inputs::STRATEGY,
     };
     #[cfg(feature = "internal-testing")]
+    pub use crate::style::batch::matcher::columnar::MODE as COLUMNAR_MODE;
+    #[cfg(feature = "internal-testing")]
     pub use crate::style::batch::matcher::{Matcher, MatcherError, MatcherScan};
     #[cfg(feature = "internal-testing")]
     pub use crate::style::batch::property::columns::{
