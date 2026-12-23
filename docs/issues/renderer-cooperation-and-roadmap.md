@@ -12,8 +12,8 @@ construction, vertex packing and drawing in the renderer.
 
 | Priority | Current status | Remaining check |
 | --- | --- | --- |
-| P0 · Caller-owned numeric and color columns | Prototype behind `internal-testing` tested on [one road layer](../measurements/typed-paint-frames/README.md) | Measure several data-driven layers, including internal copies and worker transfer. |
-| P1 · Composite paint at z and z + 1 | Part of the P0 prototype | Preserve both endpoints and use the same tile zoom for filtering. |
+| P0 · Caller-owned numeric and color columns | [Optional paint columns](../usage.md#write-typed-paint-columns) tested on [four road layers](../measurements/typed-paint-frames/README.md#four-road-layers) | Include worker transfer and GPU upload in a complete frame. |
+| P1 · Composite paint at z and z + 1 | Available with `PaintScan::<2>` | Check interpolation and upload in a GPU renderer. |
 | P2 · Batched feature-state changes | Deferred | Measure ID lookup, buffer updates and transfer for many changed IDs. |
 
 ### Paint columns and paired endpoints
@@ -22,9 +22,9 @@ P1 sizing (2026-12-20, [composite-endpoints.md](../measurements/composite-endpoi
 the z+1 composite paint pass is 28–31% of native property time on Americana
 (about 80–105 µs per tile) and zero on the Liberty subset. A one-pass API can
 only remove shared per-feature overhead, estimated at about a third of that.
-The prototype combines P1 with the P0 column design.
+The column API handles both cases.
 
-The [P0/P1 prototype](../measurements/composite-endpoints.md#direct-vm-output)
+The [initial P0/P1 implementation](../measurements/composite-endpoints.md#direct-vm-output)
 writes caller-owned f32 or f64 columns and skips `Value` construction for
 unshared VM numbers and colors that need no cache entry. Against packing
 `PropertyScan` rows into f32 columns, paired composite paint on two Americana
@@ -37,9 +37,10 @@ In a [21-frame Chicago line replay](../measurements/typed-paint-frames/README.md
 f64 columns preserved every paint value and pixel. Direct output reduced
 median paired frame sequence time by 0.08–1.06% against streaming rows.
 Against columns populated through `Value`, the change ranged from −0.16%
-to +0.06%. Keep the prototype behind `internal-testing`. Measure a style
-with several data-driven layers and account for copies and worker transfer
-before exposing an API.
+to +0.06%. The [four-layer follow-up](../measurements/typed-paint-frames/README.md#four-road-layers)
+also compares the column writes and reads in the draw loop. The optional
+`paint-columns` feature targets callers that already need packed data.
+The choice between the two benchmark paths stays in `internal-testing`.
 
 [Reusing a paint scan across buckets](../measurements/composite-endpoints.md#reusing-a-paint-scan-across-buckets)
 reduced native composite paint time by 1.84–2.17% across the two Americana

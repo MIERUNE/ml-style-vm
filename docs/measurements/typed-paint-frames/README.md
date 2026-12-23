@@ -6,8 +6,9 @@ each engine and layout. Using direct columns saved at most 1.06% of the
 median paired time for this 21-frame path. Most of that small difference
 was also present when columns were filled through `Value`.
 
-Keep the [paint column prototype](../composite-endpoints.md#direct-vm-output)
-behind `internal-testing`. The larger gains measured for packing two zoom
+This single-layer study left the [paint column prototype](../composite-endpoints.md#direct-vm-output)
+behind `internal-testing`. See the [four-layer follow-up](#four-road-layers)
+for the opt-in API. The larger gains measured for packing two zoom
 endpoints on Americana do not predict the frame cost here. Chicago uses
 one zoom per draw, a single road layer and f64 arithmetic.
 
@@ -109,4 +110,74 @@ available, the replay runs offline.
 renderer=/path/to/ml2drender
 sh docs/measurements/typed-paint-frames/run.sh "$renderer" \
     "$renderer/fixtures/render/real-world/chicago"
+```
+
+## Four road layers
+
+On 2026-12-23 we repeated the Chicago replay with VM `471d4ff` and the
+same renderer and toolchain. The [synthetic style](multilayer.rs) draws
+casing, surface and two filtered overlays. Each pass has data-driven
+width, blur, opacity and color. The benchmark adapter uses the same writer
+as the optional [paint column API](../../usage.md#write-typed-paint-columns).
+
+Each 21-frame sequence produced 32,926 paint rows. The column paths wrote
+and read 2,370,672 bytes of logical payload each way (nine f64 components
+per row). This excludes allocator traffic and any intermediate copies.
+Feature order, paint bits and RGBA pixels agreed across all three paths
+within each engine and layout.
+
+Times are medians in ms for the full sequence. Changes use the same
+120 paired observations per row as above. Brackets show the middle 50%.
+
+| Engine and geometry | Scan | Values | Direct | Direct vs scan | Direct faster than scan | Direct vs values |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Native, raw | 35.631 | 35.519 | 35.470 | −0.45% [−1.30%, +0.67%] | 72/120 | −0.01% |
+| Native, tessellated | 76.203 | 76.309 | 75.962 | −0.37% [−2.13%, +0.82%] | 68/120 | +0.12% |
+| Wasm SIMD, raw | 43.447 | 43.091 | 43.140 | −0.85% [−1.99%, +0.61%] | 80/120 | +0.19% |
+| Wasm SIMD, tessellated | 90.315 | 89.796 | 89.841 | −0.53% [−1.55%, +0.28%] | 84/120 | +0.11% |
+
+Every interval includes zero. These results give little reason to switch
+a streaming CPU renderer solely for frame time. Worker transfer and GPU
+upload remain unmeasured. Run with the same fixtures as above and the
+current VM checkout committed at HEAD.
+
+```sh
+sh docs/measurements/typed-paint-frames/run.sh "$renderer" \
+    "$renderer/fixtures/render/real-world/chicago" multi
+```
+
+### Native packing cost
+
+For callers that need f32 buffers, the [Americana comparison](../composite-endpoints.md#run-the-comparison)
+measures evaluation and packing in µs per tile. We took the median of
+five process medians with 101 paired rounds each. Packed converts regular
+scan rows, Typed goes through cached or temporary values and Direct uses
+the public writer's fast path. All output bits matched.
+
+| Tile | Zoom endpoints | Packed | Typed | Direct | Direct vs packed | Direct vs typed |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 14/8803/5377 | 1 | 9.12 | 7.75 | 7.21 | −20.7% | −7.0% |
+| 14/8803/5377 | 2 | 75.38 | 60.38 | 57.50 | −23.8% | −4.6% |
+| 14/14554/6452 | 1 | 9.12 | 7.46 | 7.00 | −23.1% | −6.2% |
+| 14/14554/6452 | 2 | 102.33 | 81.92 | 78.00 | −23.9% | −5.0% |
+
+### Wasm size
+
+The styles benchmark does not call the writer. Its size measures the
+cost of enabling the feature in that build. A renderer linking the writer
+will have a different size. Each cell gives raw bytes / gzip level 4 bytes.
+
+| Target feature | Base 92af9b2 | Default 471d4ff | With paint-columns |
+| --- | ---: | ---: | ---: |
+| +simd128 | 1,755,424 / 621,053 | 1,755,424 / 621,054 | 1,759,662 / 626,777 |
+| -simd128 | 1,769,437 / 624,724 | 1,769,437 / 624,725 | 1,773,268 / 626,804 |
+
+In each checkout, run for both signs of simd128. Repeat on the new revision
+with `--features paint-columns`. Measure the styles executable reported
+by Cargo with Python `len(data)` and `len(gzip.compress(data, 4))`.
+
+```sh
+ML_STYLE_BENCH_SAMPLE=1 RUSTFLAGS="-C target-feature=+simd128" \
+    cargo +1.100 build --release --offline --locked --bench styles \
+    --target wasm32-unknown-unknown --message-format=json
 ```
