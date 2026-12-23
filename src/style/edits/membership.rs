@@ -79,20 +79,40 @@ impl<'a> Membership<'a> {
         Ok(())
     }
 
-    pub(super) fn source(&self, batch: &mut EditBatch, id: &str, add: Option<bool>) -> Result<(), Errors<Diagnostic>> {
-        batch.touched_sources.insert(id.into());
-        let sources = batch.sources.get_or_insert_with(|| (*self.editor.sources).clone());
+    pub(super) fn add_source(
+        &self,
+        batch: &mut EditBatch,
+        id: &str,
+        ty: &str,
+        line_metrics: bool,
+    ) -> Result<(), Errors<Diagnostic>> {
         let problem = |message| vec![error(DiagnosticCode::SourceType, format!("sources[{id:?}]"), message)];
-        if let Some(line_metrics) = add {
-            if sources.contains_key(id) {
-                return Err(problem("Source already exists.").into());
-            }
-            sources.insert(id.into(), serde_json::json!({"type":"geojson","lineMetrics":line_metrics}));
-        } else if sources.get(id).is_some_and(|s| s["type"] == "geojson") {
-            sources.remove(id);
-        } else {
-            return Err(problem("Expected an existing GeoJSON source.").into());
+        if !matches!(ty, "vector" | "raster" | "raster-dem" | "image" | "geojson") {
+            return Err(problem("Unsupported source type.").into());
         }
+        let sources = batch.sources.get_or_insert_with(|| (*self.editor.sources).clone());
+        if sources.contains_key(id) {
+            return Err(problem("Source already exists.").into());
+        }
+        batch.touched_sources.insert(id.into());
+        sources.insert(id.into(), serde_json::json!({"type":ty,"lineMetrics":line_metrics}));
+        Ok(())
+    }
+
+    pub(super) fn remove_source(
+        &self,
+        batch: &mut EditBatch,
+        id: &str,
+        geojson_only: bool,
+    ) -> Result<(), Errors<Diagnostic>> {
+        let sources = batch.sources.get_or_insert_with(|| (*self.editor.sources).clone());
+        if !sources.get(id).is_some_and(|s| !geojson_only || s["type"] == "geojson") {
+            let message =
+                if geojson_only { "Expected an existing GeoJSON source." } else { "Expected an existing source." };
+            return Err(vec![error(DiagnosticCode::SourceType, format!("sources[{id:?}]"), message)].into());
+        }
+        batch.touched_sources.insert(id.into());
+        sources.remove(id);
         Ok(())
     }
 

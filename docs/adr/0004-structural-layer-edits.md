@@ -1,3 +1,9 @@
+---
+type: ADR
+title: Apply structural style changes from a map snapshot
+status: draft
+---
+
 # ADR 0004. Apply structural style changes from a map snapshot
 
 Proposed on 2026-12-22, revised on 2026-12-23
@@ -6,19 +12,14 @@ Proposed on 2026-12-22, revised on 2026-12-23
 
 [`LayerEditor::apply_edits`](../usage.md#apply-a-batch-of-layer-edits) accepts
 changes to layer membership, properties, filters, zoom ranges, drawing order,
-simple GeoJSON source declarations and state defaults.
+source declarations and state defaults.
 For unsupported changes, compile the complete document with a retained
 [`StyleCompiler`](../usage.md#compile-successive-revisions). Check
 `Compilation::into_result()` before replacing the last valid style.
 
 ## Prototype scope
 
-The prototype adds, removes and moves non-ref layers in the same transaction
-as property and state edits. A host can also register and unregister simple
-inline GeoJSON sources. The VM receives only the source ID, type and
-`lineMetrics`. The renderer checks and indexes the actual payload and handles
-a string `promoteId` and boolean `generateId`. New URL sources, clustering,
-other options and changes to existing source options use the full path.
+The prototype adds, removes and moves non-ref layers in the same transaction as property and state edits. The VM accepts source IDs, types and `lineMetrics`. The host owns payloads, URL resolution, tile requirements and promoted IDs. The session stages vector, raster, raster-dem, image and GeoJSON sources, including URL-backed data. It checks the new declaration in isolation and shares source construction with full style compilation. Changes to existing source options still use full compilation.
 
 Each surviving layer has a predecessor in the editor. Insertions and
 same-name replacements start a new generation. The renderer allocates
@@ -28,13 +29,7 @@ renderer compares required inputs and frees retired buckets, transitions
 and source state. Its ID maps contain only live groups. New vector consumers
 can widen the attributes required by the decoder and force a tile reload.
 
-The renderer also handles `UpdateSourceData` for existing inline GeoJSON
-sources with unchanged options. It stages replacement indexes before
-applying any declaration edits. A data-only batch skips the layer editor.
-Source filters and cluster reducers still evaluate on the incoming data.
-The session retains the latest captured replacement per source for replay
-and keeps the previous frame's query results until presentation.
-URL changes and changes to source options still use a complete style.
+For existing inline GeoJSON sources with unchanged options, the session can send changed features and removed IDs. This requires unique stable IDs, the same order among survivors and append-only insertions. Filtering, clustering, generated IDs, ambiguous IDs, reordering and dense changes use whole-source replacement. The [GeoJSON submission probe](../measurements/structural-edits/geojson-submit.md) compares wire size and frame latency. The renderer stages both kinds of data changes before applying declaration edits. A data-only batch skips the layer editor. The session retains the latest complete capture per source for replay and keeps the previous frame's query results until presentation.
 
 The [VM probe](../measurements/structural-edits/README.md) checks both move
 directions against a fresh compile. The [session probe](../measurements/structural-edits/session.md)
@@ -108,6 +103,8 @@ The prototype adds these declaration operations to
 LayerEdit::AddLayer { layer: J, before: Option<&str> }
 LayerEdit::RemoveLayer { id: &str }
 LayerEdit::MoveLayer { id: &str, before: Option<&str> }
+LayerEdit::AddSource { id: &str, source_type: &str, line_metrics: bool }
+LayerEdit::RemoveSource { id: &str }
 LayerEdit::AddGeoJsonSource { id: &str, line_metrics: bool }
 LayerEdit::RemoveGeoJsonSource { id: &str }
 LayerEdit::SetStateDefault { key: &str, value: J }
@@ -169,24 +166,13 @@ placement and picking even when geometry survives.
 
 ### Source data and validation
 
-The full validator and the editor share checks for source compatibility,
-`source-layer`, zoom bounds, properties and filter state. The editor checks
-each inserted declaration against the final sources. It rejects a removal
-that would leave a layer without its source. The host validates inline
-GeoJSON before registering its metadata, including when no layer is
-currently active. The session separately validates suspended declarations
-and preserves its missing-source diagnostics.
+Use [`Source::parse(id, input)`](../../src/source/mod.rs) to validate an owned source declaration before staging a new source. The standalone and full style paths share source checks and expression compilation. The ID identifies diagnostics. Errors include warnings in document order. Warnings alone allow parsing to succeed, so valid video and custom sources yield `Source::Unsupported`. The host decides whether it can use them. The VM checks the shape of the GeoJSON `data` field and limits expression depth. It leaves feature geometry validation to the host and moves inline data into the result without walking or copying the feature collection.
 
-For a change confined to existing GeoJSON `data`, the renderer stages
-`UpdateSourceData`. Retain the source configuration and reuse compiled
-filters and cluster expressions. Evaluate them on the new data as needed,
-rebuild the affected index, and invalidate that source's derived tiles,
-buckets and dependent placement. Accept late resource responses only for
-the current source and data generation, even when the URL repeats.
-Changing `promoteId`, `lineMetrics`, filters or cluster options takes the
-declaration path. Use full compilation for options the editor cannot
-validate and return. Track old and new feature identities when IDs are
-generated or promoted.
+The host owns the resulting source, including compiled filters and cluster properties. It can consume the data when building an index. [`LayerEdit::add_source(id, &source)`](../../src/style/edits.rs) copies the supported source type and the GeoJSON `lineMetrics` flag into an edit. The edit borrows only the ID. Unsupported types yield `None`. The editor retains no source payload or compiled source expressions. The renderer can replace its temporary document validation with this API without a second expression compilation.
+
+The editor checks each inserted layer against the final source metadata and rejects a removal that would leave a layer without its source. Publish staged sources only after the entire batch succeeds. The session separately validates suspended declarations and preserves its missing-source diagnostics.
+
+For a change confined to existing GeoJSON `data`, stage either a feature update or a complete replacement. A feature update preserves the order of surviving rows and invalidates tiles touching either the old or new bounds. The session keeps the latest complete capture for replay. A replacement reuses source configuration, filters and cluster expressions, rebuilds the index and invalidates that source's derived tiles, buckets and dependent placement. Accept late resource responses only for the current source and data generation, even when the URL repeats.
 
 For the prototype an unchanged source ID, type and options preserve
 runtime state by feature ID, matching complete replacement. The new
@@ -254,10 +240,6 @@ still use complete replacement.
 
 ## Open questions
 
-- A GeoJSON source with `clusterProperties` compiles expressions into
-  `CompiledStyle::geojson`. The editor returns only `CompiledLayers` today.
-  Either expose compiled options for added sources from the editor, or
-  use full compilation for these sources until the editor supports them.
 - Which source replacements should keep feature state when the same textual
   IDs acquire different meanings? Match full session behavior for supported
   cases and fall back for ambiguous changes.

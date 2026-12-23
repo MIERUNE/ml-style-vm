@@ -40,6 +40,7 @@ pub use properties::{Declared, Key, PropertyMap, PropertyName};
 pub use root::{RootKey, RootProperties};
 pub use tokens::resolve_tokens;
 pub(crate) use tokens::token_ranges;
+pub(crate) use validation::check_source;
 pub use validation::{Diagnostic, DiagnosticCode, Severity, lint, validate};
 
 use crate::{Expression, PropertyValue, Value, hash::HashMap, source::Source};
@@ -262,18 +263,14 @@ pub struct StyleParts {
 // GeoJSON data into the document. Validation and assembly share the programs.
 fn geojson_options(
     style: &J,
-    mut report: impl FnMut(&str, String, String),
+    mut compile: impl FnMut(&str, &J) -> crate::source::GeoJsonOptions,
 ) -> HashMap<String, crate::source::GeoJsonOptions> {
     style["sources"]
         .as_object()
         .into_iter()
         .flatten()
         .filter(|(_, source)| source["type"] == "geojson")
-        .map(|(id, source)| {
-            let options =
-                crate::source::GeoJsonOptions::compile(source, &mut |path, message| report(id, path, message));
-            (id.clone(), options)
-        })
+        .map(|(id, source)| (id.clone(), compile(id, source)))
         .collect()
 }
 
@@ -414,7 +411,7 @@ impl Style {
         let style = style.into_cow();
         let compiler = LayerCompiler::new(&style);
         let compiled = CompiledStyle {
-            geojson: geojson_options(&style, |_, _, _| {}),
+            geojson: geojson_options(&style, |_, src| crate::source::GeoJsonOptions::from_json(src)),
             sections: root::sections(&style, &compiler.global_state().0, &mut |_, _, _| {}),
             layers: compiler.compile(),
             global_state: compiler.global_state().clone(),
@@ -429,7 +426,7 @@ impl Style {
     pub fn parse_lenient_with_editor<'a>(style: impl StyleInput<'a>) -> (Style, Option<LayerEditor>) {
         let style = style.into_cow();
         let compiler = LayerCompiler::new(&style);
-        let geojson = geojson_options(&style, |_, _, _| {});
+        let geojson = geojson_options(&style, |_, src| crate::source::GeoJsonOptions::from_json(src));
         let sections = root::sections(&style, &compiler.global_state().0, &mut |_, _, _| {});
         let global_state = compiler.global_state().clone();
         let (layers, editor) = LayerEditor::compile_lenient(&style, compiler);
@@ -514,14 +511,8 @@ impl Style {
         let sources = match sources {
             Some(J::Object(o)) => o
                 .into_iter()
-                .map(|(id, mut src)| {
-                    let source = match compiled.geojson.remove(&id) {
-                        Some(options) => Source::GeoJson(crate::source::GeoJsonSource {
-                            data: src.get_mut("data").map(J::take).unwrap_or_default(),
-                            options,
-                        }),
-                        None => Source::from_json(src),
-                    };
+                .map(|(id, src)| {
+                    let source = Source::assemble(src, compiled.geojson.remove(&id));
                     (id, source)
                 })
                 .collect(),

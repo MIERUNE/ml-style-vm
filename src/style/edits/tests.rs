@@ -1011,3 +1011,27 @@ fn source_metadata_tracks_generations_without_retaining_payloads() {
     assert_eq!(changes.removed_sources, ["g"]);
     assert!(editor.sources["g"]["lineMetrics"] == true);
 }
+
+#[test]
+fn source_membership_validates_the_final_graph_and_rolls_back() {
+    let base = json!({"version":8,"sources":{},"layers":[]});
+    let mut editor = LayerEditor::new(&base).unwrap();
+    let add = |source_type| LayerEdit::AddSource { id: "tiles", source_type, line_metrics: false };
+    let remove = || LayerEdit::RemoveSource { id: "tiles" };
+    let roads = json!({"id":"roads","source":"tiles","source-layer":"road","type":"line"});
+    assert!(editor.apply_edits([add("unknown")]).is_err());
+    assert!(editor.apply_edits([add("vector"), add("raster")]).is_err());
+    let delta = editor.apply_edits([LayerEdit::add_layer(roads.clone(), None), add("vector")]).unwrap();
+    assert_eq!(delta.added_sources, ["tiles"]);
+    assert!(editor.apply_edits([remove()]).is_err());
+    assert!(editor.apply_edits([remove(), add("raster")]).is_err());
+    assert!(editor.apply_edits([LayerEdit::RemoveGeoJsonSource { id: "tiles" }]).is_err());
+    compare(
+        &editor,
+        &json!({"version":8,"sources":{"tiles":{"type":"vector","tiles":["test://tile"]}},"layers":[roads]}),
+    );
+    let delta = editor.apply_edits([remove(), LayerEdit::remove_layer("roads")]).unwrap();
+    assert_eq!(delta.removed_sources, ["tiles"]);
+    assert!(editor.apply_edits([remove()]).is_err());
+    compare(&editor, &base);
+}
