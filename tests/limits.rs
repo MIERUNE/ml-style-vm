@@ -722,3 +722,44 @@ fn stack_safe_json_str_entry_points_reject_adversarial_nesting_and_match_value_a
         Some(3.0)
     );
 }
+
+#[test]
+fn later_image_error_does_not_replay_an_earlier_lookup() {
+    let expr = compile_expression(
+        &json!(["coalesce", ["image", "pin"], ["image", ["concat", "x", ["get", "suffix"]]]]),
+        &Json::Null,
+        None,
+    )
+    .unwrap();
+    let f = feature(json!({"suffix": "a".repeat(MAX_BUILT_STRING)}));
+    let calls = std::sync::atomic::AtomicUsize::new(0);
+    let lookup = |name: &str| {
+        assert_eq!(name, "pin");
+        calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) > 0
+    };
+    let ctx = EvalContext::new(&f).with_image_lookup(&lookup);
+    let error = expr.try_evaluate(&ctx).unwrap_err();
+    assert_eq!(error.path, "[2][1]");
+    assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 1);
+}
+
+#[test]
+fn single_image_success_queries_the_host_once() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let f = feature(json!({"id": 7}));
+    for input in [
+        json!(["image", ["concat", "pin-", ["get", "id"]]]),
+        json!(["image", ["match", ["get", "id"], 7, "pin-7", "pin"]]),
+    ] {
+        let expr = compile_expression(&input, &Json::Null, None).unwrap();
+        let calls = AtomicUsize::new(0);
+        let lookup = |name: &str| {
+            assert_eq!(name, "pin-7");
+            calls.fetch_add(1, Ordering::Relaxed) == 0
+        };
+        let ctx = EvalContext::new(&f).with_image_lookup(&lookup);
+        let Value::ResolvedImage(image) = expr.try_evaluate(&ctx).unwrap() else { panic!() };
+        assert!(image.available);
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+    }
+}

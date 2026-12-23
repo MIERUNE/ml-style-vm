@@ -1512,3 +1512,36 @@ fn match_with_case_and_match_inputs_and_coerced_string_eq() {
         }
     }
 }
+
+#[test]
+fn compiled_image_names_match_the_tree() {
+    let input = json!([
+        "match",
+        ["get", "kind"],
+        "a",
+        [
+            "case",
+            ["has", "id"],
+            ["image", ["concat", "key-", ["to-string", ["get", "id"]], ["global-state", "suffix"]]],
+            ["image", "missing"]
+        ],
+        ["image", ["concat", ["get", "name"]]]
+    ]);
+    let state = crate::GlobalState::from_values(&json!({"suffix":"-a"})).unwrap();
+    let expr = compile_expression(&input, &json!({"type":"resolvedImage"}), None).unwrap();
+    assert_eq!(backend(&expr), Backend::Label);
+    for data in [
+        json!({"kind":"a","id":42}),
+        json!({"kind":"a","id":null}),
+        json!({"kind":"a"}),
+        json!({}),
+        json!({"name":"dot"}),
+    ] {
+        for f in [feature(data.clone()), object_feature(data)] {
+            let ctx = EvalContext::new(&f).with_global_state(state.clone());
+            let got = dispatch(&expr, &ctx).unwrap();
+            let expected = expr.eval_tree(&ctx).unwrap();
+            assert!(same_value(&got, &expected), "{got:?} vs {expected:?}");
+        }
+    }
+}

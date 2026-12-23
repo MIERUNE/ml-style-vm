@@ -455,10 +455,11 @@ fn compile_with_default(
         (false, false) => Kind::Composite,
     };
     let enum_values = (property && spec.ty == "enum").then(|| spec.enum_values());
+    let compiled = compiler::Program::build(&parsed, global_state.as_ref());
     let expression = Expression {
         zoom_programs: Default::default(),
-        compiled: compiler::Program::build(&parsed, global_state.as_ref()),
-        label: compiler::label::Label::build(&parsed),
+        label: if compiled.is_none() { compiler::label::Label::build(&parsed) } else { None },
+        compiled,
         expr: parsed,
         dependencies,
         single_zoom_read,
