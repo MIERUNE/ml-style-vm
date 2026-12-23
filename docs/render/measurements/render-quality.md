@@ -1,11 +1,11 @@
 # Render quality limits
 
-Full runs also check [render-coverage.txt](../../crates/cli/tests/render-coverage.txt).
+Full runs also check [render-coverage.txt](https://github.com/MIERUNE/ml2drender/blob/b8b9f02dd619a5f69e3ce8ae1738e495489f1db0/crates/cli/tests/render-coverage.txt).
 The common list covers 1,489 upstream comparisons at GL JS `e99b5ba` and 11
 projected snapshots. Builds with `font-faces` also require the four IDs from
-[font-faces.json](../../crates/cli/tests/font-faces.json).
+[font-faces.json](https://github.com/MIERUNE/ml2drender/blob/b8b9f02dd619a5f69e3ce8ae1738e495489f1db0/crates/cli/tests/font-faces.json).
 For six cases already on the common list, these builds apply
-[local glyph limits](../../crates/cli/tests/local-glyph-limits.json)
+[local glyph limits](https://github.com/MIERUNE/ml2drender/blob/b8b9f02dd619a5f69e3ce8ae1738e495489f1db0/crates/cli/tests/local-glyph-limits.json)
 with the [Rust font table](host-glyphs.md#local-fonts-in-ci).
 All six must pass upstream. One meets the defaults and five have
 individual pixelmatch and HyAB limits tighter than their PBF baselines.
@@ -29,7 +29,7 @@ python3 -c 'import json; print(*sorted(r["id"] for r in json.load(open("target/t
 
 The CLI checks the upstream GL JS result and a local regression policy in the
 same run. Both checks apply to a filtered run as well as full CI. The policy
-lives in [known-failures.json](../../crates/cli/tests/known-failures.json).
+lives in [known-failures.json](https://github.com/MIERUNE/ml2drender/blob/b8b9f02dd619a5f69e3ce8ae1738e495489f1db0/crates/cli/tests/known-failures.json).
 The original fixture options, pass counts, results.json and hyab.json are unchanged.
 
 - The defaults require zero pixelmatch differences and HyAB RMSE at most 0.005.

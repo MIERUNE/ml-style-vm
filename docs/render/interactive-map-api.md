@@ -116,7 +116,7 @@ Reject duplicate IDs within one scope atomically. Keep a layer whose source is
 temporarily absent inactive with a diagnostic. Translate internal names back
 to public IDs in queries and diagnostics. Test `ref`, state defaults and
 computed image names. Scoped overlays share the base sprite and the session's
-[runtime images](../README.md#declare-runtime-images). The renderer resolves
+[runtime images](https://github.com/MIERUNE/ml2drender/blob/b8b9f02dd619a5f69e3ce8ae1738e495489f1db0/README.md#declare-runtime-images). The renderer resolves
 computed names in this shared namespace. Separate per-overlay image names
 would need scope-aware lookup after evaluating the name.
 
@@ -148,7 +148,7 @@ style drops the building source.
 
 ### Query the displayed frame
 
-With [`queryable: true`](../README.md#pick-displayed-features), Rust
+With [`queryable: true`](https://github.com/MIERUNE/ml2drender/blob/b8b9f02dd619a5f69e3ce8ae1738e495489f1db0/README.md#pick-displayed-features), Rust
 captures circles, fills, lines and placed symbols in draw order. Picking uses the evaluated radius,
 stroke and translation for circles and the projected mesh for map-aligned globe
 circles. Fills use translated rings on flat maps and projected edges or clipped
@@ -205,7 +205,7 @@ the loaded tile set independently of placement and paint visibility.
 
 ### Controlled camera and time
 
-The [Mercator helpers](../README.md#control-a-web-mercator-camera) are pure
+The [Mercator helpers](https://github.com/MIERUNE/ml2drender/blob/b8b9f02dd619a5f69e3ce8ae1738e495489f1db0/README.md#control-a-web-mercator-camera) are pure
 TypeScript. They accept CSS points and account for independently rounded
 bitmap dimensions. The application can pass a frozen `presented.view` or
 its own accepted view. A transform preserves the chosen longitude wrap.
@@ -224,7 +224,7 @@ Compare p50 and p95 against a direct controller under the same load.
 Include a React commit delayed by a frame and a nested Svelte update.
 No proposal may bypass host constraints or echo an accepted change.
 
-Keep a [motion controller](../README.md#animate-a-web-mercator-camera) per map.
+Keep a [motion controller](https://github.com/MIERUNE/ml2drender/blob/b8b9f02dd619a5f69e3ce8ae1738e495489f1db0/README.md#animate-a-web-mercator-camera) per map.
 Start commands at an explicit time from the host's accepted view. Each sample
 uses elapsed time since the start, so skipping a frame leaves the path intact.
 The host schedules ticks independently of resource loading and paint fades.

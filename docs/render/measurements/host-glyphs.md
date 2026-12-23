@@ -83,7 +83,7 @@ ink mask while retaining the shaped advances.
   at 0.03 em and composites the fill over it. It increases partial coverage
   once per complete grapheme, before the distance transform.
 
-The `font-faces` runner uses the same [font table](../../crates/cli/tests/local-glyphs.json)
+The `font-faces` runner uses the same [font table](https://github.com/MIERUNE/ml2drender/blob/b8b9f02dd619a5f69e3ce8ae1738e495489f1db0/crates/cli/tests/local-glyphs.json)
 for the entire suite. It lists three stacks and 22 graphemes. The regular
 Latin fallback uses unhinted Arimo 400, which has Arial-compatible metrics.
 The semibold stack uses the 400 weight of Noto Sans Devanagari and Khmer
@@ -91,7 +91,7 @@ The semibold stack uses the 400 weight of Noto Sans Devanagari and Khmer
 stack keeps its WOFF2 subset and default rasterizer.
 `scripts/fetch-font-faces.py` verifies the SHA-512 digests of the TrueType
 files, their license and the Fontsource packages before installing them.
-The fonts for styles with [declared faces](../../crates/cli/tests/font-faces.json)
+The fonts for styles with [declared faces](https://github.com/MIERUNE/ml2drender/blob/b8b9f02dd619a5f69e3ce8ae1738e495489f1db0/crates/cli/tests/font-faces.json)
 remain unchanged.
 
 ### Render comparison on 2026-12-23
@@ -113,7 +113,7 @@ allows small color and edge differences.
 | icon-text-fit/image-in-text | 700 | 0 | 0 |
 
 The Rust table passes all six cases. `icon-text-fit/image-in-text` meets
-the default quality limits with HyAB RMSE 0.002553. The [local limits](../../crates/cli/tests/local-glyph-limits.json)
+the default quality limits with HyAB RMSE 0.002553. The [local limits](https://github.com/MIERUNE/ml2drender/blob/b8b9f02dd619a5f69e3ce8ae1738e495489f1db0/crates/cli/tests/local-glyph-limits.json)
 also require zero pixelmatch differences for the polygon case. The three
 semibold cases are limited to 3, 3 and 5 differences, below the GL JS
 allowances of 4, 4 and 16. All six IDs remain in the common coverage list.

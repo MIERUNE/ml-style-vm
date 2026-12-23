@@ -3,7 +3,7 @@
 GL JS `e99b5baab`, compared with ml2drender `0c435cd` on 2026-12-23. All 16
 new comparisons pass the original pixelmatch thresholds and allowed fractions.
 The fixture styles, references and limits on earlier comparisons are unchanged.
-The CLI checks these IDs in [render-coverage.txt](../../crates/cli/tests/render-coverage.txt).
+The CLI checks these IDs in [render-coverage.txt](https://github.com/MIERUNE/ml2drender/blob/b8b9f02dd619a5f69e3ce8ae1738e495489f1db0/crates/cli/tests/render-coverage.txt).
 
 | Build | Pass | Known failure | Skip | Repeat draws including 11 projected snapshots |
 | --- | ---: | ---: | ---: | ---: |
@@ -29,7 +29,7 @@ The second draw on the same renderer matched the first for every case.
 | MLT water | 1 | 1 | 0.004428 |
 | `video/default` | 1 | 5 | 0.003660 |
 
-The last four rows have individual [regression limits](../../crates/cli/tests/known-failures.json).
+The last four rows have individual [regression limits](https://github.com/MIERUNE/ml2drender/blob/b8b9f02dd619a5f69e3ce8ae1738e495489f1db0/crates/cli/tests/known-failures.json).
 Each caps the pixel count at the measured value and the RMSE at the upper
 six-decimal bound. A single additional differing pixel fails the check.
 
@@ -44,7 +44,7 @@ six-decimal bound. A single additional differing pixel fails the check.
   applies four absolute translations in eighths of a physical pixel. The
   offsets are (1, 3), (−3, 1), (3, −1) and (−1, −3). Raster texture samples
   stay at pixel centers. Each channel is averaged after compositing.
-* [prepare-mlt.mjs](../../scripts/prepare-mlt.mjs) decodes the six original
+* [prepare-mlt.mjs](https://github.com/MIERUNE/ml2drender/blob/b8b9f02dd619a5f69e3ce8ae1738e495489f1db0/scripts/prepare-mlt.mjs) decodes the six original
   MLT files with `@maplibre/mlt` and writes MVT under
   `fixtures/render/assets/tiles/converted/`. A missing conversion for an
   existing input is a test error. A round trip through `@mapbox/vector-tile`

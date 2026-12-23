@@ -10,7 +10,7 @@ The session also composes scoped overlays and runtime images. The host handles g
 The [feature-state probe](feature-state.md) separates submission from drawing.
 It compares transfer sizes and rendered pixels for direct and scoped selections.
 
-The [shared tests](../../../packages/ml2drender/tests/session.ts) exercise both backends.
+The [shared tests](https://github.com/MIERUNE/ml2drender/blob/b8b9f02dd619a5f69e3ce8ae1738e495489f1db0/packages/ml2drender/tests/session.ts) exercise both backends.
 With red applied, submitting blue and red without awaiting blue yields
 `superseded` and `unchanged`. Pixels stay red. An invalid batch preserves
 the earlier frame and view. An unresolved download cannot delay a replacement.
@@ -20,7 +20,7 @@ verify the projected point against a red circle in the actual RGBA buffer,
 check hidden globe coordinates, retry a throwing draw, and keep saved camera
 queries usable after renderer disposal.
 
-The [rendered feature tests](../../../packages/ml2drender/tests/queries.ts) cover
+The [rendered feature tests](https://github.com/MIERUNE/ml2drender/blob/b8b9f02dd619a5f69e3ce8ae1738e495489f1db0/packages/ml2drender/tests/queries.ts) cover
 point, box and viewport queries, state-driven radius and stroke, scoped IDs,
 cross-tile ordering, translated and hidden circles, repeated worlds, anonymous
 features and globe alignment. They keep A queryable after rendering B and
@@ -51,7 +51,7 @@ buffer to the drawn stroke at 0, 500 and 1,000 ms as width changes from 4
 to 12 px and offset from 0 to 16 px. A globe test picks a line crossing
 the antimeridian with the camera centered at 180°, −180° and 165°.
 
-Symbol tests use an [in-memory sprite and glyph](../../../packages/ml2drender/tests/symbol-resources.ts).
+Symbol tests use an [in-memory sprite and glyph](https://github.com/MIERUNE/ml2drender/blob/b8b9f02dd619a5f69e3ce8ae1738e495489f1db0/packages/ml2drender/tests/symbol-resources.ts).
 They check collision rejection, ignored placement, shared layout, sort keys,
 viewport order after rotation, optional icons blocked by an overlay,
 icon and text deduplication, variable anchors, line labels and translated
@@ -60,7 +60,7 @@ queries disabled. Rust tests verify promoted IDs and unstyled attributes on
 a vector tile, then sample a symbol entering and leaving its zoom range during
 100 ms fades. Only the current placement receives hits.
 
-The [Wasm tests](../../../packages/ml2drender/tests/ergonomics.ts) count calls
+The [Wasm tests](https://github.com/MIERUNE/ml2drender/blob/b8b9f02dd619a5f69e3ce8ae1738e495489f1db0/packages/ml2drender/tests/ergonomics.ts) count calls
 through the module exports. They check one initializer for overlapping
 submissions, zero calls for 100 equal inputs and a view/state update,
 one batch for two paint changes, and full replacement on layer reorder.
@@ -83,14 +83,14 @@ pnpm test:parity
 
 ## Runtime images
 
-The [shared image tests](../../../packages/ml2drender/tests/images.ts) run in
+The [shared image tests](https://github.com/MIERUNE/ml2drender/blob/b8b9f02dd619a5f69e3ce8ae1738e495489f1db0/packages/ml2drender/tests/images.ts) run in
 both packages with cache TTLs of zero and infinity. A computed icon name and
 an image fallback drive actual pixels and symbol hits through updates, SDF
 coloring, density changes, omission and invalid batches. The tests release
 an old sprite response after a newer style and override are visible. Rust
 tests cover both arrival orders and restoration at two sheet densities.
 
-The [Wasm boundary test](../../../packages/ml2drender/tests/ergonomics.ts)
+The [Wasm boundary test](https://github.com/MIERUNE/ml2drender/blob/b8b9f02dd619a5f69e3ce8ae1738e495489f1db0/packages/ml2drender/tests/ergonomics.ts)
 counts calls and binary payload lengths at `renderer_sync_images`. A 16 × 16
 and a 2 × 2 RGBA image initially transfer 1,040 bytes. Recreating equal inputs
 100 times and moving the camera make zero Wasm calls during submission.
@@ -133,7 +133,7 @@ and 200 samples per method. Each column shows p50 / p95 in microseconds.
 | Node | Gesture | 4.2 / 12.4 | 41.6 / 93.6 | 45.8 / 103.2 |
 
 After building both bindings, run `node docs/measurements/map-session/gestures.mjs`.
-The [package tests](../../../packages/ml2drender/tests/camera.ts) also project the
+The [package tests](https://github.com/MIERUNE/ml2drender/blob/b8b9f02dd619a5f69e3ce8ae1738e495489f1db0/packages/ml2drender/tests/camera.ts) also project the
 anchor through a combined pan, rotation and zoom, and check all four fitted
 corners with asymmetric padding on an odd-sized viewport at four pixel ratios.
 
@@ -356,10 +356,10 @@ against the shared runtime image set and base sprite.
 Rust validates a fragment before structural publication. The session
 suspends a layer with an undeclared source and its referring children.
 Successful active paint and filter changes use the existing edit validator.
-The [Wasm call checks](../../../packages/ml2drender/tests/ergonomics.ts)
+The [Wasm call checks](https://github.com/MIERUNE/ml2drender/blob/b8b9f02dd619a5f69e3ce8ae1738e495489f1db0/packages/ml2drender/tests/ergonomics.ts)
 observe zero calls on 100 fresh equal submissions and a view/state change,
 then one edit batch for two paint changes. The
-[shared overlay tests](../../../packages/ml2drender/tests/overlays.ts)
+[shared overlay tests](https://github.com/MIERUNE/ml2drender/blob/b8b9f02dd619a5f69e3ce8ae1738e495489f1db0/packages/ml2drender/tests/overlays.ts)
 cover colliding names, local state, failed edits, anchor removal and recovery,
 and a late resource from the first base in A → B → A.
 

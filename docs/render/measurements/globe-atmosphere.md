@@ -8,7 +8,7 @@ There is no scattering pass without an explicit blend, at zero blend, or
 inside the atmosphere. Terrain, pitched cameras, fog and other sky
 properties remain outside the fixture runner's scope.
 
-In the [browser demo](../../examples/browser), Globe mode sets
+In the [browser demo](https://github.com/MIERUNE/ml2drender/tree/b8b9f02dd619a5f69e3ce8ae1738e495489f1db0/examples/browser), Globe mode sets
 `sky.atmosphere-blend` to 0.8 when the style omits it. Set it to 0 to
 disable scattering. Switching modes leaves the editor JSON intact.
 The [altitude fade](https://github.com/maplibre/maplibre-gl-js/blob/v6.15.0/src/geo/projection/globe_utils.ts#L530-L541)
@@ -145,7 +145,7 @@ matched, including 11 projected snapshots. The GL JS suite retained
 
 ### Camera trace
 
-Run the same [example](../../crates/core/examples/atmosphere_cpu.rs)
+Run the same [example](https://github.com/MIERUNE/ml2drender/blob/b8b9f02dd619a5f69e3ce8ae1738e495489f1db0/crates/core/examples/atmosphere_cpu.rs)
 in both checkouts, copying the file into the baseline first.
 
 ```sh

@@ -1,6 +1,6 @@
 # Updating one point in an inline GeoJSON source
 
-The [native example](../../crates/core/examples/geojson_updates.rs) moves one
+The [native example](https://github.com/MIERUNE/ml2drender/blob/b8b9f02dd619a5f69e3ce8ae1738e495489f1db0/crates/core/examples/geojson_updates.rs) moves one
 point in a 10,000-feature collection and then moves it back. It checks each
 image against a fresh renderer and verifies that only the second position
 produces the original pixels. The style has one circle layer. The view is

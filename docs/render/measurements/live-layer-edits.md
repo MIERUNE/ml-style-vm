@@ -27,7 +27,7 @@ Measured on macOS arm64 with GL JS fixtures `e99b5baab` and demotiles
 Six of the original 28 cases now run in the empty-map setup path from
 [#225](https://github.com/MIERUNE/ml2drender/pull/225). The 22 further
 comparisons are required by the
-[coverage manifest](../../crates/cli/tests/render-coverage.txt).
+[coverage manifest](https://github.com/MIERUNE/ml2drender/blob/b8b9f02dd619a5f69e3ce8ae1738e495489f1db0/crates/cli/tests/render-coverage.txt).
 
 | Group | Additional cases |
 | --- | ---: |

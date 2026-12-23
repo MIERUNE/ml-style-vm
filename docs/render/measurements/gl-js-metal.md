@@ -6,7 +6,7 @@ those apart from renderer bugs, capture the same fixtures with GL JS in Chrome o
 a Mac (ANGLE Metal) and compare the renderer with them.
 
 The captures are not checked in. The pixel limits in
-[known-failures.json](../../crates/cli/tests/known-failures.json) already pin
+[known-failures.json](https://github.com/MIERUNE/ml2drender/blob/b8b9f02dd619a5f69e3ce8ae1738e495489f1db0/crates/cli/tests/known-failures.json) already pin
 each of these cases to its exact upstream difference, so any change in the
 output shows up there. The Metal comparison only explains such a difference. It
 never changes a verdict.

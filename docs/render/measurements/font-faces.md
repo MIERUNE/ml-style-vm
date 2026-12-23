@@ -54,7 +54,7 @@ all additions. Reuse checks passed for all 1,299 and 1,303 cases respectively.
 The following counts use the GL JS pixelmatch threshold against
 `expected-ubuntu.png`. Both native and SIMD Wasm passed all four upstream
 cases. All four exceed the separate project defaults of zero differing
-pixels and HyAB RMSE at most 0.005. The [per-case limits](../../crates/cli/tests/font-faces.json)
+pixels and HyAB RMSE at most 0.005. The [per-case limits](https://github.com/MIERUNE/ml2drender/blob/b8b9f02dd619a5f69e3ce8ae1738e495489f1db0/crates/cli/tests/font-faces.json)
 record these four new baselines, rounding RMSE up to six decimals. They only
 apply to builds that opt in. An upstream failure still fails the check.
 
