@@ -653,18 +653,9 @@ inputs such as `scan.line_progress` or `scan.distance_from_camera` before evalua
 
 ### Write typed paint columns
 
-Enable the optional `paint-columns` Cargo feature to write into borrowed
-`f32` or `f64` slices. The feature works without `std`. This path is useful
-when a renderer already packs paint into column buffers. Use a regular
-`PropertyScan` for mixed or nullable results, or when drawing directly
-from one row at a time.
+Enable the optional `paint-columns` Cargo feature to write into borrowed `f32` or `f64` slices. The feature works without `std`. This path is useful when a renderer already packs paint into column buffers. Use a regular `PropertyScan` for mixed or nullable results, or when drawing directly from one row at a time.
 
-Filter once at the tile zoom and pass the selected features in draw order.
-The iterator supplies a feature and its optional feature state per row.
-`PaintScan::<1>` evaluates at the environment's display zoom. Choose
-`PaintScan::<2>` to evaluate that zoom and the next zoom for the same rows.
-Supply an integer starting zoom if the consumer needs integer endpoints.
-Interpolate the endpoints in the renderer.
+Filter once at the tile zoom and pass the selected features in draw order. The iterator supplies a feature and its optional feature state per row. `PaintScan::<1>` evaluates at the environment's display zoom. Choose `PaintScan::<2>` to evaluate that zoom and the next zoom for the same rows. Supply an integer starting zoom if the consumer needs integer endpoints. Interpolate the endpoints in the renderer.
 
 ```rust
 # #[cfg(feature = "paint-columns")]
@@ -695,12 +686,7 @@ assert_eq!(colors[0][0], [1., 0., 0., 1.]);
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-Reuse the scan for other buckets at the same zoom. The first argument to
-`write` is an optional fallback tile for spatial expressions. Each column
-has one row per feature. Colors use premultiplied sRGB with alpha last.
-Keep `f64` if opacity or geometry calculations happen before rounding.
-Column count, type and length errors leave the buffers untouched. Discard
-the batch on a runtime value or iterator length error.
+Reuse the scan for other buckets at the same zoom. The first argument to `write` is an optional fallback tile for spatial expressions. Each column has one row per feature. Colors use premultiplied sRGB with alpha last. Keep `f64` if opacity or geometry calculations happen before rounding. Column count, type and length errors leave the buffers untouched. Discard the batch on a runtime value or iterator length error.
 
 ## Evaluate a group of layers
 
