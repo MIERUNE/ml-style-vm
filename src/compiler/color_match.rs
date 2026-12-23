@@ -1,6 +1,6 @@
 //! A zoom curve whose nonconstant stops select colors with the same branches.
 //! The VM selects an arm once. At a fixed zoom it selects a precomputed color.
-use super::{Bin, Boolean, Cases, Choice, Expr, Lowering, MAX_STRING_IDS, Node, NodeId, Value, literal};
+use super::{Bin, Boolean, Cases, Choice, Expr, Lowering, MAX_STRING_IDS, Node, NodeId, Op, Value, literal};
 use crate::{color::Color, expr::InterpolateNode};
 use alloc::boxed::Box;
 use alloc::sync::Arc;
@@ -113,13 +113,8 @@ fn unwrap_alpha_let(expr: &Expr) -> (&Expr, AlphaMod<'_>) {
     (expr, AlphaMod::Keep)
 }
 
-// An index beyond the last output selects the fallback. A literal stop
-// contributes the same color to every path, including nested branches.
-#[derive(Debug, Clone, Copy, Default)]
-pub(super) struct Path {
-    color: [u8; 6],
-    alpha: u8,
-}
+const MAX_COLOR_DEPTH: usize = 12;
+const MAX_COLOR_PATHS: usize = 256;
 
 fn arm(stop: &Expr, index: usize) -> &Expr {
     match &stop.node {
@@ -129,19 +124,73 @@ fn arm(stop: &Expr, index: usize) -> &Expr {
     }
 }
 
-impl Path {
-    fn at(self, mut stop: &Expr) -> &Expr {
-        for i in self.color {
-            stop = arm(stop, i as usize);
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn has_guard(nodes: &[Op], id: NodeId, fuel: &mut usize) -> bool {
+    if *fuel == 0 {
+        return true;
+    }
+    *fuel -= 1;
+    match &nodes[id] {
+        Op::Guard(..) => true,
+        Op::Const(_) | Op::Load(..) | Op::Truthy { .. } | Op::Local => false,
+        Op::Unary(_, x) | Op::Lookup(x, _) => has_guard(nodes, *x, fuel),
+        Op::Binary(_, a, b) => has_guard(nodes, *a, fuel) || has_guard(nodes, *b, fuel),
+        Op::If(c, t, f) | Op::Lerp { from: c, factor: t, to: f } | Op::Bind { value: c, local: t, body: f } => {
+            has_guard(nodes, *c, fuel) || has_guard(nodes, *t, fuel) || has_guard(nodes, *f, fuel)
         }
-        stop
+    }
+}
+
+// True when two IR expressions fail runtime guards on the exact same inputs,
+// differing at most in literal comparison thresholds (e.g. `x > 10` vs `x > 20`).
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn guard_equiv(nodes: &[Op], a: NodeId, b: NodeId, fuel: &mut usize) -> bool {
+    if *fuel == 0 {
+        return false;
+    }
+    *fuel -= 1;
+    match (&nodes[a], &nodes[b]) {
+        (Op::Const(x), Op::Const(y)) => x.to_bits() == y.to_bits(),
+        (Op::Load(i, j), Op::Load(k, l)) => (i, j) == (k, l),
+        (Op::Truthy { slot: i, empty: x }, Op::Truthy { slot: j, empty: y }) => i == j && x.to_bits() == y.to_bits(),
+        (Op::Lookup(x, l), Op::Lookup(y, r)) => l.same(r) && guard_equiv(nodes, *x, *y, fuel),
+        (Op::Binary(Bin::Compare(o1), x1, y1), Op::Binary(Bin::Compare(o2), x2, y2)) if o1 == o2 => {
+            if matches!(nodes[*y1], Op::Const(_)) && matches!(nodes[*y2], Op::Const(_)) {
+                return guard_equiv(nodes, *x1, *x2, fuel);
+            }
+            if matches!(nodes[*x1], Op::Const(_)) && matches!(nodes[*x2], Op::Const(_)) {
+                return guard_equiv(nodes, *y1, *y2, fuel);
+            }
+            guard_equiv(nodes, *x1, *x2, fuel) && guard_equiv(nodes, *y1, *y2, fuel)
+        }
+        (Op::Binary(o1, x1, y1), Op::Binary(o2, x2, y2)) if o1 == o2 => {
+            guard_equiv(nodes, *x1, *x2, fuel) && guard_equiv(nodes, *y1, *y2, fuel)
+        }
+        (Op::Unary(u1, x1), Op::Unary(u2, x2)) if u1 == u2 => guard_equiv(nodes, *x1, *x2, fuel),
+        (Op::If(c1, t1, f1), Op::If(c2, t2, f2)) => {
+            let cond_ok = if !has_guard(nodes, *t1, fuel)
+                && !has_guard(nodes, *f1, fuel)
+                && !has_guard(nodes, *t2, fuel)
+                && !has_guard(nodes, *f2, fuel)
+            {
+                guard_equiv(nodes, *c1, *c2, fuel)
+            } else {
+                super::ir::same(nodes, &nodes[*c1], &nodes[*c2])
+            };
+            cond_ok && guard_equiv(nodes, *t1, *t2, fuel) && guard_equiv(nodes, *f1, *f2, fuel)
+        }
+        (Op::Guard(c1, v1), Op::Guard(c2, v2)) => {
+            guard_equiv(nodes, *c1, *c2, fuel) && guard_equiv(nodes, *v1, *v2, fuel)
+        }
+        _ => false,
     }
 }
 
 #[derive(Debug)]
 pub(super) enum Ramp {
     Position(Arc<InterpolateNode>),
-    Matched(Arc<InterpolateNode>, Box<[Path]>),
+    // Precomputed per-stop colors stored flat: slot `i` occupies `colors[i * stops..(i + 1) * stops]`.
+    Matched(Arc<InterpolateNode>, Box<[Color]>),
 }
 
 pub(crate) enum Palette<'a> {
@@ -157,7 +206,8 @@ pub(crate) struct ScanColors(Vec<Option<(u64, Arc<Color>)>>);
 
 impl ScanColors {
     pub(super) fn sample(&mut self, ramp: &Ramp, z: f64, x: f64) -> Option<Arc<Color>> {
-        let Ramp::Matched(_, paths) = ramp else { return ramp.sample(z, x).map(Arc::new) };
+        let Ramp::Matched(n, colors) = ramp else { return ramp.sample(z, x).map(Arc::new) };
+        let stride = n.outputs.len();
         let index = x as usize;
         if let Some(Some((zoom, color))) = self.0.get(index)
             && *zoom == z.to_bits()
@@ -166,7 +216,7 @@ impl ScanColors {
         }
         let color = ramp.sample(z, x)?;
         if self.0.is_empty() {
-            self.0.resize(paths.len(), None);
+            self.0.resize(colors.len() / stride, None);
         }
         if let Some((zoom, slot)) = &mut self.0[index]
             && let Some(dst) = Arc::get_mut(slot)
@@ -185,45 +235,48 @@ impl Ramp {
     pub(super) fn sample(&self, z: f64, x: f64) -> Option<Color> {
         match self {
             Self::Position(n) => n.color_ramp()?.sample(x, &mut 0).ok(),
-            Self::Matched(n, paths) => Interval::new(n, z)?.sample(n, *paths.get(x as usize)?),
+            Self::Matched(n, colors) => {
+                let stride = n.outputs.len();
+                let base = (x as usize).checked_mul(stride)?;
+                let stops = colors.get(base..base + stride)?;
+                Some(Interval::new(n, z)?.sample(n, stops))
+            }
         }
     }
 
     pub(super) fn palette(&self, z: f64) -> Option<Arc<[Arc<Color>]>> {
-        let Self::Matched(n, paths) = self else { return None };
+        let Self::Matched(n, colors) = self else { return None };
+        let stride = n.outputs.len();
         let interval = Interval::new(n, z)?;
-        paths.iter().map(|&path| interval.sample(n, path).map(Arc::new)).collect()
+        Some(colors.chunks_exact(stride).map(|stops| Arc::new(interval.sample(n, stops))).collect())
     }
 }
 
-struct Interval<'a> {
-    lower: &'a Expr,
-    upper: Option<(&'a Expr, f64)>,
+struct Interval {
+    lower: usize,
+    upper: Option<(usize, f64)>,
 }
 
-impl<'a> Interval<'a> {
-    fn new(n: &'a InterpolateNode, z: f64) -> Option<Self> {
+impl Interval {
+    fn new(n: &InterpolateNode, z: f64) -> Option<Self> {
         if z.is_nan() {
             return None;
         }
-        if z <= *n.labels.first()? {
-            return Some(Self { lower: n.outputs.first()?, upper: None });
+        let last = n.labels.len().checked_sub(1)?;
+        if z <= n.labels[0] {
+            return Some(Self { lower: 0, upper: None });
         }
-        if z >= *n.labels.last()? {
-            return Some(Self { lower: n.outputs.last()?, upper: None });
+        if z >= n.labels[last] {
+            return Some(Self { lower: last, upper: None });
         }
         let i = n.labels.partition_point(|&label| label <= z).checked_sub(1)?;
-        Some(Self { lower: &n.outputs[i], upper: Some((&n.outputs[i + 1], n.factor(z, i))) })
+        Some(Self { lower: i, upper: Some((i + 1, n.factor(z, i))) })
     }
 
-    fn sample(&self, n: &InterpolateNode, path: Path) -> Option<Color> {
-        let eval = |stop: &Expr| {
-            let (base, alpha) = unwrap_alpha_let(stop);
-            alpha.apply_at(color(path.at(base))?, path.alpha as usize)
-        };
-        let a = eval(self.lower)?;
-        let Some((upper, t)) = self.upper else { return Some(a) };
-        Some(Color::interpolate(&a, &eval(upper)?, t, n.space))
+    fn sample(&self, n: &InterpolateNode, stops: &[Color]) -> Color {
+        let a = stops[self.lower];
+        let Some((upper, t)) = self.upper else { return a };
+        Color::interpolate(&a, &stops[upper], t, n.space)
     }
 }
 
@@ -284,47 +337,53 @@ impl Lowering<'_> {
         let mods: Vec<_> = unwrapped.iter().map(|(_, m)| *m).collect();
         let alpha_sel = self.alpha_selector(&mods)?;
         let n_alphas = alpha_sel.map_or(1, |(_, count)| count);
-        let mut paths = Vec::new();
-        let color_ir = self.color_branch(&bases, Path::default(), 0, &mut |lower, path| {
-            let slot = (paths.len() / n_alphas) as f64;
+        let stride = n.outputs.len();
+        let mut colors = Vec::new();
+        let mut slots = 0usize;
+        let color_ir = self.color_branch(&bases, 0, &mut |lower, leaf| {
+            if slots >= MAX_COLOR_PATHS {
+                return None;
+            }
+            let slot = slots as f64;
+            slots += 1;
             for a in 0..n_alphas {
-                let mut p = path;
-                p.alpha = a as u8;
-                for &(base, alpha) in &unwrapped {
-                    alpha.apply_at(color(p.at(base))?, a)?;
+                for (&c, &alpha) in leaf.iter().zip(&mods) {
+                    colors.push(alpha.apply_at(c, a)?);
                 }
-                paths.push(p);
             }
             Some(lower.arena.lit(slot))
         })?;
+        debug_assert_eq!(colors.len(), slots * n_alphas * stride);
         let ir = match alpha_sel {
             Some((alpha_ir, n_a)) => {
                 self.arena.bin(Bin::Add, self.arena.bin(Bin::Mul, color_ir, self.arena.lit(n_a as f64)), alpha_ir)
             }
             None => color_ir,
         };
-        Some((ir, Ramp::Matched(n.clone(), paths.into_boxed_slice())))
+        Some((ir, Ramp::Matched(n.clone(), colors.into_boxed_slice())))
     }
 
     fn color_choices(
         &mut self,
         bases: &[&Expr],
         mods: &[AlphaMod<'_>],
-        sample: &mut dyn FnMut(Path) -> Option<Color>,
+        sample: &mut dyn FnMut(&[Color], usize) -> Option<Color>,
     ) -> Option<NodeId> {
         let alpha_sel = self.alpha_selector(mods)?;
         let Some((alpha_ir, n_alphas)) = alpha_sel else {
-            return self.color_branch(bases, Path::default(), 0, &mut |lower, path| {
-                lower.constant(Choice, &Value::color(sample(path)?))
-            });
+            return self
+                .color_branch(bases, 0, &mut |lower, leaf| lower.constant(Choice, &Value::color(sample(leaf, 0)?)));
         };
         let mut table = Vec::new();
-        let color_ir = self.color_branch(bases, Path::default(), 0, &mut |lower, path| {
-            let slot = (table.len() / n_alphas) as f64;
+        let mut slots = 0usize;
+        let color_ir = self.color_branch(bases, 0, &mut |lower, leaf| {
+            if slots >= MAX_COLOR_PATHS {
+                return None;
+            }
+            let slot = slots as f64;
+            slots += 1;
             for a in 0..n_alphas {
-                let mut p = path;
-                p.alpha = a as u8;
-                table.push(Value::color(sample(p)?));
+                table.push(Value::color(sample(leaf, a)?));
             }
             Some(lower.arena.lit(slot))
         })?;
@@ -343,7 +402,12 @@ impl Lowering<'_> {
         let unwrapped: Vec<_> = n.outputs.iter().map(|s| unwrap_alpha_let(s)).collect();
         let bases: Vec<_> = unwrapped.iter().map(|(b, _)| *b).collect();
         let mods: Vec<_> = unwrapped.iter().map(|(_, m)| *m).collect();
-        self.color_choices(&bases, &mods, &mut |path| interval.sample(n, path))
+        self.color_choices(&bases, &mods, &mut |leaf, alpha_idx| {
+            let a = mods[interval.lower].apply_at(leaf[interval.lower], alpha_idx)?;
+            let Some((upper, t)) = interval.upper else { return Some(a) };
+            let b = mods[upper].apply_at(leaf[upper], alpha_idx)?;
+            Some(Color::interpolate(&a, &b, t, n.space))
+        })
     }
 
     pub(super) fn alpha_color(&mut self, e: &Expr) -> Option<NodeId> {
@@ -351,48 +415,66 @@ impl Lowering<'_> {
         if matches!(alpha, AlphaMod::Keep) {
             return None;
         }
-        self.color_choices(&[base], &[alpha], &mut |path| alpha.apply_at(color(path.at(base))?, path.alpha as usize))
+        self.color_choices(&[base], &[alpha], &mut |leaf, alpha_idx| alpha.apply_at(leaf[0], alpha_idx))
     }
 
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn color_branch(
         &mut self,
         stops: &[&Expr],
-        path: Path,
         depth: usize,
-        result: &mut dyn FnMut(&mut Self, Path) -> Option<NodeId>,
+        result: &mut dyn FnMut(&mut Self, &[Color]) -> Option<NodeId>,
     ) -> Option<NodeId> {
         // A missing arm can reuse an entire nested fallback. Charge each
         // expansion to the same budget as ordinary expression lowering.
         self.inputs.count_node()?;
-        let dynamic = stops.iter().copied().filter(|s| color(s).is_none());
-        let Some(full) = dynamic.clone().max_by_key(|s| match &s.node {
-            Node::Match { cases, .. } => cases.len(),
-            _ => 0,
-        }) else {
-            return result(self, path);
-        };
-        if depth == path.color.len() {
+        let dynamic: Vec<usize> =
+            stops.iter().enumerate().filter_map(|(k, s)| color(s).is_none().then_some(k)).collect();
+        if dynamic.is_empty() {
+            let mut leaf = Vec::with_capacity(stops.len());
+            for s in stops {
+                leaf.push(color(s)?);
+            }
+            return result(self, &leaf);
+        }
+        if depth >= MAX_COLOR_DEPTH {
             return None;
         }
+        let full_idx = *dynamic.iter().max_by_key(|&&k| match &stops[k].node {
+            Node::Match { cases, .. } => cases.len(),
+            Node::Case { branches, .. } => branches.len(),
+            _ => 0,
+        })?;
+        let full = stops[full_idx];
         enum Selector<'a> {
             Match((NodeId, NodeId), &'a Cases),
             Case(Vec<NodeId>),
         }
+        let mut step_mask = alloc::vec![false; stops.len()];
+        step_mask[full_idx] = true;
         let (selector, count) = match &full.node {
             Node::Match { input, cases, outputs, .. } if cases.len() <= MAX_STRING_IDS && outputs.len() <= 64 => {
                 let selector = self.match_input(input, cases)?;
-                for stop in dynamic {
-                    if core::ptr::eq(stop, full) {
+                let mut all_matched = true;
+                for &k in &dynamic {
+                    if k == full_idx {
                         continue;
                     }
-                    let Node::Match { input, cases: labels, outputs: arms, .. } = &stop.node else { return None };
-                    if !compatible(cases, labels, arms.len()) {
-                        return None;
+                    if let Node::Match { input, cases: labels, outputs: arms, .. } = &stops[k].node
+                        && compatible(cases, labels, arms.len())
+                        && let Some((tag, value)) = self.match_input(input, cases)
+                        && self.arena.same(selector.0, tag)
+                        && self.arena.same(selector.1, value)
+                    {
+                        step_mask[k] = true;
+                    } else {
+                        all_matched = false;
                     }
-                    // Compare coalesce defaults against the full dispatch table.
-                    let (tag, value) = self.match_input(input, cases)?;
-                    if !self.arena.same(selector.0, tag) || !self.arena.same(selector.1, value) {
+                }
+                if !all_matched {
+                    let nodes = self.arena.nodes();
+                    let mut fuel = 128;
+                    if has_guard(&nodes, selector.0, &mut fuel) || has_guard(&nodes, selector.1, &mut fuel) {
                         return None;
                     }
                 }
@@ -410,23 +492,123 @@ impl Lowering<'_> {
                         }
                     })
                     .collect::<Option<Vec<_>>>()?;
-                // Keep first-match semantics. Even a reordered test can change
-                // which color is chosen or whether a guard fails.
-                for stop in dynamic {
-                    if core::ptr::eq(stop, full) {
+                let mut min_prefix = tests.len();
+                let mut all_prefix = true;
+                let mut all_guard_equiv = true;
+                for &k in &dynamic {
+                    if k == full_idx {
                         continue;
                     }
-                    let Node::Case { branches, .. } = &stop.node else { return None };
-                    if branches.len() != tests.len() {
+                    let Node::Case { branches: b2, .. } = &stops[k].node else {
+                        all_prefix = false;
+                        all_guard_equiv = false;
+                        continue;
+                    };
+                    if b2.len() <= tests.len() {
+                        let mut other = Vec::with_capacity(b2.len());
+                        let mut ok = true;
+                        for (j, (test, _)) in b2.iter().enumerate() {
+                            let t = if j == 0 && depth == 0 {
+                                self.lower(test, Boolean)
+                            } else {
+                                self.lower_conditional(test, Boolean)
+                            };
+                            match t {
+                                Some(id) => other.push(id),
+                                None => {
+                                    ok = false;
+                                    break;
+                                }
+                            }
+                        }
+                        if ok {
+                            if tests.iter().zip(&other).all(|(&a, &b)| self.arena.same(a, b)) {
+                                step_mask[k] = true;
+                                min_prefix = min_prefix.min(other.len());
+                                continue;
+                            }
+                            let nodes = self.arena.nodes();
+                            if other.len() == tests.len()
+                                && tests.iter().zip(&other).all(|(&a, &b)| {
+                                    let mut fuel = 128;
+                                    guard_equiv(&nodes, a, b, &mut fuel)
+                                })
+                            {
+                                all_prefix = false;
+                                continue;
+                            }
+                        }
+                    }
+                    all_prefix = false;
+                    all_guard_equiv = false;
+                }
+                let nodes = self.arena.nodes();
+                let mut any_guarded = false;
+                for &t in &tests {
+                    let mut fuel = 128;
+                    if has_guard(&nodes, t, &mut fuel) {
+                        any_guarded = true;
+                        break;
+                    }
+                }
+                drop(nodes);
+                if any_guarded {
+                    // Guarded tests must run under identical failure conditions across all stops.
+                    if dynamic.len() != stops.len() {
                         return None;
                     }
-                    for (j, (expected, (test, _))) in tests.iter().zip(branches).enumerate() {
-                        let actual = if j == 0 && depth == 0 {
-                            self.lower(test, Boolean)?
-                        } else {
-                            self.lower_conditional(test, Boolean)?
-                        };
-                        if !self.arena.same(*expected, actual) {
+                    if all_prefix && min_prefix == tests.len() {
+                        // All stops have identical tests and guards.
+                    } else if all_guard_equiv && branches.len() == 1 {
+                        // Every stop has a single guard-equivalent branch (e.g. different numeric thresholds).
+                        let mut stop_tests = Vec::with_capacity(stops.len());
+                        let mut unique = Vec::new();
+                        for (k, &s) in stops.iter().enumerate() {
+                            let Node::Case { branches: b, .. } = &s.node else { return None };
+                            let t = if k == full_idx {
+                                tests[0]
+                            } else if depth == 0 {
+                                self.lower(&b[0].0, Boolean)?
+                            } else {
+                                self.lower_conditional(&b[0].0, Boolean)?
+                            };
+                            let idx = if let Some(p) = unique.iter().position(|&u| self.arena.same(u, t)) {
+                                p
+                            } else {
+                                if unique.len() >= 3 {
+                                    return None;
+                                }
+                                unique.push(t);
+                                unique.len() - 1
+                            };
+                            stop_tests.push(idx);
+                        }
+                        let count = 1usize << unique.len();
+                        let mut leaves = Vec::with_capacity(count);
+                        let mut children = Vec::with_capacity(stops.len());
+                        for bits in 0..count {
+                            children.clear();
+                            for (k, &s) in stops.iter().enumerate() {
+                                let taken = (bits >> stop_tests[k]) & 1 != 0;
+                                children.push(arm(s, usize::from(!taken)));
+                            }
+                            leaves.push(self.color_branch(&children, depth + 1, result)?);
+                        }
+                        for (pos, &cond) in unique.iter().enumerate().rev() {
+                            let half = 1usize << pos;
+                            for bits in 0..half {
+                                leaves[bits] = self.arena.branch(cond, leaves[bits | half], leaves[bits]);
+                            }
+                        }
+                        return Some(leaves[0]);
+                    } else {
+                        let nodes = self.arena.nodes();
+                        if !all_prefix
+                            || tests[min_prefix..].iter().any(|&t| {
+                                let mut fuel = 128;
+                                has_guard(&nodes, t, &mut fuel)
+                            })
+                        {
                             return None;
                         }
                     }
@@ -438,11 +620,11 @@ impl Lowering<'_> {
         let mut children = Vec::with_capacity(stops.len());
         let mut branches = Vec::with_capacity(count + 1);
         for i in 0..=count {
-            let mut child = path;
-            child.color[depth] = i as u8;
             children.clear();
-            children.extend(stops.iter().map(|s| arm(s, i)));
-            branches.push(self.color_branch(&children, child, depth + 1, result)?);
+            for (k, &s) in stops.iter().enumerate() {
+                children.push(if step_mask[k] { arm(s, i) } else { s });
+            }
+            branches.push(self.color_branch(&children, depth + 1, result)?);
         }
         let fallback = branches.pop()?;
         match selector {
@@ -454,6 +636,39 @@ impl Lowering<'_> {
                     .rev()
                     .fold(fallback, |rest, (test, value)| self.arena.branch(test, value, rest)),
             ),
+        }
+    }
+}
+
+#[cfg(feature = "archive")]
+impl crate::archive::Wire for Ramp {
+    fn put(&self, w: &mut crate::archive::Writer) -> crate::archive::Result<()> {
+        match self {
+            Self::Position(a) => {
+                w.put(&0u8)?;
+                w.put(a)
+            }
+            Self::Matched(a, b) => {
+                w.put(&1u8)?;
+                w.put(a)?;
+                w.put(b)
+            }
+        }
+    }
+
+    fn get(r: &mut crate::archive::Reader<'_>) -> crate::archive::Result<Self> {
+        match r.get::<u8>()? {
+            0 => Ok(Self::Position(r.get()?)),
+            1 => {
+                let n: Arc<InterpolateNode> = r.get()?;
+                let colors: Box<[Color]> = r.get()?;
+                let stride = n.outputs.len();
+                if stride < 2 || colors.is_empty() || !colors.len().is_multiple_of(stride) {
+                    return Err(crate::archive::Corrupt);
+                }
+                Ok(Self::Matched(n, colors))
+            }
+            _ => Err(crate::archive::Corrupt),
         }
     }
 }
@@ -593,7 +808,7 @@ mod tests {
     }
 
     #[test]
-    fn cases_require_the_same_ordered_tests() {
+    fn asymmetric_total_cases_and_prefix_cases_match_tree_while_mismatched_guards_bail() {
         let first = json!(["case", ["has", "x"], "red", ["has", "y"], "blue", "green"]);
         for other in [
             json!(["case", ["has", "y"], "red", ["has", "x"], "blue", "green"]),
@@ -603,13 +818,83 @@ mod tests {
         ] {
             let curve = json!(["interpolate", ["linear"], ["zoom"], 0, first, 8, other]);
             let e = compile_expression(&curve, &json!({"type":"color"}), None).unwrap();
+            let vm = e.compiled.as_ref().expect("expected compiled asymmetric color ramp");
+            for z in [0., 4., 8.] {
+                for data in [json!({}), json!({"x": 1}), json!({"y": 1}), json!({"x": 1, "y": 1, "z": 1})] {
+                    let f = feature(data);
+                    let mut ctx = EvalContext::at_zoom(z).with_feature(&f);
+                    let expected = bits(&e.expr.evaluate(&ctx).unwrap());
+                    assert_eq!(bits(&vm.eval(&ctx).unwrap()), expected);
+                    ctx.environment.globals.zoom = z;
+                    assert_eq!(bits(&e.prepare_zoom(z).evaluate(&ctx)), expected);
+                }
+            }
+        }
+        // Guard-equivalent thresholds compile and preserve error boundaries.
+        let guarded = json!([
+            "interpolate",
+            ["linear"],
+            ["zoom"],
+            10,
+            ["case", ["all", ["==", ["get", "a"], true], [">", ["get", "n"], 5]], "red", "blue"],
+            14,
+            ["case", ["all", ["==", ["get", "a"], true], [">", ["get", "n"], 10]], "green", "yellow"]
+        ]);
+        let e = compile_expression(&guarded, &json!({"type":"color"}), None).unwrap();
+        assert!(e.compiled.is_some());
+        for z in [8., 10., 12., 14., 16.] {
+            for data in [
+                json!({"a": true, "n": 3}),
+                json!({"a": true, "n": 7}),
+                json!({"a": true, "n": 15}),
+                json!({"a": false, "n": "bad"}),
+            ] {
+                let f = feature(data);
+                let ctx = EvalContext::at_zoom(z).with_feature(&f);
+                assert_eq!(bits(&e.try_evaluate(&ctx).unwrap()), bits(&e.expr.evaluate(&ctx).unwrap()));
+            }
+            let bad = feature(json!({"a": true, "n": "bad"}));
+            let ctx = EvalContext::at_zoom(z).with_feature(&bad);
+            assert_eq!(e.try_evaluate(&ctx).unwrap_err(), e.expr.evaluate(&ctx).unwrap_err());
+        }
+        // Mismatched guards across stops must stay on the tree so a stop cannot error out of zoom range.
+        for bad_curve in [
+            json!([
+                "interpolate",
+                ["linear"],
+                ["zoom"],
+                0,
+                ["case", [">", ["get", "x"], 1], "red", "blue"],
+                8,
+                ["case", [">", ["get", "y"], 1], "green", "yellow"]
+            ]),
+            json!([
+                "interpolate",
+                ["linear"],
+                ["zoom"],
+                0,
+                ["case", ["has", "x"], "red", [">", ["get", "y"], 1], "blue", "green"],
+                8,
+                ["case", ["has", "x"], "white", "black"]
+            ]),
+            json!([
+                "interpolate",
+                ["linear"],
+                ["zoom"],
+                0,
+                "red",
+                8,
+                ["case", [">", ["get", "x"], 1], "blue", "green"]
+            ]),
+        ] {
+            let e = compile_expression(&bad_curve, &json!({"type":"color"}), None).unwrap();
             assert!(e.compiled.is_none());
             assert!(e.prepare_zoom(2.).program.is_none());
         }
     }
 
     #[test]
-    fn different_selectors_or_nonliteral_colors_stay_on_the_tree() {
+    fn different_selectors_compile_and_nonliteral_colors_stay_on_the_tree() {
         let key = json!(["coalesce", ["get", "x"], 1]);
         let first = json!(["match", key, 1, "red", 2, "green", "black"]);
         for other in [
@@ -617,13 +902,30 @@ mod tests {
             json!(["match", ["coalesce", ["get", "x"], 2], 1, "red", 2, "green", "black"]),
             json!(["match", key, 2, "red", 1, "green", "black"]),
             json!(["match", key, 2, "green", "black"]),
-            json!(["match", key, 1, "red", 2, ["get", "color"], "black"]),
         ] {
             let curve = json!(["interpolate", ["linear"], ["zoom"], 0, first, 8, other]);
             let e = compile_expression(&curve, &json!({"type":"color"}), None).unwrap();
-            assert!(e.compiled.is_none());
-            assert!(e.prepare_zoom(2.).program.is_none());
+            let vm = e.compiled.as_ref().expect("expected compiled asymmetric match ramp");
+            for z in [0., 4., 8.] {
+                for data in [json!({}), json!({"x": 1}), json!({"x": 2, "y": 2}), json!({"x": 3, "y": 1})] {
+                    let f = feature(data);
+                    let ctx = EvalContext::at_zoom(z).with_feature(&f);
+                    assert_eq!(bits(&vm.eval(&ctx).unwrap()), bits(&e.expr.evaluate(&ctx).unwrap()));
+                }
+            }
         }
+        let non_lit = json!([
+            "interpolate",
+            ["linear"],
+            ["zoom"],
+            0,
+            first,
+            8,
+            ["match", key, 1, "red", 2, ["get", "color"], "black"]
+        ]);
+        let e = compile_expression(&non_lit, &json!({"type":"color"}), None).unwrap();
+        assert!(e.compiled.is_none());
+        assert!(e.prepare_zoom(2.).program.is_none());
     }
 
     #[test]
@@ -737,12 +1039,3 @@ mod tests {
         assert!(e.compiled.is_none());
     }
 }
-
-#[cfg(feature = "archive")]
-record!(Path { color, alpha });
-
-#[cfg(feature = "archive")]
-variants!(Ramp {
-    0 => Position(a),
-    1 => Matched(a, b),
-});
