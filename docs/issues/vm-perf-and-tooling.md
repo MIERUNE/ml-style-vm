@@ -36,6 +36,10 @@ and keep diagnostic work out of ordinary builds.
 
 ## Results that inform these experiments
 
+### Dictionary-coded filter groups
+
+The [12-tile comparison](../measurements/columnar-filters.md) covers small multi-key groups and numeric ranges in the Matcher. Check first visits to new tiles, size-sensitive builds and high-cardinality datasets before extending this strategy to other scans. The paint grouping threshold remains independent.
+
 ### Two-key scan and normalized cache
 
 The [real-tile profile](../measurements/filter-profile.md) identified POI

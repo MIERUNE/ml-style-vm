@@ -9,7 +9,7 @@ mod coercion;
 mod context;
 mod feature;
 mod interpolation;
-pub(crate) mod lookup;
+mod lookup;
 mod sequence;
 pub(crate) use coercion::{convert_property_array, rgba as rgba_value, valid_projection};
 pub(crate) use context::ScanInput;
