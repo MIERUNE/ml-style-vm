@@ -515,12 +515,7 @@ impl Expr {
                     evaluated = input.eval(ctx)?;
                     PropertyRef::from(&evaluated)
                 };
-                let found = match value {
-                    PropertyRef::Number(n) => cases.number(n),
-                    PropertyRef::String(s) => cases.string(&s),
-                    _ => None,
-                };
-                let out = found.map_or(&**otherwise, |i| &outputs[i]);
+                let out = cases.find(value).map_or(&**otherwise, |i| &outputs[i]);
                 out.eval(ctx)
             }
             Node::Coalesce(args) => coalesce(args, ctx),
@@ -1024,12 +1019,7 @@ mod wire_schema {
     impl Node {
         pub(crate) fn check_archive(&self) -> bool {
             match self {
-                Self::Match { outputs, cases, .. } => match cases {
-                    Cases::Numbers(c) => Cases::valid_numbers(c, outputs.len()),
-                    Cases::Strings(c) => {
-                        c.iter().all(|x| (x.1 as usize) < outputs.len()) && c.windows(2).all(|w| w[0].0 < w[1].0)
-                    }
-                },
+                Self::Match { outputs, cases, .. } => cases.valid(outputs.len()),
                 Self::Step { outputs, labels, .. } => !labels.is_empty() && labels.len() == outputs.len(),
                 _ => true,
             }

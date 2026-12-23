@@ -89,8 +89,10 @@ isolated numeric dynamic output on Liberty and included color and text on
 Americana. The [direct VM writer](../measurements/composite-endpoints.md#direct-vm-output)
 now compares packed, typed and direct output for numbers and premultiplied
 colors. It preserves shared results, cache hits and property defaults.
-The writer remains internal while [renderer benchmarks](renderer-benchmark.md)
-check the cost of a complete frame.
+The [Chicago replay](../measurements/typed-paint-frames/README.md) follows
+one line layer through CPU drawing on native and Wasm SIMD. The writer
+remains internal. The [renderer benchmarks](renderer-benchmark.md) still
+need to account for GL JS worker messages and GPU uploads.
 
 The VM owns expression semantics and evaluation plans. An adapter can own
 batch transfer and typed outputs. The renderer owns layout, vertex buffers,

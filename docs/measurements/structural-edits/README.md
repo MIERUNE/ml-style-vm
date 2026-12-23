@@ -79,16 +79,22 @@ done
 
 ## Reproduction
 
-Use the two pinned styles from the [layer edit measurement](../layer-edits/styles.sha256).
+Set `ASSETS` to the absolute path of the directory with
+[`liberty.json` and `americana.json`](../layer-edits/styles.sha256).
+Run from the repository root. The probe comes from this checkout and
+the library from the measured revision. To measure the latest committed
+code, replace `93979e8` with `HEAD`.
 
 ```sh
+set -eu
 checksums="$PWD/docs/measurements/layer-edits/styles.sha256"
 (cd "$ASSETS" && shasum -a 256 -c "$checksums")
 work=$(mktemp -d)
-git archive HEAD | tar -xf - -C "$work"
+git archive 93979e8 | tar -xf - -C "$work"
 cp docs/measurements/structural-edits/structural_probe.rs "$work/examples/"
 for style in liberty americana; do
-  (cd "$work" && cargo run --locked --release --example structural_probe -- "$ASSETS/$style.json")
+  (cd "$work" && cargo run --locked --release --target-dir target \
+    --example structural_probe -- "$ASSETS/$style.json")
 done
 ```
 

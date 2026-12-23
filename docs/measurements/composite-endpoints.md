@@ -41,11 +41,27 @@ and counts composite layout too.
 
 ## Reproduction
 
+Set `STYLES` and `TILES` to absolute directories containing the
+[renderer snapshots](renderer.md#reproduction). Use the Liberty subset
+from the [style checksums](layer-edits/styles.sha256). The original
+library at `de3cd8d` calls its property type `PropValue`. The driver from
+`b7b69e2` uses that spelling, before the rename to `PropertyValue`.
+From the repository root, build it in a temporary directory.
+
 ```sh
-git worktree add --detach /tmp/mlvm-p1 de3cd8d
-cp docs/measurements/composite-endpoints.rs /tmp/mlvm-p1/examples/p1zoom.rs
-cd /tmp/mlvm-p1
-cargo run --release --example p1zoom -- "$STYLES/americana.json" "$TILES/14-14554-6452.mvt"
+(
+    set -eu
+    work=$(mktemp -d)
+    git archive de3cd8d | tar -xf - -C "$work"
+    git show b7b69e2:docs/measurements/composite-endpoints.rs > "$work/examples/p1zoom.rs"
+    cd "$work"
+    cargo build --locked --release --target-dir target --example p1zoom
+    exe=target/release/examples/p1zoom
+    "$exe" "$STYLES/americana.json" "$TILES/14-14554-6452.mvt"
+    "$exe" "$STYLES/americana.json" "$TILES/14-14554-6452.mvt"
+    "$exe" "$STYLES/americana.json" "$TILES/14-8803-5377.mvt"
+    "$exe" "$STYLES/liberty.json" "$TILES/14-8803-5377.mvt"
+)
 ```
 
 ## Typed paint columns and paired endpoints
@@ -113,7 +129,8 @@ The following experiment measures the same work through JS delivery.
 
 ### Run the comparison
 
-Use the same style and tile directories as the renderer benchmark.
+Run from the repository root with `STYLES` and `TILES` set as in the
+[original comparison](#reproduction). These commands use the current checkout.
 
 ```sh
 cargo test --locked --features internal-testing --test paint_columns --test allocations
@@ -223,8 +240,12 @@ For source paint, Direct saved 6.7–10.7% over Typed on native Americana
 and 1.2–2.1% with JS delivery. On the Liberty subset the incremental
 change was within 0.1% in all three modes. The Wasm composite savings
 over Packed amount to about 25–33 µs on the two Americana tiles.
-Keep the writer behind `internal-testing` until full drawing workloads
-demonstrate a benefit.
+
+The [Chicago frame replay](typed-paint-frames/README.md#results) measures
+one zoom per draw, including decoding, geometry and CPU drawing. With
+f64 columns in both paths, the median change from bypassing `Value`
+ranged from −0.16% to +0.06%. The writer remains behind `internal-testing`
+pending [measurements with several layers](../issues/renderer-cooperation-and-roadmap.md#paint-columns-and-paired-endpoints).
 
 ## Reusing a paint scan across buckets
 
@@ -272,8 +293,11 @@ will consume. Evaluating unused rows can cost more than the setup saved.
 
 ### Reproduce scan reuse
 
-Use the [same fixture hashes](renderer.md#reproduction). Passing multiple
-tiles selects the reuse comparison. One tile still runs the packing comparison.
+Use the [same style and tile directories](#reproduction). The measured
+branch commit `f0487a4` is outside the history of `main`. Run from the
+current checkout or use `b3faa7b` to check the merged version of #129.
+Passing multiple tiles selects the reuse comparison. One tile runs the
+packing comparison.
 
 ```sh
 cargo test --locked --features internal-testing --test paint_columns

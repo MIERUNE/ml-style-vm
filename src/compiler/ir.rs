@@ -282,39 +282,47 @@ pub(super) fn check_kind(k: ResultKind) -> Option<f64> {
 impl Op {
     #[cfg(any(test, feature = "internal-testing"))]
     pub(super) fn run(&self, nodes: &[Op], f: &InputFrame) -> Option<f64> {
-        self.run_in(nodes, f, None)
+        let mut locals = Vec::new();
+        self.run_in(nodes, f, &mut locals)
     }
     #[cfg(any(test, feature = "internal-testing"))]
-    fn run_in(&self, nodes: &[Op], f: &InputFrame, local: Option<f64>) -> Option<f64> {
+    fn run_in(&self, nodes: &[Op], f: &InputFrame, locals: &mut Vec<(usize, f64)>) -> Option<f64> {
         Some(match self {
-            Self::Bind { value, body, .. } => {
-                nodes[*body].run_in(nodes, f, Some(nodes[*value].run_in(nodes, f, local)?))?
+            Self::Bind { value, local, body } => {
+                let v = nodes[*value].run_in(nodes, f, locals)?;
+                locals.push((&nodes[*local] as *const Op as usize, v));
+                let out = nodes[*body].run_in(nodes, f, locals);
+                locals.pop();
+                out?
             }
-            Self::Local => local?,
+            Self::Local => {
+                let ptr = self as *const Op as usize;
+                locals.iter().rev().find_map(|&(id, v)| (id == ptr).then_some(v))?
+            }
             Self::Const(n) => *n,
             Self::Load(i, j) => f[*i][*j],
             Self::Truthy { slot, empty } => flag(truthy(f[*slot], *empty)),
-            Self::Lookup(value, table) => table.get(nodes[*value].run_in(nodes, f, local)?),
-            Self::Unary(op, x) => op.apply(nodes[*x].run_in(nodes, f, local)?),
+            Self::Lookup(value, table) => table.get(nodes[*value].run_in(nodes, f, locals)?),
+            Self::Unary(op, x) => op.apply(nodes[*x].run_in(nodes, f, locals)?),
             Self::Lerp { from, factor, to } => {
-                let a = nodes[*from].run_in(nodes, f, local)?;
-                a + nodes[*factor].run_in(nodes, f, local)? * (nodes[*to].run_in(nodes, f, local)? - a)
+                let a = nodes[*from].run_in(nodes, f, locals)?;
+                a + nodes[*factor].run_in(nodes, f, locals)? * (nodes[*to].run_in(nodes, f, locals)? - a)
             }
             Self::If(c, a, b) => {
-                if nodes[*c].run_in(nodes, f, local)? != 0. {
-                    nodes[*a].run_in(nodes, f, local)?
+                if nodes[*c].run_in(nodes, f, locals)? != 0. {
+                    nodes[*a].run_in(nodes, f, locals)?
                 } else {
-                    nodes[*b].run_in(nodes, f, local)?
+                    nodes[*b].run_in(nodes, f, locals)?
                 }
             }
             Self::Guard(c, v) => {
-                if nodes[*c].run_in(nodes, f, local)? == 0. {
+                if nodes[*c].run_in(nodes, f, locals)? == 0. {
                     return None;
                 }
-                nodes[*v].run_in(nodes, f, local)?
+                nodes[*v].run_in(nodes, f, locals)?
             }
             Self::Binary(op, l, r) => {
-                let (a, b) = (nodes[*l].run_in(nodes, f, local)?, nodes[*r].run_in(nodes, f, local)?);
+                let (a, b) = (nodes[*l].run_in(nodes, f, locals)?, nodes[*r].run_in(nodes, f, locals)?);
                 op.apply(a, b)
             }
         })
