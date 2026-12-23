@@ -312,3 +312,22 @@ fn filter_and_property_scans_keep_independent_environment_snapshots() {
         }
     }
 }
+
+#[test]
+fn feature_image_names_use_declared_defaults_and_live_overrides() {
+    let doc = ml_style_vm::style::Style::parse_lenient(json!({
+        "state":{"suffix":{"default":"day"}},
+        "layers":[{"id":"icons","type":"symbol","layout":{
+            "icon-image":["image",["concat",["get","name"],"-",["global-state","suffix"]]]
+        }}]
+    }));
+    let Value::Object(props) = Value::from_json(&json!({"name":"marker"})) else { panic!() };
+    let feature = Feature::new(Properties::Object(props));
+    let mut icon = doc.layers()[0].layout("icon-image").scan();
+    for (value, expected) in [(json!("night"), "marker-night"), (json!(null), "marker-day")] {
+        let state = GlobalState::from_values(&json!({"suffix":value})).unwrap();
+        let ctx = EvalContext::new(&feature).with_global_state(state);
+        let Value::ResolvedImage(image) = icon.evaluate(&ctx) else { panic!() };
+        assert_eq!(image.name, expected);
+    }
+}

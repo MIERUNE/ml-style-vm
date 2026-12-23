@@ -19,6 +19,33 @@ See [property tests](../development.md#property-tests) and
 [evaluation invariants](../development.md#checking-evaluation-invariants)
 for local commands.
 
+## Primitive type predicates
+
+The [compiler checks](../../src/compiler/checks.rs) compare `in` on
+`typeof(get("x"))` for all 16 subsets of the four primitive type names.
+They also check `==` and `!=` in both operand orders. Each expression runs
+against object and dictionary inputs, including missing and null values.
+The checks call the IR and bytecode programs directly so a fallback to the
+tree evaluator cannot conceal a disagreement. Non-primitive names still
+require the tree because arrays and objects share one VM tag.
+For each primitive type, singleton membership must use the same number
+of bytecode instructions as equality in either operand order.
+
+Run `cargo test --locked --lib -- primitive_type_tests typeof_in_rejects`.
+
+Equivalent programs can still have different execution times. A wider
+refactor changed assertion handling and the lowering of ordinary comparisons.
+The [first](https://github.com/MIERUNE/ml-style-vm/actions/runs/51126792805)
+and [second](https://github.com/MIERUNE/ml-style-vm/actions/runs/51129045270)
+benchmarks both measured higher native evaluation times for `object/step`,
+`object/global_scale` and `object/global_filter`. The narrower change leaves
+those paths alone. To compare the emitted programs, build `0fc4a35` and
+`c29c5fb` in separate target directories with `archive`. Pass the nine
+expressions in `benches/evaluate.rs::cases` and its three global expressions
+to `compile_expression` with the benchmark's property types and state.
+The bytes from `to_archive()?.to_bytes()?` matched in all 12 cases (4,606
+bytes total). The archive does not capture the native machine code.
+
 ## State-dependent numeric paint
 
 [State equivalence tests](../../tests/state_equivalence.rs) generate nested numeric expressions for `line-offset`.

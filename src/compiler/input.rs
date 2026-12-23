@@ -275,6 +275,13 @@ impl InputLayout {
             }
             return Some(());
         }
+        if let [InputField::Property(key)] = self.fields.as_slice() {
+            frame[0] = match props.and_then(|p| property_value(p, key)) {
+                None => [MISSING, 0.],
+                Some(v) => encode(v, |s| self.string_id(s))?,
+            };
+            return Some(());
+        }
         self.fill_fields(zoom, geometry, props, frame)
     }
 
@@ -422,6 +429,38 @@ pub(super) fn encode(value: crate::PropertyRef<'_>, id: impl FnOnce(&str) -> f64
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn single_property_and_multi_field_frames_agree() {
+        let mut one = InputLayout::default();
+        let mut many = InputLayout::default();
+        for layout in [&mut one, &mut many] {
+            layout.field(InputField::Property("x".into())).unwrap();
+            layout.string("listed");
+        }
+        many.field(InputField::Zoom).unwrap();
+        for value in [
+            None,
+            Some(Value::Null),
+            Some(Value::Bool(false)),
+            Some(Value::Number(-0.)),
+            Some(Value::from("listed")),
+            Some(Value::from("unknown")),
+            Some(Value::ResolvedImage(Arc::new(crate::value::ResolvedImage { name: "x".into(), available: true }))),
+        ] {
+            let mut obj = Object::new();
+            if let Some(v) = value {
+                obj.insert("x".into(), v);
+            }
+            let props = crate::Properties::Object(Arc::new(obj));
+            let first = |layout: &InputLayout| {
+                let mut frame = [[-1.; 2]; CAP];
+                layout.fill(None, 9., None, Some(&props), &mut frame)?;
+                Some(frame[0].map(f64::to_bits))
+            };
+            assert_eq!(first(&one), first(&many), "{props:?}");
+        }
+    }
 
     #[test]
     fn rollback_restores_inputs_and_only_rebuilds_for_new_order_literals() {

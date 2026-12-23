@@ -1,5 +1,5 @@
 {
-  "version": "27.6.0",
+  "version": "27.7.0",
   "cases": [
     {
       "fields": {
@@ -3206,6 +3206,36 @@
       }
     },
     {
+      "name": "geojson-height-mode.input.json",
+      "valid": false,
+      "style": {
+        "version": 8,
+        "sources": {
+          "none": {
+            "type": "geojson",
+            "data": "/test/integration/data/places.geojson",
+            "heightMode": "none"
+          },
+          "ground": {
+            "type": "geojson",
+            "data": "/test/integration/data/places.geojson",
+            "heightMode": "ground"
+          },
+          "absolute": {
+            "type": "geojson",
+            "data": "/test/integration/data/places.geojson",
+            "heightMode": "absolute"
+          },
+          "invalid": {
+            "type": "geojson",
+            "data": "/test/integration/data/places.geojson",
+            "heightMode": "terrain"
+          }
+        },
+        "layers": []
+      }
+    },
+    {
       "name": "heatmap-geometry-mode.input.json",
       "valid": false,
       "style": {
@@ -5632,6 +5662,11 @@
     {"name":"functions.input.json/layers[62].paint.fill-extrusion-color","valid":true,"style":{"version":8,"sources":{"source":{"type":"vector","url":"https://demotiles.maplibre.org/tiles/tiles.json"}},"layers":[{"id":"valid expression - fill-extrusion-color elevation with data-driven stop","type":"fill-extrusion","source":"source","source-layer":"layer","paint":{"fill-extrusion-color":["interpolate",["linear"],["elevation"],0,["to-color",["get","color"]],10,"#a0a0a0"]}}],"glyphs":"local://{fontstack}/{range}.pbf","sprite":"local://s"}},
     {"name":"functions.input.json/layers[63]","valid":true,"style":{"version":8,"sources":{"source":{"type":"vector","url":"https://demotiles.maplibre.org/tiles/tiles.json"}},"layers":[{"id":"valid expression - fill-extrusion-opacity from feature data and feature state","type":"fill-extrusion","source":"source","source-layer":"layer","paint":{"fill-extrusion-opacity":["case",["boolean",["feature-state","hover"],false],1,["get","opacity"]]}}],"glyphs":"local://{fontstack}/{range}.pbf","sprite":"local://s"}},
     {"name":"functions.input.json/layers[63].paint.fill-extrusion-opacity","valid":true,"style":{"version":8,"sources":{"source":{"type":"vector","url":"https://demotiles.maplibre.org/tiles/tiles.json"}},"layers":[{"id":"valid expression - fill-extrusion-opacity from feature data and feature state","type":"fill-extrusion","source":"source","source-layer":"layer","paint":{"fill-extrusion-opacity":["case",["boolean",["feature-state","hover"],false],1,["get","opacity"]]}}],"glyphs":"local://{fontstack}/{range}.pbf","sprite":"local://s"}},
+    {"name":"geojson-height-mode.input.json/version","valid":true,"style":{"version":8,"sources":{},"layers":[]}},
+    {"name":"geojson-height-mode.input.json/sources.none","valid":true,"style":{"version":8,"sources":{"none":{"type":"geojson","data":"/test/integration/data/places.geojson","heightMode":"none"}},"layers":[]}},
+    {"name":"geojson-height-mode.input.json/sources.ground","valid":true,"style":{"version":8,"sources":{"ground":{"type":"geojson","data":"/test/integration/data/places.geojson","heightMode":"ground"}},"layers":[]}},
+    {"name":"geojson-height-mode.input.json/sources.absolute","valid":true,"style":{"version":8,"sources":{"absolute":{"type":"geojson","data":"/test/integration/data/places.geojson","heightMode":"absolute"}},"layers":[]}},
+    {"name":"geojson-height-mode.input.json/sources.invalid","valid":false,"style":{"version":8,"sources":{"invalid":{"type":"geojson","data":"/test/integration/data/places.geojson","heightMode":"terrain"}},"layers":[]}},
     {"name":"heatmap-geometry-mode.input.json/version","valid":true,"style":{"version":8,"sources":{},"layers":[]}},
     {"name":"heatmap-geometry-mode.input.json/sources.storms","valid":true,"style":{"version":8,"sources":{"storms":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}},"layers":[]}},
     {"name":"heatmap-geometry-mode.input.json/layers[0]","valid":true,"style":{"version":8,"sources":{"storms":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}},"layers":[{"id":"valid-point","type":"heatmap","source":"storms","layout":{"heatmap-geometry-mode":"point"}}],"glyphs":"local://{fontstack}/{range}.pbf","sprite":"local://s"}},
