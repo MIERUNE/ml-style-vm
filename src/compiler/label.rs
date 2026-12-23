@@ -1,4 +1,4 @@
-//! Labels built from feature properties. Unsupported formatting and inputs
+//! Labels and image names built from feature properties. Unsupported formatting and inputs
 //! with special coercion rules fall back to the tree.
 use super::{CmpOp, Expr, Node, Type, Value};
 use crate::value::Formatted;
@@ -15,6 +15,43 @@ pub(crate) enum Label {
     Single(Single),
     Sections(Vec<Section>),
     Select(Vec<Label>),
+    Image(Vec<NamePart>),
+}
+
+#[derive(Debug)]
+pub(crate) enum NamePart {
+    Literal(Arc<str>),
+    Property(Arc<str>),
+    Global(String),
+}
+
+impl NamePart {
+    fn compile(arg: &Expr) -> Option<Self> {
+        let arg = match &arg.node {
+            Node::Coercion { args, .. } if arg.ty == Type::String && args.len() == 1 => &args[0],
+            _ => arg,
+        };
+        match &arg.node {
+            Node::Literal(Value::String(s)) => Some(Self::Literal(s.clone())),
+            Node::GlobalState(key) => Some(Self::Global(key.clone())),
+            _ => property(arg, "get").map(Self::Property),
+        }
+    }
+
+    pub(super) fn resolve(parts: &[Self], ctx: &crate::EvalContext) -> Option<Value> {
+        let mut name = String::new();
+        let globals = ctx.globals();
+        for part in parts {
+            let value = match part {
+                Self::Literal(s) => PropertyRef::String(crate::PropertyString::Shared(s)),
+                Self::Property(key) => ctx.properties()?.get(key).unwrap_or(PropertyRef::Null),
+                Self::Global(key) => PropertyRef::from(globals.lookup_state(key, globals.state_defaults.as_deref())),
+            };
+            value.try_append_text(&mut name, MAX_BUILT_STRING)?;
+        }
+        // The host can observe this lookup. All fallible work must precede it.
+        Some(ctx.resolve_image(name))
+    }
 }
 
 #[derive(Debug)]
@@ -179,7 +216,10 @@ fn prop_to_string(value: PropertyRef<'_>, limit: bool) -> Option<String> {
 impl Label {
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn build(e: &Expr) -> Option<Arc<Self>> {
-        if e.ty != Type::Formatted || super::mode() == 0 || matches!(e.node, Node::Literal(_)) {
+        if !matches!(e.ty, Type::Formatted | Type::ResolvedImage)
+            || super::mode() == 0
+            || matches!(e.node, Node::Literal(_))
+        {
             return None;
         }
         let plan = Self::compile(e, 0)?;
@@ -202,7 +242,9 @@ impl Label {
                 outputs.iter().map(next).collect::<Option<Vec<_>>>()?
             }
             Node::Case { branches, otherwise } if branches.iter().all(|(test, _)| property(test, "has").is_some()) => {
-                if let Some(single) = Single::build(e) {
+                if e.ty == Type::Formatted
+                    && let Some(single) = Single::build(e)
+                {
                     return Some(Self::Single(single));
                 }
                 branches
@@ -212,6 +254,17 @@ impl Label {
                     .map(next)
                     .collect::<Option<Vec<_>>>()?
             }
+            Node::Image(name) => {
+                let parts = match &name.node {
+                    Node::Compound { name: "concat", args, .. } => {
+                        args.iter().map(NamePart::compile).collect::<Option<Vec<_>>>()?
+                    }
+                    Node::Literal(Value::String(s)) => alloc::vec![NamePart::Literal(s.clone())],
+                    _ => return None,
+                };
+                return Some(Self::Image(parts));
+            }
+            _ if e.ty == Type::ResolvedImage => return None,
             _ => return Self::leaf(e),
         };
         Some(Self::Select(children))
@@ -263,7 +316,7 @@ impl Label {
 
     pub(super) fn evaluate(&self, props: &Properties) -> Option<Arc<Formatted>> {
         match self {
-            Self::Select(_) => None,
+            Self::Select(_) | Self::Image(_) => None,
             Self::Single(single) => single.evaluate(props),
             Self::Sections(parts) => sections::evaluate(parts, props),
         }
@@ -492,10 +545,17 @@ mod wire_schema {
         5 => Concat(a),
     });
 
+    variants!(NamePart {
+        0 => Literal(a),
+        1 => Property(a),
+        2 => Global(a),
+    });
+
     variants!(Label {
         0 => Single(a),
         1 => Sections(a),
         2 => Select(a),
+        3 => Image(a),
     });
 
     impl Wire for Single {

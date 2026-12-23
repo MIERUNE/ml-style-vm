@@ -82,7 +82,7 @@ pub enum Backend {
     },
     /// Walk the lowered intermediate representation.
     Ir,
-    /// Use the specialized text label evaluator.
+    /// Use the specialized label or image name evaluator.
     Label,
     /// Walk the original expression tree.
     Ast,
@@ -425,16 +425,27 @@ fn dispatch_label(
     #[cfg(feature = "internal-filter-profile")]
     crate::filter_profile::update(|p| p.label_calls += 1);
     let props = ctx.properties()?;
-    let Some(formatted) =
-        label.select(&expression.expr, props, ctx.globals().zoom).and_then(|leaf| leaf.evaluate(props))
-    else {
-        count(4);
-        return None;
-    };
-    count(3);
-    #[cfg(feature = "internal-verify-vm")]
-    label::verify(&formatted, expression.eval_tree(ctx).unwrap());
-    Some(Value::Formatted(formatted))
+    let result = label.select(&expression.expr, props, ctx.globals().zoom).and_then(|leaf| match leaf {
+        label::Label::Image(parts) => {
+            let run = |ctx: &EvalContext| expression.with_bound_state(ctx, |ctx| label::NamePart::resolve(parts, ctx));
+            #[cfg(feature = "internal-verify-vm")]
+            {
+                let (actual, reference) = with_reference(expression, ctx, run)?;
+                assert!(same_value(&actual, &reference));
+                Some(actual)
+            }
+            #[cfg(not(feature = "internal-verify-vm"))]
+            run(ctx)
+        }
+        _ => {
+            let formatted = leaf.evaluate(props)?;
+            #[cfg(feature = "internal-verify-vm")]
+            label::verify(&formatted, expression.eval_tree(ctx).unwrap());
+            Some(Value::Formatted(formatted))
+        }
+    });
+    count(if result.is_some() { 3 } else { 4 });
+    result
 }
 
 pub(super) fn dispatch_with(
@@ -463,42 +474,53 @@ pub(super) fn dispatch_with(
 }
 
 // Compare scalar and paint evaluations with the tree without invoking a
-// stateful script callback twice. Each successful program can ask at most once.
+// stateful host callback twice. Replay the results in the original order.
 #[cfg(feature = "internal-verify-vm")]
 pub(super) fn with_reference<T>(
     expression: &super::Expression,
     ctx: &EvalContext,
     run: impl FnOnce(&EvalContext) -> Option<T>,
 ) -> Option<(T, Value)> {
-    let Some(host) = ctx
-        .environment
-        .supported_script
-        .filter(|_| expression.dependencies().contains(crate::Dependencies::SUPPORTED_SCRIPT))
-    else {
+    let deps = expression.dependencies();
+    let script = ctx.environment.supported_script.filter(|_| deps.contains(crate::Dependencies::SUPPORTED_SCRIPT));
+    let image = ctx.environment.image_lookup.filter(|_| deps.contains(crate::Dependencies::AVAILABLE_IMAGES));
+    if script.is_none() && image.is_none() {
         return Some((run(ctx)?, expression.eval_tree(ctx).unwrap()));
-    };
-    let observed = std::sync::Mutex::new(None);
-    let record = |s: &str| {
-        assert!(observed.lock().unwrap().is_none(), "duplicate VM script query");
-        let ok = host(s);
-        *observed.lock().unwrap() = Some((s.to_string(), ok));
+    }
+    let observed = std::sync::Mutex::new(std::collections::VecDeque::new());
+    let record = |kind, text: &str, ok| {
+        observed.lock().unwrap().push_back((kind, text.to_string(), ok));
         ok
     };
+    let ask_script = |s: &str| record("script", s, script.unwrap()(s));
+    let ask_image = |s: &str| record("image", s, image.unwrap()(s));
     let mut vm_ctx = ctx.clone();
-    vm_ctx.environment.supported_script = Some(&record);
+    if script.is_some() {
+        vm_ctx.environment.supported_script = Some(&ask_script);
+    }
+    if image.is_some() {
+        vm_ctx.environment.image_lookup = Some(&ask_image);
+    }
     let Some(v) = run(&vm_ctx) else {
-        assert!(observed.lock().unwrap().is_none(), "VM bailed out after a script query");
+        assert!(observed.lock().unwrap().is_empty(), "VM bailed out after a host query");
         return None;
     };
-    let replay = |s: &str| {
-        let (text, ok) = observed.lock().unwrap().take().expect("missing VM script query");
-        assert_eq!(text, s, "VM and tree queried different script text");
+    let replay = |kind, s: &str| {
+        let (query, text, ok) = observed.lock().unwrap().pop_front().expect("missing VM host query");
+        assert_eq!((query, text.as_str()), (kind, s), "VM and tree made different host queries");
         ok
     };
+    let replay_script = |s: &str| replay("script", s);
+    let replay_image = |s: &str| replay("image", s);
     let mut tree_ctx = ctx.clone();
-    tree_ctx.environment.supported_script = Some(&replay);
+    if script.is_some() {
+        tree_ctx.environment.supported_script = Some(&replay_script);
+    }
+    if image.is_some() {
+        tree_ctx.environment.image_lookup = Some(&replay_image);
+    }
     let orig = expression.eval_tree(&tree_ctx).unwrap();
-    assert!(observed.lock().unwrap().is_none(), "extra VM script query");
+    assert!(observed.lock().unwrap().is_empty(), "extra VM host query");
     Some((v, orig))
 }
 
