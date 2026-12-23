@@ -958,6 +958,50 @@ fn changing_ids_never_reuse_a_dictionary_only_result() {
 }
 
 #[test]
+fn primitive_type_tests_agree_with_the_tree_for_every_subset() {
+    let names = ["null", "number", "boolean", "string"];
+    let ty = json!(["typeof", ["get", "x"]]);
+    let check = |input: Json| {
+        let [tree, ir, vm] = expressions(&input, "boolean");
+        let instructions = vm_instructions(&vm).expect("primitive type test must compile");
+        for data in [
+            json!({}),
+            json!({"x":null}),
+            json!({"x":0}),
+            json!({"x":false}),
+            json!({"x":""}),
+            json!({"x":[]}),
+            json!({"x":{}}),
+        ] {
+            for f in [object_feature(data.clone()), feature(data.clone())] {
+                let ctx = EvalContext::new(&f);
+                let expected = tree.try_evaluate(&ctx).unwrap();
+                for e in [&ir, &vm] {
+                    // Evaluate the program directly so a fallback cannot hide a failed guard.
+                    let actual = e.compiled.as_ref().unwrap().eval(&ctx).unwrap();
+                    assert!(same_value(&actual, &expected), "{input} on {data}: {actual:?} vs {expected:?}");
+                }
+            }
+        }
+        instructions
+    };
+    let mut sizes = Vec::new();
+    for mask in 0..1 << names.len() {
+        let selected: Vec<_> = names.iter().enumerate().filter(|(i, _)| mask & (1 << i) != 0).map(|(_, n)| n).collect();
+        sizes.push(check(json!(["in", ty, ["literal", selected]])));
+    }
+    check(json!(["in", ty, ["literal", ["boolean", 1, "null", "boolean"]]]));
+    for (i, name) in names.into_iter().enumerate() {
+        // A singleton membership test needs no branch around the comparison.
+        let size = sizes[1 << i];
+        assert_eq!(check(json!(["==", ty, name])), size, "{name}");
+        assert_eq!(check(json!(["==", name, ty])), size, "{name}");
+        check(json!(["!=", ty, name]));
+        check(json!(["!=", name, ty]));
+    }
+}
+
+#[test]
 fn typeof_prefix_membership_uses_one_upper_bound() {
     let names = ["null", "number", "boolean", "string"];
     let mut size = None;

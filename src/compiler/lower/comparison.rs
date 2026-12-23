@@ -27,7 +27,11 @@ fn asserted_number(e: &Expr) -> Option<InputSource<'_>> {
 
 impl Lowering<'_> {
     pub(super) fn typeof_in(&mut self, needle: &Expr, items: &[Value]) -> Option<NodeId> {
-        let field = type_of(needle)?;
+        self.type_test(type_of(needle)?, items)
+    }
+
+    // Equality against a type name is membership in a singleton set.
+    fn type_test(&mut self, field: InputSource<'_>, items: &[Value]) -> Option<NodeId> {
         let (mut null, mut num, mut boolean, mut string) = (false, false, false, false);
         for item in items {
             let Value::String(name) = item else { continue };
@@ -41,9 +45,6 @@ impl Lowering<'_> {
             }
         }
         let (ty, _) = self.read(field)?;
-        if !(null || num || boolean || string) {
-            return Some(self.arena.lit(0.));
-        }
         Some(match (null, num, boolean, string) {
             // Missing and explicit null precede the other primitive tags.
             (true, true, false, false) => self.arena.cmp(CmpOp::Le, ty, self.arena.lit(NUM)),
@@ -56,36 +57,23 @@ impl Lowering<'_> {
                 self.arena.lit(0.),
             ),
             _ => {
-                let mut result = self.arena.lit(0.);
-                if string {
-                    result = self.arena.branch(
-                        self.arena.cmp(CmpOp::Eq, ty, self.arena.lit(STR)),
-                        self.arena.lit(1.),
-                        result,
-                    );
+                let mut result = None;
+                for (selected, op, tag) in [
+                    (string, CmpOp::Eq, STR),
+                    (boolean, CmpOp::Eq, BOOL),
+                    (num, CmpOp::Eq, NUM),
+                    // A missing property and an explicit null both have typeof "null".
+                    (null, CmpOp::Le, NULL),
+                ] {
+                    if selected {
+                        let test = self.arena.cmp(op, ty, self.arena.lit(tag));
+                        result = Some(match result {
+                            None => test,
+                            Some(rest) => self.arena.branch(test, self.arena.lit(1.), rest),
+                        });
+                    }
                 }
-                if boolean {
-                    result = self.arena.branch(
-                        self.arena.cmp(CmpOp::Eq, ty, self.arena.lit(BOOL)),
-                        self.arena.lit(1.),
-                        result,
-                    );
-                }
-                if num {
-                    result = self.arena.branch(
-                        self.arena.cmp(CmpOp::Eq, ty, self.arena.lit(NUM)),
-                        self.arena.lit(1.),
-                        result,
-                    );
-                }
-                if null {
-                    result = self.arena.branch(
-                        self.arena.cmp(CmpOp::Le, ty, self.arena.lit(NULL)),
-                        self.arena.lit(1.),
-                        result,
-                    );
-                }
-                result
+                result.unwrap_or_else(|| self.arena.lit(0.))
             }
         })
     }
@@ -152,15 +140,8 @@ impl Lowering<'_> {
             }
             // typeof never names these four types for any other tag.
             for (a, b) in [(lhs, rhs), (rhs, lhs)] {
-                if let (Some(f), Some(Value::String(name))) = (type_of(a), fixed(b, bound)) {
-                    let (ty, _) = self.read(f)?;
-                    let eq = match &**name {
-                        "null" => self.arena.cmp(CmpOp::Le, ty, self.arena.lit(NULL)),
-                        "number" => self.arena.cmp(CmpOp::Eq, ty, self.arena.lit(NUM)),
-                        "string" => self.arena.cmp(CmpOp::Eq, ty, self.arena.lit(STR)),
-                        "boolean" => self.arena.cmp(CmpOp::Eq, ty, self.arena.lit(BOOL)),
-                        _ => return None,
-                    };
+                if let (Some(field), Some(name @ Value::String(_))) = (type_of(a), fixed(b, bound)) {
+                    let eq = self.type_test(field, core::slice::from_ref(name))?;
                     return Some(if op == CmpOp::Eq { eq } else { self.arena.cmp(CmpOp::Eq, eq, self.arena.lit(0.)) });
                 }
             }
