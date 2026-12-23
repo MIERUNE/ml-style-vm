@@ -658,3 +658,28 @@ fn formatted_sections_restore_text_color_and_scale() {
         assert_eq!(sections[2].scale, Some(2.));
     }
 }
+
+#[test]
+fn dynamic_image_names_survive_restore() {
+    let expr = ml_style_vm::compile_expression(
+        &json!([
+            "match",
+            ["get", "kind"],
+            "a",
+            ["image", ["concat", "icon-", ["get", "rank"], ["global-state", "theme"]]],
+            ["image", "other"]
+        ]),
+        &json!({"type":"resolvedImage"}),
+        None,
+    )
+    .unwrap();
+    let mut builder = ArchiveBuilder::default();
+    let id = builder.expression(&Arc::new(expr)).unwrap();
+    let restored = round_trip(builder.finish()).restore().unwrap();
+    let Value::Object(props) = Value::from_json(&json!({"kind":"a","rank":2})) else { panic!() };
+    let feature = Feature::new(Properties::Object(props));
+    let state = ml_style_vm::GlobalState::from_values(&json!({"theme":"-dark"})).unwrap();
+    let ctx = EvalContext::new(&feature).with_global_state(state);
+    let Value::ResolvedImage(image) = restored.expressions[id as usize].try_evaluate(&ctx).unwrap() else { panic!() };
+    assert_eq!(image.name, "icon-2-dark");
+}
