@@ -528,7 +528,7 @@ fn check_expression(expr: &J, spec: &J) -> Result<(), TestCaseError> {
 
     for (ci, c) in cases.iter().enumerate() {
         let ctx_bound = EvalContext::at_zoom(c.zoom)
-            .with_feature_with_state(&c.feature, &c.feature_state)
+            .with_feature_and_state(&c.feature, &c.feature_state)
             .with_available_images(&available_images);
         let ctx_unbound = ctx_bound.clone().with_global_state(gs.clone());
 
@@ -784,7 +784,7 @@ fn check_prototype_key_invariants(key: &str) -> Result<(), TestCaseError> {
     let empty_props = Properties::Object(Arc::new(Object::new()));
     let empty_feature = Feature::new(empty_props).with_geometry_type(GeometryType::Point);
     let empty_state = Arc::new(Object::new());
-    let ctx = EvalContext::at_zoom(0.0).with_feature_with_state(&empty_feature, &empty_state);
+    let ctx = EvalContext::at_zoom(0.0).with_feature_and_state(&empty_feature, &empty_state);
 
     let bool_spec = data_spec("boolean", json!(false));
     let str_spec = data_spec("string", json!(""));
@@ -861,7 +861,7 @@ fn check_totality_invariants(expr: &J) -> Result<(), TestCaseError> {
         .map_err(|e| TestCaseError::fail(format!("typeof failed to compile for {expr}: {e:?}")))?;
 
     for c in &cases {
-        let ctx = EvalContext::at_zoom(c.zoom).with_feature_with_state(&c.feature, &c.feature_state);
+        let ctx = EvalContext::at_zoom(c.zoom).with_feature_and_state(&c.feature, &c.feature_state);
         if base.try_evaluate(&ctx).is_ok() {
             let s = to_str
                 .try_evaluate(&ctx)
@@ -902,7 +902,7 @@ fn check_boolean_and_ordering_invariants(a: &J, b: &J, x: &J, y: &J, n1: &J, n2:
             continue;
         };
         for c in &cases {
-            let ctx = EvalContext::at_zoom(c.zoom).with_feature_with_state(&c.feature, &c.feature_state);
+            let ctx = EvalContext::at_zoom(c.zoom).with_feature_and_state(&c.feature, &c.feature_state);
             match (lhs.try_evaluate(&ctx), rhs.try_evaluate(&ctx)) {
                 (Ok(lv), Ok(rv)) => {
                     prop_assert_eq!(
@@ -933,7 +933,7 @@ fn check_boolean_and_ordering_invariants(a: &J, b: &J, x: &J, y: &J, n1: &J, n2:
         return Ok(());
     };
     for c in &cases {
-        let ctx = EvalContext::at_zoom(c.zoom).with_feature_with_state(&c.feature, &c.feature_state);
+        let ctx = EvalContext::at_zoom(c.zoom).with_feature_and_state(&c.feature, &c.feature_state);
         if let (Ok(Value::Bool(l)), Ok(Value::Bool(g)), Ok(Value::Bool(le_v)), Ok(Value::Bool(loe_v))) =
             (lt.try_evaluate(&ctx), gt.try_evaluate(&ctx), le.try_evaluate(&ctx), lt_or_eq.try_evaluate(&ctx))
         {
@@ -981,7 +981,7 @@ fn check_sequence_invariants(a: &J, b: &J, needle: &J, split_at: usize, delim: &
     };
 
     for c in &cases {
-        let ctx = EvalContext::at_zoom(c.zoom).with_feature_with_state(&c.feature, &c.feature_state);
+        let ctx = EvalContext::at_zoom(c.zoom).with_feature_and_state(&c.feature, &c.feature_state);
         if let (Ok(Value::Number(lc)), Ok(Value::Number(sl))) = (len_cat.try_evaluate(&ctx), sum_len.try_evaluate(&ctx))
         {
             prop_assert_eq!(lc, sl, "length(concat(a, b)) != length(a) + length(b)");
@@ -1035,7 +1035,7 @@ fn check_numeric_invariants(x: &J, a: &J, b: &J) -> Result<(), TestCaseError> {
     let Ok(estep) = compile_expression(&json!(["step", x, a, 1, b]), &num_spec, Some(&gs)) else { return Ok(()) };
 
     for c in &cases {
-        let ctx = EvalContext::at_zoom(c.zoom).with_feature_with_state(&c.feature, &c.feature_state);
+        let ctx = EvalContext::at_zoom(c.zoom).with_feature_and_state(&c.feature, &c.feature_state);
         if let Ok(Value::Number(xv)) = ex.try_evaluate(&ctx) {
             if !xv.is_nan()
                 && let Ok(Value::Number(av)) = eabs.try_evaluate(&ctx)
@@ -1200,7 +1200,7 @@ fn prototype_keys_do_not_leak_in_vm() {
     ];
     let eval_cases = build_cases();
     let ctx = EvalContext::at_zoom(eval_cases[0].zoom)
-        .with_feature_with_state(&eval_cases[0].feature, &eval_cases[0].feature_state);
+        .with_feature_and_state(&eval_cases[0].feature, &eval_cases[0].feature_state);
     for (name, expr, spec, expected) in cases {
         let compiled = compile_expression(expr, spec, None).unwrap();
         let actual = wire::encode(&compiled.try_evaluate(&ctx).unwrap());

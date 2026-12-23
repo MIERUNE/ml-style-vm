@@ -321,19 +321,19 @@ impl<'a> EvalContext<'a> {
     }
 
     /// Replace both inputs together when iterating over features with individual state.
-    pub fn set_feature_with_state(&mut self, feature: &'a Feature, state: &'a Object) {
+    pub fn set_feature_and_state(&mut self, feature: &'a Feature, state: &'a Object) {
         self.set_feature(feature);
         self.feature_state = Some(state);
     }
 
     /// Select a feature and its state together.
-    pub fn with_feature_with_state(mut self, feature: &'a Feature, state: &'a Object) -> Self {
-        self.set_feature_with_state(feature, state);
+    pub fn with_feature_and_state(mut self, feature: &'a Feature, state: &'a Object) -> Self {
+        self.set_feature_and_state(feature, state);
         self
     }
 
     /// Select a feature, clearing any previous feature state.
-    /// Use [`Self::with_feature_with_state`] to supply both inputs together.
+    /// Use [`Self::with_feature_and_state`] to supply both inputs together.
     pub fn with_feature(mut self, feature: &'a Feature) -> Self {
         self.set_feature(feature);
         self
@@ -430,7 +430,7 @@ fn switching_to_filter_input_clears_the_previous_feature_and_state() {
     let feature = Feature::default().with_id(Value::Number(7.)).with_geometry_type(GeometryType::Point);
     let state = Object::default();
     let props = Properties::default();
-    let mut ctx = EvalContext::default().with_feature_with_state(&feature, &state);
+    let mut ctx = EvalContext::default().with_feature_and_state(&feature, &state);
     assert_eq!(ctx.feature_id().and_then(PropertyRef::as_f64), Some(7.));
     ctx.set_input(ScanInput::Filter(&props, GeometryType::LineString));
     assert!(ctx.feature().is_none() && ctx.feature_state().is_none() && ctx.feature_id().is_none());
@@ -454,7 +454,7 @@ mod tests {
         let feature = Feature::default().with_id(Value::Number(5.)).with_geometry_type(GeometryType::Polygon);
         let props = Properties::default();
         let state = Object::default();
-        let mut ctx = EvalContext::default().with_feature_with_state(&feature, &state);
+        let mut ctx = EvalContext::default().with_feature_and_state(&feature, &state);
         ctx.set_feature_parts(FeatureParts {
             properties: &props,
             id: Some(PropertyRef::Number(9.)),

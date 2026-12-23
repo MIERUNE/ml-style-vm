@@ -14,7 +14,7 @@ pub extern "C" fn run(len: usize, offset: usize, warmup: i32, rounds: i32) {
     let mut input = vec![0; len];
     // SAFETY: the host writes the concatenated style and tile to exactly len bytes.
     unsafe { read(input.as_mut_ptr(), len) };
-    let style = Style::parse_lenient(serde_json::from_slice(&input[..offset]).unwrap());
+    let style = Style::parse_lenient(serde_json::from_slice::<serde_json::Value>(&input[..offset]).unwrap());
     let tile = mvt::Input::decode(&input[offset..], "openmaptiles".into(), 14.);
     compare::<1>(&style, &tile, warmup, rounds);
     compare::<2>(&style, &tile, warmup, rounds);

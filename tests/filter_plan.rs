@@ -562,7 +562,7 @@ fn feature_state_survives_the_combined_builder() {
     let Value::Object(state) = Value::from_json(&json!({"hover": true})) else { unreachable!() };
     let read = compile_expression(&json!(["feature-state", "hover"]), &json!({"type": "boolean"}), None).unwrap();
     let get = compile_expression(&json!(["get", "k"]), &json!({"type": "number"}), None).unwrap();
-    let ctx = EvalContext::default().with_feature_with_state(&f, &state);
+    let ctx = EvalContext::default().with_feature_and_state(&f, &state);
     assert!(matches!(read.evaluate(&ctx), Value::Bool(true)));
     assert!(matches!(get.evaluate(&ctx), Value::Number(n) if n == 1.));
     // Selecting another feature clears the previous feature's state.

@@ -521,11 +521,6 @@ impl LayerEditor {
         self.layers.get(self.layer_index(id)?)
     }
 
-    /// Alias for [`Self::layer_index`].
-    pub fn index_of(&self, id: &str) -> Option<usize> {
-        self.layer_index(id)
-    }
-
     /// Set a single paint property using a typed [`Paint`] key or JSON property name.
     /// Pass `serde_json::Value::Null` to restore the default.
     pub fn set_paint_property<'a>(
@@ -554,7 +549,7 @@ impl LayerEditor {
     }
 
     /// Replace both zoom bounds. `None` removes the corresponding bound (see [`LayerEdit::ZoomRange`]).
-    pub fn set_layer_zoom_range(
+    pub fn set_zoom_range(
         &mut self,
         id: &str,
         min: Option<f64>,

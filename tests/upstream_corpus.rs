@@ -408,7 +408,7 @@ impl OracleInputs {
         for zoom in ZOOMS {
             let env = Environment::at_zoom(zoom).with_available_images(&self.images);
             for feature in &self.features {
-                let mut ctx = env.context().with_feature_with_state(feature, &self.state);
+                let mut ctx = env.context().with_feature_and_state(feature, &self.state);
                 ctx.canonical = Some(TILE);
                 out.push(serialize_value(&prop.evaluate(&ctx), c.name, &self.images));
                 raw.push(match prop.try_evaluate(&ctx) {

@@ -202,7 +202,7 @@ fn replacing_features_never_reuses_the_previous_state() {
     let state = ml_style_vm::Object::from_iter([("x".into(), Value::Number(12.))]);
     let filters = filters([json!(["==", ["feature-state", "x"], 12])]);
     let plan = FilterPlan::new(&filters);
-    let mut ctx = EvalContext::at_zoom(8.).with_feature_with_state(&first, &state);
+    let mut ctx = EvalContext::at_zoom(8.).with_feature_and_state(&first, &state);
     let mut scan = plan.scan(ctx.environment());
     let mut out = [false];
     scan.evaluate_with_state(&first, &state, &mut out);
@@ -214,7 +214,7 @@ fn replacing_features_never_reuses_the_previous_state() {
     assert!(ctx.feature_state().is_none());
     scan.evaluate(&second, &mut out);
     assert!(!out[0]);
-    ctx.set_feature_with_state(&first, &state);
+    ctx.set_feature_and_state(&first, &state);
     scan.evaluate_with_state(&first, &state, &mut out);
     assert!(out[0]);
     let mut ctx = ctx.with_feature(&second);
