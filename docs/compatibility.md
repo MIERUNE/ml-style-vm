@@ -2,7 +2,7 @@
 
 The [Style Specification v8](../reference/v8.json) defines property types and
 expression semantics. For cases it leaves open, we use the
-[Style Spec implementation and fixtures](https://github.com/maplibre/maplibre-style-spec/tree/825d7121b0540ab97ce2161d3b459b8a6c1bf7fb).
+[Style Spec implementation and fixtures](https://github.com/maplibre/maplibre-style-spec/tree/fc5c84c8a11357985d7be1004a894d9fc816c6ba).
 Native SDK behavior can differ and is outside the 0.1 compatibility target.
 
 ## Reference versions

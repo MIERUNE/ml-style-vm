@@ -1,5 +1,5 @@
 {
-  "version": "27.6.0",
+  "version": "27.7.0",
   "cases": [
     {"name":"same_layout_and_filter_share_group","layers":[{"id":"a","type":"line","source":"s","source-layer":"roads","filter":["==","class","road"],"layout":{"line-cap":"round"},"paint":{"line-color":"red"}},{"id":"b","type":"line","source":"s","source-layer":"roads","filter":["==","class","road"],"layout":{"line-cap":"round"},"paint":{"line-color":"blue"}}],"groups":[["a","b"]]},
     {"name":"ref_inherits_layout_filter_and_zoom_bounds","layers":[{"id":"parent","type":"line","source":"s","source-layer":"roads","minzoom":5,"maxzoom":14,"filter":["==","class","primary"],"layout":{"line-join":"round"},"paint":{"line-width":4}},{"id":"child","ref":"parent","paint":{"line-width":2}},{"id":"same_explicit","type":"line","source":"s","source-layer":"roads","minzoom":5,"maxzoom":14,"filter":["==","class","primary"],"layout":{"line-join":"round"},"paint":{"line-width":1}}],"groups":[["parent","child","same_explicit"]]},

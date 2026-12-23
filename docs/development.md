@@ -432,7 +432,7 @@ comparison rewrites must be reflected in both places.
 
 ## Updating the Style Spec
 
-The fixtures and [`reference/v8.json`](../reference/v8.json) (unmodified) come from [MapLibre Style Spec](https://github.com/maplibre/maplibre-style-spec/tree/825d7121b0540ab97ce2161d3b459b8a6c1bf7fb) at the same commit. See [the upstream license](../LICENSE). A normal build needs only Rust.
+The fixtures and [`reference/v8.json`](../reference/v8.json) (unmodified) come from [MapLibre Style Spec](https://github.com/maplibre/maplibre-style-spec/tree/fc5c84c8a11357985d7be1004a894d9fc816c6ba) at the same commit. See [the upstream license](../LICENSE). A normal build needs only Rust.
 
 The **Refresh Style Spec** workflow checks the npm latest release daily at 04:23 UTC
 and on manual runs from main. It uses the release's gitHead for the upstream
