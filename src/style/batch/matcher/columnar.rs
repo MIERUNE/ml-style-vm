@@ -267,6 +267,10 @@ impl Columnar {
     ) -> bool {
         let Batch { table, values, slot, codes, m, scan, features, parts, indices } = batch;
         let values = *values;
+        // Count a persisted group only on its first use in this scan. Further
+        // uses, including the consecutive-key fast path, are local hits.
+        #[cfg(feature = "internal-filter-profile")]
+        let (initial, mut seen) = (rows.len(), crate::hash::HashSet::default());
         let mut last = None;
         for (i, f) in features.iter().enumerate() {
             let (properties, kind) = parts(f);
@@ -313,12 +317,22 @@ impl Columnar {
                 rows.insert(key, range);
                 range
             };
+            #[cfg(feature = "internal-filter-profile")]
+            seen.insert(key);
             last = Some((key, (start, end)));
             for &slot in &warm.slots[start as usize..end as usize] {
                 indices[slot as usize].push(i);
             }
         }
 
+        // A fallback discards partial matches and replays the whole input.
+        #[cfg(feature = "internal-filter-profile")]
+        crate::filter_profile::update(|p| {
+            let misses = rows.len() - initial;
+            p.grouped_misses += misses;
+            p.tile_hits += seen.len() - misses;
+            p.grouped_hits += features.len() - seen.len();
+        });
         true
     }
 }
