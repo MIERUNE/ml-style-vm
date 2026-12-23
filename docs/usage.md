@@ -1046,7 +1046,9 @@ assert!(editor.layers()[0].paint_properties().declared(Paint::LineWidth).is_none
 assert_eq!(editor.layers()[0].paint(Paint::LineWidth).evaluate(&ctx).as_f64(), Some(1.));
 
 let moved = editor.move_layer("labels", Some("roads"))?;
-assert_eq!(moved.previous_indices, [1, 0]);
+assert!(moved.order_changed());
+assert_eq!(moved.previous_index(0), Some(1));
+assert_eq!(moved.previous_index(1), Some(0));
 assert_eq!(editor.layer_index("labels"), Some(0));
 assert!(moved.edited.is_empty());
 
@@ -1089,13 +1091,7 @@ changes returns empty lists.
 | `affected` | Edited layers and peers whose layout or zoom group may have changed. A paint-only edit adds no peers on its own. |
 | `filter_edited`, `layout_edited`, `paint_edited`, `zoom_edited` | Layers with changes to that part of the final revision. |
 
-These lists use final drawing order. Move a layer before an anchor ID or pass
-`None` to move it to the top. A move can change group leaders without
-recompiling any layers. For each valid final index `i`, use
-`changes.previous_index(i)` to locate the layer's previous resources.
-`previous_indices` is empty when the final order is unchanged. A layout
-group's first index can move even when the group's contents stay the same.
-Keep its cache identity separate from that index.
+These lists use final drawing order. Move a layer before an anchor ID or pass `None` to move it to the top. A move can change group leaders without recompiling any layers. Use `changes.order_changed()` to detect a change to layer identities or their order, including removal of the last layer. For each valid final index `i`, `changes.previous_index(i)` locates the previous resources. A layout group's first index can move even when its contents stay the same. Keep its cache identity separate from that index.
 
 Insert a complete declaration before an existing ID or pass `None` to append it. Stage the source in the host and use `LayerEdit::add_source` to register just its type and line metrics flag. The edit borrows the ID only. It returns `None` for unsupported source types. Publish the staged source after the batch succeeds. The editor checks the final set of sources even when the layer appears first. A source cannot be removed while a layer uses it. For new inherited layers or changes to existing source options use a retained `StyleCompiler`.
 
@@ -1116,12 +1112,15 @@ let mounted = editor.apply_edits([
 assert_eq!(mounted.inserted, [0]);
 assert_eq!(mounted.previous_index(0), None);
 let unmounted = editor.apply_edits([
-    LayerEdit::RemoveSource { id: "tool" },
+    LayerEdit::remove_source("tool"),
     LayerEdit::remove_layer("dot"),
 ])?;
+assert!(unmounted.order_changed());
 assert_eq!(unmounted.removed, [0]);
 # Ok::<(), ml_style_vm::Errors<ml_style_vm::style::Diagnostic>>(())
 ```
+
+When migrating from a development snapshot, replace `AddGeoJsonSource` with `LayerEdit::add_source(id, &source)`. The edit stores `source::SourceMetadata`, with `line_metrics` only on GeoJSON. Replace `RemoveGeoJsonSource` with `LayerEdit::remove_source(id)`. Removal accepts any source type. If an operation must target GeoJSON, check its type in the host before staging removal.
 
 `removed` uses previous positions and `inserted` uses final positions.
 A removed and re-added name appears in both lists and has no predecessor.

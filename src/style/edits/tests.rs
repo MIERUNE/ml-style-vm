@@ -152,7 +152,9 @@ fn moving_layers_keeps_programs_and_recomputes_both_leaders() {
             LayerEdit::move_layer("other", None),
         ])
         .unwrap();
-    assert_eq!(changes.previous_indices, [0, 3, 1, 5, 4, 2]);
+    assert!(changes.order_changed());
+    let order = [0, 3, 1, 5, 4, 2];
+    assert_eq!(order.map(Some), core::array::from_fn(|i| changes.previous_index(i)));
     assert_eq!(changes.affected, [1, 2, 3, 4]);
     assert!(changes.edited.is_empty());
     for (i, layer) in editor.layers().iter().enumerate() {
@@ -162,7 +164,7 @@ fn moving_layers_keeps_programs_and_recomputes_both_leaders() {
     }
     compare(&old, &doc);
     let base = doc["layers"].take();
-    doc["layers"] = J::Array(changes.previous_indices.iter().map(|&i| base[i].clone()).collect());
+    doc["layers"] = J::Array(order.iter().map(|&i| base[i].clone()).collect());
     compare(&editor, &doc);
     // A later split must find the relocated members, including the old leader.
     editor.set_filter("b", false).unwrap();
@@ -228,7 +230,7 @@ fn every_single_move_matches_fresh_groups() {
             let moved = layers.remove(from);
             layers.insert(to - usize::from(from < to), moved);
             let delta = editor.move_layer(id, anchor).unwrap();
-            assert_eq!(delta.previous_indices.is_empty(), doc == expected);
+            assert_eq!(delta.order_changed(), doc != expected);
             compare(&editor, &expected);
         }
     }
@@ -841,6 +843,37 @@ fn typed_keys_literal_values_and_layer_lookup_ergonomics() {
     assert_eq!(editor.layer("roads").unwrap().min_zoom(), f64::NEG_INFINITY);
 }
 
+fn add_geojson(id: &str, line_metrics: bool) -> LayerEdit<'_> {
+    let source = Source::parse(id, json!({"type":"geojson","data":"points.json","lineMetrics":line_metrics})).unwrap();
+    LayerEdit::add_source(id, &source).unwrap()
+}
+
+#[test]
+fn order_changed_compares_final_layer_identities() {
+    let mut editor = LayerEditor::new(&json!({"layers":[
+        {"id":"a","type":"background"},{"id":"b","type":"background"}
+    ]}))
+    .unwrap();
+    let changes = editor
+        .apply_edits([
+            LayerEdit::move_layer("a", None),
+            LayerEdit::move_layer("a", Some("b")),
+            LayerEdit::paint("a", "background-color", "green"),
+        ])
+        .unwrap();
+    assert!(!changes.order_changed());
+    assert_eq!(changes.previous_index(0), Some(0));
+    let changes = editor
+        .apply_edits([
+            LayerEdit::remove_layer("a"),
+            LayerEdit::add_layer(json!({"id":"a","type":"background"}), Some("b")),
+        ])
+        .unwrap();
+    assert!(changes.order_changed());
+    assert_eq!(changes.previous_index(0), None);
+    assert_eq!(changes.previous_index(1), Some(1));
+}
+
 #[test]
 fn membership_uses_final_sources_and_defaults_and_tracks_replacements() {
     let mut doc = json!({"version":8,"sources":{},"layers":[{"id":"base","type":"background"}]});
@@ -854,10 +887,11 @@ fn membership_uses_final_sources_and_defaults_and_tracks_replacements() {
             LayerEdit::add_layer(json!({"id":"gone","type":"background"}), Some("dot")),
             LayerEdit::paint("dot", "circle-color", "red"),
             LayerEdit::remove_layer("gone"),
-            LayerEdit::AddGeoJsonSource { id: "local", line_metrics: false },
+            add_geojson("local", false),
             LayerEdit::set_state_default("size", 9),
         ])
         .unwrap();
+    assert!(delta.order_changed());
     assert_eq!(delta.inserted, [0]);
     assert_eq!(delta.added_sources, ["local"]);
     assert_eq!(delta.previous_index(0), None);
@@ -868,7 +902,7 @@ fn membership_uses_final_sources_and_defaults_and_tracks_replacements() {
     doc["sources"]["local"] = json!({"type":"geojson","data":{"type":"FeatureCollection","features":[]}});
     doc["state"]["size"] = json!({"default":9});
     compare(&editor, &doc);
-    assert!(editor.apply_edits([LayerEdit::RemoveGeoJsonSource { id: "local" }]).is_err());
+    assert!(editor.apply_edits([LayerEdit::remove_source("local")]).is_err());
     let delta = editor
         .apply_edits([
             LayerEdit::paint("dot", "circle-color", "blue"),
@@ -887,12 +921,13 @@ fn membership_uses_final_sources_and_defaults_and_tracks_replacements() {
     compare(&editor, &doc);
     let delta = editor
         .apply_edits([
-            LayerEdit::RemoveGeoJsonSource { id: "local" },
+            LayerEdit::remove_source("local"),
             LayerEdit::remove_layer("dot"),
             LayerEdit::remove_layer("base"),
             LayerEdit::remove_state_declaration("size"),
         ])
         .unwrap();
+    assert!(delta.order_changed());
     assert_eq!(delta.removed, [0, 1]);
     assert_eq!(delta.removed_sources, ["local"]);
     assert!(
@@ -927,7 +962,7 @@ fn insert_validation_matches_full_document_and_rolls_back_all_operations() {
             .apply_edits([
                 LayerEdit::set_state_default("k", true),
                 LayerEdit::remove_layer("base"),
-                LayerEdit::AddGeoJsonSource { id: "temp", line_metrics: false },
+                add_geojson("temp", false),
                 LayerEdit::add_layer(bad.clone(), None),
             ])
             .unwrap_err();
@@ -1001,12 +1036,13 @@ fn source_metadata_tracks_generations_without_retaining_payloads() {
     assert!(editor.sources["g"].get("data").is_none());
     let changes = editor
         .apply_edits([
-            LayerEdit::AddGeoJsonSource { id: "temp", line_metrics: false },
-            LayerEdit::RemoveGeoJsonSource { id: "temp" },
-            LayerEdit::RemoveGeoJsonSource { id: "g" },
-            LayerEdit::AddGeoJsonSource { id: "g", line_metrics: true },
+            add_geojson("temp", false),
+            LayerEdit::remove_source("temp"),
+            LayerEdit::remove_source("g"),
+            add_geojson("g", true),
         ])
         .unwrap();
+    assert!(!changes.order_changed());
     assert_eq!(changes.added_sources, ["g"]);
     assert_eq!(changes.removed_sources, ["g"]);
     assert!(editor.sources["g"]["lineMetrics"] == true);
@@ -1016,16 +1052,17 @@ fn source_metadata_tracks_generations_without_retaining_payloads() {
 fn source_membership_validates_the_final_graph_and_rolls_back() {
     let base = json!({"version":8,"sources":{},"layers":[]});
     let mut editor = LayerEditor::new(&base).unwrap();
-    let add = |source_type| LayerEdit::AddSource { id: "tiles", source_type, line_metrics: false };
-    let remove = || LayerEdit::RemoveSource { id: "tiles" };
+    let add = |kind: &str| {
+        let source = Source::parse("tiles", json!({"type":kind,"tiles":["test://tile"]})).unwrap();
+        LayerEdit::add_source("tiles", &source).unwrap()
+    };
+    let remove = || LayerEdit::remove_source("tiles");
     let roads = json!({"id":"roads","source":"tiles","source-layer":"road","type":"line"});
-    assert!(editor.apply_edits([add("unknown")]).is_err());
     assert!(editor.apply_edits([add("vector"), add("raster")]).is_err());
     let delta = editor.apply_edits([LayerEdit::add_layer(roads.clone(), None), add("vector")]).unwrap();
     assert_eq!(delta.added_sources, ["tiles"]);
     assert!(editor.apply_edits([remove()]).is_err());
     assert!(editor.apply_edits([remove(), add("raster")]).is_err());
-    assert!(editor.apply_edits([LayerEdit::RemoveGeoJsonSource { id: "tiles" }]).is_err());
     compare(
         &editor,
         &json!({"version":8,"sources":{"tiles":{"type":"vector","tiles":["test://tile"]}},"layers":[roads]}),

@@ -9,8 +9,9 @@ repository = "https://github.com/MIERUNE/ml-style-vm"
 keywords = ["maplibre", "gis", "cartography", "map", "wasm"]
 categories = ["science::geo", "wasm", "no-std"]
 include = [
-    "/src/**", "/reference/*.json", "/README.md", "/CHANGELOG.md", "/LICENSE", "/docs/**",
-    "/examples/**/*.rs", "/tests/**", "/benches/**/*.rs",
+    "/src/**", "/reference/*.json", "/README.md", "/CHANGELOG.md", "/LICENSE",
+    "/docs/*.md", "/docs/examples/**", "/examples/*.rs", "/benches/**/*.rs",
+    "/examples/paint_columns/*.rs", "/tests/compatibility/filter-syntax.json", "/tests/support/allocations.rs",
 ]
 
 # Keep the CLI's path dependency in the same lockfile when release-plz bumps the library.
