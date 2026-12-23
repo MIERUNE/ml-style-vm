@@ -979,10 +979,15 @@ For a standalone expression, inspect `Expression::feature_state_keys()`.
 
 ### Apply a batch of layer edits
 
+Use `style::LayerEditor` for changes to paint, layout, filters, zoom bounds
+and drawing order on a fixed set of layers. For changes to layer IDs,
+source bindings or root defaults, [compile the next revision](#compile-successive-revisions).
+
 `LayerEditor::new` needs a `layers` array, unique string IDs and a type
 or valid direct reference for each layer. It uses the same fallbacks as
 [`CompiledLayers::compile`](#diagnose-layer-expressions). To check the entire
 input, [validate the document](#validate-a-style-document) first.
+
 Source data, including inline GeoJSON, stays with the host.
 
 The editor resolves legacy `ref` inheritance once at initialization. Editing
@@ -995,8 +1000,8 @@ programs. If the declarations cannot be edited, the document is still
 available and the editor is `None`. Later edits affect the editor's
 revision. Look up a layer with `editor.layer(id)` or `editor.layer_index(id)`.
 
-For one edit, call `set_paint_property`, `set_layout_property`, `set_filter` or
-`set_layer_zoom_range`. The property setters and `LayerEdit` constructors take
+For one edit, call `move_layer`, `set_paint_property`, `set_layout_property`,
+`set_filter` or `set_layer_zoom_range`. The property setters and `LayerEdit` constructors take
 a typed key or its JSON name. Pass literals directly and use `json!` for expressions.
 Each call returns the same `LayerChanges` as a one-item batch.
 
@@ -1036,6 +1041,11 @@ assert_eq!(editor.layers()[0].paint(Paint::LineWidth).evaluate(&ctx).as_f64(), S
 editor.set_paint_property("roads", Paint::LineWidth, json!(null))?;
 assert!(editor.layers()[0].paint_properties().declared(Paint::LineWidth).is_none());
 assert_eq!(editor.layers()[0].paint(Paint::LineWidth).evaluate(&ctx).as_f64(), Some(1.));
+
+let moved = editor.move_layer("labels", Some("roads"))?;
+assert_eq!(moved.previous_indices, [1, 0]);
+assert_eq!(editor.layer_index("labels"), Some(0));
+assert!(moved.edited.is_empty());
 # Ok::<(), ml_style_vm::Errors<ml_style_vm::style::Diagnostic>>(())
 ```
 
@@ -1057,6 +1067,14 @@ changes returns empty lists.
 | `edited` | Layers whose declarations changed. Each is recompiled once per batch. |
 | `affected` | Edited layers and peers whose layout or zoom group may have changed. A paint-only edit adds no peers on its own. |
 | `filter_edited`, `layout_edited`, `paint_edited`, `zoom_edited` | Layers with changes to that part of the final revision. |
+
+These lists use final drawing order. Move a layer before an anchor ID or pass
+`None` to move it to the top. A move can change group leaders without
+recompiling any layers. For each valid final index `i`, use
+`changes.previous_index(i)` to locate the layer's previous resources.
+`previous_indices` is empty when the final order is unchanged. A layout
+group's first index can move even when the group's contents stay the same.
+Keep its cache identity separate from that index.
 
 Pass the edited indices for which `changes.is_paint_only(i)` is false to
 `editor.layers().filter_groups_for_layers(&indices)`. Replace every returned

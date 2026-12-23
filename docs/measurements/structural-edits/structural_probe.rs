@@ -77,6 +77,25 @@ fn main() {
         let _ = std::hint::black_box(compiler.compile(if flip { &moved } else { &base }));
     });
     let layers = base["layers"].as_array().unwrap();
+    let mut editor = LayerEditor::new(&base).unwrap();
+    let id = layers[5]["id"].as_str().unwrap();
+    let forward = layers[count - 5]["id"].as_str().unwrap();
+    let back = layers[6]["id"].as_str().unwrap();
+    for (anchor, target) in [(forward, &moved), (back, &base)] {
+        editor.move_layer(id, Some(anchor)).unwrap();
+        let reference = LayerEditor::new(target).unwrap();
+        for (a, b) in editor.layers().iter().zip(reference.layers().iter()) {
+            assert_eq!(a.id(), b.id());
+            assert_eq!(a.layout_group_index(), b.layout_group_index());
+            assert_eq!(a.layout_zoom_group_index(), b.layout_zoom_group_index());
+        }
+    }
+    let mut flip = false;
+    let move_edit = time(|| {
+        flip = !flip;
+        let anchor = if flip { forward } else { back };
+        std::hint::black_box(editor.move_layer(id, Some(anchor)).unwrap());
+    });
     let copy = layers.clone();
     let compare = time(|| {
         std::hint::black_box(layers.iter().zip(&copy).filter(|(a, b)| a == b).count());
@@ -94,6 +113,7 @@ fn main() {
     println!("retained, same document: {same:.0}");
     println!("retained, add or remove one overlay layer and source: {toggle:.0}");
     println!("retained, move one layer: {reorder:.0}");
+    println!("LayerEditor, move one layer: {move_edit:.2}");
     println!("serde_json equality of every layer: {compare:.0}");
     println!("LayerEditor, one paint edit on the overlay layer: {edit:.0}");
 }

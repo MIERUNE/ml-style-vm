@@ -18,6 +18,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use serde_json::Value as J;
 
+mod order;
 #[cfg(test)]
 mod tests;
 
@@ -66,6 +67,14 @@ pub enum LayerEdit<'a> {
         /// Exclusive maximum zoom in `0..=24`. Use `None` to remove this bound.
         max: Option<f64>,
     },
+    /// Move an existing layer before another layer, or to the top.
+    /// Moving a layer before itself leaves it in place.
+    MoveLayer {
+        /// ID of the layer to move.
+        id: &'a str,
+        /// Anchor ID in the current batch order. `None` appends the layer.
+        before: Option<&'a str>,
+    },
 }
 
 fn resolve_property<'a, K: Key>(property: impl PropertyName<'a, K>) -> &'a str {
@@ -104,12 +113,20 @@ impl<'a> LayerEdit<'a> {
     pub fn zoom_range(id: &'a str, min: Option<f64>, max: Option<f64>) -> Self {
         Self::ZoomRange { id, min, max }
     }
+
+    /// Move a layer without recompiling its declarations.
+    pub fn move_layer(id: &'a str, before: Option<&'a str>) -> Self {
+        Self::MoveLayer { id, before }
+    }
 }
 
-/// Indices into [`LayerEditor::layers`] in original drawing order, without duplicates.
+/// Change lists contain unique indices in final drawing order.
 #[derive(Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct LayerChanges {
+    /// Previous index for each final position, or empty when the order did not change.
+    /// A pure move changes no declaration. It can still change group leaders.
+    pub previous_indices: Vec<usize>,
     /// Declarations that changed and were recompiled.
     pub edited: Vec<usize>,
     /// Edited layers and any peers whose layout or zoom group may have changed.
@@ -130,6 +147,11 @@ pub struct LayerChanges {
 }
 
 impl LayerChanges {
+    /// Map a valid final layer index to its position before the batch.
+    pub fn previous_index(&self, index: usize) -> Option<usize> {
+        if self.previous_indices.is_empty() { Some(index) } else { self.previous_indices.get(index).copied() }
+    }
+
     /// Whether `index` had only paint changes (no filter, layout or zoom range edits).
     pub fn is_paint_only(&self, index: usize) -> bool {
         self.paint_edited.binary_search(&index).is_ok()
@@ -137,11 +159,6 @@ impl LayerChanges {
             && self.layout_edited.binary_search(&index).is_err()
             && self.zoom_edited.binary_search(&index).is_err()
     }
-}
-
-struct Context {
-    ids: HashMap<String, usize>,
-    compiler: LayerCompiler<'static>,
 }
 
 #[derive(Clone)]
@@ -202,7 +219,7 @@ impl Definition {
     }
 }
 
-/// A compiled, fixed-order layer list with compact declarations for subsequent edits.
+/// A compiled, reorderable layer list with compact declarations for subsequent edits.
 /// Source data is never retained. Clones share programs and declarations until edited.
 /// Use [`StyleCompiler`] for document changes such as adding layers or changing state defaults.
 ///
@@ -225,7 +242,8 @@ impl Definition {
 /// ```
 #[derive(Clone)]
 pub struct LayerEditor {
-    context: Arc<Context>,
+    ids: Arc<HashMap<String, usize>>,
+    compiler: Arc<LayerCompiler<'static>>,
     definitions: Vec<Definition>,
     uncompiled: Vec<Uncompiled>,
     members: HashMap<u64, Vec<usize>>,
@@ -374,8 +392,15 @@ impl LayerEditor {
 
     fn finish(compiler: LayerCompiler<'_>, prepared: Prepared) -> Self {
         let (layers, uncompiled) = compiler.compile_for_editor();
-        let context = Arc::new(Context { ids: prepared.ids, compiler: compiler.into_edit_context() });
-        Self { context, definitions: prepared.definitions, uncompiled, members: prepared.members, layers, cache: None }
+        Self {
+            ids: Arc::new(prepared.ids),
+            compiler: Arc::new(compiler.into_edit_context()),
+            definitions: prepared.definitions,
+            uncompiled,
+            members: prepared.members,
+            layers,
+            cache: None,
+        }
     }
 
     /// Current programs and group indices. Rebuild derived filter groups after a change
@@ -386,7 +411,7 @@ impl LayerEditor {
 
     /// Index of the layer with the given ID in [`Self::layers`].
     pub fn layer_index(&self, id: &str) -> Option<usize> {
-        self.context.ids.get(id).copied()
+        self.ids.get(id).copied()
     }
 
     /// Borrow the compiled layer with the given ID.
@@ -436,6 +461,11 @@ impl LayerEditor {
         self.apply_edits([LayerEdit::zoom_range(id, min, max)])
     }
 
+    /// Move an existing layer immediately before an anchor or to the top with `None`.
+    pub fn move_layer(&mut self, id: &str, before: Option<&str>) -> Result<LayerChanges, Errors<Diagnostic>> {
+        self.apply_edits([LayerEdit::move_layer(id, before)])
+    }
+
     /// Apply operations in input order, validating and compiling each final declaration once.
     /// Later writes to the same field win. Invalid targets, properties or zoom bounds, or
     /// errors compiling the final layout, paint or filter, leave the entire revision unchanged.
@@ -445,20 +475,37 @@ impl LayerEditor {
         edits: impl IntoIterator<Item = LayerEdit<'a>>,
     ) -> Result<LayerChanges, Errors<Diagnostic>> {
         let batch = self.stage_edits(edits)?;
-        if batch.layers.is_empty() {
-            return Ok(LayerChanges::default());
+        let mut changes = if batch.layers.is_empty() {
+            batch.changes
+        } else {
+            let compiled = self.compile_batch(&batch)?;
+            self.commit_batch(batch, compiled)
+        };
+        if !changes.previous_indices.is_empty() {
+            self.reorder(&mut changes);
         }
-        let compiled = self.compile_batch(&batch)?;
-        Ok(self.commit_batch(batch, compiled))
+        Ok(changes)
     }
 
     fn stage_edits<'a>(&self, edits: impl IntoIterator<Item = LayerEdit<'a>>) -> Result<EditBatch, Errors<Diagnostic>> {
         let mut pending = BTreeMap::new();
+        // Keep declaration edits keyed by the original slot until validation succeeds.
+        let mut order = None;
         for edit in edits {
             let id = edit.id();
             let Some(i) = self.layer_index(id) else {
                 return Err(vec![error(DiagnosticCode::Structure, "layers", format!("Unknown layer {id:?}."))].into());
             };
+            if let LayerEdit::MoveLayer { before, .. } = edit {
+                let anchor = match before {
+                    None => self.layers.len(),
+                    Some(id) => self.layer_index(id).ok_or_else(|| {
+                        vec![error(DiagnosticCode::Structure, "layers", format!("Unknown anchor layer {id:?}."))]
+                    })?,
+                };
+                order.get_or_insert_with(|| order::Order::new(self.layers.len())).move_before(i, anchor);
+                continue;
+            }
             let layer = match pending.entry(i) {
                 Entry::Occupied(entry) => entry.into_mut(),
                 Entry::Vacant(entry) => {
@@ -470,6 +517,9 @@ impl LayerEditor {
         }
 
         let mut batch = EditBatch::default();
+        if let Some(order) = order {
+            batch.changes.previous_indices = order.into_indices();
+        }
         for (i, edit) in pending {
             batch.stage(i, &self.definitions[i], edit)?;
         }
@@ -499,7 +549,7 @@ impl LayerEditor {
         for (&i, StagedLayer { raw, edit }) in &batch.layers {
             let old = &self.layers[i];
             let (mut layer, failures) = if let Some((_, mark)) = edit {
-                let (layer, failures) = self.context.compiler.compile_edit(
+                let (layer, failures) = self.compiler.compile_edit(
                     raw,
                     old,
                     mark,
@@ -567,9 +617,11 @@ impl LayerEditor {
 impl LayerEdit<'_> {
     fn id(&self) -> &str {
         match self {
-            Self::Layout { id, .. } | Self::Paint { id, .. } | Self::Filter { id, .. } | Self::ZoomRange { id, .. } => {
-                id
-            }
+            Self::MoveLayer { id, .. }
+            | Self::Layout { id, .. }
+            | Self::Paint { id, .. }
+            | Self::Filter { id, .. }
+            | Self::ZoomRange { id, .. } => id,
         }
     }
 
@@ -598,6 +650,7 @@ impl LayerEdit<'_> {
             Ok(())
         };
         match self {
+            Self::MoveLayer { .. } => unreachable!("moves were staged separately"),
             Self::Layout { property, value, .. } => {
                 if layer.layout_properties().get(property).is_none() {
                     return Err(at(i, "layout", format!("Unknown layout property {property:?}.")));
