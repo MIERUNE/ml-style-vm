@@ -608,7 +608,7 @@ and shares the compiled expressions. It can be stored alongside the document
 or retained after the document is dropped.
 
 ```rust
-use ml_style_vm::{Feature, FeatureParts, GeometryType, Properties, PropertyRef, Value, style::{Style, Paint}};
+use ml_style_vm::{Feature, Properties, Value, style::{Style, Paint}};
 use serde_json::json;
 
 let doc = Style::parse(json!({"version": 8,
@@ -625,22 +625,7 @@ let feature = Feature::new(Properties::Object(
 let row = scan.evaluate(&feature);
 assert_eq!(row[0].as_f64(), Some(6.));
 assert_eq!(row[1].as_f64(), Some(0.8));
-
-let parts = FeatureParts::new(&feature.properties)
-    .with_geometry_type(GeometryType::Point)
-    .with_id(PropertyRef::Number(17.));
-assert_eq!(scan.evaluate_parts(parts)[0].as_f64(), Some(6.));
 ```
-
-For a compact tile row, borrow the same `Properties` passed to `FilterGroup::evaluate_many`
-and supply its geometry type and optional ID with `FeatureParts::new(..)`,
-`with_geometry_type` and `with_id`. A string ID can borrow a `&str` via
-`PropertyRef::from(name)`. Use
-`scan.evaluate_parts_with_state(parts, &state)` for per-feature state.
-Use the same input with `EvalContext::with_feature_parts` or
-`set_feature_parts` for individual expressions and properties. Switching
-inputs clears feature state. Attach it after selecting the new row.
-Coordinates still require a full `Feature`.
 
 Output order follows the request, including duplicate keys. Consume the returned
 slice before the next call. Keep one scan per worker. It shares identical scalar
@@ -1264,10 +1249,13 @@ name and JSON metadata. Use `center()`, `center_altitude()`, `zoom()`,
 `None` when the style omits that setting.
 
 `transition()` returns `None` for an absent section. An empty transition
-object gives a 300 ms duration and a 0 ms delay. `font_faces()` lists
-families in document order. A URL string becomes one face with an empty
-Unicode range list. Use `Style::into_parts()` to take ownership of these
-fields.
+object gives a 300 ms duration and a 0 ms delay. Per-property paint overrides
+such as `fill-color-transition` are exposed via `Layer::paint_transition` and
+`Layer::paint_transitions`, returning a `PaintTransition` whose omitted fields
+resolve against the style's root transition via `PaintTransition::resolve`.
+`font_faces()` lists families in document order. A URL string becomes one face
+with an empty Unicode range list. Use `Style::into_parts()` to take ownership of
+these fields.
 
 ## Cache compiled styles and expressions
 

@@ -406,16 +406,18 @@ fn compile_layer_as<'a>(
                 },
             )
         };
-    let paint = if let Some(prev) = previous.as_ref().filter(|p| p.touched.paint.is_empty() && !p.touched.rebind_paint)
-    {
-        errors.paint = prev.uncompiled.paint;
-        prev.old.data.paint.clone_map()
-    } else {
-        compile_properties::<Paint>(spec, state, layer.paint, &ty, programs, &mut |name, error| {
-            errors.paint = true;
-            report(Target::Paint(name), error);
-        })
-    };
+    let (paint, paint_transitions) =
+        if let Some(prev) = previous.as_ref().filter(|p| p.touched.paint.is_empty() && !p.touched.rebind_paint) {
+            errors.paint = prev.uncompiled.paint;
+            (prev.old.data.paint.clone_map(), prev.old.data.paint_transitions.clone())
+        } else {
+            let paint = compile_properties::<Paint>(spec, state, layer.paint, &ty, programs, &mut |name, error| {
+                errors.paint = true;
+                report(Target::Paint(name), error);
+            });
+            let paint_transitions = compile_paint_transitions(spec, layer.paint, &ty);
+            (paint, paint_transitions)
+        };
     let has_uncompiled_inputs = missing_reference || errors.filter || errors.layout || errors.paint;
     let needs_geometry = filter.as_ref().is_some_and(|f| f.needs_geometry())
         || layout.values().chain(paint.values()).any(PropertyValue::needs_geometry);
@@ -430,6 +432,7 @@ fn compile_layer_as<'a>(
             filter,
             layout,
             paint,
+            paint_transitions,
             needs_geometry,
             has_uncompiled_inputs,
         }),
@@ -437,6 +440,28 @@ fn compile_layer_as<'a>(
         layout_zoom_group_index: 0,
     };
     (compiled, errors)
+}
+
+fn compile_paint_transitions(
+    spec: Option<&J>,
+    paint: &J,
+    ty: &LayerType,
+) -> alloc::boxed::Box<[(String, super::PaintTransition)]> {
+    let Some(entries) = paint.as_object() else { return alloc::boxed::Box::default() };
+    let custom_props = spec.and_then(|s| s.get(format!("paint_{}", ty.name()))).and_then(J::as_object);
+    let mut out = Vec::new();
+    for (name, value) in entries {
+        let Some(base) = name.strip_suffix("-transition") else { continue };
+        let allowed = match spec {
+            Some(_) => custom_props.and_then(|p| p.get(base)).is_some_and(|p| p["transition"] == true),
+            None => super::validation::paint_transition(ty.name(), name),
+        };
+        if allowed && let Some(transition) = super::PaintTransition::parse(value) {
+            out.push((base.to_string(), transition));
+        }
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out.into_boxed_slice()
 }
 
 #[cfg(test)]

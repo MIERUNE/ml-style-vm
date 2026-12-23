@@ -566,12 +566,43 @@ impl Default for Transition {
 
 impl Transition {
     fn parse(value: &J) -> Option<Self> {
+        PaintTransition::parse(value).map(|t| t.resolve(None))
+    }
+
+    #[cfg(feature = "archive")]
+    fn is_valid(self) -> bool {
+        self.duration.is_finite() && self.duration >= 0.0 && self.delay.is_finite() && self.delay >= 0.0
+    }
+}
+
+/// Partial transition timing override declared on a layer paint property (`<property>-transition`).
+/// Missing fields inherit from the style's root [`Transition`] (or [`Transition::default`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[non_exhaustive]
+pub struct PaintTransition {
+    /// Override duration in milliseconds, if specified and valid (non-negative finite).
+    pub duration: Option<f64>,
+    /// Override delay in milliseconds, if specified and valid (non-negative finite).
+    pub delay: Option<f64>,
+}
+
+impl PaintTransition {
+    pub(super) fn parse(value: &J) -> Option<Self> {
         let obj = value.as_object()?;
-        let defaults = Self::default();
-        let non_neg = |key: &str, fallback: f64| {
-            obj.get(key).and_then(J::as_f64).filter(|n| n.is_finite() && *n >= 0.0).unwrap_or(fallback)
-        };
-        Some(Self { duration: non_neg("duration", defaults.duration), delay: non_neg("delay", defaults.delay) })
+        let non_neg = |key: &str| obj.get(key).and_then(J::as_f64).filter(|n| n.is_finite() && *n >= 0.0);
+        Some(Self { duration: non_neg("duration"), delay: non_neg("delay") })
+    }
+
+    /// Resolve missing fields against the style's root transition defaults
+    /// (falling back to [`Transition::default`] when `base` is `None`).
+    pub fn resolve(self, base: impl Into<Option<Transition>>) -> Transition {
+        let base = base.into().unwrap_or_default();
+        Transition { duration: self.duration.unwrap_or(base.duration), delay: self.delay.unwrap_or(base.delay) }
+    }
+
+    #[cfg(feature = "archive")]
+    fn is_valid(self) -> bool {
+        self.duration.is_none_or(|n| n.is_finite() && n >= 0.0) && self.delay.is_none_or(|n| n.is_finite() && n >= 0.0)
     }
 }
 
@@ -668,6 +699,7 @@ pub(crate) struct LayerData {
     pub(crate) filter: Option<Arc<Expression>>,
     pub(crate) layout: PropertyMap<Layout>,
     pub(crate) paint: PropertyMap<Paint>,
+    pub(crate) paint_transitions: alloc::boxed::Box<[(String, PaintTransition)]>,
     /// Whether evaluation requires the coordinates of the current feature.
     pub(crate) needs_geometry: bool,
     /// A filter or property failed to compile, or the layer type lacks a reference table.
@@ -719,6 +751,25 @@ impl Layer {
     /// Paint values and their declaration status.
     pub fn paint_properties(&self) -> &PropertyMap<Paint> {
         &self.data.paint
+    }
+
+    /// Partial transition override declared for a paint property (for example `Paint::FillColor`
+    /// for `fill-color-transition`), or `None` if absent or invalid.
+    pub fn paint_transition<'n>(&self, name: impl PropertyName<'n, Paint>) -> Option<PaintTransition> {
+        let key = match name.resolve() {
+            Ok(key) => key.name(),
+            Err(raw) => raw,
+        };
+        self.data
+            .paint_transitions
+            .binary_search_by(|(k, _)| k.as_str().cmp(key))
+            .ok()
+            .map(|i| self.data.paint_transitions[i].1)
+    }
+
+    /// Declared paint transition overrides on this layer, sorted by base paint property name.
+    pub fn paint_transitions(&self) -> impl ExactSizeIterator<Item = (&str, PaintTransition)> {
+        self.data.paint_transitions.iter().map(|(k, v)| (k.as_str(), *v))
     }
 
     /// Whether evaluation requires the coordinates of the current feature.
@@ -804,6 +855,7 @@ mod wire_schema {
     });
 
     record!(Transition { duration, delay });
+    record!(PaintTransition { duration, delay });
     record!(FontFace { url, unicode_range });
     record!(Sprite { id, url });
 
@@ -817,6 +869,7 @@ mod wire_schema {
         filter,
         layout,
         paint,
+        paint_transitions,
         needs_geometry,
         has_uncompiled_inputs
     });
@@ -834,13 +887,17 @@ mod wire_schema {
 
     impl Style {
         pub(crate) fn valid(&self) -> bool {
-            self.layers.iter().enumerate().all(|(i, l)| {
-                let ty = l.data.ty.index();
-                l.layout_group_index <= i
-                    && l.layout_zoom_group_index <= i
-                    && l.data.layout.valid(ty)
-                    && l.data.paint.valid(ty)
-            })
+            self.transition.is_none_or(Transition::is_valid)
+                && self.layers.iter().enumerate().all(|(i, l)| {
+                    let ty = l.data.ty.index();
+                    let transitions_valid = l.data.paint_transitions.iter().all(|(_, t)| t.is_valid())
+                        && l.data.paint_transitions.windows(2).all(|w| w[0].0 < w[1].0);
+                    l.layout_group_index <= i
+                        && l.layout_zoom_group_index <= i
+                        && l.data.layout.valid(ty)
+                        && l.data.paint.valid(ty)
+                        && transitions_valid
+                })
         }
     }
     impl Wire for CompiledLayers {

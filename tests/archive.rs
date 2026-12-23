@@ -283,6 +283,35 @@ fn root_metadata_survives_archive_restore() {
     assert_eq!(restored.font_faces(), doc.font_faces());
 }
 
+#[test]
+fn paint_transitions_survive_archive_restore() {
+    use ml_style_vm::style::Paint;
+    let doc = Style::parse(json!({
+        "version": 8,
+        "transition": {"duration": 500, "delay": 25},
+        "sources": {},
+        "layers": [{
+            "id": "sky",
+            "type": "background",
+            "paint": {
+                "background-color": "#112233",
+                "background-color-transition": {"duration": 200},
+                "background-opacity-transition": {"delay": 0}
+            }
+        }]
+    }))
+    .unwrap();
+    let restored = Style::from_archive(round_trip(doc.to_archive().unwrap())).unwrap();
+    let layer = &restored.layers()[0];
+    let color = layer.paint_transition(Paint::BackgroundColor).unwrap();
+    assert_eq!((color.duration, color.delay), (Some(200.0), None));
+    let resolved = color.resolve(restored.transition());
+    assert_eq!((resolved.duration, resolved.delay), (200.0, 25.0));
+    let opacity = layer.paint_transition(Paint::BackgroundOpacity).unwrap();
+    assert_eq!((opacity.duration, opacity.delay), (None, Some(0.0)));
+    assert_eq!(layer.paint_transitions().len(), 2);
+}
+
 fn put_leb128(out: &mut Vec<u8>, mut n: u64) {
     while n >= 128 {
         out.push((n as u8) | 128);
