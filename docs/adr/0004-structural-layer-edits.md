@@ -19,7 +19,7 @@ For unsupported changes, compile the complete document with a retained
 
 ## Prototype scope
 
-The prototype adds, removes and moves non-ref layers in the same transaction as property and state edits. The VM accepts source IDs, types and `lineMetrics`. The host owns payloads, URL resolution, tile requirements and promoted IDs. The session stages vector, raster, raster-dem and image sources alongside simple inline GeoJSON. Changes to existing source options still use full compilation.
+The prototype adds, removes and moves non-ref layers in the same transaction as property and state edits. The VM accepts source IDs, types and `lineMetrics`. The host owns payloads, URL resolution, tile requirements and promoted IDs. The session stages vector, raster, raster-dem, image and GeoJSON sources, including URL-backed data. It checks the new declaration in isolation and shares source construction with full style compilation. Changes to existing source options still use full compilation.
 
 Each surviving layer has a predecessor in the editor. Insertions and
 same-name replacements start a new generation. The renderer allocates
@@ -29,7 +29,7 @@ renderer compares required inputs and frees retired buckets, transitions
 and source state. Its ID maps contain only live groups. New vector consumers
 can widen the attributes required by the decoder and force a tile reload.
 
-For existing inline GeoJSON sources with unchanged options, the session can send changed features and removed IDs. This requires unique stable IDs, the same order among survivors and append-only insertions. Filtering, clustering, generated IDs, ambiguous IDs and reordering use whole-source replacement. The renderer stages both kinds of data changes before applying declaration edits. A data-only batch skips the layer editor. The session retains the latest complete capture per source for replay and keeps the previous frame's query results until presentation.
+For existing inline GeoJSON sources with unchanged options, the session can send changed features and removed IDs. This requires unique stable IDs, the same order among survivors and append-only insertions. Filtering, clustering, generated IDs, ambiguous IDs, reordering and dense changes use whole-source replacement. The [GeoJSON submission probe](../measurements/structural-edits/geojson-submit.md) compares wire size and frame latency. The renderer stages both kinds of data changes before applying declaration edits. A data-only batch skips the layer editor. The session retains the latest complete capture per source for replay and keeps the previous frame's query results until presentation.
 
 The [VM probe](../measurements/structural-edits/README.md) checks both move
 directions against a fresh compile. The [session probe](../measurements/structural-edits/session.md)
@@ -174,16 +174,7 @@ GeoJSON before registering its metadata, including when no layer is
 currently active. The session separately validates suspended declarations
 and preserves its missing-source diagnostics.
 
-For a change confined to existing GeoJSON `data`, the renderer stages
-`UpdateSourceData`. Retain the source configuration and reuse compiled
-filters and cluster expressions. Evaluate them on the new data as needed,
-rebuild the affected index, and invalidate that source's derived tiles,
-buckets and dependent placement. Accept late resource responses only for
-the current source and data generation, even when the URL repeats.
-Changing `promoteId`, `lineMetrics`, filters or cluster options takes the
-declaration path. Use full compilation for options the editor cannot
-validate and return. Track old and new feature identities when IDs are
-generated or promoted.
+For a change confined to existing GeoJSON `data`, stage either a feature update or a complete replacement. A feature update preserves the order of surviving rows and invalidates tiles touching either the old or new bounds. The session keeps the latest complete capture for replay. A replacement reuses source configuration, filters and cluster expressions, rebuilds the index and invalidates that source's derived tiles, buckets and dependent placement. Accept late resource responses only for the current source and data generation, even when the URL repeats.
 
 For the prototype an unchanged source ID, type and options preserve
 runtime state by feature ID, matching complete replacement. The new
@@ -251,10 +242,6 @@ still use complete replacement.
 
 ## Open questions
 
-- A GeoJSON source with `clusterProperties` compiles expressions into
-  `CompiledStyle::geojson`. The editor returns only `CompiledLayers` today.
-  Either expose compiled options for added sources from the editor, or
-  use full compilation for these sources until the editor supports them.
 - Which source replacements should keep feature state when the same textual
   IDs acquire different meanings? Match full session behavior for supported
   cases and fall back for ambiguous changes.
