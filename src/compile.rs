@@ -458,7 +458,7 @@ fn compile_with_default(
     let compiled = compiler::Program::build(&parsed, global_state.as_ref());
     let expression = Expression {
         zoom_programs: Default::default(),
-        label: if compiled.is_none() { compiler::label::Label::build(&parsed) } else { None },
+        label: if compiled.is_none() { compiler::label::Label::build(&parsed, global_state.as_ref()) } else { None },
         compiled,
         expr: parsed,
         dependencies,

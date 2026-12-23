@@ -270,6 +270,36 @@ impl Program {
         ramp.sample(zoom, self.eval_scalar(ctx, zoom, None, defaults)?)
     }
 
+    pub(super) fn eval_number(&self, ctx: &EvalContext, defaults: Option<&Object>) -> Option<f64> {
+        if ctx.input.is_none() && !self.inputs.uses_globals {
+            return None;
+        }
+        match self.eval_with(ctx, ctx.environment.globals.zoom, Palette::Direct, None, defaults)? {
+            Value::Number(x) => Some(x),
+            _ => None,
+        }
+    }
+
+    pub(super) fn eval_bool(&self, ctx: &EvalContext, defaults: Option<&Object>) -> Option<bool> {
+        if ctx.input.is_none() && !self.inputs.uses_globals {
+            return None;
+        }
+        match self.eval_with(ctx, ctx.environment.globals.zoom, Palette::Direct, None, defaults)? {
+            Value::Bool(b) => Some(b),
+            _ => None,
+        }
+    }
+
+    pub(super) fn eval_string(&self, ctx: &EvalContext, defaults: Option<&Object>) -> Option<Arc<str>> {
+        if ctx.input.is_none() && !self.inputs.uses_globals {
+            return None;
+        }
+        match self.eval_with(ctx, ctx.environment.globals.zoom, Palette::Direct, None, defaults)? {
+            Value::String(s) => Some(s),
+            _ => None,
+        }
+    }
+
     #[inline]
     fn eval_scalar(
         &self,
@@ -389,9 +419,6 @@ pub(super) fn dispatch_local(
     local: Option<&mut tile_inputs::BoundDictionary>,
     palette: Palette<'_>,
 ) -> Option<Value> {
-    if let Some(label) = &expression.label {
-        return dispatch_label(expression, label, ctx);
-    }
     dispatch_with(expression, ctx, ctx.environment.globals.zoom, expression.compiled.as_deref(), palette, local)
 }
 
@@ -414,36 +441,30 @@ pub(crate) fn refill_label(expression: &super::Expression, ctx: &EvalContext, pr
     true
 }
 
-// Keep label handling out of the Wasm dispatcher to reduce code size.
-#[cfg_attr(target_arch = "wasm32", inline(never))]
-fn dispatch_label(
-    #[cfg_attr(not(feature = "internal-verify-vm"), allow(unused_variables))] expression: &super::Expression,
+// Keep label handling out of the hot VM dispatch path and Wasm dispatcher.
+#[inline(never)]
+pub(super) fn dispatch_label(
+    expression: &super::Expression,
     label: &label::Label,
     ctx: &EvalContext,
-) -> Option<Value> {
+) -> Option<crate::expr::EvalResult> {
     count(2);
     #[cfg(feature = "internal-filter-profile")]
     crate::filter_profile::update(|p| p.label_calls += 1);
-    let props = ctx.properties()?;
-    let result = label.select(&expression.expr, props, ctx.globals().zoom).and_then(|leaf| match leaf {
-        label::Label::Image(parts) => {
-            let run = |ctx: &EvalContext| expression.with_bound_state(ctx, |ctx| label::NamePart::resolve(parts, ctx));
-            #[cfg(feature = "internal-verify-vm")]
-            {
-                let (actual, reference) = with_reference(expression, ctx, run)?;
-                assert!(same_value(&actual, &reference));
-                Some(actual)
-            }
-            #[cfg(not(feature = "internal-verify-vm"))]
-            run(ctx)
+    let defaults = expression.dynamic_defaults.as_deref();
+    let run = |ctx: &EvalContext| expression.with_bound_state(ctx, |ctx| label.eval(&expression.expr, ctx, defaults));
+    #[cfg(feature = "internal-verify-vm")]
+    let result = with_reference_result(expression, ctx, run).map(|(actual, reference)| {
+        match (&actual, &reference) {
+            (Ok(Value::Formatted(f)), Ok(ref_val)) => label::verify(f, ref_val.clone()),
+            (Ok(a), Ok(r)) => assert!(same_value(a, r), "{a:?} vs {r:?} {:?}", expression.expr),
+            (Err(a), Err(r)) => assert_eq!(a, r, "label error mismatch {:?}", expression.expr),
+            _ => panic!("label result mismatch: {actual:?} vs {reference:?} {:?}", expression.expr),
         }
-        _ => {
-            let formatted = leaf.evaluate(props)?;
-            #[cfg(feature = "internal-verify-vm")]
-            label::verify(&formatted, expression.eval_tree(ctx).unwrap());
-            Some(Value::Formatted(formatted))
-        }
+        actual
     });
+    #[cfg(not(feature = "internal-verify-vm"))]
+    let result = run(ctx);
     count(if result.is_some() { 3 } else { 4 });
     result
 }
@@ -481,11 +502,20 @@ pub(super) fn with_reference<T>(
     ctx: &EvalContext,
     run: impl FnOnce(&EvalContext) -> Option<T>,
 ) -> Option<(T, Value)> {
+    with_reference_result(expression, ctx, run).map(|(v, orig)| (v, orig.unwrap()))
+}
+
+#[cfg(feature = "internal-verify-vm")]
+fn with_reference_result<T>(
+    expression: &super::Expression,
+    ctx: &EvalContext,
+    run: impl FnOnce(&EvalContext) -> Option<T>,
+) -> Option<(T, crate::expr::EvalResult)> {
     let deps = expression.dependencies();
     let script = ctx.environment.supported_script.filter(|_| deps.contains(crate::Dependencies::SUPPORTED_SCRIPT));
     let image = ctx.environment.image_lookup.filter(|_| deps.contains(crate::Dependencies::AVAILABLE_IMAGES));
     if script.is_none() && image.is_none() {
-        return Some((run(ctx)?, expression.eval_tree(ctx).unwrap()));
+        return Some((run(ctx)?, expression.eval_tree(ctx)));
     }
     let observed = std::sync::Mutex::new(std::collections::VecDeque::new());
     let record = |kind, text: &str, ok| {
@@ -519,7 +549,7 @@ pub(super) fn with_reference<T>(
     if image.is_some() {
         tree_ctx.environment.image_lookup = Some(&replay_image);
     }
-    let orig = expression.eval_tree(&tree_ctx).unwrap();
+    let orig = expression.eval_tree(&tree_ctx);
     assert!(observed.lock().unwrap().is_empty(), "extra VM host query");
     Some((v, orig))
 }

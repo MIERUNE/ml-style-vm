@@ -437,6 +437,9 @@ impl Expression {
     }
 
     fn evaluate_raw(&self, ctx: &EvalContext) -> expr::EvalResult {
+        if let Some(label) = &self.label {
+            return compiler::dispatch_label(self, label, ctx).unwrap_or_else(|| self.eval_tree(ctx));
+        }
         // The compiled program already embeds bound globals. Only a tree
         // evaluation needs to overlay them on the caller's context.
         match compiler::dispatch(self, ctx) {

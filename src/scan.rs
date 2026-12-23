@@ -82,6 +82,10 @@ impl PreparedExpression<'_> {
                 local.map(|b| &mut b.specialized),
             )
         } else {
+            if let Some(label) = &self.expression.label {
+                return compiler::dispatch_label(self.expression, label, ctx)
+                    .unwrap_or_else(|| self.expression.eval_tree(ctx));
+            }
             let palette = spare.map_or(compiler::Palette::Direct, compiler::Palette::Reuse);
             compiler::dispatch_local(self.expression, ctx, local.map(|b| &mut b.original), palette)
         };
@@ -147,7 +151,14 @@ impl<'a> ExpressionScan<'a> {
                     return Ok(previous.clone());
                 }
                 *previous = Value::Null;
-                let Some(value) = compiler::dispatch(expr, ctx) else { return expr.eval_tree(ctx) };
+                let value = if let Some(label) = &expr.label {
+                    compiler::dispatch_label(expr, label, ctx).unwrap_or_else(|| expr.eval_tree(ctx))?
+                } else {
+                    match compiler::dispatch(expr, ctx) {
+                        Some(v) => v,
+                        None => expr.eval_tree(ctx)?,
+                    }
+                };
                 *previous = value.clone();
                 Ok(value)
             }
@@ -218,6 +229,9 @@ impl Expression {
         local: Option<&mut compiler::tile_inputs::BoundDictionary>,
         palette: compiler::Palette<'_>,
     ) -> Result<Value, RuntimeError> {
+        if let Some(label) = &self.label {
+            return compiler::dispatch_label(self, label, ctx).unwrap_or_else(|| self.eval_tree(ctx));
+        }
         compiler::dispatch_local(self, ctx, local, palette).map_or_else(|| self.eval_tree(ctx), Ok)
     }
 

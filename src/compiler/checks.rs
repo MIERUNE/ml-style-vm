@@ -1614,7 +1614,7 @@ fn compiled_image_names_match_the_tree() {
     ] {
         for f in [feature(data.clone()), object_feature(data)] {
             let ctx = EvalContext::new(&f).with_global_state(state.clone());
-            let got = dispatch(&expr, &ctx).unwrap();
+            let got = dispatch_label(&expr, expr.label.as_ref().unwrap(), &ctx).unwrap().unwrap();
             let expected = expr.eval_tree(&ctx).unwrap();
             assert!(same_value(&got, &expected), "{got:?} vs {expected:?}");
         }

@@ -394,7 +394,7 @@ impl<'a> EvalContext<'a> {
         self
     }
 
-    pub(super) fn has_image(&self, name: &str) -> bool {
+    pub(crate) fn has_image(&self, name: &str) -> bool {
         match self.environment.image_lookup {
             Some(lookup) => lookup(name),
             None => self.environment.available_images.is_some_and(|list| list.iter().any(|item| item == name)),
