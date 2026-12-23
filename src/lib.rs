@@ -126,6 +126,8 @@ pub mod internal_testing {
     #[cfg(feature = "internal-testing")]
     pub use crate::style::batch::matcher::{Matcher, MatcherError, MatcherScan};
     #[cfg(feature = "internal-testing")]
+    pub use crate::style::batch::matcher::columnar::MODE as COLUMNAR_MODE;
+    #[cfg(feature = "internal-testing")]
     pub use crate::style::batch::property::columns::{
         PaintColumn, PaintComponent, PaintMode, PaintScan, write_paint_columns, write_paint_rows,
     };

@@ -10,6 +10,7 @@ use crate::{
 };
 use alloc::{string::String, sync::Arc, vec, vec::Vec};
 
+pub mod columnar;
 mod group;
 pub use group::FilterGroup;
 
@@ -47,6 +48,7 @@ pub struct Matcher {
     classes: Option<FilterInputs>,
     remaining: Option<LayerPlan>,
     warm: Mutex<Option<TileCache>>,
+    columnar: Option<columnar::Columnar>,
 }
 
 /// Owned indices into the original input. Each list is in ascending feature order.
@@ -97,6 +99,7 @@ impl Matcher {
         let mut slots = Vec::new();
         let mut other = Vec::new();
         let mut row_count = 0;
+        let mut filtered = Vec::new();
         let mut allocate = || {
             let slot = row_count;
             row_count += 1;
@@ -107,6 +110,7 @@ impl Matcher {
                 rows.push(*all.get_or_insert_with(&mut allocate));
                 continue;
             };
+            filtered.push(l);
             let dependencies = filter.dependencies();
             if !supported(dependencies) {
                 return Err(MatcherError { layer, dependencies });
@@ -125,8 +129,9 @@ impl Matcher {
             rows.push(row);
         }
         let classes = class_inputs(&other);
+        let columnar = columnar::Columnar::new(&filtered, !other.is_empty());
         let remaining = (!other.is_empty()).then(|| LayerPlan::filters_only(other));
-        Ok(Self { rows: rows.into(), row_count, all, by_key, slots, classes, remaining, warm: Mutex::new(None) })
+        Ok(Self { rows: rows.into(), row_count, all, by_key, slots, classes, remaining, warm: Mutex::new(None), columnar })
     }
 
     // Return the length of the prefix dispatched with one dictionary. The
@@ -243,6 +248,12 @@ impl MatcherScan<'_> {
         let mut indices = vec![Vec::new(); m.row_count];
         if let Some(row) = m.all {
             indices[row].extend(0..features.len());
+        }
+        if columnar::MODE.load(core::sync::atomic::Ordering::Relaxed) != 0
+            && let Some(c) = &m.columnar
+            && c.run(m, &mut self.remaining, features, &parts, &mut indices)
+        {
+            return Matches { indices, rows: m.rows.clone(), len: features.len() };
         }
         let done = m.dispatch_tags(features, &parts, &mut indices);
         if done < features.len() {
