@@ -86,6 +86,7 @@ records use the same [style snapshots and 129 tiles](worker-tiles.md#traversal-i
 | Record | What it measures |
 | --- | --- |
 | [Performance checks](performance-guards.md) | Allocation counts and a same-revision timing comparison |
+| [Shared VM helpers](vm-refactoring.md) | Tile replay, thread CPU time and binary sizes for shared comparison tags and dictionary lookups |
 | [Polygon containment](within.md) | Native and Wasm timings for point and line queries against 256 edges |
 | [VM fallback census](vm-fallback-census.md) | Static execution paths in five real styles |
 | [VM diagnostics and filter experiments](vm-profile/README.md) | Fallback causes, executed instructions, cache hits and the effect of two-key scans on rendering time |

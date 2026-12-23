@@ -3,7 +3,7 @@
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use super::{Bin, CmpOp, InputFrame, MatchLookup, Op, Unary, compare, same};
+use super::{Bin, CmpOp, InputFrame, MatchLookup, Op, Unary, same};
 
 #[cfg(any(debug_assertions, test, feature = "internal-verify-vm", feature = "archive"))]
 mod verify;
@@ -75,29 +75,13 @@ fn pack_cmp(slot: u8, cmp: CmpOp) -> u8 {
 #[cfg(any(debug_assertions, test, feature = "internal-verify-vm", feature = "archive"))]
 #[inline]
 fn unpack_cmp(packed: u8) -> Option<(u8, CmpOp)> {
-    let cmp = match packed >> 5 {
-        0 => CmpOp::Eq,
-        1 => CmpOp::Ne,
-        2 => CmpOp::Lt,
-        3 => CmpOp::Gt,
-        4 => CmpOp::Le,
-        5 => CmpOp::Ge,
-        _ => return None,
-    };
-    Some((packed & 31, cmp))
+    let (slot, tag) = unpack_cmp_fast(packed);
+    Some((slot, CmpOp::from_tag(tag)?))
 }
 
 #[inline]
-fn unpack_cmp_fast(packed: u8) -> (u8, CmpOp) {
-    let cmp = match packed >> 5 {
-        0 => CmpOp::Eq,
-        1 => CmpOp::Ne,
-        2 => CmpOp::Lt,
-        3 => CmpOp::Gt,
-        4 => CmpOp::Le,
-        _ => CmpOp::Ge,
-    };
-    (packed & 31, cmp)
+fn unpack_cmp_fast(packed: u8) -> (u8, u8) {
+    (packed & 31, packed >> 5)
 }
 
 #[inline]
@@ -364,36 +348,29 @@ impl Bytecode {
     }
 }
 
+// Reuse an existing index even when a new entry would exhaust the u16 address space.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn intern<T: Copy, K: Eq>(pool: &mut Vec<T>, value: T, key: impl Fn(T) -> K) -> Option<u16> {
+    let needle = key(value);
+    if let Some(i) = pool.iter().position(|&x| key(x) == needle) {
+        return i.try_into().ok();
+    }
+    let idx = pool.len().try_into().ok()?;
+    pool.push(value);
+    Some(idx)
+}
+
 impl<'a> Emitter<'a> {
-    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn intern_const(&mut self, value: f64) -> Option<u16> {
-        let bits = value.to_bits();
-        if let Some(i) = self.consts.iter().position(|x| x.to_bits() == bits) {
-            return i.try_into().ok();
-        }
-        let idx = self.consts.len().try_into().ok()?;
-        self.consts.push(value);
-        Some(idx)
+        intern(&mut self.consts, value, f64::to_bits)
     }
 
-    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn intern_set(&mut self, value: u64) -> Option<u16> {
-        if let Some(i) = self.sets.iter().position(|&x| x == value) {
-            return i.try_into().ok();
-        }
-        let idx = self.sets.len().try_into().ok()?;
-        self.sets.push(value);
-        Some(idx)
+        intern(&mut self.sets, value, core::convert::identity)
     }
 
-    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn intern_mask(&mut self, value: u32) -> Option<u16> {
-        if let Some(i) = self.masks.iter().position(|&x| x == value) {
-            return i.try_into().ok();
-        }
-        let idx = self.masks.len().try_into().ok()?;
-        self.masks.push(value);
-        Some(idx)
+        intern(&mut self.masks, value, core::convert::identity)
     }
 
     fn lookup(&self, expr: &Op, d: u8) -> Option<u8> {
@@ -756,7 +733,7 @@ impl Bytecode {
                 }
                 Insn::SavedTest(packed, k, y, n) => {
                     let (i, c) = unpack_cmp_fast(packed);
-                    if compare(c, scratch[i as usize], consts[k as usize]) { y } else { n }
+                    if CmpOp::test_tag(c, scratch[i as usize], consts[k as usize]) { y } else { n }
                 }
                 Insn::Math(op, i, next) => {
                     acc = op.apply(scratch[i as usize], acc);
@@ -777,7 +754,7 @@ impl Bytecode {
                 }
                 Insn::Test(packed, k, y, n) => {
                     let (i, c) = unpack_cmp_fast(packed);
-                    if compare(c, data[i as usize], consts[k as usize]) { y } else { n }
+                    if CmpOp::test_tag(c, data[i as usize], consts[k as usize]) { y } else { n }
                 }
                 Insn::Lookup(table, next) => {
                     acc = self.lookups[table as usize].get(acc);
@@ -798,7 +775,7 @@ impl Bytecode {
                     if tag != super::NUM {
                         return None;
                     }
-                    if compare(c, value, consts[k as usize]) { y } else { n }
+                    if CmpOp::test_tag(c, value, consts[k as usize]) { y } else { n }
                 }
                 Insn::InSet(i, s, y, n) => {
                     let [tag, id] = frame[i as usize];
@@ -813,7 +790,7 @@ impl Bytecode {
                 }
                 Insn::TestAccept(packed, k, m, next) => {
                     let (i, c) = unpack_cmp_fast(packed);
-                    if compare(c, data[i as usize], consts[k as usize]) {
+                    if CmpOp::test_tag(c, data[i as usize], consts[k as usize]) {
                         mask |= masks[m as usize];
                     }
                     next
@@ -824,7 +801,7 @@ impl Bytecode {
                     if tag != super::NUM {
                         return None;
                     }
-                    if compare(c, value, consts[k as usize]) {
+                    if CmpOp::test_tag(c, value, consts[k as usize]) {
                         mask |= masks[m as usize];
                     }
                     next
@@ -832,7 +809,7 @@ impl Bytecode {
                 Insn::NumCmpAccept(packed, k, m, next) => {
                     let (i, c) = unpack_cmp_fast(packed);
                     let [tag, value] = frame[i as usize];
-                    if tag == super::NUM && compare(c, value, consts[k as usize]) {
+                    if tag == super::NUM && CmpOp::test_tag(c, value, consts[k as usize]) {
                         mask |= masks[m as usize];
                     }
                     next
@@ -871,6 +848,52 @@ impl Bytecode {
 mod tests {
     use super::*;
     use crate::compiler::{Arena, CAP, Function, InputLayout, MODE, NUM, NodeId, STR, flag};
+
+    #[test]
+    fn comparison_tags_round_trip_every_packed_operand() {
+        let names = ["==", "!=", "<", ">", "<=", ">="];
+        for packed in 0..=u8::MAX {
+            let tag = (packed >> 5) as usize;
+            if let Some(name) = names.get(tag) {
+                let op = CmpOp::parse(name).unwrap();
+                let slot = packed & 31;
+                assert_eq!(op.name(), *name);
+                assert_eq!(pack_cmp(slot, op), packed);
+                assert_eq!(unpack_cmp(packed), Some((slot, op)));
+                assert_eq!(unpack_cmp_fast(packed), (slot, op as u8));
+            } else {
+                assert_eq!(unpack_cmp(packed), None);
+            }
+        }
+    }
+
+    #[test]
+    fn comparison_tags_preserve_float_semantics() {
+        let values = [f64::NEG_INFINITY, -1., -0., 0., 1., f64::INFINITY, f64::NAN];
+        for x in values {
+            for y in values {
+                let expected = [x == y, x != y, x < y, x > y, x <= y, x >= y];
+                for (tag, result) in expected.into_iter().enumerate() {
+                    assert_eq!(CmpOp::test_tag(tag as u8, x, y), result, "tag {tag}, x {x}, y {y}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn literal_pool_preserves_bits_and_can_reuse_a_full_pool() {
+        let mut floats = Vec::new();
+        let nan = f64::from_bits(0x7ff8_0000_0000_0001);
+        for (value, index) in [(0., 0), (-0., 1), (nan, 2), (nan, 2), (f64::from_bits(nan.to_bits() + 1), 3)] {
+            assert_eq!(intern(&mut floats, value, f64::to_bits), Some(index));
+        }
+        let mut masks: Vec<u32> = (0..u32::from(u16::MAX)).collect();
+        let mut add = |value| intern(&mut masks, value, core::convert::identity);
+        assert_eq!(add(0xffff), Some(u16::MAX));
+        assert_eq!(add(0x10000), None);
+        assert_eq!(add(0xffff), Some(u16::MAX));
+        assert_eq!(masks.len(), 65536);
+    }
 
     fn run(arena: &Arena, id: NodeId, frame: &InputFrame) -> Option<f64> {
         let nodes = arena.nodes();

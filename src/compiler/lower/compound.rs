@@ -134,12 +134,7 @@ impl Lowering<'_> {
                 Boolean,
             ) => {
                 let id = name.starts_with("filter-id-");
-                let op = match name.strip_prefix(if id { "filter-id-" } else { "filter-" })? {
-                    "<" => CmpOp::Lt,
-                    "<=" => CmpOp::Le,
-                    ">" => CmpOp::Gt,
-                    _ => CmpOp::Ge,
-                };
+                let op = CmpOp::parse(name.strip_prefix(if id { "filter-id-" } else { "filter-" })?)?;
                 match literal(args.last()?)? {
                     Value::Number(n) => {
                         let i = if id { self.inputs.id()? } else { self.inputs.field(prop(&args[0])?)? };
