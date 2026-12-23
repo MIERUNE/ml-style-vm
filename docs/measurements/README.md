@@ -73,6 +73,7 @@ records use the same [style snapshots and 129 tiles](worker-tiles.md#traversal-i
 
 | Record | What it measures |
 | --- | --- |
+| [Dictionary-coded filter groups](columnar-filters.md) | Repeated groups, numeric ranges, allocation bounds and Wasm size |
 | [Real-tile filter profile](filter-profile.md) | Initial binding, repeated scans, dispatch and VM work by source layer |
 | [Cold filter binding](cold-bind/README.md) | String membership tables, first-use binding at z14 and z15, warm matching and Wasm size |
 | [Zoom intervals and dictionary reuse](zoom-bind/README.md) | Scan setup and the distribution of dictionary widths |

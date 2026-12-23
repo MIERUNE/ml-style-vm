@@ -76,6 +76,8 @@ fn warm_scan_avoids_rebuilding_the_plan_and_owning_rows() {
     assert!(first.matcher_plans > 0 && first.constraint_analyses > 0);
     assert_eq!(first.owned_features, 0);
     assert!(first.grouped_misses > 0 && first.grouped_misses < a.len());
+    assert_eq!(first.tile_hits, 0);
+    assert_eq!(first.grouped_misses + first.grouped_hits, a.len());
     assert!(first.before_dispatch > 0);
     assert!(first.property_binds > 0);
     assert!(first.tag_hits > 0 && first.tag_hits < first.tag_lookups);
@@ -84,6 +86,9 @@ fn warm_scan_avoids_rebuilding_the_plan_and_owning_rows() {
     assert_eq!(first.vm_bails, 0);
     let warm = run(&a);
     assert_eq!((warm.matcher_plans, warm.constraint_analyses, warm.owned_features, warm.property_binds), (0, 0, 0, 0));
+    assert_eq!(warm.grouped_misses, 0);
+    assert_eq!(warm.tile_hits, first.grouped_misses);
+    assert_eq!(warm.grouped_hits, first.grouped_hits);
     assert_eq!(warm.grouped_hits + warm.tile_hits, a.len());
     assert_eq!(warm.property_hits, a.len());
     assert_eq!((warm.tag_lookups, warm.vm_calls), (0, 0));
