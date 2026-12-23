@@ -29,6 +29,8 @@ five roads from the [illustrated walkthrough](how-it-works.md) to
 - To investigate performance, [inspect execution paths](benchmarks.md#inspect-a-styles-execution-paths),
   [run benchmarks](benchmarks.md) or [interpret PR results](benchmarks.md#pull-request-comparisons).
   The [measurement index](measurements/README.md) lists experiments and reproduction steps.
+- For renderer benchmarks, image comparisons and the interactive map API, see the
+  [ml2drender reports and tools](render/INDEX.md).
 - [Releasing](releasing.md) covers the first publication and subsequent releases.
 
 ## Understand the design
