@@ -15,6 +15,15 @@ mod allocations;
 use allocations::measure;
 
 #[test]
+fn constructing_a_feature_with_shared_properties_does_not_allocate() {
+    let properties = Properties::default();
+    let counts = measure("feature construction", || {
+        let _ = black_box(Feature::new(properties.clone()));
+    });
+    assert_eq!(counts, (0, 0));
+}
+
+#[test]
 fn warmed_feature_evaluation() {
     assert!(
         measure("counter check", || {

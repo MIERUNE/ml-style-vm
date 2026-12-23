@@ -490,7 +490,8 @@ impl Feature {
     pub fn new(properties: Properties) -> Self {
         #[cfg(feature = "internal-filter-profile")]
         crate::filter_profile::update(|p| p.owned_features += 1);
-        Self { properties, ..Self::default() }
+        // Using ..Self::default() here would allocate and immediately drop an empty property object.
+        Self { id: None, geometry_type: None, properties, geometry: None, geometry_tile: None }
     }
 
     /// Create a feature from an attribute dictionary, such as the object in a
