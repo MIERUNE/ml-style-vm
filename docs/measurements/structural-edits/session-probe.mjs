@@ -39,12 +39,18 @@ const smallUpdate = x => ({
   style: largeBase,
 });
 const cases = [
+  ['small mount', { view, style: largeBase }, smallUpdate(0)],
+  ['small unmount', smallUpdate(0), { view, style: largeBase }],
   ['mount', { view, style: base }, snapshot()],
   ['unmount', snapshot(), { view, style: base }],
   ['move anchor', snapshot(), snapshot({ ...fragment, beforeId: 'base16' })],
   ['data only', snapshot(), withStyle({ sources: { points: { type: 'geojson', data: data(1) } } })],
   ['small data only', smallUpdate(0), smallUpdate(1)],
   ['default only', snapshot(), withStyle({ state: { size: { default: 7 } } })],
+  ['default null', snapshot(), withStyle({ state: { size: { default: null } } })],
+  ['remove declaration', snapshot(), withStyle({ state: {} })],
+  ['add declaration', withStyle({ state: {} }), snapshot()],
+  ['richer declaration', snapshot(), withStyle({ state: { size: { default: 7, description: 'radius' } } })],
   ['override only', snapshot(), snapshot({ ...fragment, globalState: { size: 7 } })],
   ['paint', snapshot(), paint({ 'circle-radius': 7 })],
   ['remove paint field', snapshot(), paint({})],
