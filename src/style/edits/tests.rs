@@ -875,6 +875,65 @@ fn order_changed_compares_final_layer_identities() {
 }
 
 #[test]
+fn paint_transition_edits_update_clear_preserve_and_validate_atomically() {
+    use super::{Layout, Paint};
+    use crate::style::{PaintTransition, Transition};
+    let doc = json!({
+        "version": 8,
+        "sources": {"s": {"type": "vector", "url": "local://tiles"}},
+        "layers": [{
+            "id": "roads",
+            "type": "line",
+            "source": "s",
+            "source-layer": "road",
+            "paint": {
+                "line-color": "#000",
+                "line-color-transition": {"duration": 400}
+            }
+        }]
+    });
+    let mut editor = LayerEditor::new(&doc).unwrap();
+    assert_eq!(
+        editor.layer("roads").unwrap().paint_transition(Paint::LineColor),
+        Some(PaintTransition { duration: Some(400.0), delay: None })
+    );
+
+    // Unrelated layout and paint edits preserve existing transitions.
+    editor.set_layout_property("roads", Layout::Visibility, "none").unwrap();
+    editor.set_paint_property("roads", Paint::LineColor, "#f00").unwrap();
+    assert_eq!(
+        editor.layer("roads").unwrap().paint_transition(Paint::LineColor),
+        Some(PaintTransition { duration: Some(400.0), delay: None })
+    );
+
+    // Updating and adding a paint transition.
+    editor
+        .apply_edits([
+            LayerEdit::paint("roads", "line-color-transition", json!({"duration": 600, "delay": 50})),
+            LayerEdit::paint("roads", "line-width-transition", json!({"delay": 100})),
+        ])
+        .unwrap();
+    let layer = editor.layer("roads").unwrap();
+    assert_eq!(
+        layer.paint_transition(Paint::LineColor).unwrap().resolve(None),
+        Transition { duration: 600.0, delay: 50.0 }
+    );
+    assert_eq!(layer.paint_transition(Paint::LineWidth), Some(PaintTransition { duration: None, delay: Some(100.0) }));
+
+    // Invalid transition rejects atomically without mutating state.
+    assert!(editor.set_paint_property("roads", "line-color-transition", json!({"duration": -5})).is_err());
+    assert_eq!(
+        editor.layer("roads").unwrap().paint_transition(Paint::LineColor),
+        Some(PaintTransition { duration: Some(600.0), delay: Some(50.0) })
+    );
+
+    // Null removes the transition override.
+    editor.set_paint_property("roads", "line-color-transition", J::Null).unwrap();
+    assert_eq!(editor.layer("roads").unwrap().paint_transition(Paint::LineColor), None);
+    assert_eq!(editor.layer("roads").unwrap().paint_transitions().len(), 1);
+}
+
+#[test]
 fn membership_uses_final_sources_and_defaults_and_tracks_replacements() {
     let mut doc = json!({"version":8,"sources":{},"layers":[{"id":"base","type":"background"}]});
     let mut editor = LayerEditor::new(&doc).unwrap();

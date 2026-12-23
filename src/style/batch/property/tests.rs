@@ -50,8 +50,8 @@ fn borrowed_property_rows_remain_correct_at_the_cache_limit() {
     // Warm one entry, fill the cache, then alternate between a hit and an uncached row.
     for i in [0; 4].into_iter().chain(1..=MAX_ROWS).chain([0, MAX_ROWS]) {
         let start = 4 * i as u32;
-        let props = Properties::tags(table.clone(), start..start + 4);
-        let row = scan.evaluate_parts(FeatureParts { properties: &props, geometry_type: None, id: None });
+        let feature = Feature::new(Properties::tags(table.clone(), start..start + 4));
+        let row = scan.evaluate(&feature);
         assert_eq!(row[0].as_f64(), Some(i as f64 + 1.));
         assert_eq!(row[1].as_f64(), Some(1.));
     }

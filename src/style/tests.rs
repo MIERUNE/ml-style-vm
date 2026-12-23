@@ -760,3 +760,65 @@ fn documents_expose_root_metadata_camera_transition_and_font_faces() {
     assert_eq!(minimal.transition(), Some(Transition { duration: 300.0, delay: 100.0 }));
     assert!(minimal.font_faces().is_empty());
 }
+
+#[test]
+fn paint_transitions_parse_resolve_and_ignore_non_transitionable_properties() {
+    let doc = Style::parse(json!({
+        "version": 8,
+        "transition": {"duration": 1000, "delay": 200},
+        "sources": {"s": {"type": "vector", "url": "local://tiles"}},
+        "layers": [{
+            "id": "parks",
+            "type": "fill",
+            "source": "s",
+            "source-layer": "landuse",
+            "paint": {
+                "fill-color": "#0a0",
+                "fill-color-transition": {"duration": 500},
+                "fill-opacity": 0.5,
+                "fill-opacity-transition": {"delay": 0},
+                "fill-outline-color-transition": {}
+            }
+        }]
+    }))
+    .unwrap();
+    let layer = &doc.layers()[0];
+    let global = doc.transition();
+
+    let color = layer.paint_transition(Paint::FillColor).unwrap();
+    assert_eq!(color, PaintTransition { duration: Some(500.0), delay: None });
+    assert_eq!(color.resolve(global), Transition { duration: 500.0, delay: 200.0 });
+    assert_eq!(color.resolve(None), Transition { duration: 500.0, delay: 0.0 });
+
+    let opacity = layer.paint_transition("fill-opacity").unwrap();
+    assert_eq!(opacity, PaintTransition { duration: None, delay: Some(0.0) });
+    assert_eq!(opacity.resolve(global), Transition { duration: 1000.0, delay: 0.0 });
+
+    let outline = layer.paint_transition(Paint::FillOutlineColor).unwrap();
+    assert_eq!(outline, PaintTransition { duration: None, delay: None });
+    assert_eq!(outline.resolve(global), Transition { duration: 1000.0, delay: 200.0 });
+
+    assert_eq!(layer.paint_transition(Paint::FillTranslate), None);
+    let entries: Vec<_> = layer.paint_transitions().collect();
+    assert_eq!(entries, vec![("fill-color", color), ("fill-opacity", opacity), ("fill-outline-color", outline)]);
+
+    // Lenient parsing ignores invalid values, non-objects, and non-transitionable properties.
+    let lenient = Style::parse_lenient(json!({
+        "layers": [{
+            "id": "parks",
+            "type": "fill",
+            "paint": {
+                "fill-color-transition": {"duration": -10, "delay": 75},
+                "fill-opacity-transition": "invalid",
+                "fill-antialias-transition": {"duration": 100},
+                "unknown-prop-transition": {"duration": 100}
+            }
+        }]
+    }));
+    let layer = &lenient.layers()[0];
+    assert_eq!(layer.paint_transition(Paint::FillColor), Some(PaintTransition { duration: None, delay: Some(75.0) }));
+    assert_eq!(layer.paint_transition(Paint::FillOpacity), None);
+    assert_eq!(layer.paint_transition("fill-antialias"), None);
+    assert_eq!(layer.paint_transition("unknown-prop"), None);
+    assert_eq!(layer.paint_transitions().len(), 1);
+}

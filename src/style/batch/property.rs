@@ -1,8 +1,8 @@
 //! Prepare property programs and reuse per-feature, dictionary and camera results.
 use crate::style::{Layer, Layout, Paint};
 use crate::{
-    CanonicalTileId, Dependencies as D, Environment, EvalContext, Feature, FeatureParts, PreparedBindings,
-    PreparedExpression, Properties, PropertyKeys, PropertyValue, TagTable, Type, Value, expr::ScanInput, hash::HashMap,
+    CanonicalTileId, Dependencies as D, Environment, EvalContext, Feature, PreparedBindings, PreparedExpression,
+    Properties, PropertyKeys, PropertyValue, TagTable, Type, Value, expr::ScanInput, hash::HashMap,
 };
 use alloc::{
     string::String,
@@ -421,21 +421,6 @@ impl PropertyScan<'_> {
         state: impl Into<Option<&'f crate::Object>>,
     ) -> &[Value] {
         self.evaluate_row(feature.into().map(ScanInput::Full), state.into())
-    }
-
-    /// Evaluate a borrowed row without constructing a [`Feature`] or cloning its properties.
-    /// Spatial expressions see no coordinates, just as for a feature without geometry.
-    pub fn evaluate_parts(&mut self, parts: FeatureParts<'_>) -> &[Value] {
-        self.evaluate_parts_with_state(parts, None)
-    }
-
-    /// Like [`Self::evaluate_parts`], with the current feature's state.
-    pub fn evaluate_parts_with_state<'f>(
-        &mut self,
-        parts: FeatureParts<'f>,
-        state: impl Into<Option<&'f crate::Object>>,
-    ) -> &[Value] {
-        self.evaluate_row(Some(ScanInput::Parts(parts)), state.into())
     }
 
     fn evaluate_row(&mut self, input: Option<ScanInput<'_>>, state: Option<&crate::Object>) -> &[Value] {
