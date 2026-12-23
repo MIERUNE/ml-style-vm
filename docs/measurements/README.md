@@ -67,6 +67,7 @@ records use the same [style snapshots and 129 tiles](worker-tiles.md#traversal-i
 | [Layer edits](layer-edits/README.md) | Recompilation and layout sharing after a batch of edits |
 | [Structural edits](structural-edits/README.md) | Retained compilation and incremental moves, default updates and overlay insertion or removal |
 | [Session updates](structural-edits/session.md) | TypeScript backend calls, JSON bytes and retained layer references when overlays, sources and layer order change |
+| [Inline GeoJSON submissions](structural-edits/geojson-submit.md) | Feature patch sizes and Wasm latency from submission through rendering for sparse and dense changes |
 | [Reactive map updates](reactive-map/README.md) | JS snapshot comparison, Wasm update calls and bytes, and bounded edit replay after cache expiry |
 
 ## Filters and dictionaries
