@@ -45,6 +45,9 @@ impl Lowering<'_> {
             return Some(self.arena.lit(0.));
         }
         Some(match (null, num, boolean, string) {
+            // Missing and explicit null precede the other primitive tags.
+            (true, true, false, false) => self.arena.cmp(CmpOp::Le, ty, self.arena.lit(NUM)),
+            (true, true, true, false) => self.arena.cmp(CmpOp::Le, ty, self.arena.lit(BOOL)),
             (true, true, true, true) => self.arena.cmp(CmpOp::Le, ty, self.arena.lit(STR)),
             // Exact pattern emitted by `style::migrate` for legacy `in`/`!in` filters.
             (false, true, true, true) => self.arena.branch(

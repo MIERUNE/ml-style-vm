@@ -958,6 +958,37 @@ fn changing_ids_never_reuse_a_dictionary_only_result() {
 }
 
 #[test]
+fn typeof_prefix_membership_uses_one_upper_bound() {
+    let names = ["null", "number", "boolean", "string"];
+    let mut size = None;
+    for end in 2..=names.len() {
+        let input = json!(["in", ["typeof", ["get", "x"]], ["literal", &names[..end]]]);
+        let [tree, ir, vm] = expressions(&input, "boolean");
+        let instructions = vm_instructions(&vm).unwrap();
+        // The full set already compiles to a single comparison.
+        assert_eq!(*size.get_or_insert(instructions), instructions, "{input}");
+        for data in [
+            json!({}),
+            json!({"x": null}),
+            json!({"x": 0}),
+            json!({"x": false}),
+            json!({"x": ""}),
+            json!({"x": []}),
+            json!({"x": {}}),
+        ] {
+            for f in [object_feature(data.clone()), feature(data.clone())] {
+                let ctx = EvalContext::new(&f);
+                let expected = tree.try_evaluate(&ctx).unwrap();
+                for e in [&ir, &vm] {
+                    let actual = e.compiled.as_ref().unwrap().eval(&ctx).unwrap();
+                    assert!(same_value(&actual, &expected), "{input} {data}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn typeof_in_rejects_non_primitive_names_and_compiles_migrated_filters() {
     let other = compile_expression(
         &json!(["in", ["typeof", ["get", "x"]], ["literal", ["object", "string"]]]),
