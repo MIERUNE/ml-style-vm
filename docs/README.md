@@ -1,7 +1,9 @@
 # ml-style-vm documentation
 
-Start with the [Rust example](../README.md#example) to evaluate one expression
-or [How it works](how-it-works.md) for an illustrated tour of the bytecode VM.
+Start with [one filter in Rust](../README.md#example) or follow the same
+five roads from the [illustrated walkthrough](how-it-works.md) to
+[CLI inspection](style-tools.md#inspect-the-example-style) and
+[batch evaluation in Rust](usage.md#evaluate-five-roads).
 
 ## Use the library or CLI
 
@@ -10,12 +12,13 @@ or [How it works](how-it-works.md) for an illustrated tour of the bytecode VM.
 | Load a style and diagnose errors | [JSON text or parsed values](usage.md#choose-a-json-entry-point), [validation](usage.md#validate-a-style-document) and [layer diagnostics](usage.md#diagnose-layer-expressions) |
 | Run a filter or expression | [Filter syntax](usage.md#compile-a-filter) and [evaluation at a fixed zoom](usage.md#evaluate-expressions-at-a-fixed-zoom) |
 | Evaluate many features | [Choose a plan](usage.md#choose-a-plan), [visit matching layers](usage.md#evaluate-a-group-of-layers) or [retain feature indices](usage.md#retain-matches-by-layer) |
-| Prepare tile data | [Source metadata](usage.md#read-source-metadata), [tile coordinates](usage.md#supply-tile-coordinates) and [required properties](usage.md#find-the-feature-properties-a-style-reads) |
+| Prepare tile data | [Source metadata](usage.md#read-source-metadata), [properties and feature IDs](style-tools.md#choose-which-tile-inputs-to-keep), [MVT attributes](usage.md#read-vector-tile-attributes) and [coordinates](usage.md#supply-tile-coordinates) |
+| Draw a tile at a different zoom | [Layer visibility and filter zoom](usage.md#configure-a-layer-scan), [overzoom](style-tools.md#account-for-overzoom) and [scan reuse](usage.md#reuse-a-layer-scan-across-tiles) |
 | Decide what to reevaluate | [Evaluation inputs](usage.md#inspect-evaluation-inputs), [global state](usage.md#select-updates-by-global-state-key) and [feature state](usage.md#select-updates-by-feature-state-key) |
-| Update a style | [Apply layer edits](usage.md#apply-a-batch-of-layer-edits) or [compile successive revisions](usage.md#compile-successive-revisions) |
+| Update a style | [Choose between state changes, layer edits and whole-document revisions](usage.md#choose-an-update-path) |
 | Reuse compiled styles between runs | [Archive a style and handle cache invalidation](usage.md#cache-compiled-styles-and-expressions) |
-| Inspect, lint, migrate or optimize JSON | [Style tools and the `ml-style` CLI](style-tools.md) |
-| Check behavior across implementations | [MapLibre compatibility](compatibility.md) and [evaluation limits](usage.md#compatibility-and-limits) |
+| Inspect, lint, migrate or optimize JSON | [Style tools and the `ml-style` CLI](style-tools.md), [exit status and diagnostics](style-tools.md#check-the-exit-status) |
+| Investigate unexpected results | [Plan and scan errors](usage.md#diagnose-a-plan-or-scan-error), [runtime fallbacks](usage.md#error-handling), [MapLibre compatibility](compatibility.md) and [evaluation limits](usage.md#compatibility-and-limits) |
 | Configure a build | [Locale support](usage.md#locale-sensitive-comparisons) and [`no_std` with `alloc`](usage.md#using-no_std-with-alloc) |
 
 ## Work on the evaluator
@@ -26,6 +29,8 @@ or [How it works](how-it-works.md) for an illustrated tour of the bytecode VM.
 - To investigate performance, [inspect execution paths](benchmarks.md#inspect-a-styles-execution-paths),
   [run benchmarks](benchmarks.md) or [interpret PR results](benchmarks.md#pull-request-comparisons).
   The [measurement index](measurements/README.md) lists experiments and reproduction steps.
+- For renderer benchmarks, image comparisons and the interactive map API, see the
+  [ml2drender reports and tools](render/INDEX.md).
 - [Releasing](releasing.md) covers the first publication and subsequent releases.
 
 ## Understand the design

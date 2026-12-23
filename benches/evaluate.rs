@@ -237,6 +237,7 @@ fn check(e: &Expression, data: &[Feature], dictionary: bool) {
                 match (&actual, &expected) {
                     (Value::Number(x), Value::Number(y)) => x.to_bits() == y.to_bits(),
                     (Value::Color(x), Value::Color(y)) => x == y,
+                    (Value::Formatted(_), Value::Formatted(_)) => actual.structural_eq(&expected),
                     _ => actual.strict_eq(&expected),
                 },
                 "feature {i}: {actual:?} vs {expected:?}"
@@ -253,7 +254,14 @@ fn median(mut samples: [f64; ROUNDS]) -> f64 {
 fn measure(input: &str, name: &str, ty: &str, expr: &Json, data: &[Feature], dictionary: bool, state: Option<&Json>) {
     use Backend::*;
     #[cfg(feature = "internal-testing")]
-    let modes: &[Backend] = if dictionary { &[Ast, Vm(0), Vm(1), Vm(2), Vm(3)] } else { &[Ast, Ir, Vm(3)] };
+    let modes: &[Backend] = if dictionary {
+        &[Ast, Vm(0), Vm(1), Vm(2), Vm(3)]
+    } else if ty == "formatted" {
+        // The label evaluator has no separate IR backend.
+        &[Ast, Vm(3)]
+    } else {
+        &[Ast, Ir, Vm(3)]
+    };
     #[cfg(not(feature = "internal-testing"))]
     let modes = &[Vm(3)];
     let spec = json!({"type": ty});
@@ -310,6 +318,15 @@ pub extern "C" fn run_benchmarks() {
     for tags in [false, true] {
         let data = features(tags);
         let input = if tags { "tags" } else { "object" };
+        #[cfg(feature = "internal-testing")]
+        {
+            let sections = json!(["format",
+                ["get", "class"], {"font-scale": 1.25},
+                " / ", {"text-color": "#4070a0"},
+                ["to-string", ["get", "rank"]], {"font-scale": 0.75}
+            ]);
+            measure(input, "format_sections", "formatted", &sections, &data, false, None);
+        }
         for (name, ty, expr) in &cases {
             measure(input, name, ty, expr, &data, false, None);
         }

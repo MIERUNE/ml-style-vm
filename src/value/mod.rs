@@ -14,6 +14,7 @@ pub(crate) use json::stringify as js_stringify;
 pub(crate) use json::{append_json, json_truthy};
 pub(crate) use number::{js_number_to_string, js_round, js_string_to_number};
 pub use object::Object;
+pub(crate) use object::ObjectKey;
 
 use super::color::Color;
 use super::types::Type;
@@ -125,6 +126,12 @@ impl ProjectionDefinition {
 }
 
 impl Formatted {
+    // Share the allocation path across the label compiler, functions and tree coercions.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn plain(text: String) -> Arc<Self> {
+        Arc::new(Self::from(text))
+    }
+
     /// Create a label from sections in display order.
     pub fn new(sections: Vec<FormattedSection>) -> Self {
         Self { sections }

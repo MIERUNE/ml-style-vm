@@ -464,6 +464,11 @@ fn crc32_repaired_archive_mutations_do_not_panic() {
 #[test]
 fn text_field_label_variants_survive_archive_restore() {
     let inputs = [
+        json!(["let", "v", ["get", "name"], ["format",
+            ["var", "v"], {"font-scale":1.0}, "\n", "",
+            ["case", ["==", ["var", "v"], ["get", "name_en"]], "", ["coalesce", ["get", "name_en"], ""]],
+            {"font-scale":0.8}, ["get","suffix"]
+        ]]),
         json!(["coalesce", ["get", "name_en"], ["get", "name"], ""]),
         json!(["coalesce", ["get", "name_en"], ["get", "name"], "Unknown"]),
         json!(["case", ["has", "name"], ["get", "name"], ""]),
@@ -492,17 +497,20 @@ fn text_field_label_variants_survive_archive_restore() {
         builder.expression(e).unwrap();
     }
     let restored = round_trip(builder.finish()).restore().unwrap();
-    for data in
-        [json!({}), json!({"name": "Main St"}), json!({"name": "A;B - C/D"}), json!({"name_en": null, "name": 42})]
-    {
+    for data in [
+        json!({}),
+        json!({"name": "Main St"}),
+        json!({"name": "A;B - C/D"}),
+        json!({"name_en": null, "name": 42}),
+        json!({"name":"A","name_en":"A"}),
+        json!({"name":"山","name_en":"Mountain","suffix":"!"}),
+        json!({"name":"山","name_en":"Mountain","suffix":"!","x":1,"y":2}),
+    ] {
         let Value::Object(props) = Value::from_json(&data) else { unreachable!() };
         let f = Feature::new(Properties::Object(props));
         let ctx = EvalContext::new(&f);
         for (orig, copy) in exprs.iter().zip(&restored.expressions) {
-            assert_eq!(
-                copy.try_evaluate(&ctx).unwrap().to_js_string(),
-                orig.try_evaluate(&ctx).unwrap().to_js_string()
-            );
+            assert!(copy.try_evaluate(&ctx).unwrap().structural_eq(&orig.try_evaluate(&ctx).unwrap()));
             assert_eq!(copy.explain().execution, orig.explain().execution);
         }
     }
@@ -571,5 +579,82 @@ fn cluster_properties_survive_archive_restore() {
         assert_eq!(b.name, a.name);
         assert_eq!(b.map.evaluate(&ctx).to_json(), a.map.evaluate(&ctx).to_json());
         assert_eq!(b.reduce.evaluate(&ctx).to_json(), a.reduce.evaluate(&ctx).to_json());
+    }
+}
+
+#[test]
+fn dynamic_alpha_color_ramp_survives_archive_restore() {
+    let wrap = |inner: serde_json::Value, alpha: serde_json::Value| {
+        json!([
+            "let",
+            "c",
+            ["to-rgba", inner],
+            ["rgba", ["at", 0, ["var", "c"]], ["at", 1, ["var", "c"]], ["at", 2, ["var", "c"]], alpha]
+        ])
+    };
+    let expr = Arc::new(
+        ml_style_vm::compile_expression(
+            &json!([
+                "interpolate",
+                ["linear"],
+                ["zoom"],
+                4,
+                wrap(
+                    json!(["match", ["get", "k"], "a", "rgba(200, 100, 50, 0.8)", "red"]),
+                    json!(["*", ["at", 3, ["var", "c"]], 0.5])
+                ),
+                12,
+                wrap(
+                    json!(["match", ["get", "k"], "a", "rgba(50, 150, 250, 0.8)", "blue"]),
+                    json!(["*", ["at", 3, ["var", "c"]], ["case", ["==", ["get", "dim"], true], 0.25, 1.0]])
+                )
+            ]),
+            &json!({"type": "color"}),
+            None,
+        )
+        .unwrap(),
+    );
+    let mut builder = ArchiveBuilder::default();
+    builder.expression(&expr).unwrap();
+    let restored = round_trip(builder.finish()).restore().unwrap();
+    let copy = &restored.expressions[0];
+    assert_eq!(copy.explain().execution, expr.explain().execution);
+    for zoom in [4., 8., 12.] {
+        for data in [json!({"k": "a", "dim": true}), json!({"k": "a", "dim": false}), json!({"k": "x", "dim": true})] {
+            let Value::Object(props) = Value::from_json(&data) else { unreachable!() };
+            let f = Feature::new(Properties::Object(props));
+            let ctx = EvalContext::at_zoom(zoom).with_feature(&f);
+            assert_eq!(copy.try_evaluate(&ctx).unwrap().to_json(), expr.try_evaluate(&ctx).unwrap().to_json());
+        }
+    }
+}
+
+#[test]
+fn formatted_sections_restore_text_color_and_scale() {
+    let expr = ml_style_vm::compile_expression(
+        &json!(["match", ["get","code"], [1, 2],
+            ["format", ["get","a"], {"text-color":"#ff8000","font-scale":0.5},
+                ["coalesce",["get","b"],""], {}, ["get","c"], {"font-scale":2.0}],
+            "other"]),
+        &json!({"type":"formatted"}),
+        None,
+    )
+    .unwrap();
+    let restored = ml_style_vm::Expression::from_archive(round_trip(expr.to_archive().unwrap())).unwrap();
+    assert_eq!(restored.explain().execution, ml_style_vm::analysis::ExecutionPath::Compiled);
+    let Value::Object(props) = Value::from_json(&json!({"code":2,"a":"北","c":"駅"})) else { unreachable!() };
+    let f = Feature::from_properties(props);
+    let ctx = EvalContext::new(&f);
+    for e in [&expr, &restored] {
+        let value = e.try_evaluate(&ctx).unwrap();
+        let sections = &value.as_formatted().unwrap().sections;
+        assert_eq!(sections.len(), 3);
+        assert_eq!(sections[0].text, "北");
+        assert_eq!(sections[0].scale, Some(0.5));
+        assert_eq!(sections[0].text_color.unwrap().rgba(), [1., 128. / 255., 0., 1.]);
+        assert!(sections[1].text.is_empty());
+        assert!(sections[1].scale.is_none() && sections[1].text_color.is_none());
+        assert_eq!(sections[2].text, "駅");
+        assert_eq!(sections[2].scale, Some(2.));
     }
 }

@@ -304,7 +304,7 @@ impl LegacyFunction {
     fn identity(&self, value: &Value) -> Option<Value> {
         match self.output_type.as_str() {
             "color" => Color::parse(value.as_str()?).map(Value::color),
-            "formatted" => Some(Value::Formatted(Arc::new(Formatted::from(js_to_string(value))))),
+            "formatted" => Some(Value::Formatted(Formatted::plain(js_to_string(value)))),
             // `ResolvedImage.fromString` returns null for an empty name, and `coalesce` keeps
             // that null instead of the function default. A null input throws in GL JS, and
             // the specification default, which is absent, applies. Both mean no image.

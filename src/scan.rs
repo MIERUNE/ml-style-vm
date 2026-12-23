@@ -122,6 +122,7 @@ pub struct ExpressionScan<'a> {
 enum ScanTarget<'a> {
     Expression(&'a Expression, Option<PreparedExpression<'a>>),
     Direct(&'a PropertyValue),
+    Sections(&'a Expression, Value),
 }
 
 impl<'a> ExpressionScan<'a> {
@@ -133,7 +134,7 @@ impl<'a> ExpressionScan<'a> {
     pub fn try_evaluate(&mut self, ctx: &EvalContext) -> Result<Value, RuntimeError> {
         let result = self.evaluate_raw(ctx);
         match self.target {
-            ScanTarget::Expression(expr, _) => expr.check_enum(result),
+            ScanTarget::Expression(expr, _) | ScanTarget::Sections(expr, _) => expr.check_enum(result),
             ScanTarget::Direct(_) => result,
         }
     }
@@ -141,6 +142,15 @@ impl<'a> ExpressionScan<'a> {
     fn evaluate_raw(&mut self, ctx: &EvalContext) -> expr::EvalResult {
         match &mut self.target {
             ScanTarget::Direct(value) => value.try_evaluate(ctx),
+            ScanTarget::Sections(expr, previous) => {
+                if compiler::refill_label(expr, ctx, previous) {
+                    return Ok(previous.clone());
+                }
+                *previous = Value::Null;
+                let Some(value) = compiler::dispatch(expr, ctx) else { return expr.eval_tree(ctx) };
+                *previous = value.clone();
+                Ok(value)
+            }
             ScanTarget::Expression(expr, current) => {
                 if expr.kind == Kind::Composite {
                     let zoom = ctx.globals().zoom;
@@ -168,7 +178,9 @@ impl<'a> ExpressionScan<'a> {
     pub fn evaluate(&mut self, ctx: &EvalContext) -> Value {
         match self.target {
             ScanTarget::Direct(value) => value.evaluate(ctx),
-            ScanTarget::Expression(expr, _) => expr.with_default(self.evaluate_raw(ctx)),
+            ScanTarget::Expression(expr, _) | ScanTarget::Sections(expr, _) => {
+                expr.with_default(self.evaluate_raw(ctx))
+            }
         }
     }
 }
@@ -186,6 +198,9 @@ impl PropertyValue {
 impl Expression {
     /// Create one scan per worker. Reuse it as features, tiles and zooms change.
     pub fn scan(&self) -> ExpressionScan<'_> {
+        if matches!(self.label.as_deref(), Some(compiler::label::Label::Sections(_))) {
+            return ExpressionScan::new(ScanTarget::Sections(self, Value::Null));
+        }
         ExpressionScan::new(ScanTarget::Expression(self, None))
     }
 

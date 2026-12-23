@@ -189,7 +189,45 @@ fn load_property(req: &J, input: &J) -> Result<Result<ml_style_vm::PropertyValue
     Ok(Ok(value.ok_or("The property was not compiled")?.clone()))
 }
 
+pub(super) fn with_case(c: &J, eval: impl FnOnce(&EvalContext<'_>) -> J) -> Result<J, &'static str> {
+    if !c.is_object() {
+        return Err("Expected a case object");
+    }
+    let z = match c.get("zoom").map(decode) {
+        None => 0.,
+        Some(Value::Number(n)) => n,
+        _ => return Err("Expected a numeric zoom"),
+    };
+    let f = &c["feature"];
+    if !f.is_null() && !f.is_object() {
+        return Err("Expected a feature object");
+    }
+    let ty = match f.get("type") {
+        None => GeometryType::Point,
+        Some(t) => t
+            .as_u64()
+            .filter(|n| (1..=3).contains(n))
+            .and_then(|n| u32::try_from(n).ok())
+            .and_then(GeometryType::from_mvt)
+            .ok_or("Expected MVT geometry type 1, 2 or 3")?,
+    };
+    let mut feature = Feature::new(Properties::Object(object(&f["properties"])?)).with_geometry_type(ty);
+    feature.id = f.get("id").map(decode);
+    let fs = object(&c["featureState"])?;
+    let images: Vec<String> = c
+        .get("availableImages")
+        .map(|a| serde_json::from_value(a.clone()))
+        .transpose()
+        .map_err(|_| "Expected image names")?
+        .unwrap_or_default();
+    let ctx = EvalContext::at_zoom(z).with_feature_with_state(&feature, &fs).with_available_images(&images);
+    Ok(eval(&ctx))
+}
+
 pub fn evaluate(req: &J) -> Result<J, String> {
+    if req.get("style").is_some() {
+        return super::style::evaluate(req).map_err(String::from);
+    }
     let input = req.get("expression").ok_or("Missing expression")?;
     let cases = req["cases"].as_array().filter(|a| !a.is_empty()).ok_or("Expected a non-empty cases array")?;
     let spec = &req["spec"];
@@ -221,38 +259,7 @@ pub fn evaluate(req: &J) -> Result<J, String> {
     };
     let mut results = Vec::new();
     for c in cases {
-        if !c.is_object() {
-            return Err("Expected a case object".into());
-        }
-        let z = match c.get("zoom").map(decode) {
-            None => 0.,
-            Some(Value::Number(n)) => n,
-            _ => return Err("Expected a numeric zoom".into()),
-        };
-        let f = &c["feature"];
-        if !f.is_null() && !f.is_object() {
-            return Err("Expected a feature object".into());
-        }
-        let ty = match f.get("type") {
-            None => GeometryType::Point,
-            Some(t) => t
-                .as_u64()
-                .filter(|n| (1..=3).contains(n))
-                .and_then(|n| u32::try_from(n).ok())
-                .and_then(GeometryType::from_mvt)
-                .ok_or("Expected MVT geometry type 1, 2 or 3")?,
-        };
-        let mut feature = Feature::new(Properties::Object(object(&f["properties"])?)).with_geometry_type(ty);
-        feature.id = f.get("id").map(decode);
-        let fs = object(&c["featureState"])?;
-        let images: Vec<String> = c
-            .get("availableImages")
-            .map(|a| serde_json::from_value(a.clone()))
-            .transpose()
-            .map_err(|_| "Expected image names")?
-            .unwrap_or_default();
-        let ctx = EvalContext::at_zoom(z).with_feature_with_state(&feature, &fs).with_available_images(&images);
-        results.push(program.evaluate(&ctx));
+        results.push(with_case(c, |ctx| program.evaluate(ctx))?);
     }
     Ok(json!({"status":"ok","results":results}))
 }

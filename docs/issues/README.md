@@ -9,7 +9,7 @@ for reproduction steps.
 
 | Topic | Remaining work | Related evidence |
 | --- | --- | --- |
-| [Renderer API priorities](renderer-cooperation-and-roadmap.md) | Check drawable row selection, worker transfer costs and frame time with typed paint columns. | [Composite paint](../measurements/composite-endpoints.md) |
+| [Renderer API priorities](renderer-cooperation-and-roadmap.md) | Measure typed paint across several data-driven layers, including internal copies and worker transfer. | [Composite paint](../measurements/composite-endpoints.md) and [Chicago frame replay](../measurements/typed-paint-frames/README.md) |
 | [GL JS call sites](gl-js-api.md) | Extend line and fill checks to formatted symbols, scheduling and placement. | [GL JS worker tiles](../measurements/worker-tiles.md) |
 | [Structural edits](../adr/0004-structural-layer-edits.md#open-questions) | Decide how to expose compiled GeoJSON options and report source replacement. | [Whole-style revisions](../measurements/structural-edits/README.md) |
 | [VM performance and tools](vm-perf-and-tooling.md) | Investigate missed bytecode optimizations and test dictionary reuse and dispatch thresholds. | [VM diagnostics](../measurements/vm-profile/README.md) and [filter profile](../measurements/filter-profile.md) |

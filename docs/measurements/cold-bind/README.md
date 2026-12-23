@@ -91,28 +91,69 @@ and [host changes](host.patch) to both variants. It uses the Rust Wasm
 target, cached Cargo dependencies and [local assets](assets.sha256).
 Asset filenames omit query strings and fragments, with slashes encoded
 as `%2F` and spaces as `%20`. The temporary directory contains the
-timing CSV and both trace logs.
+timing CSV and both trace logs. From the VM repository root, set
+`RENDERER` to the absolute path of the ml2drender checkout and `ASSETS`
+to the absolute path of the cache directory.
 
 ```bash
 bash docs/measurements/cold-bind/run.sh "$RENDERER" "$ASSETS"
 ```
 
-For the tile and size checks, use two clean exports of `239a813` with
-only the lookup patch applied to the second. Set `PROBE` to this
-directory. Use the executable paths in Cargo's JSON output for
-`FILTER_WASM` and each `BINARY`. Run the size build for both
-`-simd128` and `+simd128`.
+### Prepare the two VM revisions
+
+The tile and size checks run without ml2drender. From the VM repository
+root, export the measured revision twice. Apply only the
+[lookup patch](lookup.patch) to the second copy. Keep the same shell
+open for the checks below.
+
+```sh
+set -eu
+PROBE="$PWD/docs/measurements/cold-bind"
+work=$(mktemp -d)
+for variant in original lookup; do
+    git archive --prefix="$variant/" 239a813 | tar -xf - -C "$work"
+done
+git -C "$work/lookup" apply "$PROBE/lookup.patch"
+```
+
+### Run the single-tile comparison
+
+Use the `ASSETS` directory above and `jq` to read the Wasm executable
+path from Cargo. The native and Wasm runs use the same zoom-14 tile.
 
 ```bash
 TILE="$ASSETS/https:%2F%2Ftiles.openstreetmap.us%2Fvector%2Fopenmaptiles%2F14%2F8801%2F5374.mvt"
-cargo bench --offline --locked --features internal-testing --bench filters -- \
-  --mvt 14 openmaptiles "$TILE" "$ASSETS/americana.json"
-RUSTFLAGS="-C target-feature=+simd128" cargo build --offline --locked --release \
-  --features internal-testing --target wasm32-unknown-unknown --bench filters --message-format=json
-node --no-liftoff --no-wasm-lazy-compilation "$PROBE/filters.mjs" "$FILTER_WASM" "$ASSETS/americana.json" "$TILE"
+for variant in original lookup; do
+    (
+        cd "$work/$variant"
+        export CARGO_TARGET_DIR="$PWD/target"
+        cargo bench --offline --locked --features internal-testing --bench filters -- \
+            --mvt 14 openmaptiles "$TILE" "$ASSETS/americana.json"
+        RUSTFLAGS="-C target-feature=+simd128" cargo build --offline --locked --release \
+            --features internal-testing --target wasm32-unknown-unknown --bench filters \
+            --message-format=json > filters.jsonl
+        wasm=$(jq -r 'select(.target.name == "filters" and .executable) | .executable' filters.jsonl)
+        node --no-liftoff --no-wasm-lazy-compilation "$PROBE/filters.mjs" \
+            "$wasm" "$ASSETS/americana.json" "$TILE"
+    )
+done
+```
 
-ML_STYLE_BENCH_SAMPLE=1 RUSTFLAGS="-C target-feature=$SIMD" \
-  cargo build --offline --locked --release --target wasm32-unknown-unknown \
-  --bench tiles --bench styles --message-format=json
-gzip -n -4 -c "$BINARY" | wc -c
+### Compare Wasm sizes
+
+Use the [two exports](#prepare-the-two-vm-revisions) without any renderer
+hooks. This check needs no style or tile files. The
+[benchmark helpers](../../../scripts/bench.ts) enable `ML_STYLE_BENCH_SAMPLE=1`
+and report raw and `gzip -n -4` sizes in bytes.
+
+```sh
+CARGO_NET_OFFLINE=true node --input-type=module - "$work/original" "$work/lookup" <<'JS'
+import {build, wasmSizes} from './scripts/bench.ts';
+for (const mode of ['-simd128', '+simd128']) {
+    for (const dir of process.argv.slice(2)) {
+        const [tiles, styles] = build(dir, mode, false, ['tiles', 'styles']);
+        console.log(dir, mode, {tiles: wasmSizes(tiles), styles: wasmSizes(styles)});
+    }
+}
+JS
 ```

@@ -27,6 +27,11 @@ fn zoom_math_matches_libm() {
     }
 }
 
+// Include the Wasm-specific numeric sort and mixed string labels.
+#[cfg(target_arch = "wasm32")]
+#[path = "match_labels.rs"]
+mod match_labels;
+
 // Node calls this export on the same test binary. Report the failing fixture
 // before a Rust assertion traps, since wasm32-unknown-unknown has no stderr.
 #[cfg(target_arch = "wasm32")]
@@ -36,6 +41,10 @@ pub extern "C" fn run_expressions() -> usize {
     unsafe extern "C" {
         fn mismatch(ptr: *const u8, len: usize);
     }
+    match_labels::match_reports_the_first_invalid_branch();
+    match_labels::interleaved_match_labels_keep_their_original_arms();
+    match_labels::match_preserves_arm_mapping_after_sorting();
+    match_labels::match_sorts_large_groups_and_reports_the_earliest_duplicate();
     check_expressions(|id, _, _| {
         // SAFETY: the host reads this UTF-8 slice synchronously and never retains it.
         unsafe { mismatch(id.as_ptr(), id.len()) }

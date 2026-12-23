@@ -1,5 +1,5 @@
-//! Single-section labels built from feature properties. Keep the tree for
-//! multi-section labels, arbitrary dynamic keys and inputs with special coercion rules.
+//! Labels built from feature properties. Unsupported formatting and inputs
+//! with special coercion rules fall back to the tree.
 use super::{CmpOp, Expr, Node, Type, Value};
 use crate::value::Formatted;
 use crate::{MAX_BUILT_STRING, Properties, PropertyRef};
@@ -7,9 +7,18 @@ use alloc::boxed::Box;
 use alloc::string::{String, ToString};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+pub(super) mod sections;
+use sections::Section;
 
 #[derive(Debug)]
-pub(crate) struct Label {
+pub(crate) enum Label {
+    Single(Single),
+    Sections(Vec<Section>),
+    Select(Vec<Label>),
+}
+
+#[derive(Debug)]
+pub(crate) struct Single {
     branches: Vec<(Arc<str>, Text)>,
     otherwise: Text,
     // Non-empty delimiters from outer join(split(...)) normalizers. When none
@@ -168,13 +177,103 @@ fn prop_to_string(value: PropertyRef<'_>, limit: bool) -> Option<String> {
 }
 
 impl Label {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn build(e: &Expr) -> Option<Arc<Self>> {
         if e.ty != Type::Formatted || super::mode() == 0 || matches!(e.node, Node::Literal(_)) {
             return None;
         }
+        let plan = Self::compile(e, 0)?;
+        super::count(1);
+        Some(Arc::new(plan))
+    }
+
+    fn compile(e: &Expr, depth: usize) -> Option<Self> {
+        if depth > 8 {
+            return None;
+        }
+        let next = |arm: &Expr| Self::compile(arm, depth + 1);
+        // Keep the original expression's typed table and stop labels. The
+        // compiled children follow the same order, with the fallback last.
+        let children = match &e.node {
+            Node::Match { input, outputs, otherwise, .. } if property(input, "get").is_some() => {
+                outputs.iter().chain(core::iter::once(otherwise.as_ref())).map(next).collect::<Option<Vec<_>>>()?
+            }
+            Node::Step { input, outputs, .. } if input.compound_name() == Some("zoom") => {
+                outputs.iter().map(next).collect::<Option<Vec<_>>>()?
+            }
+            Node::Case { branches, otherwise } if branches.iter().all(|(test, _)| property(test, "has").is_some()) => {
+                if let Some(single) = Single::build(e) {
+                    return Some(Self::Single(single));
+                }
+                branches
+                    .iter()
+                    .map(|(_, arm)| arm)
+                    .chain(core::iter::once(otherwise.as_ref()))
+                    .map(next)
+                    .collect::<Option<Vec<_>>>()?
+            }
+            _ => return Self::leaf(e),
+        };
+        Some(Self::Select(children))
+    }
+
+    pub(super) fn select<'a>(&'a self, mut e: &Expr, props: &Properties, zoom: f64) -> Option<&'a Self> {
+        let mut plan = self;
+        while let Self::Select(children) = plan {
+            let (index, child) = match &e.node {
+                Node::Match { input, cases, outputs, otherwise } => {
+                    let key = literal_string(property_key(input, "get")?)?;
+                    let i = props.get(key).and_then(|v| cases.find(v)).unwrap_or(outputs.len());
+                    (i, outputs.get(i).unwrap_or(otherwise))
+                }
+                Node::Step { labels, outputs, .. } if !zoom.is_nan() => {
+                    let i = labels.partition_point(|&stop| stop <= zoom).saturating_sub(1);
+                    (i, outputs.get(i)?)
+                }
+                Node::Case { branches, otherwise } => {
+                    let mut selected = (branches.len(), otherwise.as_ref());
+                    for (i, (test, arm)) in branches.iter().enumerate() {
+                        if props.contains_key(literal_string(property_key(test, "has")?)?) {
+                            selected = (i, arm);
+                            break;
+                        }
+                    }
+                    selected
+                }
+                _ => return None,
+            };
+            plan = children.get(index)?;
+            e = child;
+        }
+        Some(plan)
+    }
+
+    fn leaf(e: &Expr) -> Option<Self> {
+        let e = unwrap_single_use(e);
+        let body = match &e.node {
+            Node::Let { bindings, result } if bindings.len() == 1 => result.as_ref(),
+            _ => e,
+        };
+        let plan = match &body.node {
+            Node::Format(parts) if parts.len() > 1 => Self::Sections(sections::compile(parts)?),
+            _ => Self::Single(Single::build(e)?),
+        };
+        Some(plan)
+    }
+
+    pub(super) fn evaluate(&self, props: &Properties) -> Option<Arc<Formatted>> {
+        match self {
+            Self::Select(_) => None,
+            Self::Single(single) => single.evaluate(props),
+            Self::Sections(parts) => sections::evaluate(parts, props),
+        }
+    }
+}
+
+impl Single {
+    fn build(e: &Expr) -> Option<Self> {
         let mut branches = Vec::new();
         let mut delims = Vec::new();
-        let e = unwrap_single_use(e);
         let otherwise = match &e.node {
             Node::Case { branches: tests, otherwise } => {
                 for (test, output) in tests {
@@ -191,11 +290,10 @@ impl Label {
             }
             _ => Text::compile(e, None)?,
         };
-        super::count(1);
-        Some(Arc::new(Self { branches, otherwise, delims, empty: Arc::new(Formatted::from(String::new())) }))
+        Some(Self { branches, otherwise, delims, empty: Formatted::plain(String::new()) })
     }
 
-    pub(super) fn evaluate(&self, props: &Properties) -> Option<Arc<Formatted>> {
+    fn evaluate(&self, props: &Properties) -> Option<Arc<Formatted>> {
         let (output, tested) = self
             .branches
             .iter()
@@ -260,7 +358,7 @@ impl Label {
         {
             return None;
         }
-        Some(if text.is_empty() { self.empty.clone() } else { Arc::new(Formatted::from(text)) })
+        Some(if text.is_empty() { self.empty.clone() } else { Formatted::plain(text) })
     }
 }
 
@@ -368,18 +466,8 @@ impl Text {
 }
 
 #[cfg(any(test, feature = "internal-verify-vm"))]
-pub(super) fn verify(actual: &Formatted, reference: Value) {
-    let Value::Formatted(label) = reference else { panic!("expected a formatted label") };
-    let [x] = actual.sections.as_slice() else { panic!("expected one section") };
-    let [y] = label.sections.as_slice() else { panic!("expected one section") };
-    assert_eq!(x.text, y.text);
-    assert!(
-        y.image.is_none()
-            && y.scale.is_none()
-            && y.font_stack.is_none()
-            && y.text_color.is_none()
-            && y.vertical_align.is_none()
-    );
+pub(super) fn verify(actual: &Arc<Formatted>, reference: Value) {
+    assert!(Value::Formatted(actual.clone()).structural_eq(&reference), "{actual:?} != {reference:?}");
 }
 
 #[cfg(feature = "archive")]
@@ -404,7 +492,13 @@ mod wire_schema {
         5 => Concat(a),
     });
 
-    impl Wire for Label {
+    variants!(Label {
+        0 => Single(a),
+        1 => Sections(a),
+        2 => Select(a),
+    });
+
+    impl Wire for Single {
         fn put(&self, w: &mut Writer) -> Result<()> {
             w.put(&self.branches)?;
             w.put(&self.otherwise)?;
@@ -418,7 +512,7 @@ mod wire_schema {
             if delims.iter().any(|d| d.is_empty()) {
                 return Err(Corrupt);
             }
-            Ok(Self { branches, otherwise, delims, empty: Arc::new(Formatted::from(String::new())) })
+            Ok(Self { branches, otherwise, delims, empty: Formatted::plain(String::new()) })
         }
     }
 }
@@ -436,6 +530,98 @@ mod tests {
     fn feature(data: Json) -> Feature {
         let Value::Object(values) = Value::from_json(&data) else { unreachable!() };
         Feature { properties: Properties::Object(values), ..Feature::default() }
+    }
+
+    fn two_names() -> Json {
+        json!(["let", "v", ["get", "a"], [
+            "format", ["var", "v"], {"font-scale": 1}, "\n", "",
+            ["case", ["==", ["var", "v"], ["get", "b"]], "", ["coalesce", ["get", "b"], ""]],
+            {"font-scale": 0.75}
+        ]])
+    }
+
+    #[test]
+    fn formatted_sections_preserve_boundaries_and_scales() {
+        let mut longer = two_names();
+        longer[3].as_array_mut().unwrap().extend([json!("\n"), json!(["get", "c"]), json!("!")]);
+        for input in [
+            two_names(),
+            longer,
+            json!(["format", "(", ["get", "a"], {}, ")", ["coalesce", ["get", "b"], ""], {"font-scale": 1.25}]),
+        ] {
+            let e = compile(input);
+            let plan = e.label.as_ref().unwrap();
+            let mut scan = e.scan();
+            for data in [
+                json!({"a":"東京","b":"Tokyo","c":"山"}),
+                json!({"a":"東京","b":"東京"}),
+                json!({"a":"","b":null}),
+                json!({"a":null,"b":""}),
+                json!({"a":"A"}),
+                json!({"b":"B"}),
+                json!({}),
+            ] {
+                for f in [feature(data.clone()), crate::compiler::checks::feature(data)] {
+                    let ctx = EvalContext::new(&f);
+                    let expected = e.eval_tree(&ctx).unwrap();
+                    assert!(scan.try_evaluate(&ctx).unwrap().structural_eq(&expected));
+                    verify(&plan.evaluate(&f.properties).unwrap(), expected);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sections_defer_scalar_conversion_assertions_and_binding_errors() {
+        let e = compile(two_names());
+        let plan = e.label.as_ref().unwrap();
+        for data in [json!({"a":false}), json!({"a":7,"b":7}), json!({"a":"A","b":12}), json!({"a":[1]})] {
+            for f in [feature(data.clone()), crate::compiler::checks::feature(data)] {
+                assert!(plan.evaluate(&f.properties).is_none());
+                let ctx = EvalContext::new(&f);
+                match e.eval_tree(&ctx) {
+                    Ok(expected) => assert!(e.try_evaluate(&ctx).unwrap().structural_eq(&expected)),
+                    Err(error) => assert_eq!(e.try_evaluate(&ctx).unwrap_err(), error),
+                }
+            }
+        }
+        let oversized = Value::from("x".repeat(crate::MAX_BOUND_BYTES - size_of::<Value>() + 1));
+        let props = crate::Object::from_iter([("a".into(), oversized)]);
+        let f = Feature::new(Properties::Object(Arc::new(props)));
+        assert!(plan.evaluate(&f.properties).is_none());
+        let ctx = EvalContext::new(&f);
+        assert_eq!(e.try_evaluate(&ctx).unwrap_err(), e.eval_tree(&ctx).unwrap_err());
+    }
+
+    #[test]
+    fn sections_reject_unrelated_comparisons_and_dynamic_formatting() {
+        for (path, replacement) in [
+            (&[1, 1][..], json!(["get", "c"])),
+            (&[1, 2][..], json!(["get", "c"])),
+            (&[2][..], json!("same")),
+            (&[3, 2][..], json!("missing")),
+        ] {
+            let mut input = two_names();
+            let mut slot = &mut input[3][5];
+            for &i in path {
+                slot = &mut slot[i];
+            }
+            *slot = replacement;
+            assert!(compile(input).label.is_none());
+        }
+        for input in [
+            json!(["format", "a", ["get","b"], {"font-scale":["get","scale"]}]),
+            json!(["format", "a", ["get","b"], {"text-color":["get","color"]}]),
+            json!(["format", ["get","a"], {"vertical-align":"top"}, "b"]),
+            json!(["format", ["get", "a"], ["image", "icon"]]),
+            json!([
+                "format",
+                ["get", "a"],
+                ["case", ["==", ["get", "a"], ["get", "b"], ["collator", {}]], "", ["coalesce", ["get", "b"], ""]]
+            ]),
+        ] {
+            assert!(compile(input).label.is_none());
+        }
     }
 
     #[test]

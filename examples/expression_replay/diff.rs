@@ -10,7 +10,7 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-type Numbers = fn(f64, f64, bool) -> bool;
+pub(super) type Numbers = fn(f64, f64, bool) -> bool;
 
 pub struct Oracle {
     pub(super) numbers: Numbers,
@@ -51,6 +51,9 @@ impl Oracle {
         };
         let rust = wire::evaluate(request)?;
         let js = self.query(request)?;
+        if request.get("style").is_some() {
+            return super::style::compare(request, &rust, &js, self.numbers);
+        }
         let result = compare_with(&rust, &js, request["cases"].as_array().unwrap().len(), self.numbers)?;
         if !assert_true || matches!(result, Comparison::Difference(_)) {
             return Ok(result);
@@ -99,7 +102,7 @@ pub struct Difference {
 }
 
 // Negative zero, infinities and NaNs have their own tags. Positive zero must match exactly.
-fn strict(x: f64, y: f64, color: bool) -> bool {
+pub(super) fn strict(x: f64, y: f64, color: bool) -> bool {
     x.to_bits() == y.to_bits()
         || (x != 0.
             && y != 0.
@@ -121,7 +124,7 @@ pub(super) fn equivalent(a: &J, b: &J, color: bool, numbers: Numbers) -> bool {
     }
 }
 
-fn unsupported(v: &J) -> bool {
+pub(super) fn unsupported(v: &J) -> bool {
     match v {
         J::Object(o) => v["t"] == "unsupported" || o.values().any(unsupported),
         J::Array(a) => a.iter().any(unsupported),
@@ -295,7 +298,7 @@ pub fn shrink(input: &J, diff: Difference, check: impl FnMut(&J) -> Result<Compa
     }
     r.context()?;
     // Projecting a predicate to a false subexpression would change the property being checked.
-    if input["assertTrue"] != true {
+    if input.get("style").is_none() && input["assertTrue"] != true {
         r.project("/expression")?;
         if r.input["expression"] != input["expression"] {
             r.context()?;
