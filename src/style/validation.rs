@@ -473,7 +473,7 @@ impl Report {
     }
 }
 
-// Source declarations and layer identity are fixed for an edit batch.
+// Existing layers keep their source and type.
 // Only validate the fields touched by this batch so pre-existing lenient fallbacks
 // on unrelated properties do not reject an otherwise valid edit.
 pub(super) fn check_edit(
@@ -576,84 +576,11 @@ pub(super) fn check_with_cache<'a>(
                 "Expected a direct reference to an existing non-ref layer.",
             );
         }
-        let get = |key| inherited(layer, parent, key).unwrap_or(&J::Null);
-        let Some((_, program)) = programs.next_if(|(source, _)| *source == i) else { continue };
-        let ty = program.data.ty.name();
-        if matches!(program.data.ty, LayerType::Unsupported(_)) {
-            out.error(Structure, format!("{path}.type"), format!("Unknown layer type {ty:?}."));
-        }
-        for key in ["minzoom", "maxzoom"] {
-            if let Some(z) = layer.get(key)
-                && let Err(issue) = check_layer_zoom(i, key, z.as_f64())
-            {
-                out.diagnostics.push(issue);
-            }
-        }
-        if lint && program.data.min_zoom >= program.data.max_zoom {
-            out.warn(ZoomRange, format!("{path}.maxzoom"), "This layer is hidden at every zoom.");
-        }
-        let source = if ty == "background" {
-            // Background layers ignore source references but still require string fields.
-            for field in ["source", "source-layer"] {
-                if layer.get(field).is_some_and(|value| !value.is_string()) {
-                    out.error(SourceType, format!("{path}.{field}"), "Expected a string.");
-                }
-            }
-            &J::Null
-        } else if let Some(id) = get("source").as_str() {
-            unused.remove(id);
-            let source = &style["sources"][id];
-            if source.is_null() {
-                out.error(UnknownSource, format!("{path}.source"), format!("Source {id:?} is not declared."));
-            } else if let Some(kind) = source["type"].as_str().filter(|t| known_source(t)) {
-                // GL JS checks source requirements only on non-ref layers.
-                if ty == "line"
-                    && parent.is_none()
-                    && crate::value::json_truthy(&layer["paint"]["line-gradient"])
-                    && (kind != "geojson" || source["lineMetrics"] != true)
-                {
-                    out.error(
-                        SourceType,
-                        format!(r#"{path}.paint["line-gradient"]"#),
-                        "line-gradient requires a GeoJSON source with lineMetrics enabled.",
-                    );
-                }
-                let allowed = match ty {
-                    "raster" => matches!(kind, "raster" | "video" | "image"),
-                    "hillshade" | "color-relief" => kind == "raster-dem",
-                    _ => matches!(kind, "vector" | "geojson"),
-                };
-                if ty == "raster" && kind == "geojson" {
-                    if lint {
-                        out.warn(SourceType, format!("{path}.source"), "A GeoJSON source provides no raster tiles.");
-                    }
-                } else if !allowed {
-                    out.error(SourceType, format!("{path}.source"), format!("{ty} cannot use a {kind} source."));
-                }
-                if kind == "vector" && !get("source-layer").is_string() {
-                    out.error(Structure, format!("{path}.source-layer"), "Vector layers require a source-layer name.");
-                } else if kind != "vector" && layer.get("source-layer").is_some_and(|v| !v.is_string()) {
-                    out.error(SourceType, format!("{path}.source-layer"), "Expected a string.");
-                } else if lint && kind != "vector" && get("source-layer").is_string() {
-                    out.warn(
-                        SourceType,
-                        format!("{path}.source-layer"),
-                        "Only vector sources have named source layers.",
-                    );
-                }
-            }
-            source
-        } else {
-            out.error(Structure, format!("{path}.source"), "Expected a source name.");
-            &J::Null
-        };
-        let context = DeclarationContext { path, ty, source, layout: get("layout"), paint: &layer["paint"] };
-        out.raster_resampling(&context);
-        out.properties("layout", layer, &context, program, None);
-        out.properties("paint", layer, &context, program, None);
-        out.filter_state(path, layer, program);
-        if lint {
-            check_filter(&mut out, program, path);
+        if let Some((_, program)) = programs.next_if(|(source, _)| *source == i) {
+            check_layer(&mut out, i, layer, parent, program, |id| {
+                unused.remove(id);
+                &style["sources"][id]
+            });
         }
     }
     out.diagnostics.extend(issues);
@@ -661,6 +588,105 @@ pub(super) fn check_with_cache<'a>(
         out.warn(UnusedSource, format!("sources[{id:?}]"), "No layer or terrain uses this source.");
     }
     (compiled, out.diagnostics)
+}
+
+// Full documents and inserted layers share source compatibility, zoom, property and filter checks.
+fn check_layer<'a>(
+    out: &mut Report,
+    i: usize,
+    layer: &J,
+    parent: Option<&J>,
+    program: &Layer,
+    mut lookup: impl FnMut(&str) -> &'a J,
+) {
+    let lint = out.lint;
+    let path = LayerPath(i);
+    let get = |key| inherited(layer, parent, key).unwrap_or(&J::Null);
+    let ty = program.data.ty.name();
+    if matches!(program.data.ty, LayerType::Unsupported(_)) {
+        out.error(Structure, format!("{path}.type"), format!("Unknown layer type {ty:?}."));
+    }
+    for key in ["minzoom", "maxzoom"] {
+        if let Some(z) = layer.get(key)
+            && let Err(issue) = check_layer_zoom(i, key, z.as_f64())
+        {
+            out.diagnostics.push(issue);
+        }
+    }
+    if lint && program.data.min_zoom >= program.data.max_zoom {
+        out.warn(ZoomRange, format!("{path}.maxzoom"), "This layer is hidden at every zoom.");
+    }
+    let source = if ty == "background" {
+        // Background layers ignore source references but still require string fields.
+        for field in ["source", "source-layer"] {
+            if layer.get(field).is_some_and(|value| !value.is_string()) {
+                out.error(SourceType, format!("{path}.{field}"), "Expected a string.");
+            }
+        }
+        &J::Null
+    } else if let Some(id) = get("source").as_str() {
+        let source = lookup(id);
+        if source.is_null() {
+            out.error(UnknownSource, format!("{path}.source"), format!("Source {id:?} is not declared."));
+        } else if let Some(kind) = source["type"].as_str().filter(|t| known_source(t)) {
+            // GL JS checks source requirements only on non-ref layers.
+            if ty == "line"
+                && parent.is_none()
+                && crate::value::json_truthy(&layer["paint"]["line-gradient"])
+                && (kind != "geojson" || source["lineMetrics"] != true)
+            {
+                out.error(
+                    SourceType,
+                    format!(r#"{path}.paint["line-gradient"]"#),
+                    "line-gradient requires a GeoJSON source with lineMetrics enabled.",
+                );
+            }
+            let allowed = match ty {
+                "raster" => matches!(kind, "raster" | "video" | "image"),
+                "hillshade" | "color-relief" => kind == "raster-dem",
+                _ => matches!(kind, "vector" | "geojson"),
+            };
+            if ty == "raster" && kind == "geojson" {
+                if lint {
+                    out.warn(SourceType, format!("{path}.source"), "A GeoJSON source provides no raster tiles.");
+                }
+            } else if !allowed {
+                out.error(SourceType, format!("{path}.source"), format!("{ty} cannot use a {kind} source."));
+            }
+            if kind == "vector" && !get("source-layer").is_string() {
+                out.error(Structure, format!("{path}.source-layer"), "Vector layers require a source-layer name.");
+            } else if kind != "vector" && layer.get("source-layer").is_some_and(|v| !v.is_string()) {
+                out.error(SourceType, format!("{path}.source-layer"), "Expected a string.");
+            } else if lint && kind != "vector" && get("source-layer").is_string() {
+                out.warn(SourceType, format!("{path}.source-layer"), "Only vector sources have named source layers.");
+            }
+        }
+        source
+    } else {
+        out.error(Structure, format!("{path}.source"), "Expected a source name.");
+        &J::Null
+    };
+    let context = DeclarationContext { path, ty, source, layout: get("layout"), paint: &layer["paint"] };
+    out.raster_resampling(&context);
+    out.properties("layout", layer, &context, program, None);
+    out.properties("paint", layer, &context, program, None);
+    out.filter_state(path, layer, program);
+    if lint {
+        check_filter(out, program, path);
+    }
+}
+
+pub(super) fn check_insert(
+    i: usize,
+    raw: &J,
+    program: &Layer,
+    sources: &crate::hash::HashMap<String, J>,
+    errors: &mut Vec<Diagnostic>,
+) {
+    let mut report = Report { diagnostics: Vec::new(), lint: false };
+    report.legacy_filter(LayerPath(i), raw);
+    check_layer(&mut report, i, raw, None, program, |id| sources.get(id).unwrap_or(&J::Null));
+    errors.extend(report.diagnostics.into_iter().filter(|d| d.severity == Severity::Error));
 }
 
 fn check_sources<'a>(style: &'a J, lint: bool, out: &mut Report) -> BTreeSet<&'a str> {

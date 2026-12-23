@@ -73,28 +73,51 @@ same base with and without the extra slot. Sizes are gzip bytes at level 4.
 
 The run used macOS arm64, Rust 1.100.1 and Node 26.13.0. Native uses
 `CLOCK_THREAD_CPUTIME_ID` and Node uses `process.threadCpuUsage()`.
-Use a local ml2drender checkout containing `c7a397f`, the
-[cached Americana assets](../cold-bind/assets.sha256), the Wasm target
-and an offline Cargo cache. The [script](run.sh) checks asset hashes,
-extracts the pinned revisions to a fresh directory, patches the host
-and builds both variants. It prints the directory containing the timing
-CSV, binaries and trace logs.
+From the VM repository root, set `RENDERER` to the absolute path of a
+local ml2drender checkout containing `c7a397f` and `ASSETS` to the directory
+with the [cached Americana assets](../cold-bind/assets.sha256). Install
+the `wasm32-unknown-unknown` target and cache Cargo dependencies.
+The [script](run.sh) checks asset hashes, extracts the pinned revisions to
+a fresh directory, patches the host and builds both variants. It prints
+the directory containing the timing CSV, binaries and trace logs.
 
 ```sh
 probe="$PWD/docs/measurements/line-paint-cache"
 bash "$probe/run.sh" "$RENDERER" "$ASSETS"
 ```
 
-For sizes, build in separate clean trees for each revision before and
-after applying `seven.patch`. Set `SIMD` to `-simd128` or `+simd128`
-and use the benchmark executable paths from Cargo's JSON output.
-For controls, supply the two tiles executables for the same SIMD setting.
+### Wasm size and controls
+
+These checks use synthetic inputs and need no renderer or cached tiles.
+Start from the VM repository root. The first run uses `12b332c`. To
+repeat the second size comparison, change `revision` to `f2565a3` and
+run the block again in a fresh temporary directory.
 
 ```sh
-ML_STYLE_BENCH_SAMPLE=1 RUSTFLAGS="-C target-feature=$SIMD" \
-    cargo build --offline --locked --release --target wasm32-unknown-unknown \
-    --bench tiles --bench styles --message-format=json
-gzip -n -4 -c "$BINARY" | wc -c
-node --no-liftoff --no-wasm-lazy-compilation "$probe/controls.mjs" \
-    "$SIX_TILES_WASM" "$SEVEN_TILES_WASM"
+set -eu
+revision=12b332c
+work=$(mktemp -d)
+for variant in six seven; do
+    git archive --prefix="$variant/" "$revision" | tar -xf - -C "$work"
+done
+git -C "$work/seven" apply "$PWD/docs/measurements/line-paint-cache/seven.patch"
+
+CARGO_NET_OFFLINE=true node --input-type=module - "$work/six" "$work/seven" <<'JS'
+import {execFileSync} from 'node:child_process';
+import {build, wasmSizes} from './scripts/bench.ts';
+for (const mode of ['-simd128', '+simd128']) {
+    const tiles = process.argv.slice(2).map(dir => {
+        const [tile, style] = build(dir, mode, false, ['tiles', 'styles']);
+        console.log(dir, mode, {tiles: wasmSizes(tile), styles: wasmSizes(style)});
+        return tile;
+    });
+    execFileSync(process.execPath, ['--no-liftoff', '--no-wasm-lazy-compilation',
+        'docs/measurements/line-paint-cache/controls.mjs', ...tiles], {stdio: 'inherit'});
+}
+JS
 ```
+
+The [benchmark helpers](../../../scripts/bench.ts) read Cargo's executable
+paths and report raw and `gzip -n -4` sizes in bytes. For each SIMD mode the
+[control](controls.mjs) receives the six-slot and seven-slot tile binaries
+in that order.

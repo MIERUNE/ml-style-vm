@@ -27,8 +27,16 @@ Hosts can update one override with `GlobalState::with_value` or `without_key`
 and replace the snapshot with `EvalContext::set_global_state`. Pair each feature
 with its state using `with_feature_with_state` or `set_feature_with_state`.
 The renderer still owns resource requests, bucket invalidation, transition timing
-and frame boundaries. Changes to layer order remain outside this API.
-[ADR 0004](../adr/0004-structural-layer-edits.md) proposes adding them.
+and frame boundaries. The [ADR 0004](../adr/0004-structural-layer-edits.md)
+prototype supports insertion, removal and reordering, and reports previous
+positions for every surviving layer. The renderer can replace existing inline GeoJSON
+[without recompiling layers](../measurements/structural-edits/session.md#inline-geojson-prototype-2026-12-23).
+Simple state defaults and their removal now share the editor's atomic batch.
+Projection, sky and light programs can be rebound independently of the layer
+list. The [membership probe](../measurements/structural-edits/README.md#overlay-membership-2026-12-23)
+covers a new layer and inline GeoJSON source. Remote and clustered source
+membership, source option changes, inherited layers and richer state
+declarations remain open.
 See the [native measurements](../measurements/layer-edits/README.md).
 
 The [Wasm replay check](../measurements/reactive-map/README.md#bounded-replay)
@@ -85,8 +93,10 @@ isolated numeric dynamic output on Liberty and included color and text on
 Americana. The [direct VM writer](../measurements/composite-endpoints.md#direct-vm-output)
 now compares packed, typed and direct output for numbers and premultiplied
 colors. It preserves shared results, cache hits and property defaults.
-The writer remains internal while [renderer benchmarks](renderer-benchmark.md)
-check the cost of a complete frame.
+The [Chicago replay](../measurements/typed-paint-frames/README.md) follows
+one line layer through CPU drawing on native and Wasm SIMD. The writer
+remains internal. The [renderer benchmarks](renderer-benchmark.md) still
+need to account for GL JS worker messages and GPU uploads.
 
 The VM owns expression semantics and evaluation plans. An adapter can own
 batch transfer and typed outputs. The renderer owns layout, vertex buffers,

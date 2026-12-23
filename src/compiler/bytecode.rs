@@ -55,6 +55,16 @@ enum Insn {
 }
 
 const _: () = assert!(core::mem::size_of::<Insn>() == 8);
+// Packed operand bit-widths:
+// - `pack_cmp`: 5-bit slot (< 32) for flat data (`2 * CAP`) or `TEMPS`, 3-bit `CmpOp` (< 8).
+// - `pack_equal`: 4-bit frame slot (`CAP <= 16`), 4-bit value tag (`OTHER < 16`).
+// - `InSetAccept`: 7-bit frame slot (`CAP <= 128`) plus 1 invert bit.
+const _: () = assert!(2 * super::CAP <= 32);
+const _: () = assert!(TEMPS <= 32);
+const _: () = assert!(super::CAP <= 16);
+const _: () = assert!((super::OTHER as u8) < 16);
+const _: () = assert!(super::CAP <= 128);
+const _: () = assert!((CmpOp::Ge as u8) < 8);
 
 #[inline]
 fn pack_cmp(slot: u8, cmp: CmpOp) -> u8 {
@@ -496,6 +506,12 @@ impl<'a> Emitter<'a> {
             return self.emit(Insn::NumberTest(pack_cmp(slot as u8, c), k, yes, no));
         }
         match expr {
+            Op::Bind { value, local, body } => {
+                *self.saved.get_mut(d as usize)? = Some(&self.nodes[*local]);
+                let body = self.branch(&self.nodes[*body], d + 1, yes, no)?;
+                let save = self.emit(Insn::Save(d, body))?;
+                self.value(&self.nodes[*value], d, save)
+            }
             Op::Const(n) => Some(if *n != 0. { yes } else { no }),
             Op::Guard(cond, val) => {
                 let pass = self.branch(&self.nodes[*val], d, yes, no)?;

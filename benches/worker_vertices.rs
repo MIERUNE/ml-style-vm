@@ -37,6 +37,10 @@ mod wasm {
         Shared,
         Direct,
         LastUse,
+        Stream,
+        Reread,
+        FirstFit,
+        Longest,
     }
 
     #[link(wasm_import_module = "worker")]
@@ -175,7 +179,7 @@ mod wasm {
     }
 
     #[unsafe(no_mangle)]
-    pub extern "C" fn run(count: usize, warmup: usize, rounds: usize, experiment: u32) {
+    pub extern "C" fn run(count: usize, warmup: usize, rounds: usize, experiment: u32, variant: usize) {
         let style: serde_json::Value = serde_json::from_slice(&input(0)).unwrap();
         let layers = Style::parse(style).unwrap().into_parts().layers;
         let groups = layers.filter_groups();
@@ -208,7 +212,13 @@ mod wasm {
                 unsafe { begin(t, mode) };
                 let tile = match mode {
                     Mode::Fresh | Mode::Reuse => mvt::Input::decode(bytes, "openmaptiles".into(), 14.),
-                    Mode::Shared | Mode::Direct | Mode::LastUse => {
+                    Mode::Shared
+                    | Mode::Direct
+                    | Mode::LastUse
+                    | Mode::Stream
+                    | Mode::Reread
+                    | Mode::FirstFit
+                    | Mode::Longest => {
                         worker_mvt::decode(bytes, &selected, |slot, extent, spans, rows| {
                             let a = worker_mvt::attributes(rows, dynamic[slot]);
                             // SAFETY: index consumes or copies every guest slice before returning.
@@ -232,7 +242,7 @@ mod wasm {
                 let decoded = clock();
                 mark(0);
                 let mut buckets = select(&layers, &groups, &Environment::at_zoom(tile.zoom), &tile);
-                if matches!(mode, Mode::LastUse) {
+                if matches!(mode, Mode::LastUse | Mode::Stream | Mode::Reread | Mode::FirstFit | Mode::Longest) {
                     mark_last_uses(&mut buckets);
                 }
                 let selected = clock();
@@ -272,8 +282,18 @@ mod wasm {
             0 => &[Mode::Fresh, Mode::Reuse],
             1 => &[Mode::Reuse, Mode::Shared, Mode::Direct],
             2 => &[Mode::Reuse, Mode::Direct, Mode::LastUse],
+            3 => &[Mode::LastUse, Mode::Stream, Mode::Reread],
+            4 | 5 => &[Mode::Stream, Mode::FirstFit, Mode::Longest],
             _ => unreachable!(),
         };
+        // In the shared atlas diagnostic the host awaits one reply per
+        // tile after all Wasm borrows have ended. Keep it out of timings.
+        if experiment == 5 {
+            assert_eq!(count, 1);
+            unsafe { verify() };
+            pass(modes[variant], false, false);
+            return;
+        }
         for &mode in modes {
             unsafe { verify() };
             pass(mode, false, false);

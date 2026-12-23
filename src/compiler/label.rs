@@ -7,13 +7,14 @@ use alloc::boxed::Box;
 use alloc::string::{String, ToString};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-mod sections;
+pub(super) mod sections;
 use sections::Section;
 
 #[derive(Debug)]
 pub(crate) enum Label {
     Single(Single),
     Sections(Vec<Section>),
+    Select(Vec<Label>),
 }
 
 #[derive(Debug)]
@@ -181,6 +182,73 @@ impl Label {
         if e.ty != Type::Formatted || super::mode() == 0 || matches!(e.node, Node::Literal(_)) {
             return None;
         }
+        let plan = Self::compile(e, 0)?;
+        super::count(1);
+        Some(Arc::new(plan))
+    }
+
+    fn compile(e: &Expr, depth: usize) -> Option<Self> {
+        if depth > 8 {
+            return None;
+        }
+        let next = |arm: &Expr| Self::compile(arm, depth + 1);
+        // Keep the original expression's typed table and stop labels. The
+        // compiled children follow the same order, with the fallback last.
+        let children = match &e.node {
+            Node::Match { input, outputs, otherwise, .. } if property(input, "get").is_some() => {
+                outputs.iter().chain(core::iter::once(otherwise.as_ref())).map(next).collect::<Option<Vec<_>>>()?
+            }
+            Node::Step { input, outputs, .. } if input.compound_name() == Some("zoom") => {
+                outputs.iter().map(next).collect::<Option<Vec<_>>>()?
+            }
+            Node::Case { branches, otherwise } if branches.iter().all(|(test, _)| property(test, "has").is_some()) => {
+                if let Some(single) = Single::build(e) {
+                    return Some(Self::Single(single));
+                }
+                branches
+                    .iter()
+                    .map(|(_, arm)| arm)
+                    .chain(core::iter::once(otherwise.as_ref()))
+                    .map(next)
+                    .collect::<Option<Vec<_>>>()?
+            }
+            _ => return Self::leaf(e),
+        };
+        Some(Self::Select(children))
+    }
+
+    pub(super) fn select<'a>(&'a self, mut e: &Expr, props: &Properties, zoom: f64) -> Option<&'a Self> {
+        let mut plan = self;
+        while let Self::Select(children) = plan {
+            let (index, child) = match &e.node {
+                Node::Match { input, cases, outputs, otherwise } => {
+                    let key = literal_string(property_key(input, "get")?)?;
+                    let i = props.get(key).and_then(|v| cases.find(v)).unwrap_or(outputs.len());
+                    (i, outputs.get(i).unwrap_or(otherwise))
+                }
+                Node::Step { labels, outputs, .. } if !zoom.is_nan() => {
+                    let i = labels.partition_point(|&stop| stop <= zoom).saturating_sub(1);
+                    (i, outputs.get(i)?)
+                }
+                Node::Case { branches, otherwise } => {
+                    let mut selected = (branches.len(), otherwise.as_ref());
+                    for (i, (test, arm)) in branches.iter().enumerate() {
+                        if props.contains_key(literal_string(property_key(test, "has")?)?) {
+                            selected = (i, arm);
+                            break;
+                        }
+                    }
+                    selected
+                }
+                _ => return None,
+            };
+            plan = children.get(index)?;
+            e = child;
+        }
+        Some(plan)
+    }
+
+    fn leaf(e: &Expr) -> Option<Self> {
         let e = unwrap_single_use(e);
         let body = match &e.node {
             Node::Let { bindings, result } if bindings.len() == 1 => result.as_ref(),
@@ -190,12 +258,12 @@ impl Label {
             Node::Format(parts) if parts.len() > 1 => Self::Sections(sections::compile(parts)?),
             _ => Self::Single(Single::build(e)?),
         };
-        super::count(1);
-        Some(Arc::new(plan))
+        Some(plan)
     }
 
     pub(super) fn evaluate(&self, props: &Properties) -> Option<Arc<Formatted>> {
         match self {
+            Self::Select(_) => None,
             Self::Single(single) => single.evaluate(props),
             Self::Sections(parts) => sections::evaluate(parts, props),
         }
@@ -222,7 +290,7 @@ impl Single {
             }
             _ => Text::compile(e, None)?,
         };
-        Some(Self { branches, otherwise, delims, empty: Arc::new(Formatted::from(String::new())) })
+        Some(Self { branches, otherwise, delims, empty: Formatted::plain(String::new()) })
     }
 
     fn evaluate(&self, props: &Properties) -> Option<Arc<Formatted>> {
@@ -290,7 +358,7 @@ impl Single {
         {
             return None;
         }
-        Some(if text.is_empty() { self.empty.clone() } else { Arc::new(Formatted::from(text)) })
+        Some(if text.is_empty() { self.empty.clone() } else { Formatted::plain(text) })
     }
 }
 
@@ -427,6 +495,7 @@ mod wire_schema {
     variants!(Label {
         0 => Single(a),
         1 => Sections(a),
+        2 => Select(a),
     });
 
     impl Wire for Single {
@@ -443,7 +512,7 @@ mod wire_schema {
             if delims.iter().any(|d| d.is_empty()) {
                 return Err(Corrupt);
             }
-            Ok(Self { branches, otherwise, delims, empty: Arc::new(Formatted::from(String::new())) })
+            Ok(Self { branches, otherwise, delims, empty: Formatted::plain(String::new()) })
         }
     }
 }
@@ -542,7 +611,7 @@ mod tests {
         }
         for input in [
             json!(["format", "a", ["get","b"], {"font-scale":["get","scale"]}]),
-            json!(["format", "a", ["get","b"], {"text-color":"red"}]),
+            json!(["format", "a", ["get","b"], {"text-color":["get","color"]}]),
             json!(["format", ["get","a"], {"vertical-align":"top"}, "b"]),
             json!(["format", ["get", "a"], ["image", "icon"]]),
             json!([
