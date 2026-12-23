@@ -39,6 +39,8 @@ const smallUpdate = x => ({
   style: largeBase,
 });
 const cases = [
+  ['small mount', { view, style: largeBase }, smallUpdate(0)],
+  ['small unmount', smallUpdate(0), { view, style: largeBase }],
   ['mount', { view, style: base }, snapshot()],
   ['unmount', snapshot(), { view, style: base }],
   ['move anchor', snapshot(), snapshot({ ...fragment, beforeId: 'base16' })],

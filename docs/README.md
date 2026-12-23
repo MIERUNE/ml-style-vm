@@ -35,7 +35,7 @@ or [How it works](how-it-works.md) for an illustrated tour of the bytecode VM.
 | [0001 · Bytecode VM](adr/0001-bytecode-vm.md) | Accepted | Native and WebAssembly builds share an evaluator. |
 | [0002 · Declarative map updates](adr/0002-reactive-state-and-control-api.md) | Proposed | Incremental updates should agree with a fresh compile. |
 | [0003 · Rendering quality](adr/0003-gl-js-compatible-defaults-and-quality-options.md) | Accepted | ml2drender follows GL JS defaults and offers opt-in quality settings. |
-| [0004 · Structural edits](adr/0004-structural-layer-edits.md) | Proposed | Use incremental moves and simple state defaults. Define the proposed operations for layer and source membership. |
+| [0004 · Structural edits](adr/0004-structural-layer-edits.md) | Proposed | Apply layer changes, simple GeoJSON source declarations and state defaults in one batch. |
 
 The [issue index](issues/README.md) tracks open questions and the evidence
 behind them. For structural changes today, use a retained

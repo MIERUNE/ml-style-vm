@@ -68,10 +68,10 @@ before parsing. For a `serde_json::Value`, use the functions below.
 
 ## Updating a style
 
-- For changes to properties, filters, zoom bounds, drawing order or simple state defaults, use
+- For layer edits, simple GeoJSON source declarations and state defaults, use
   [`LayerEditor::apply_edits`](docs/usage.md#apply-a-batch-of-layer-edits).
   It applies a batch atomically and reports which layers changed.
-- For changes to layer membership, sources or other root settings, keep a
+- For changes to other source or root settings, keep a
   [`StyleCompiler`](docs/usage.md#compile-successive-revisions) and call
   `compiler.compile(&json)` for each revision. It reuses unchanged programs
   and returns a `Compilation` with the style and diagnostics.

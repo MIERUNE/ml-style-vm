@@ -68,6 +68,9 @@ impl LayerEditor {
         batch.compiler = Some(LayerCompiler::with_defaults(state));
 
         for (&i, keys) in &self.readers {
+            if changes.removed.binary_search(&i).is_ok() {
+                continue;
+            }
             let reads = |set: &BTreeSet<String>| changes.changed_defaults.iter().any(|key| set.contains(key));
             let (filter, layout, paint) = match keys {
                 Some(keys) => (reads(&keys.filter), reads(&keys.layout) || reads(&keys.visibility), reads(&keys.paint)),

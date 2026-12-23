@@ -96,6 +96,36 @@ fn main() {
         let anchor = if flip { forward } else { back };
         std::hint::black_box(editor.move_layer(id, Some(anchor)).unwrap());
     });
+    let mount = |editor: &mut LayerEditor, present: bool| {
+        if present {
+            editor.apply_edits([
+                LayerEdit::add_layer(added["layers"][count].clone(), None),
+                LayerEdit::AddGeoJsonSource { id: "overlay", line_metrics: false },
+            ])
+        } else {
+            editor.apply_edits([
+                LayerEdit::RemoveGeoJsonSource { id: "overlay" },
+                LayerEdit::remove_layer("overlay-point"),
+            ])
+        }
+        .unwrap()
+    };
+    let mut member = LayerEditor::new(&base).unwrap();
+    for (present, target) in [(true, &added), (false, &base)] {
+        mount(&mut member, present);
+        let reference = LayerEditor::new(target).unwrap();
+        assert_eq!(member.layers().len(), reference.layers().len());
+        for (a, b) in member.layers().iter().zip(reference.layers().iter()) {
+            assert_eq!(a.id(), b.id());
+            assert_eq!(a.layout_group_index(), b.layout_group_index());
+            assert_eq!(a.layout_zoom_group_index(), b.layout_zoom_group_index());
+        }
+    }
+    let mut flip = false;
+    let membership = time(|| {
+        flip = !flip;
+        std::hint::black_box(mount(&mut member, flip));
+    });
     let copy = layers.clone();
     let compare = time(|| {
         std::hint::black_box(layers.iter().zip(&copy).filter(|(a, b)| a == b).count());
@@ -138,6 +168,7 @@ fn main() {
     println!("fresh StyleCompiler: {fresh:.0}");
     println!("retained, same document: {same:.0}");
     println!("retained, add or remove one overlay layer and source: {toggle:.0}");
+    println!("LayerEditor, add or remove one overlay layer and source: {membership:.2}");
     println!("retained, move one layer: {reorder:.0}");
     println!("LayerEditor, move one layer: {move_edit:.2}");
     println!("retained, change one state default on overlay: {default_full:.2}");

@@ -24,7 +24,7 @@ already knows the changed fields can supply edits directly.
 | Paint, layout, filter or zoom bounds on fixed layers | Submit one [`LayerEditor::apply_edits` batch](../usage.md#apply-a-batch-of-layer-edits) when equivalent to a fresh compile |
 | Reorder existing layers | `LayerEdit::MoveLayer` in the [ADR 0004 prototype](0004-structural-layer-edits.md) |
 | Replace inline GeoJSON data with unchanged source options | The renderer reuses compiled source options and rebuilds that source's index. See [ADR 0004](0004-structural-layer-edits.md#source-data-and-validation) |
-| Added or removed layers and sources | Use `StyleCompiler` until the remaining [structural edits](0004-structural-layer-edits.md) are available |
+| Added or removed non-ref layers and basic inline GeoJSON sources | Batch the [structural edits](0004-structural-layer-edits.md) and validate each new payload on the host |
 | Simple state defaults | Apply `LayerEdit::set_state_default` or `LayerEdit::remove_state_declaration` and refresh the root sections that read those keys |
 | Bindings, richer state records or other structural changes | Compile the complete style with a retained [`StyleCompiler`](../usage.md#compile-successive-revisions) |
 

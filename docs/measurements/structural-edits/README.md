@@ -95,6 +95,26 @@ Each invocation performs 10 warmups and 60 measured updates per method.
 The VM time depends on how many layers read the key and the complexity of
 their declarations. The [session probe](session.md) covers the binding.
 
+## Overlay membership, 2026-12-23
+
+Using the [move probe setup](#move-prototype-2026-12-23) and the pinned
+384-layer Americana input, alternate between the original document and
+one extra circle layer with a dedicated inline GeoJSON source. The
+editor receives only source metadata. Building a GeoJSON index and drawing
+are renderer costs. The probe first compares IDs and both layout group
+indices with a fresh editor in each direction. Each cell is median thread
+CPU in microseconds over 60 operations after 10 warmups.
+
+| Operation | Run 1 | Run 2 | Run 3 |
+| --- | ---: | ---: | ---: |
+| Retained `StyleCompiler` | 2,374 | 2,603 | 2,784 |
+| `LayerEditor` with source metadata | 19.96 | 19.62 | 19.12 |
+
+The three medians meet the 50 µs target for this workload. The [session
+probe](session.md#overlay-membership-2026-12-23) measures serialized
+payloads separately. The renderer also measures submission through render
+and tests mesh retention on 384 independently filtered layers.
+
 ## Reproduction
 
 Use the two pinned styles from the [layer edit measurement](../layer-edits/styles.sha256).

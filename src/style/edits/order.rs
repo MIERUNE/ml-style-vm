@@ -1,38 +1,70 @@
 use super::{LayerChanges, LayerEditor};
+use crate::hash::HashSet;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-/// Doubly linked by original layer index. The last slot is the end sentinel.
-/// Only move batches allocate this list. Each splice takes constant time.
-pub(super) struct Order(Vec<(usize, usize)>);
+/// Doubly linked by original layer index. The original length is the end sentinel.
+/// Only structural batches allocate this list. Each splice takes constant time.
+pub(super) struct Order {
+    links: Vec<(usize, usize)>,
+    end: usize,
+    removed: Vec<usize>,
+}
 
 impl Order {
     pub(super) fn new(n: usize) -> Self {
-        Self((0..=n).map(|i| (i.checked_sub(1).unwrap_or(n), if i == n { 0 } else { i + 1 })).collect())
+        let links = (0..=n).map(|i| (i.checked_sub(1).unwrap_or(n), if i == n { 0 } else { i + 1 })).collect();
+        Self { links, end: n, removed: Vec::new() }
+    }
+
+    fn detach(&mut self, i: usize) {
+        let (prev, next) = self.links[i];
+        self.links[prev].1 = next;
+        self.links[next].0 = prev;
+    }
+
+    pub(super) fn unlink(&mut self, i: usize) {
+        self.detach(i);
+        if i < self.end {
+            self.removed.push(i);
+        }
+    }
+
+    pub(super) fn insert_before(&mut self, anchor: usize) -> usize {
+        let slot = self.links.len();
+        self.links.push((0, 0));
+        self.link(slot, anchor);
+        slot
     }
 
     pub(super) fn move_before(&mut self, i: usize, anchor: usize) {
-        let (prev, next) = self.0[i];
-        if i == anchor || next == anchor {
+        if i == anchor || self.links[i].1 == anchor {
             return;
         }
-        self.0[prev].1 = next;
-        self.0[next].0 = prev;
-        let left = self.0[anchor].0;
-        self.0[left].1 = i;
-        self.0[i] = (left, anchor);
-        self.0[anchor].0 = i;
+        self.detach(i);
+        self.link(i, anchor);
     }
 
-    pub(super) fn into_indices(self) -> Vec<usize> {
-        let end = self.0.len() - 1;
-        let mut i = self.0[end].1;
+    fn link(&mut self, i: usize, anchor: usize) {
+        let left = self.links[anchor].0;
+        self.links[left].1 = i;
+        self.links[i] = (left, anchor);
+        self.links[anchor].0 = i;
+    }
+
+    pub(super) fn finish(mut self) -> (Vec<usize>, Vec<usize>) {
+        let end = self.end;
+        let mut i = self.links[end].1;
         let mut indices = Vec::with_capacity(end);
         while i != end {
             indices.push(i);
-            i = self.0[i].1;
+            i = self.links[i].1;
         }
-        if indices.iter().copied().eq(0..end) { Vec::new() } else { indices }
+        self.removed.sort_unstable();
+        if indices.iter().copied().eq(0..end) {
+            indices.clear();
+        }
+        (indices, self.removed)
     }
 }
 
@@ -41,7 +73,11 @@ impl LayerEditor {
     /// Each old leader identifies an exact equivalence class, including on hash collisions.
     pub(super) fn reorder(&mut self, changes: &mut LayerChanges) {
         let order = &changes.previous_indices;
-        let n = order.len();
+        let n = self.layers.len();
+        let mut lost = HashSet::default();
+        for &old in &changes.removed {
+            lost.insert(self.layers[old].layout_group_index);
+        }
         let mut destination = vec![0; n];
         let mut leaders = vec![(n, n); n];
         for (new, &old) in order.iter().enumerate().rev() {
@@ -49,6 +85,10 @@ impl LayerEditor {
             let layer = &self.layers[old];
             leaders[layer.layout_group_index].0 = new;
             leaders[layer.layout_zoom_group_index].1 = new;
+        }
+        // Move dead slots to the tail to make this a full permutation.
+        for (offset, &old) in changes.removed.iter().enumerate() {
+            destination[old] = order.len() + offset;
         }
         for indices in [
             &mut changes.edited,
@@ -68,7 +108,10 @@ impl LayerEditor {
             let layer = &mut self.layers.0[old];
             let group = leaders[layer.layout_group_index].0;
             let zoom = leaders[layer.layout_zoom_group_index].1;
-            if order[group] != layer.layout_group_index || order[zoom] != layer.layout_zoom_group_index {
+            if lost.contains(&layer.layout_group_index)
+                || order[group] != layer.layout_group_index
+                || order[zoom] != layer.layout_zoom_group_index
+            {
                 changes.affected.push(new);
             }
             layer.layout_group_index = group;
@@ -78,12 +121,32 @@ impl LayerEditor {
             changes.affected.sort_unstable();
             changes.affected.dedup();
         }
-        for i in Arc::make_mut(&mut self.ids).values_mut() {
+        let ids = Arc::make_mut(&mut self.ids);
+        for &old in &changes.removed {
+            ids.remove(self.layers[old].id());
+        }
+        for i in ids.values_mut() {
             *i = destination[*i];
         }
-        self.readers = core::mem::take(&mut self.readers).into_iter().map(|(i, r)| (destination[i], r)).collect();
-        for i in self.members.values_mut().flatten() {
-            *i = destination[*i];
+        for &new in &changes.inserted {
+            ids.insert(self.layers[order[new]].id().into(), new);
+        }
+        self.readers = core::mem::take(&mut self.readers)
+            .into_iter()
+            .filter_map(|(i, r)| (destination[i] < order.len()).then_some((destination[i], r)))
+            .collect();
+        if changes.removed.is_empty() {
+            for i in self.members.values_mut().flatten() {
+                *i = destination[*i];
+            }
+        } else {
+            self.members.retain(|_, peers| {
+                peers.retain_mut(|i| {
+                    *i = destination[*i];
+                    *i < order.len()
+                });
+                !peers.is_empty()
+            });
         }
         // Consume the permutation in place. No declaration decoding or program cloning.
         for i in 0..n {
@@ -94,6 +157,12 @@ impl LayerEditor {
                 self.uncompiled.swap(i, j);
                 destination.swap(i, j);
             }
+        }
+        self.layers.0.truncate(order.len());
+        self.definitions.truncate(order.len());
+        self.uncompiled.truncate(order.len());
+        for &i in &changes.inserted {
+            changes.previous_indices[i] = usize::MAX;
         }
     }
 }
