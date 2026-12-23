@@ -683,3 +683,78 @@ fn dynamic_image_names_survive_restore() {
     let Value::ResolvedImage(image) = restored.expressions[id as usize].try_evaluate(&ctx).unwrap() else { panic!() };
     assert_eq!(image.name, "icon-2-dark");
 }
+
+#[test]
+fn extended_label_select_name_expr_and_image_coalesce_survive_restore() {
+    let label_expr = Arc::new(
+        ml_style_vm::compile_expression(
+            &json!([
+                "case",
+                ["==", ["get", "tier"], 1],
+                ["format", ["get", "a"], {"font-scale": 1.0}, "\n", {}, ["get", "b"], {"font-scale": 0.75}],
+                ["match", ["geometry-type"], "Point", ["coalesce", ["get", "a"], "pt"], "line"]
+            ]),
+            &json!({"type": "formatted"}),
+            None,
+        )
+        .unwrap(),
+    );
+    let img_expr = Arc::new(
+        ml_style_vm::compile_expression(
+            &json!([
+                "coalesce",
+                [
+                    "case",
+                    ["==", ["to-string", ["match", ["get", "k"], "empty", "", "ok"]], ""],
+                    ["image", ""],
+                    [
+                        "image",
+                        [
+                            "concat",
+                            ["step", ["zoom"], "s-", 10, "l-"],
+                            ["string", ["get", "tag"]],
+                            "-",
+                            ["match", ["coalesce", ["get", "sub"], "ok"], "ok", "ok", "x"],
+                            ["global-state", "sfx"]
+                        ]
+                    ]
+                ],
+                ["image", ["concat", "n-", ["to-string", ["+", ["number", ["get", "n"], 0], 1]]]],
+                ["image", ""]
+            ]),
+            &json!({"type": "resolvedImage"}),
+            None,
+        )
+        .unwrap(),
+    );
+    let mut builder = ArchiveBuilder::default();
+    let label_id = builder.expression(&label_expr).unwrap() as usize;
+    let img_id = builder.expression(&img_expr).unwrap() as usize;
+    let restored = round_trip(builder.finish()).restore().unwrap();
+    assert_eq!(restored.expressions[label_id].explain().execution, ml_style_vm::analysis::ExecutionPath::Compiled);
+    assert_eq!(restored.expressions[img_id].explain().execution, ml_style_vm::analysis::ExecutionPath::Compiled);
+
+    let gs = ml_style_vm::GlobalState::from_values(&json!({"sfx": "-v2"})).unwrap();
+    let avail = ["l-park-ok-v2".to_string(), "n-4".to_string()];
+    for data in [
+        json!({"tier": 1, "a": "Top", "b": "Sub", "k": "ok", "tag": "park", "sub": "ok", "n": 3}),
+        json!({"tier": 2, "a": "Dot", "k": "empty", "tag": "park", "n": 3}),
+        json!({"tier": 2, "k": "ok", "tag": 99, "n": 3}),
+    ] {
+        let Value::Object(props) = Value::from_json(&data) else { unreachable!() };
+        let mut f = Feature::new(Properties::Object(props));
+        f.geometry_type = Some(ml_style_vm::GeometryType::Point);
+        let ctx =
+            EvalContext::at_zoom(12.0).with_feature(&f).with_global_state(gs.clone()).with_available_images(&avail);
+        for (a, b) in [
+            (restored.expressions[label_id].try_evaluate(&ctx), label_expr.try_evaluate(&ctx)),
+            (restored.expressions[img_id].try_evaluate(&ctx), img_expr.try_evaluate(&ctx)),
+        ] {
+            match (a, b) {
+                (Ok(va), Ok(vb)) => assert!(va.structural_eq(&vb), "{va:?} != {vb:?}"),
+                (Err(ea), Err(eb)) => assert_eq!(ea, eb),
+                (x, y) => panic!("{x:?} != {y:?}"),
+            }
+        }
+    }
+}
