@@ -535,7 +535,7 @@ assert_eq!(distance.try_evaluate_spatial(&EvalContext::new(&feature), &row).unwr
 
 For a single row, filter, property and layer scans all take `evaluate_spatial(feature, state, &row, …)`. The filter output buffer or layer visitor comes last. Pass `Some(&state)` when the plan reads feature state, including an empty object for a feature with no entries. Omitting required state returns `ScanError::FeatureStateRequired`. Context-based calls take `&ctx, &row` and read the state from the context. For a state-dependent `FilterPlan`, use `ctx.with_feature_and_state(&feature, &state)` before calling `plan.evaluate_spatial(&ctx, &row, &mut results)?`.
 
-Ordinary filter, property and layer scan methods and direct filter plan calls return `ScanError::MissingEvaluator` before writing output or visiting a feature if the plan contains a spatial operator. This includes empty batches and branches that may be skipped. With a provider, target preparation failures surface only if evaluation reaches that target. Host caches can inspect polygon rings without copying via `WithinTarget::polygons()` and `GeometryRef::Polygon(p)` followed by `p.rings()`.
+Ordinary filter, property and layer scan methods and direct filter plan calls report a missing spatial host with `ScanError::MissingEvaluator` before writing output or visiting a feature. Batch methods check for feature state first, so a plan that needs both inputs reports `ScanError::FeatureStateRequired`. This includes empty batches and branches that may be skipped. With a provider, target preparation failures surface only if evaluation reaches that target. Host caches can inspect polygon rings without copying via `WithinTarget::polygons()` and `GeometryRef::Polygon(p)` followed by `p.rings()`.
 
 A reached spatial operator without a host returns a runtime error in `try_evaluate`. Ordinary `evaluate` can hide this error by applying the property default. Missing coordinates for an individual row are different. Return `Ok(false)` for containment and `Ok(f64::NAN)` for distance. Report preparation failures only for targets the expression actually visits.
 
@@ -596,15 +596,14 @@ work saved during the call.
 
 - `evaluate` and `evaluate_with_state` report `decided_without_evaluation`,
   the number of filter decisions made without individual evaluation.
-- `evaluate_many` evaluates without feature state and reports `copied_rows`.
-  It can reuse earlier rows in the same call when MVT features share a
-  dictionary and have identical filter inputs.
+- `evaluate_many` reports `copied_rows`. It can reuse earlier rows in the same call when MVT features share a dictionary and have identical filter inputs.
 
 For chunked input, reuse a `FilterScan` and call `scan.evaluate_many` with
 a buffer of `chunk.len() * plan.filter_count()` booleans. Dictionary bindings
 can be reused across chunks. Each call fills its own rows independently.
 
-Use `scan.evaluate_with_state(feature, state, &mut results).unwrap()` for changing feature state.
+Check `plan.dependencies().contains(Dependencies::FEATURE_STATE)` before choosing a batch method. If any filter reads feature state, both `FilterPlan::evaluate_many` and `FilterScan::evaluate_many` return `ScanError::FeatureStateRequired` without writing a row, even for an empty batch. State in the context belongs to one feature and cannot be applied across the batch. Use `scan.evaluate_with_state(feature, state, &mut results)` per feature, or `scan.evaluate_spatial(feature, Some(state), &row, &mut results)` when geometry is also required. For non-spatial single rows, `scan.evaluate(feature, &mut results)` still evaluates with no state.
+
 The batch method evaluates rows individually for object properties, dynamic keys and filters that need feature IDs. It also stops indexing when the first rows have little reuse.
 
 Reuse the plan across zooms while the filter list is unchanged. Each scan binds the filter zoom from its environment. `scan.zoom_range()` reports the interval shared by the underlying program. A plan caches up to four intervals. Direct `step` expressions on zoom select an interval. Other zoom reads use the scan's runtime value, including comparisons and interpolation inside the selected arm. Create a new scan for a changed zoom. Filter results can change even within the same interval. Eviction leaves existing scans usable. A nonfinite zoom or missing feature triggers individual evaluation.
@@ -809,7 +808,7 @@ callback. After correcting the inputs, you can retry the whole batch.
 | --- | --- |
 | `LayerPlanErrorKind::Unavailable` | Check that every selected layer supports every output. Split line and fill layers before requesting line widths. |
 | `LayerPlanErrorKind::SampleInput` | Evaluate the property separately with an `EvalContext` or [property scan](#evaluate-selected-properties) supplying inputs such as `line_progress`. |
-| `ScanError::FeatureStateRequired` | Switch from `evaluate_many` to [one call per feature](#select-updates-by-feature-state-key) with its state. |
+| `ScanError::FeatureStateRequired` | Supply [each feature’s state](#select-updates-by-feature-state-key) to `evaluate_with_state` or `evaluate_spatial`, using an empty object for a missing entry. |
 | `ScanError::MissingEvaluator` | Supply a [spatial host](#supply-tile-coordinates) with the single-row or batch spatial method. |
 
 ### Reuse a layer scan across tiles
@@ -1027,7 +1026,7 @@ let changes = editor.apply_edits([
     LayerEdit::zoom_range("roads", Some(8.), None),
     LayerEdit::layout("labels", Layout::Visibility, "none"),
 ])?;
-assert_eq!(changes.edited, [0, 1]);
+assert_eq!(changes.edited(), [0, 1]);
 assert_eq!(editor.layers()[0].min_zoom(), 8.);
 
 let rejected = editor.apply_edits([
@@ -1048,14 +1047,14 @@ assert!(moved.order_changed());
 assert_eq!(moved.previous_index(0), Some(1));
 assert_eq!(moved.previous_index(1), Some(0));
 assert_eq!(editor.layer_index("labels"), Some(0));
-assert!(moved.edited.is_empty());
+assert!(moved.edited().is_empty());
 
 let defaults = editor.apply_edits([
     LayerEdit::set_state_default("width", 5),
     LayerEdit::paint("roads", Paint::LineWidth, json!(["global-state", "width"])),
 ])?;
-assert_eq!(defaults.changed_defaults, ["width"]);
-assert_eq!(defaults.paint_edited, [1]);
+assert_eq!(defaults.changed_defaults(), ["width"]);
+assert_eq!(defaults.paint_edited(), [1]);
 editor.remove_state_declaration("width")?;
 # Ok::<(), ml_style_vm::Errors<ml_style_vm::style::Diagnostic>>(())
 ```
@@ -1077,17 +1076,15 @@ The editor binds expressions to the final defaults of the batch. Runtime
 overrides stay in the evaluation environment and a null override reveals
 the current default. Refresh each root section with
 `section.rebind_state_defaults(editor.state_defaults())` if
-`changed_defaults` is nonempty. Keep the old section when this returns
-`None`. The original parsed document is unchanged.
+`changed_defaults()` is nonempty. Keep the old section when this returns `None`. The original parsed document is unchanged.
 
-`LayerChanges` lists layer indices in drawing order. A batch with no net
-changes returns empty lists.
+`LayerChanges` exposes read-only slices. A batch with no net changes returns empty lists. Call `.to_vec()` on a slice if you need an independently mutable copy.
 
-| Field | Which layers it includes |
+| Method | Which layers it includes |
 | --- | --- |
-| `edited` | Layers whose declarations or bindings changed. Each is recompiled once per batch. |
-| `affected` | Edited layers and peers whose layout or zoom group may have changed. A paint-only edit adds no peers on its own. |
-| `filter_edited`, `layout_edited`, `paint_edited`, `zoom_edited` | Layers with changes to that part of the final revision. |
+| `edited()` | Layers whose declarations or bindings changed. Each is recompiled once per batch. |
+| `affected()` | Edited layers and peers whose layout or zoom group may have changed. A paint-only edit adds no peers on its own. |
+| `filter_edited()`, `layout_edited()`, `paint_edited()`, `zoom_edited()` | Layers with changes to that part of the final revision. |
 
 These lists use final drawing order. Move a layer before an anchor ID or pass `None` to move it to the top. A move can change group leaders without recompiling any layers. Use `changes.order_changed()` to detect a change to layer identities or their order, including removal of the last layer. For each valid final index `i`, `changes.previous_index(i)` locates the previous resources. A layout group's first index can move even when its contents stay the same. Keep its cache identity separate from that index.
 
@@ -1107,23 +1104,20 @@ let mounted = editor.apply_edits([
     LayerEdit::add_layer(dot, None),
     register,
 ])?;
-assert_eq!(mounted.inserted, [0]);
+assert_eq!(mounted.inserted(), [0]);
 assert_eq!(mounted.previous_index(0), None);
 let unmounted = editor.apply_edits([
     LayerEdit::remove_source("tool"),
     LayerEdit::remove_layer("dot"),
 ])?;
 assert!(unmounted.order_changed());
-assert_eq!(unmounted.removed, [0]);
+assert_eq!(unmounted.removed(), [0]);
 # Ok::<(), ml_style_vm::Errors<ml_style_vm::style::Diagnostic>>(())
 ```
 
 When migrating from a development snapshot, replace `AddGeoJsonSource` with `LayerEdit::add_source(id, &source)`. The edit stores `source::SourceMetadata`, with `line_metrics` only on GeoJSON. Replace `RemoveGeoJsonSource` with `LayerEdit::remove_source(id)`. Removal accepts any source type. If an operation must target GeoJSON, check its type in the host before staging removal.
 
-`removed` uses previous positions and `inserted` uses final positions.
-A removed and re-added name appears in both lists and has no predecessor.
-The corresponding source lists are `removed_sources` and `added_sources`.
-Release retired resources even when the final layer list is empty.
+`removed()` uses previous positions and `inserted()` uses final positions. A removed and re-added name appears in both lists and has no predecessor. The corresponding source lists are `removed_sources()` and `added_sources()`. Release retired resources even when the final layer list is empty.
 
 Include inserted layers and surviving filter peers of removed layers when
 refreshing shared batches. Pass the edited indices for which `changes.is_paint_only(i)` is false to

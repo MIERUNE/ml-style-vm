@@ -29,6 +29,13 @@ The checks reported the addition of `metadata`, removal of `source_type` and `li
 
 Use [the edit constructors and order accessors](../usage.md#apply-a-batch-of-layer-edits). The adapted ml2drender checkout at `64534b0` removed the old variant matches, used `LayerEdit::remove_source` and used `order_changed()` for structural updates. Against the local candidate, 507 core tests passed and two were ignored. The Wasm crate compiled for wasm32-unknown-unknown.
 
+## Filter batches and edit results after #193
+
+Two more changes affect callers of the development API. The historical compatibility counts above predate these changes.
+
+- [Filter batches](../usage.md#evaluate-multiple-filters-at-a-known-zoom) now reject plans that read feature state before touching the output. Check `FilterPlan::dependencies()` and evaluate those filters one feature at a time. Use an empty state for features with no entries.
+- [Layer edits](../usage.md#apply-a-batch-of-layer-edits) return read-only lists. Replace field access such as `changes.removed` with `changes.removed()`, pass the slice directly instead of borrowing the field, and use `changes.inserted().to_vec()` when a working copy is needed.
+
 ## Reproduction
 
 Run in the VM checkout with both baselines available. Check the failure lists as well as the counts.
