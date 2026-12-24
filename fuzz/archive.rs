@@ -415,15 +415,16 @@ fn exercise(bytes: &[u8], features: &[(Feature, Shape)]) {
         eval_expression(expr, features);
     }
 
+    let empty = ml_style_vm::Object::default();
     for plan in restored.filter_plans.iter().take(8) {
         let mut mask = vec![false; plan.filter_count()];
         for &z in &ZOOMS {
             let mut scan = plan.scan(&Environment::at_zoom(z));
             for (feature, shape) in features {
-                let ctx = EvalContext::at_zoom(z).with_feature(feature);
+                let ctx = EvalContext::at_zoom(z).with_feature_and_state(feature, &empty);
                 timed("evaluating restored filter plan", || {
                     plan.evaluate_spatial(&ctx, &shape.row(), &mut mask);
-                    scan.evaluate_spatial(feature, None, &shape.row(), &mut mask).unwrap();
+                    scan.evaluate_spatial(feature, Some(&empty), &shape.row(), &mut mask).unwrap();
                 });
             }
         }
