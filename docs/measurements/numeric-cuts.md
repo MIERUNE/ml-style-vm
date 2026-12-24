@@ -8,7 +8,7 @@ status: stable
 
 ## Single-threshold comparisons
 
-On 2026-12-24, Kani 0.69.0 and CBMC 6.11.0 verified all 11 harnesses on macOS arm64 on the migration based on `8fbdc9e`. The harnesses exercise the Rust implementation directly. The previous SMT model covered the single-threshold rules.
+On 2026-12-24, Kani 0.69.0 and CBMC 6.11.0 verified all 11 harnesses on macOS arm64 on the migration based on `8fbdc9e`. All 11 also passed after merging `d5986c3`. The harnesses exercise the Rust implementation directly. The previous SMT model covered the single-threshold rules.
 
 Follow the [setup instructions](../development.md#kani-proofs), then run `cargo kani --lib -j 2 --output-format terse`. Each of these three harnesses takes an arbitrary finite threshold and arbitrary binary64 inputs, including signed zeros, subnormals, infinities and NaNs.
 
