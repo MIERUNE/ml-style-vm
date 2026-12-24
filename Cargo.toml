@@ -22,7 +22,8 @@ members = ["cli"]
 features = ["archive"]
 
 # Keep lint settings local when this crate is a path dependency of a workspace.
-[lints]
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
 
 [profile.release]
 lto = true

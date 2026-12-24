@@ -72,7 +72,7 @@ fn pack_cmp(slot: u8, cmp: CmpOp) -> u8 {
     slot | ((cmp as u8) << 5)
 }
 
-#[cfg(any(debug_assertions, test, feature = "internal-verify-vm", feature = "archive"))]
+#[cfg(any(kani, debug_assertions, test, feature = "internal-verify-vm", feature = "archive"))]
 #[inline]
 fn unpack_cmp(packed: u8) -> Option<(u8, CmpOp)> {
     let (slot, tag) = unpack_cmp_fast(packed);
@@ -199,20 +199,46 @@ struct Ranges {
     masks: Vec<u32>,
 }
 
+#[cfg(kani)]
+mod proofs;
+
 impl Ranges {
+    #[inline]
+    fn bucket(starts: &[f64], value: f64) -> usize {
+        starts.partition_point(|&x| x <= value)
+    }
+
+    fn cuts(op: CmpOp, n: f64) -> (f64, Option<f64>) {
+        match op {
+            CmpOp::Lt | CmpOp::Ge => (n, None),
+            CmpOp::Le | CmpOp::Gt => (n.next_up(), None),
+            CmpOp::Eq | CmpOp::Ne => (n, Some(n.next_up())),
+        }
+    }
+
+    // Limit table construction work while allowing repeated cuts at capacity.
+    fn insert_cut(cuts: &mut Vec<f64>, x: f64) -> Option<()> {
+        let at = cuts.partition_point(|&v| v < x);
+        if cuts.get(at) != Some(&x) {
+            if cuts.len() == 64 {
+                return None;
+            }
+            cuts.insert(at, x);
+        }
+        Some(())
+    }
+
+    fn add_cuts(cuts: &mut Vec<f64>, op: CmpOp, n: f64) -> Option<()> {
+        let (first, second) = Self::cuts(op, n);
+        Self::insert_cut(cuts, first)?;
+        if let Some(second) = second {
+            Self::insert_cut(cuts, second)?;
+        }
+        Some(())
+    }
+
     // Split one numeric input into intervals with constant filter results. Store the mask at each interval's start.
     fn build(nodes: &[Op], expr: &Op) -> Option<Self> {
-        // Limit table construction work. Convert an exclusive bound into the next representable inclusive bound.
-        fn insert(cuts: &mut Vec<f64>, x: f64) -> Option<()> {
-            let at = cuts.partition_point(|&v| v < x);
-            if cuts.get(at) != Some(&x) {
-                if cuts.len() == 64 {
-                    return None;
-                }
-                cuts.insert(at, x);
-            }
-            Some(())
-        }
         fn visit(nodes: &[Op], op: &Op, slot: &mut Option<usize>, cuts: &mut Vec<f64>) -> Option<()> {
             match op {
                 Op::Const(_) => Some(()),
@@ -230,15 +256,7 @@ impl Ranges {
                     if *slot.get_or_insert(field) != field || !n.is_finite() {
                         return None;
                     }
-                    match cmp {
-                        CmpOp::Lt | CmpOp::Ge => insert(cuts, n)?,
-                        CmpOp::Le | CmpOp::Gt => insert(cuts, n.next_up())?,
-                        CmpOp::Eq | CmpOp::Ne => {
-                            insert(cuts, n)?;
-                            insert(cuts, n.next_up())?;
-                        }
-                    }
-                    Some(())
+                    Ranges::add_cuts(cuts, cmp, n)
                 }
             }
         }
@@ -766,7 +784,7 @@ impl Bytecode {
                     if tag != super::NUM {
                         return None;
                     }
-                    mask |= r.masks[r.starts.partition_point(|&x| x <= value)];
+                    mask |= r.masks[Ranges::bucket(&r.starts, value)];
                     next
                 }
                 Insn::NumberTest(packed, k, y, n) => {
