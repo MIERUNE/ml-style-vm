@@ -155,7 +155,7 @@ awk -F, '/^DA:/ { lines++; hit += ($2 > 0) } END { print hit, lines, 100 * hit /
 
 Run `cargo test --locked` for unit tests, documentation examples and 645 expression fixtures. Use `cargo test --locked --features internal-verify-vm` to cross-check successful compiled expression results against the tree evaluator.
 
-Run `cargo package --locked` followed by `node scripts/test-package.ts` to test the unpacked crate from a separate Cargo project. The consumer enables `serde_json/arbitrary_precision` so the tests can exercise JSON numbers outside the range of `f64`.
+Run `cargo package --locked` followed by `node scripts/test-package.ts` to check the benches and examples in the unpacked crate and test it from a separate Cargo project. The consumer enables `serde_json/arbitrary_precision` so the tests can exercise JSON numbers outside the range of `f64`.
 
 Run `node scripts/test-wasm.ts` with Node 26 and the Rust `wasm32-unknown-unknown` target installed. CI runs this command on Ubuntu. It uses the same fixture loop, expected results, six-significant-digit comparison and known failure list as the native test.
 

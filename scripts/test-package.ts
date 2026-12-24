@@ -8,6 +8,10 @@ const metadata = JSON.parse(execFileSync('cargo', [
     'metadata', '--no-deps', '--format-version', '1', '--locked',
 ], {encoding: 'utf8'}));
 const {name, version} = metadata.packages.find(p => p.name === 'ml-style-vm');
+// cargo package builds only the library. Check that the shipped benches and examples have their support files.
+const crate = join(metadata.target_directory, 'package', `${name}-${version}`);
+execFileSync('cargo', ['check', '--locked', '--all-targets', '--all-features'], {cwd: crate, stdio: 'inherit'});
+
 const dir = join(metadata.target_directory, 'package-consumer');
 mkdirSync(dir, {recursive: true});
 copyFileSync(new URL('package-tests.rs', import.meta.url), join(dir, 'tests.rs'));
