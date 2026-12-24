@@ -7,13 +7,14 @@ for reproduction steps.
 
 ## Renderer API and performance
 
+See [ml2drender’s open issues](https://github.com/MIERUNE/ml2drender/blob/main/docs/issues/README.md) for source replacement policy and session behavior.
+
 | Topic | Remaining work | Related evidence |
 | --- | --- | --- |
-| [Renderer API priorities](../render/integration/renderer-cooperation-and-roadmap.md) | Measure typed paint across several data-driven layers, including internal copies and worker transfer. | [Composite paint](../render/integration/composite-endpoints.md) and [Chicago frame replay](../render/integration/typed-paint-frames/README.md) |
-| [GL JS call sites](../render/integration/gl-js-api.md) | Extend line and fill checks to formatted symbols, scheduling and placement. | [GL JS worker tiles](../render/integration/worker-tiles.md) |
-| [Structural edits](../adr/0004-structural-layer-edits.md#open-questions) | Decide when a replacement source can retain feature state if the same IDs refer to different features. | [Whole-style revisions](../measurements/structural-edits/README.md) |
+| [Renderer API priorities](renderer-cooperation-and-roadmap.md) | Measure typed paint across several data-driven layers, including internal copies and worker transfer. | [Composite paint](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/composite-endpoints.md) and [Chicago frame replay](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/typed-paint-frames/README.md) |
+| [GL JS call sites](gl-js-api.md) | Extend line and fill checks to formatted symbols, scheduling and placement. | [GL JS worker tiles](../measurements/worker-tiles.md) |
 | [VM performance and tools](vm-perf-and-tooling.md) | Investigate missed bytecode optimizations and test dictionary reuse and dispatch thresholds. | [VM diagnostics](../measurements/vm-profile/README.md) and [filter profile](../measurements/filter-profile.md) |
-| [Renderer benchmarks](../render/integration/renderer-benchmark.md) | Compare independently built geometry and measure complete worker messages and GPU uploads. | [Geometry peaks and buffer transfer](../render/integration/worker-transfer.md) |
+| [Renderer benchmarks](renderer-benchmark.md) | Compare independently built geometry and measure complete worker messages and GPU uploads. | [Geometry peaks and buffer transfer](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/worker-transfer.md) |
 
 ## Hardening and verification
 
@@ -29,5 +30,5 @@ for reproduction steps.
 
 ## Resolved
 
-- [Spatial evaluation](spatial-evaluation.md) keeps a single renderer path in 0.2. See the [frame measurements](../render/integration/spatial-host.md#recheck-after-source-option-comparisons).
+- [Spatial evaluation](spatial-evaluation.md) keeps a single renderer path in 0.2. See the [frame measurements](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/spatial-host.md#recheck-after-source-option-comparisons).
 - [GeoJSON preprocessing](geojson-geometry.md) stays with the host that [supplies geometry](../usage.md#supply-tile-coordinates).

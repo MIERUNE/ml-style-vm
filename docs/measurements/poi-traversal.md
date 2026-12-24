@@ -55,7 +55,7 @@ They probe reuse and fallback overhead for misses, not dense matches.
 
 ## Reproduction
 
-Use the [Americana snapshot](../render/integration/renderer.md) and uncompressed files named as in the manifest. On macOS arm64 with Rust 1.100.1 and Node 26.13.0:
+Use the [Americana snapshot](renderer.md) and uncompressed files named as in the manifest. On macOS arm64 with Rust 1.100.1 and Node 26.13.0:
 
 ```bash
 manifest="$PWD/docs/measurements/poi-z14.sha256"
@@ -176,4 +176,4 @@ The 1024-entry table uses 8192 bytes of element storage per active scan
 on these builds. It is temporary. The trial still builds the ordinary
 matcher and retains extra expression references.
 
-One standalone pass on the [Liberty snapshot](../render/integration/renderer.md) found only waterway eligible (104 tiles, 915 features, 915 hits). Sampling fell back on 102 tiles. Liberty's transportation group remains outside this path.
+One standalone pass on the [Liberty snapshot](renderer.md) found only waterway eligible (104 tiles, 915 features, 915 hits). Sampling fell back on 102 tiles. Liberty's transportation group remains outside this path.

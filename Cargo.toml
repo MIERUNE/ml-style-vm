@@ -11,7 +11,7 @@ categories = ["science::geo", "wasm", "no-std"]
 include = [
     "/src/**", "/reference/*.json", "/README.md", "/CHANGELOG.md", "/LICENSE",
     "/docs/*.md", "/docs/examples/**", "/examples/*.rs", "/benches/**/*.rs",
-    "/examples/paint_columns/*.rs", "/tests/compatibility/filter-syntax.json", "/tests/support/allocations.rs",
+    "/tests/compatibility/filter-syntax.json", "/tests/support/allocations.rs",
     "/tests/support/spatial.rs",
 ]
 
@@ -117,17 +117,8 @@ name = "paths"
 test = true
 required-features = ["internal-testing"]
 
-[[example]]
-name = "paint_columns"
-required-features = ["internal-testing"]
-
 [[bench]]
 name = "renderer"
-harness = false
-required-features = ["internal-testing"]
-
-[[bench]]
-name = "worker_vertices"
 harness = false
 required-features = ["internal-testing"]
 

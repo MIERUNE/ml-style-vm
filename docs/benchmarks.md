@@ -11,7 +11,7 @@ see [how CI compares revisions](#pull-request-comparisons) and
 | Does a change affect allocation or repeated scans? | [Allocation checks](#allocation-regression-checks) and [tile replay](measurements/tile-replay.md#local-runs) |
 | How much time goes to decoding, geometry and transfer? | [Renderer workloads](#renderer-style-tile-evaluation) |
 | How much does paint evaluation affect a complete CPU draw? | [Rendered line frames](#rendered-line-frames) |
-| Where are the results and reproduction steps for a past experiment? | [Measurement index](measurements/README.md) and [historical filter zoom comparison](render/integration/filter-zoom-migration.md) |
+| Where are the results and reproduction steps for a past experiment? | [Measurement index](measurements/README.md) and [historical filter zoom comparison](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/filter-zoom-migration.md) |
 
 ## Run locally
 
@@ -142,7 +142,7 @@ Timing starts with parsed JSON and excludes file access, input preparation and d
 
 ### Allocation regression checks
 
-Run the [allocation tests](../tests/allocations.rs) on a native `std` build with `internal-verify-vm` off. Enable `internal-testing` to include [paint scan reuse](render/integration/composite-endpoints.md#reusing-a-paint-scan-across-buckets) and [borrowed matcher inputs](measurements/tile-replay.md#borrowed-matcher-inputs).
+Run the [allocation tests](../tests/allocations.rs) on a native `std` build with `internal-verify-vm` off. Enable `internal-testing` to include [paint scan reuse](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/composite-endpoints.md#reusing-a-paint-scan-across-buckets) and [borrowed matcher inputs](measurements/tile-replay.md#borrowed-matcher-inputs).
 
 ```sh
 cargo test --locked --release --features internal-testing --test allocations -- --nocapture
@@ -284,11 +284,11 @@ plan construction, tile decoding and drawing.
 
 ## Filter zoom migration check
 
-The [native comparison](render/integration/filter-zoom-migration.md#native-rendering) found that a fixed z0 plan missed the requested interval on most filter decisions in the step workload. Selecting the interval at the filter zoom preserved the rendered pixels. See [how to set the filter zoom](usage.md#configure-a-layer-scan).
+The [native comparison](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/filter-zoom-migration.md#native-rendering) found that a fixed z0 plan missed the requested interval on most filter decisions in the step workload. Selecting the interval at the filter zoom preserved the rendered pixels. See [how to set the filter zoom](usage.md#configure-a-layer-scan).
 
 ### WebAssembly rendering after removing the dedicated evaluators
 
-The [Wasm comparison](render/integration/filter-zoom-migration.md#webassembly-rendering) records timings and module sizes for three styles across 235 Tokyo views. All frame digests matched.
+The [Wasm comparison](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/filter-zoom-migration.md#webassembly-rendering) records timings and module sizes for three styles across 235 Tokyo views. All frame digests matched.
 
 ### Property scan trade-offs
 
@@ -304,31 +304,12 @@ skipped cases so a missing result cannot silently pass.
 
 ## Renderer-style tile evaluation
 
-To reproduce the [README comparison](../README.md#performance), run [Liberty, Positron and Americana on 129 tiles](render/integration/renderer.md#reproduce-the-traversal). The same driver compares the MapLibre GL JS style evaluator and Wasm SIMD on [one decoded tile](render/integration/renderer.md#reproduction) or several tiles at the same zoom. Use the [MVT to typed arrays benchmark](render/integration/boundary.md) to include decoding and delivery to JavaScript. Both Node runners enable `internal-testing` to access the internal matcher. For [filter timings and counters](measurements/filter-profile.md#reproduction), the Wasm runner also selects the feature automatically. With Cargo, pass `--features internal-testing` for timings or `--features internal-filter-profile` for counts.
+To reproduce the [README comparison](../README.md#performance), run [Liberty, Positron and Americana on 129 tiles](measurements/renderer.md#reproduce-the-traversal). The same driver compares the MapLibre GL JS style evaluator and Wasm SIMD on [one decoded tile](measurements/renderer.md#reproduction) or several tiles at the same zoom. Use the [MVT to typed arrays benchmark](measurements/boundary.md) to include decoding and delivery to JavaScript. Both Node runners enable `internal-testing` to access the internal matcher. For [filter timings and counters](measurements/filter-profile.md#reproduction), the Wasm runner also selects the feature automatically. With Cargo, pass `--features internal-testing` for timings or `--features internal-filter-profile` for counts.
 
-The [worker vertex benchmark](render/integration/worker-vertices.md) starts with MVT bytes and compares fresh and reused paint scans through delivery of line and fill buffers to JS. It reports timings and Wasm allocation requests separately for each stage. Add [`--pipeline`](render/integration/worker-pipeline.md) to compare dual MVT decoding, shared decoding and direct geometry construction with the same retained scans. Use [`--cache`](render/integration/worker-cache.md) to compare retaining projected coordinates through tile completion with releasing them after their final use. Set `WORKER_HEAP=1` and use `node --expose-gc` for an extra untimed pass that measures retained input memory.
-
-Two [worker diagnostics](render/integration/worker-transfer.md) extend `--cache`. With `node --expose-gc`, `WORKER_PEAK=1` tracks projected rows and points through tessellation and samples JS heap after collection. With `WORKER_TRANSFER=1`, a Node worker sends the used buffers of each tile to the parent by structured clone and by transfer list. Both diagnostics run after the traversal timings and Wasm allocation counts.
-
-Use [`--dashes`](render/integration/worker-dashes.md) to compare staging an entire dashed family, drawing one feature at a time with the same cache, and rereading rows after a dashed use. With `WORKER_PEAK=1` and `node --expose-gc` this also samples the feature with the highest live point count. The reference checks include atlas pixels and both zoom directions of each dash buffer.
-
-Use [`--bounded`](render/integration/worker-bounded.md) to compare streaming with unlimited reuse, caching rows as they fit and giving longer rows priority. `WORKER_CACHE_POINTS` sets the number of projected points the two bounded caches may retain across all source layers of one tile. The default is 2,048. Set it to zero to reload every row. The report separates retained points from the total number of points decoded during the traversal. Add `WORKER_PEAK=1` and `node --expose-gc` to include the current feature in the live point count and sample JS heap.
-
-Use [`--atlas`](render/integration/worker-atlas.md) to check the same three cache policies with a shared GL JS dash atlas on a separate Node worker. It accepts `WORKER_CACHE_POINTS` and reports the ranges and output buffers kept until each reply. This diagnostic runs once per tile and policy. Leave the heap, peak and transfer flags off. Use `--bounded` for timings.
-
-Use [`--concurrent`](render/integration/worker-concurrent.md) to build tiles on separate Node workers with a shared atlas and first-fit geometry caching. `WORKER_IN_FLIGHT` sets the maximum batch size (default 4) and `WORKER_CACHE_POINTS` sets the point limit per tile. The driver compares cloning packed buffers, transferring packed buffers and transferring the original backing stores. It reports preparation and delivery separately. Six rounds cover all delivery orders. Add `WORKER_HEAP=1` and `node --expose-gc` for heap snapshots outside the timed intervals.
-
-Use [`--hybrid`](render/integration/worker-hybrid.md) with the same inputs to compare selective packing, fully packed transfer and direct transfer. `WORKER_SPARE_PERCENT` sets the minimum percentage of a backing store that packing must save (integer 0–100, default 50). Shared views keep their relative offsets. The report counts copied bytes, receiver capacity and the combined preparation and delivery time for each trial.
+The historical GL JS worker geometry, dash atlas, transfer and composite-endpoint drivers are archived at `833b028` and linked from [Measurements](measurements/README.md#worker-geometry-and-transfer).
 
 ## Rendered line frames
 
-The [Chicago replay](render/integration/typed-paint-frames/README.md) compares streaming rows with two ways to fill paint columns. Each timed sample covers 21 frames, including tile decoding, geometry and CPU drawing. An untimed pass checks feature order, paint values and pixels.
+The [Chicago replay](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/typed-paint-frames/README.md) compares streaming rows with two ways to fill paint columns. Each timed sample covers 21 frames, including tile decoding, geometry and CPU drawing. An untimed pass checks feature order, paint values and pixels.
 
-To recompute the paired results from the eight recorded CSV files, run
-this command from the repository root with Python 3.9 or later.
-
-```sh
-python3 docs/render/integration/typed-paint-frames/summarize.py
-```
-
-To collect new timings on native and Wasm SIMD, see the [renderer checkout and Chicago fixtures](render/integration/typed-paint-frames/README.md#reproduction).
+See the [ml2drender replay guide](https://github.com/MIERUNE/ml2drender/blob/main/docs/measurements/integration/vm-replays/README.md#chicago-line-frames) for the recorded samples, fixtures and build instructions.

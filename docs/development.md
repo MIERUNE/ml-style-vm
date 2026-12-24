@@ -25,9 +25,9 @@ new files. CI checks relative inline links and heading fragments in the README,
 changelog and Markdown under `docs/` against the files tracked by Git.
 It skips external URLs and examples in code spans and fenced blocks.
 
-Every guide needs a path from the repository README. Link each issue note
-and measurement directly from its [issue index](issues/README.md) or
-[measurement index](measurements/README.md), including nested guides.
+Every guide needs a path from the repository README. Link each issue note and measurement directly from its [issue index](issues/README.md) or [measurement index](measurements/README.md), including nested guides.
+
+Knowledge records under `docs/decisions/`, `docs/issues/` and `docs/measurements/` follow [Open Knowledge Format (OKF)](https://github.com/open-knowledge-format/open-knowledge-format) v0.3, with [docs/index.md](index.md) as the bundle root (`okf_version: "0.3"`). Every record requires YAML frontmatter with `type` (`ADR`, `Issue` or `Measurement`), `title` matching the `#` heading, and `status` (`draft` for proposals or open issues, `stable` for accepted decisions or recorded measurements, `deprecated` with `superseded_by` when superseded). Optional OKF fields (`tags`, `sources`, `generated`, `verified`, `stale_after`) may be added when creating or updating records without fabricating historical timestamps. Guides and index files without a `type` field remain plain Markdown (`W120` non-concept files). Run `python3 scripts/check-okf.py` to check OKF conformance against the pinned upstream validator; when upstream releases a new OKF version, update the pinned revision in `scripts/check-okf.py` and the frontmatter checks in `scripts/docs.test.mjs`.
 
 ## Architecture decisions
 
@@ -249,7 +249,7 @@ ML_STYLE_SPEC="$PKG" PROPTEST_CASES=256 cargo test --locked --all-features --tes
 
 ### GL JS worker tiles
 
-`cargo test --locked --all-features --test worker_tiles` checks a small [fixture](../tests/compatibility/worker-tiles.json) offline. For a live comparison, supply the GL JS checkout, Style Spec package, local style and uncompressed vector tiles as described in [worker tile comparisons](render/integration/worker-tiles.md). This checks ordered layer IDs and matching feature indices within each source layer. With `internal-testing` it also checks each hit across the sorted vertex ranges emitted by GL JS for [lines](render/integration/worker-tiles.md#line-bucket-vertex-ranges) and [fills](render/integration/worker-tiles.md#fill-bucket-vertex-ranges). Both bucket types have offline fixtures for [sparse state updates](render/integration/worker-tiles.md#sparse-feature-state-updates). Set just `ML_GL_JS_ROOT` and `ML_STYLE_SPEC` to check their recorded frames against GL JS without external tiles.
+`cargo test --locked --all-features --test worker_tiles` checks a small [fixture](../tests/compatibility/worker-tiles.json) offline. For a live comparison, supply the GL JS checkout, Style Spec package, local style and uncompressed vector tiles as described in [worker tile comparisons](measurements/worker-tiles.md). This checks ordered layer IDs and matching feature indices within each source layer. With `internal-testing` it also checks each hit across the sorted vertex ranges emitted by GL JS for [lines](measurements/worker-tiles.md#line-bucket-vertex-ranges) and [fills](measurements/worker-tiles.md#fill-bucket-vertex-ranges). Both bucket types have offline fixtures for [sparse state updates](measurements/worker-tiles.md#sparse-feature-state-updates). Set just `ML_GL_JS_ROOT` and `ML_STYLE_SPEC` to check their recorded frames against GL JS without external tiles.
 
 ### GL JS integration styles
 

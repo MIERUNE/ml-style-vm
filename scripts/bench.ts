@@ -40,8 +40,6 @@ export function prepare(root: string, dir: string) {
         // The coordinate-owning benchmark measures the same fixtures with the old API.
         if (oldSpatial) {
             copyFileSync(spatial, join(benches, 'spatial.rs'));
-            const worker = join(benches, 'worker_vertices.rs');
-            writeFileSync(worker, readFileSync(worker, 'utf8').replace('scan.write(rows,', 'scan.write(None, rows,'));
         }
         // Filter and property evaluations returned bare values before spatial preflight.
         if (infallible) for (const name of ['styles', 'tiles', 'line_paint', 'boundary', 'renderer', 'zoom']) {
@@ -57,6 +55,21 @@ export function prepare(root: string, dir: string) {
         }
     } else {
         symlinkSync(join(legacy ? root : headRoot, 'benches'), benches, 'dir');
+    }
+    // Base's Cargo.toml may declare a bench target removed in head's benches/.
+    if (root !== headRoot && !legacy) {
+        const manifest = join(dir, 'Cargo.toml');
+        const updated = readFileSync(manifest, 'utf8').replace(
+            /\n?\[\[bench\]\]\n(?:(?!\[)[^\n]*\n)*/g,
+            (block) => {
+                const match = block.match(/^name\s*=\s*"([^"]+)"/m);
+                if (!match) return block;
+                return existsSync(join(benches, `${match[1]}.rs`)) || existsSync(join(benches, match[1], 'main.rs'))
+                    ? block
+                    : '';
+            },
+        );
+        writeFileSync(manifest, updated);
     }
     return legacy;
 }

@@ -4,8 +4,8 @@ import {existsSync, readFileSync} from 'node:fs';
 import {posix as path} from 'node:path';
 import {test} from 'node:test';
 
-const INDEXED_DIRS = ['docs/issues/', 'docs/measurements/', 'docs/render/integration/'];
-const CONCEPT_DIRS = ['docs/adr/', 'docs/render/measurements/', ...INDEXED_DIRS];
+const INDEXED_DIRS = ['docs/issues/', 'docs/measurements/'];
+const CONCEPT_DIRS = ['docs/decisions/', ...INDEXED_DIRS];
 const NON_CONCEPT_FILES = new Set(INDEXED_DIRS.map((dir) => dir + 'README.md'));
 const OKF_TYPES = new Set(['ADR', 'Issue', 'Measurement']);
 const OKF_STATUSES = new Set(['draft', 'stable', 'deprecated']);
@@ -167,28 +167,28 @@ test('a reachable record still needs a direct index entry', () => {
 
 test('OKF frontmatter validation and heading/link parsing', () => {
     const pages = new Map([
-        ['README.md', parse('[good](docs/adr/0001-ok.md) [bad](docs/adr/0002-bad.md) [issues](docs/issues/README.md)')],
-        ['docs/adr/0001-ok.md', parse('---\ntype: ADR\ntitle: Real heading\nstatus: stable\nx-custom: ignored\n# ignored heading\n---\n\n# Real heading\n')],
-        ['docs/adr/0002-bad.md', parse('---\ntype: ADR\ntitle: Bad\nstatus: invalid\n---\n\n[broken](#nope)\n')],
+        ['README.md', parse('[good](docs/decisions/0001-ok.md) [bad](docs/decisions/0002-bad.md) [issues](docs/issues/README.md)')],
+        ['docs/decisions/0001-ok.md', parse('---\ntype: ADR\ntitle: Real heading\nstatus: stable\nx-custom: ignored\n# ignored heading\n---\n\n# Real heading\n')],
+        ['docs/decisions/0002-bad.md', parse('---\ntype: ADR\ntitle: Bad\nstatus: invalid\n---\n\n[broken](#nope)\n')],
         ['docs/issues/README.md', parse('[open](open.md)')],
         ['docs/issues/open.md', parse('# Missing frontmatter\n')],
     ]);
     assert.deepEqual(check(pages, new Set(pages.keys())), [
-        'docs/adr/0002-bad.md:7 missing heading #nope',
-        'docs/adr/0002-bad.md has invalid OKF status invalid',
+        'docs/decisions/0002-bad.md:7 missing heading #nope',
+        'docs/decisions/0002-bad.md has invalid OKF status invalid',
         'docs/issues/open.md needs OKF frontmatter with a non-empty type',
     ]);
 });
 
-test('renderer records use the repository OKF fields', () => {
+test('measurement records use the repository OKF fields', () => {
     const pages = new Map([
-        ['README.md', parse('[reports](docs/render/integration/)')],
-        ['docs/render/integration/README.md', parse('[run](run.md) [issue](issue.md)')],
-        ['docs/render/integration/run.md', parse('---\ntype: Report\n---\n')],
-        ['docs/render/integration/issue.md', parse('---\ntype: Issue\n---\n')],
+        ['README.md', parse('[reports](docs/measurements/)')],
+        ['docs/measurements/README.md', parse('[run](run.md) [issue](issue.md)')],
+        ['docs/measurements/run.md', parse('---\ntype: Report\n---\n')],
+        ['docs/measurements/issue.md', parse('---\ntype: Issue\n---\n')],
     ]);
     assert.deepEqual(check(pages, new Set(pages.keys())), [
-        'docs/render/integration/run.md has invalid OKF type Report',
-        'docs/render/integration/issue.md needs an OKF title and status',
+        'docs/measurements/run.md has invalid OKF type Report',
+        'docs/measurements/issue.md needs an OKF title and status',
     ]);
 });

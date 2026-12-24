@@ -6,7 +6,7 @@ status: draft
 
 # Compiler and testing roadmap
 
-The table links each open question to the work already in place. The [renderer roadmap](../render/integration/renderer-cooperation-and-roadmap.md) covers how these changes affect a host application.
+The table links each open question to the work already in place. The [renderer roadmap](renderer-cooperation-and-roadmap.md) covers how these changes affect a host application.
 
 | Area | Next question | Current evidence |
 | --- | --- | --- |
@@ -69,7 +69,7 @@ and exhausted visit budgets. The following questions remain open.
   already exercise line layers and references through a retained compiler.
   Combine edits, zoom sweeps, state overrides, dictionary changes, image
   and script callbacks and archive round trips. Compare each step with
-  fresh evaluation, including the [last valid revision after rejection](../adr/0002-reactive-state-and-control-api.md).
+  fresh evaluation, including the [last valid revision after rejection](../decisions/0002-reactive-state-and-control-api.md).
 - **Specification checks.** Extend the [Style Spec refresh](../development.md#updating-the-style-spec)
   to check operator signatures, valid expression contexts and legacy
   function eligibility against [v8](../../reference/v8.json) and the

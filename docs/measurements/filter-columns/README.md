@@ -6,7 +6,7 @@ status: stable
 
 # SIMD comparisons over MVT class IDs
 
-On 2026-12-23 we tested the [column experiment](../../render/integration/renderer-cooperation-and-roadmap.md#other-performance-experiments) on revision `0f1f175`. The workload covers 6,965 transportation features on the [12 Tokyo and Berlin tiles](../filter-dictionary.md). The 129-tile renderer snapshots were unavailable locally. This isolates equality on one attribute and does not measure full styles or rendering.
+On 2026-12-23 we tested the [column experiment](../../issues/renderer-cooperation-and-roadmap.md#other-performance-experiments) on revision `0f1f175`. The workload covers 6,965 transportation features on the [12 Tokyo and Berlin tiles](../filter-dictionary.md). The 129-tile renderer snapshots were unavailable locally. This isolates equality on one attribute and does not measure full styles or rendering.
 
 ## Method
 

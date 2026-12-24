@@ -12,7 +12,7 @@ for the same workload with compilation enabled. For current integrations,
 see [selecting updates by feature state key](../usage.md#select-updates-by-feature-state-key)
 and the [state equivalence tests](../../tests/state_equivalence.rs).
 
-The native run used macOS arm64, Rust 1.100 release, [decoded Americana snapshot tiles](../render/integration/renderer.md#reproduction) and one synthetic overlay line layer with three paint properties.
+The native run used macOS arm64, Rust 1.100 release, [decoded Americana snapshot tiles](renderer.md#reproduction) and one synthetic overlay line layer with three paint properties.
 
 | Variant | Paint expressions | Execution path |
 |---|---|---|

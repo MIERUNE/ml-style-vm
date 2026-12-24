@@ -23,13 +23,15 @@ five roads from the [illustrated walkthrough](how-it-works.md) to
 
 ## Work on the evaluator
 
+Renderer documentation lives in [ml2drender/docs](https://github.com/MIERUNE/ml2drender/blob/main/docs/README.md). Start with its [report index](https://github.com/MIERUNE/ml2drender/blob/main/docs/measurements/README.md) for map sessions, rendering quality and frame measurements. The links to historical revisions below preserve the original benchmark context.
+
 - [Development](development.md) covers local tests, generated data and CI.
   For differences between engines, start with [upstream comparisons](development.md#upstream-comparisons).
   For differences between Rust evaluation paths, see [fuzzing](development.md#fuzzing).
 - To investigate performance, [inspect execution paths](benchmarks.md#inspect-a-styles-execution-paths),
   [run benchmarks](benchmarks.md) or [interpret PR results](benchmarks.md#pull-request-comparisons).
   The [measurement index](measurements/README.md) lists experiments and reproduction steps.
-- See [renderer integration](render/integration/README.md) for VM benchmarks and GL JS worker comparisons. The [ml2drender reports](render/INDEX.md) cover rendering, image comparisons and the interactive map API.
+- See [worker geometry and transfer](measurements/README.md#worker-geometry-and-transfer) for GL JS worker comparisons.
 - [Releasing](releasing.md) covers reviewing the release PR, testing the package and verifying publication.
 
 ## Understand the design

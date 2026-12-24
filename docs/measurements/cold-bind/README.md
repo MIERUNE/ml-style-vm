@@ -21,8 +21,8 @@ heap and whole-frame latency were not measured.
 
 ## Renderer replay
 
-The [probe](probe.rs) records interval misses and matcher inputs on the
-[21-view Americana path](../vm-profile/README.md). The first view at z14
+The [probe](https://github.com/MIERUNE/ml2drender/blob/main/docs/measurements/integration/vm-replays/cold-bind/probe.rs) records interval misses and matcher inputs on the
+[21-view Americana path](https://github.com/MIERUNE/ml2drender/blob/main/docs/measurements/integration/vm-replays/README.md#two-key-frame-replay). The first view at z14
 compiled nine intervals for 304 filters. Entering z15 compiled two for
 294 filters. Together these account for 598 of 604 constraint analyses.
 
@@ -31,7 +31,7 @@ filter sets. Parsing, layer selection and plan construction and destruction
 are outside the timer. Warm matching replays all 117 batches on the
 previously bound matchers, including scan creation and result allocation
 and release. Each [thread CPU sample](timing.csv) averages 12 passes.
-The [driver](paired.py) alternates the first variant, discards six warmup
+The [driver](https://github.com/MIERUNE/ml2drender/blob/main/docs/measurements/integration/vm-replays/cold-bind/paired.py) alternates the first variant, discards six warmup
 pairs and keeps 40. Times are independent medians in milliseconds. Change
 and the middle 50% summarize the paired ratios.
 
@@ -90,20 +90,7 @@ The raw binaries grew by 20 bytes in each comparison.
 
 ## Reproduce
 
-Recorded on macOS arm64 with Rust 1.100.1 and Node 26.13.0. The
-[runner](run.sh) exports ml-style-vm `239a813` and ml2drender `c7a397f`
-from local checkouts. It applies the [capture hooks](capture.patch)
-and [host changes](host.patch) to both variants. It uses the Rust Wasm
-target, cached Cargo dependencies and [local assets](assets.sha256).
-Asset filenames omit query strings and fragments, with slashes encoded
-as `%2F` and spaces as `%20`. The temporary directory contains the
-timing CSV and both trace logs. From the VM repository root, set
-`RENDERER` to the absolute path of the ml2drender checkout and `ASSETS`
-to the absolute path of the cache directory.
-
-```bash
-bash docs/measurements/cold-bind/run.sh "$RENDERER" "$ASSETS"
-```
+See [the renderer replay](https://github.com/MIERUNE/ml2drender/blob/main/docs/measurements/integration/vm-replays/README.md#cold-filter-binding) for the frame workload and host setup.
 
 ### Prepare the two VM revisions
 

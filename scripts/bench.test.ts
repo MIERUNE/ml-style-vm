@@ -41,10 +41,26 @@ test('spatial comparisons keep the coordinate-owning driver on older revisions',
     assert.match(readFileSync(join(base, 'benches/styles.rs'), 'utf8'), /scan\.evaluate_many\(features, out\);/);
     assert.match(readFileSync(join(head, 'benches/styles.rs'), 'utf8'), /scan\.evaluate_many\(features, out\)\.unwrap\(\);/);
     assert.equal(readFileSync(join(base, 'tests/support/allocations.rs'), 'utf8'), readFileSync(join(head, 'tests/support/allocations.rs'), 'utf8'));
-    assert.match(readFileSync(join(base, 'benches/worker_vertices.rs'), 'utf8'), /scan\.write\(None, rows,/);
-    assert.match(readFileSync(join(head, 'benches/worker_vertices.rs'), 'utf8'), /scan\.write\(rows,/);
     assert.match(readFileSync(join(base, 'benches/boundary.rs'), 'utf8'), /\.evaluate\(None\)\);/);
     assert.match(readFileSync(join(head, 'benches/spatial.rs'), 'utf8'), /try_evaluate_spatial/);
+});
+
+test('prepare drops bench targets removed in head from base Cargo.toml', () => {
+    using temp = mkdtempDisposableSync(join(tmpdir(), 'ml-style-removed-bench-'));
+    const root = join(temp.path, 'old');
+    mkdirSync(join(root, 'src'), {recursive: true});
+    writeFileSync(join(root, 'src/lib.rs'), 'pub enum ScanError {}');
+    writeFileSync(join(root, 'Cargo.lock'), '');
+    writeFileSync(
+        join(root, 'Cargo.toml'),
+        '[package]\nname = "ml-style-vm"\n\n[[bench]]\nname = "compile"\nharness = false\n\n[[bench]]\nname = "removed_bench"\nharness = false\nrequired-features = ["internal-testing"]\n\n[[bench]]\nname = "tiles"\nharness = false\n',
+    );
+    const base = join(temp.path, 'base');
+    prepare(root, base);
+    const manifest = readFileSync(join(base, 'Cargo.toml'), 'utf8');
+    assert.match(manifest, /name = "compile"/);
+    assert.match(manifest, /name = "tiles"/);
+    assert.doesNotMatch(manifest, /name = "removed_bench"/);
 });
 
 function samples(head: number, count = 20) {
