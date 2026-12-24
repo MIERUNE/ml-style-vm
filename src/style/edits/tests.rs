@@ -791,11 +791,10 @@ fn filter_groups_for_layers_rebuilds_only_touched_source_layers() {
     let group_a = updated[0].1.as_ref().unwrap();
     let full_a = full[1].as_ref().unwrap();
     assert_eq!(group_a.index(), full_a.index());
-    assert_eq!(group_a.slot(), full_a.slot());
     let m_partial = group_a.evaluate_many(&env, core::slice::from_ref(&road), |p| (p, crate::GeometryType::LineString));
     let m_full = full_a.evaluate_many(&env, core::slice::from_ref(&road), |p| (p, crate::GeometryType::LineString));
-    assert_eq!(m_partial.features(group_a.slot()), m_full.features(full_a.slot()));
-    assert_eq!(m_partial.features(group_a.slot()), [0]);
+    assert_eq!(m_partial.features_for(group_a), m_full.features_for(full_a));
+    assert_eq!(m_partial.features_for(group_a), [0]);
 }
 
 #[test]
