@@ -121,6 +121,9 @@ fn prefixed_integer(digits: &str, radix: u32) -> f64 {
 /// Halfway values round toward positive infinity. Adding 0.5 before
 /// taking the floor would round the float just below 0.5 up to 1.
 pub fn js_round(value: f64) -> f64 {
+    if !value.is_finite() {
+        return value;
+    }
     let lower = math::floor(value);
     if value - lower >= 0.5 { (lower + 1.0).copysign(value) } else { lower }
 }
@@ -234,5 +237,56 @@ mod tests {
         }
         assert_eq!(js_round(0.5_f64.next_down()), 0.0);
         assert_eq!(js_round(0.5), 1.0);
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    #[kani::proof]
+    fn js_round_sound() {
+        let x: f64 = kani::any();
+        let r = js_round(x);
+        if x.is_nan() {
+            assert!(r.is_nan());
+        } else if x.is_infinite() || x == 0.0 || x.abs() >= (1u64 << 52) as f64 {
+            assert_eq!(r.to_bits(), x.to_bits());
+        } else {
+            // Every binary64 with |x| < 2^52 rounds to an exact integer in [-2^52, 2^52],
+            // and r - x is exact in binary64. Ties round toward +infinity.
+            assert!(r.is_finite());
+            let int = r as i64;
+            assert_eq!(int as f64, r);
+            let diff = r - x;
+            assert!(diff > -0.5 && diff <= 0.5);
+            if r == 0.0 {
+                assert_eq!(r.is_sign_negative(), x.is_sign_negative());
+            }
+        }
+    }
+
+    #[kani::proof]
+    fn js_min_max_sound() {
+        let a: f64 = kani::any();
+        let b: f64 = kani::any();
+        let lo = js_min(a, b);
+        let hi = js_max(a, b);
+        if a.is_nan() || b.is_nan() {
+            assert!(lo.is_nan());
+            assert!(hi.is_nan());
+        } else {
+            assert_eq!(lo.to_bits(), js_min(b, a).to_bits());
+            assert_eq!(hi.to_bits(), js_max(b, a).to_bits());
+            assert!(lo <= a && lo <= b);
+            assert!(hi >= a && hi >= b);
+            assert!(lo <= hi);
+            assert!(lo.to_bits() == a.to_bits() || lo.to_bits() == b.to_bits());
+            assert!(hi.to_bits() == a.to_bits() || hi.to_bits() == b.to_bits());
+            if a == 0.0 && b == 0.0 {
+                assert_eq!(lo.is_sign_negative(), a.is_sign_negative() || b.is_sign_negative());
+                assert_eq!(hi.is_sign_negative(), a.is_sign_negative() && b.is_sign_negative());
+            }
+        }
     }
 }

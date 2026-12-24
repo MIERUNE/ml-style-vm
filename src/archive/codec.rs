@@ -317,33 +317,42 @@ impl Reader<'_> {
 
 // Unsigned LEB128 with exactly one encoding per value. In the last
 // possible group for u64, only the low bit can still fit.
+#[inline]
+fn put_leb128(mut n: u64, out: &mut Vec<u8>) {
+    while n >= 128 {
+        out.push((n as u8) | 128);
+        n >>= 7;
+    }
+    out.push(n as u8);
+}
+
+#[inline]
+fn get_leb128<T: TryFrom<u64>>(bytes: &mut &[u8], bits: u32) -> Result<T> {
+    let mut n = 0u64;
+    for shift in (0..bits).step_by(7) {
+        let (&b, rest) = bytes.split_first().ok_or(Corrupt)?;
+        *bytes = rest;
+        if (shift == 63 && b > 1) || (shift > 0 && b == 0) {
+            return Err(Corrupt);
+        }
+        n |= u64::from(b & 127) << shift;
+        if b < 128 {
+            return T::try_from(n).map_err(|_| Corrupt);
+        }
+    }
+    Err(Corrupt)
+}
+
 macro_rules! scalar {
     ($t:ty) => {
         impl Wire for $t {
             const SCALAR: bool = true;
             fn put(&self, w: &mut Writer) -> Result<()> {
-                let mut n = u64::from(*self);
-                while n >= 128 {
-                    w.data.push((n as u8) | 128);
-                    n >>= 7;
-                }
-                w.data.push(n as u8);
+                put_leb128(u64::from(*self), &mut w.data);
                 Ok(())
             }
             fn get(r: &mut Reader<'_>) -> Result<Self> {
-                let mut n = 0u64;
-                for shift in (0..Self::BITS).step_by(7) {
-                    let (&b, rest) = r.bytes.split_first().ok_or(Corrupt)?;
-                    r.bytes = rest;
-                    if (shift == 63 && b > 1) || (shift > 0 && b == 0) {
-                        return Err(Corrupt);
-                    }
-                    n |= u64::from(b & 127) << shift;
-                    if b < 128 {
-                        return Self::try_from(n).map_err(|_| Corrupt);
-                    }
-                }
-                Err(Corrupt)
+                get_leb128(&mut r.bytes, Self::BITS)
             }
         }
     };
@@ -897,5 +906,66 @@ mod tests {
         let bytes = finish_writer(w).to_bytes().unwrap();
         assert!(bytes.len() < 2048);
         assert_eq!(Archive::from_bytes(&bytes).unwrap().restore().err(), Some(Limit));
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    fn check_roundtrip<T>(value: T, max_len: usize, bits: u32)
+    where
+        T: Copy + Eq + core::fmt::Debug + TryFrom<u64>,
+        u64: From<T>,
+    {
+        let mut buf = Vec::with_capacity(max_len + 1);
+        put_leb128(u64::from(value), &mut buf);
+        let encoded_len = buf.len();
+        assert!((1..=max_len).contains(&encoded_len));
+
+        let mut slice = buf.as_slice();
+        assert_eq!(get_leb128::<T>(&mut slice, bits), Ok(value));
+        assert!(slice.is_empty());
+
+        // Self-delimiting: an arbitrary trailing byte is left untouched.
+        let trailer: u8 = kani::any();
+        buf.push(trailer);
+        let mut slice = buf.as_slice();
+        assert_eq!(get_leb128::<T>(&mut slice, bits), Ok(value));
+        assert_eq!(slice, &[trailer]);
+    }
+
+    fn check_canonical<T, const N: usize>(bits: u32, max_len: usize)
+    where
+        T: Copy + TryFrom<u64>,
+        u64: From<T>,
+    {
+        let buf: [u8; N] = kani::any();
+        let len: usize = kani::any();
+        kani::assume(len <= N);
+        let input = &buf[..len];
+        let mut rest = input;
+        if let Ok(value) = get_leb128::<T>(&mut rest, bits) {
+            let consumed = &input[..input.len() - rest.len()];
+            let mut reencoded = Vec::with_capacity(max_len);
+            put_leb128(u64::from(value), &mut reencoded);
+            assert_eq!(reencoded.as_slice(), consumed);
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(12)]
+    fn leb128_roundtrip() {
+        check_roundtrip::<u16>(kani::any(), 3, u16::BITS);
+        check_roundtrip::<u32>(kani::any(), 5, u32::BITS);
+        check_roundtrip::<u64>(kani::any(), 10, u64::BITS);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(12)]
+    fn leb128_canonical() {
+        check_canonical::<u16, 4>(u16::BITS, 3);
+        check_canonical::<u32, 6>(u32::BITS, 5);
+        check_canonical::<u64, 11>(u64::BITS, 10);
     }
 }

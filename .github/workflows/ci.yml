@@ -140,7 +140,7 @@ jobs:
       - name: Verify VM and filter invariants
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ] && git rev-parse --verify HEAD^1 >/dev/null 2>&1; then
-            if git diff --quiet HEAD^1 HEAD -- src/constraints src/compiler src/expr Cargo.toml Cargo.lock .github/workflows/ci.yml; then
+            if git diff --quiet HEAD^1 HEAD -- src/archive src/constraints src/compiler src/expr src/value Cargo.toml Cargo.lock .github/workflows/ci.yml; then
               echo "No changes to verified paths or their dependencies."
               exit 0
             fi
@@ -148,7 +148,7 @@ jobs:
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
           cargo install --locked kani-verifier --version 0.69.0
           cargo kani setup
-          cargo kani --lib -j 2 --output-format terse
+          cargo kani --lib --features archive -j 2 --output-format terse
 
   # Formatting, lints, docs and checked-in generated code. Ubuntu only: none of them depend on the host.
   check:

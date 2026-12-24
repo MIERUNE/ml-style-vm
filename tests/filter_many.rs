@@ -221,6 +221,37 @@ fn image_availability_can_change_between_rows() {
 }
 
 #[test]
+fn stateful_filter_batches_reject_before_writing_any_row() {
+    use ml_style_vm::{analysis::Dependencies, plan::ScanError};
+
+    let filters = filters([json!(false), json!(["all", ["has", "absent"], ["==", ["feature-state", "x"], 12]])]);
+    let plan = FilterPlan::new(&filters);
+    assert!(plan.dependencies().contains(Dependencies::FEATURE_PROPERTIES | Dependencies::FEATURE_STATE));
+    let ctx = EvalContext::at_zoom(3.);
+    let mut scan = plan.scan(ctx.environment());
+    let features = [Feature::default(), Feature::default()];
+    let mut out = [true; 4];
+    let err = Err(ScanError::FeatureStateRequired);
+    assert_eq!(plan.evaluate_many(&ctx, &features, &mut out), err);
+    assert_eq!(out, [true; 4]);
+    assert_eq!(scan.evaluate_many(&features, &mut out), err);
+    assert_eq!(out, [true; 4]);
+    assert_eq!(plan.evaluate_many(&ctx, &[], &mut []), err);
+    assert_eq!(scan.evaluate_many(&[], &mut []), err);
+
+    #[cfg(feature = "archive")]
+    {
+        let mut builder = ml_style_vm::archive::ArchiveBuilder::default();
+        let id = builder.filter_plan(&plan).unwrap();
+        let restored = builder.finish().restore().unwrap();
+        let copy = &restored.filter_plans[id as usize];
+        assert_eq!(copy.dependencies(), plan.dependencies());
+        assert_eq!(copy.evaluate_many(&ctx, &features, &mut out), err);
+        assert_eq!(out, [true; 4]);
+    }
+}
+
+#[test]
 fn replacing_features_never_reuses_the_previous_state() {
     let first = Feature::default();
     let second = Feature::default();
@@ -232,8 +263,9 @@ fn replacing_features_never_reuses_the_previous_state() {
     let mut out = [false];
     scan.evaluate_with_state(&first, &state, &mut out).unwrap();
     assert!(out[0]);
-    plan.evaluate_many(&ctx, std::slice::from_ref(&second), &mut out).unwrap();
-    assert!(!out[0]);
+    let err = Err(ml_style_vm::plan::ScanError::FeatureStateRequired);
+    assert_eq!(plan.evaluate_many(&ctx, std::slice::from_ref(&second), &mut out), err);
+    assert!(out[0]);
     assert!(std::ptr::eq(ctx.feature_state().unwrap(), &state));
     ctx.set_feature(&second);
     assert!(ctx.feature_state().is_none());

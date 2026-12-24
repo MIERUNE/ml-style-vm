@@ -133,20 +133,16 @@ structural and property edits and still produces one revision.
 
 ### Drawing order and cache identity
 
-Keep the existing indices in `LayerChanges` relative to the final layer list.
+Expose the lists in `LayerChanges` as borrowed, read-only slices. This preserves the ordering used by `is_paint_only()` and prevents consuming a list from changing the result of `order_changed()`. Indices refer to the final layer list except for removed layers.
 
-- `removed` records previous indices of layers that no longer exist.
-- `inserted` records final indices of added layers.
+- `removed()` records previous indices of layers that no longer exist.
+- `inserted()` records final indices of added layers.
 - `order_changed()` reports a net change in layer identities or order, including removal of every layer. Source edits alone leave the order unchanged.
 - `previous_index(index) -> Option<usize>` maps a surviving layer to its previous position. Insertions, including replacements, have no predecessor. The editor keeps the mapping and its insertion sentinel private.
 - Report removed, added and replaced source IDs, changed defaults and every
   layer whose bindings changed, including layers with unchanged syntax.
 
-Group indices name the first member in drawing order. Inserting, removing or
-moving a layer can change the first member of a group, or split or merge
-groups. `affected` includes the members of every such group. A shift in
-numbering alone does not mark a layer as affected. Both public group
-indices stay equal to the first matching index in a fresh compilation.
+Group indices name the first member in drawing order. Inserting, removing or moving a layer can change the first member of a group, or split or merge groups. `affected()` includes the members of every such group. A shift in numbering alone does not mark a layer as affected. Both public group indices stay equal to the first matching index in a fresh compilation.
 
 The renderer owns stable layer and layout group IDs for the lifetime of a
 handle. Transfer layer identity through the predecessor map. Give a new
@@ -193,13 +189,7 @@ as projection. The editor's `Reuse::fixed_state` assumption only holds
 when defaults are unchanged. Use conservative invalidation for unknown
 dependencies and fall back when root readers cannot be refreshed.
 
-The prototype stages final writes by key. It compares declared values,
-including the presence of a key, and reports `LayerChanges::changed_defaults`.
-The editor indexes the layers that read defaults and refreshes filter,
-layout (including visibility) and paint sections separately. Incomplete
-layers refresh all three sections. A change to defaults starts a new
-program cache even when no current layer reads the changed keys. Otherwise
-a later edit could reuse a previously cached binding.
+The prototype stages final writes by key. It compares declared values, including the presence of a key, and reports `LayerChanges::changed_defaults()`. The editor indexes the layers that read defaults and refreshes filter, layout (including visibility) and paint sections separately. Incomplete layers refresh all three sections. A change to defaults starts a new program cache even when no current layer reads the changed keys. Otherwise a later edit could reuse a previously cached binding.
 
 The renderer rebinds root projection, sky and light expressions with
 `RootProperties::rebind_state_defaults` before publishing the new style.
