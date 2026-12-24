@@ -3,6 +3,14 @@ use crate::GeometryType;
 use crate::{Expression, Feature, Properties, compile_expression};
 use serde_json::{Value as Json, json};
 
+#[test]
+fn verifier_compares_nan_color_channels_without_masking_differences() {
+    let color = |r| Value::color(crate::color::Color::premultiplied(r, f64::NAN, f64::NAN, f64::NAN));
+    assert!(same_value(&color(f64::NAN), &color(f64::NAN)));
+    assert!(!same_value(&color(f64::NAN), &color(0.0)));
+    assert!(!same_value(&color(0.0), &color(1.0)));
+}
+
 /// Bytecode instruction count when the expression compiled to the VM.
 fn vm_instructions(e: &Expression) -> Option<usize> {
     match backend(e) {
