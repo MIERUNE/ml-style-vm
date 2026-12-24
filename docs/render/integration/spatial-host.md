@@ -92,3 +92,18 @@ Run the two VM revisions in release mode at zoom 5 on canonical tile 0/0/0. Use 
 ## Recheck after source option comparisons
 
 After #196, the same browser build procedure with VM `e044ebd` and renderer `50ffba5` produced 4,946,757 bytes, or 1,752,583 with gzip. VM `1f15808` and the renderer sources from `5e7e1da` produced 4,957,588 bytes, or 1,756,103 with gzip. The increase was 3,520 bytes. This recheck includes the additional state guard on direct filter plans and the encapsulated row methods. The Node 26 timings predate those API refinements. The Node 24 timings include them. Both timing runs predate #196.
+
+Using the same Node 24 protocol as above, rebuild both timing probes after #196 and alternate 12 pairs. The PR code matches `d409e8b`. The documentation merge does not change the binaries. All 26 images, six ordered selections and 20 query results matched. The [samples](spatial-recheck.csv) are in nanoseconds. The main binary ran first in odd-numbered pairs. Times in the table are milliseconds.
+
+| Case | Main | PR | Ratio of medians | Median paired change | PR slower |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Americana Tokyo | 6.325 | 6.402 | +1.21% | +1.08% | 8/12 |
+| Americana Berlin | 4.155 | 4.173 | +0.43% | +1.03% | 7/12 |
+| Liberty Tokyo | 8.868 | 8.605 | −2.96% | −2.92% | 4/12 |
+| Liberty Berlin | 4.462 | 4.477 | +0.34% | −0.22% | 5/12 |
+| Attribute bucket | 0.093 | 0.092 | −1.14% | −1.60% | 3/12 |
+| Attribute frame | 1.731 | 1.764 | +1.93% | +1.08% | 8/12 |
+| Reject 90% frame | 1.471 | 1.073 | −27.02% | −27.14% | 0/12 |
+| Reject 99% frame | 1.314 | 0.908 | −30.91% | −31.06% | 0/12 |
+
+The earlier 1.8–2.7% increase across all four public cases did not repeat. Even the attribute bucket changed direction between builds. The dispatch experiments identify possible costs but do not establish a single cause for the earlier frame timings.

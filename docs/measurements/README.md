@@ -18,7 +18,7 @@ numbers across runs. The [open issues](../issues/README.md) track follow-up work
 | --- | --- |
 | [Kani proofs](numeric-cuts.md) | Numeric pruning, range tables, packed fields, masks and negative controls |
 | [0.2 source compatibility](api-0.2.md) | Release and development baselines, renderer migration and packaged targets |
-| [Call-scoped spatial evaluation](spatial-host.md) | Linked browser module size, thread safety and spatial input checks |
+| [Call-scoped spatial evaluation](../render/integration/spatial-host.md) | Linked browser module size, thread safety and spatial input checks |
 | [GL JS style corpus](strict-corpus-oracle.md) | Style Spec JS and Rust validation, raw evaluation results, defaults and numeric tolerances on render and query styles |
 | [Typed expression tests](expression-diff-oracle.md) | Eight expression families, specification invariants and live comparisons with Style Spec JS through the expression replay oracle |
 | [Expression replay](expression-replay/README.md) | How to generate requests, compare two evaluators and replay a reduced failure |
