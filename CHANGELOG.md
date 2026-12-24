@@ -7,19 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-This release moves feature geometry to the host, adds incremental layer edits and tightens the batch evaluation API. See the [migration notes](https://github.com/MIERUNE/ml-style-vm/blob/v0.2.0/docs/measurements/api-0.2.md#migrating-from-010) when updating from 0.1.0.
+This release moves feature geometry to the host, adds incremental layer edits and tightens the batch evaluation API.
 
 ### Changed
 
 - **Breaking:** `within` and `distance` get their answers from a host implementing [`SpatialEvaluator`](https://github.com/MIERUNE/ml-style-vm/blob/v0.2.0/docs/usage.md#supply-tile-coordinates). Features no longer store coordinates, and evaluation contexts no longer store a tile.
-- **Breaking:** `FilterPlan`, `FilterScan` and `PropertyScan` return `Result` with [`ScanError`](https://github.com/MIERUNE/ml-style-vm/blob/v0.2.0/docs/usage.md#diagnose-a-plan-or-scan-error), which replaces `LayerScanError`. Filter matches are in the output buffer. Batch evaluation rejects filters that read feature state.
+- **Breaking:** `FilterPlan`, `FilterScan` and `PropertyScan` return `Result` with [`ScanError`](https://github.com/MIERUNE/ml-style-vm/blob/v0.2.0/docs/usage.md#diagnose-a-plan-or-scan-error). Filter matches are in the output buffer. Batch evaluation rejects filters that read feature state.
 - **Breaking:** Evaluating a `FilterPlan` directly uses the environment's filter zoom when one is set, as scans already did.
 - **Breaking:** `Value::Color` and `Value::Padding` hold an `Arc`, which makes `Value` smaller. `ClusterOptions::properties` holds `ClusterProperty` structs in place of tuples.
 - **Breaking:** Image lookup and script support callbacks must implement `Sync`.
-- **Breaking:** `PropValue` is now `PropertyValue`, `Layer::prepare_properties` is `Layer::property_plan` and `EvalContext::set_feature_with_state` is `set_feature_and_state`. With `archive`, `document` is `style` on `ArchiveBuilder` and `Restored`. Rebuild cached archives.
+- **Breaking:** The property and feature state APIs now use `PropertyValue`, `Layer::property_plan` and `EvalContext::set_feature_and_state`. The archive format and style accessors have changed.
 - **Breaking:** `Formatted`, `ResolvedImage`, `ProjectionDefinition` and `Collator` are non-exhaustive.
 - More label, color, image and match expressions compile to bytecode. Filter batches reuse more work across features with the same MVT dictionary.
-
 - With [`intl-number`](https://github.com/MIERUNE/ml-style-vm/blob/v0.2.0/docs/usage.md#locale-sensitive-numbers), `number-format` uses the requested locale for numbers, currencies and common units. Enable `intl` to include locale-sensitive string comparisons too. The default build keeps US formatting.
 
 ### Added
@@ -32,8 +31,8 @@ This release moves feature geometry to the host, adds incremental layer edits an
 
 ### Removed
 
-- **Breaking:** `plan::Matcher`, `MatcherScan` and `MatcherError`. Use `LayerPlan` or `FilterGroup`.
-- **Breaking:** `EvalContext::with_feature_state`. Use `with_feature_and_state`.
+- **Breaking:** `plan::Matcher`, `MatcherScan` and `MatcherError`.
+- **Breaking:** `EvalContext::with_feature_state`.
 
 ### Fixed
 

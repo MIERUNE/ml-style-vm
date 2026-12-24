@@ -11,7 +11,7 @@ for reproduction steps.
 | --- | --- | --- |
 | [Renderer API priorities](../render/integration/renderer-cooperation-and-roadmap.md) | Measure typed paint across several data-driven layers, including internal copies and worker transfer. | [Composite paint](../render/integration/composite-endpoints.md) and [Chicago frame replay](../render/integration/typed-paint-frames/README.md) |
 | [GL JS call sites](../render/integration/gl-js-api.md) | Extend line and fill checks to formatted symbols, scheduling and placement. | [GL JS worker tiles](../render/integration/worker-tiles.md) |
-| [Structural edits](../adr/0004-structural-layer-edits.md#open-questions) | Decide how to expose compiled GeoJSON options and report source replacement. | [Whole-style revisions](../measurements/structural-edits/README.md) |
+| [Structural edits](../adr/0004-structural-layer-edits.md#open-questions) | Decide when a replacement source can retain feature state if the same IDs refer to different features. | [Whole-style revisions](../measurements/structural-edits/README.md) |
 | [VM performance and tools](vm-perf-and-tooling.md) | Investigate missed bytecode optimizations and test dictionary reuse and dispatch thresholds. | [VM diagnostics](../measurements/vm-profile/README.md) and [filter profile](../measurements/filter-profile.md) |
 | [Renderer benchmarks](../render/integration/renderer-benchmark.md) | Compare independently built geometry and measure complete worker messages and GPU uploads. | [Geometry peaks and buffer transfer](../render/integration/worker-transfer.md) |
 

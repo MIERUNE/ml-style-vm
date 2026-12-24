@@ -19,7 +19,7 @@ five roads from the [illustrated walkthrough](how-it-works.md) to
 | Reuse compiled styles between runs | [Archive a style and handle cache invalidation](usage.md#cache-compiled-styles-and-expressions) |
 | Inspect, lint, migrate or optimize JSON | [Style tools and the `ml-style` CLI](style-tools.md), [exit status and diagnostics](style-tools.md#check-the-exit-status) |
 | Investigate unexpected results | [Plan and scan errors](usage.md#diagnose-a-plan-or-scan-error), [runtime fallbacks](usage.md#error-handling), [MapLibre compatibility](compatibility.md) and [evaluation limits](usage.md#compatibility-and-limits) |
-| Configure a build | [Locale support](usage.md#locale-sensitive-comparisons) and [`no_std` with `alloc`](usage.md#using-no_std-with-alloc) |
+| Configure a build | [Localized numbers](usage.md#locale-sensitive-numbers), [locale-sensitive comparisons](usage.md#locale-sensitive-comparisons) and [`no_std` with `alloc`](usage.md#using-no_std-with-alloc) |
 
 ## Work on the evaluator
 
@@ -30,7 +30,7 @@ five roads from the [illustrated walkthrough](how-it-works.md) to
   [run benchmarks](benchmarks.md) or [interpret PR results](benchmarks.md#pull-request-comparisons).
   The [measurement index](measurements/README.md) lists experiments and reproduction steps.
 - See [renderer integration](render/integration/README.md) for VM benchmarks and GL JS worker comparisons. The [ml2drender reports](render/INDEX.md) cover rendering, image comparisons and the interactive map API.
-- [Releasing](releasing.md) covers the first publication and subsequent releases.
+- [Releasing](releasing.md) covers reviewing the release PR, testing the package and verifying publication.
 
 ## Understand the design
 
