@@ -65,8 +65,47 @@ pub(super) struct Scratch {
     wide: HashMap<WideKey, usize>,
 }
 
+// Zero represents a missing property. Values are one-based so that a
+// dictionary of length 2^k needs k + 1 bits per property.
+#[derive(Clone, Copy)]
+struct PackedFields {
+    bits: usize,
+    geometry_bits: usize,
+}
+
+impl PackedFields {
+    fn new(values: usize, geometry: bool) -> Self {
+        Self { bits: (usize::BITS - values.leading_zeros()) as usize, geometry_bits: 2 * usize::from(geometry) }
+    }
+
+    fn fits(self, keys: usize) -> bool {
+        self.bits * keys + self.geometry_bits <= 64
+    }
+
+    fn shift(self, slot: usize) -> u8 {
+        (slot * self.bits + self.geometry_bits) as u8
+    }
+
+    fn mask(self) -> u64 {
+        (1u64 << self.bits) - 1
+    }
+
+    #[inline]
+    fn replace(self, key: u64, shift: u8, value: u32) -> u64 {
+        (key & !(self.mask() << shift)) | ((u64::from(value) + 1) << shift)
+    }
+
+    #[inline]
+    fn index(self, key: u64, shift: u8) -> usize {
+        ((key >> shift) & self.mask()) as usize
+    }
+}
+
+#[cfg(kani)]
+mod proofs;
+
 impl Scratch {
-    fn bind(&mut self, table: &Arc<TagTable>, inputs: &Inputs, bits: usize, geometry_bits: usize) {
+    fn bind(&mut self, table: &Arc<TagTable>, inputs: &Inputs, fields: PackedFields) {
         if self.table.as_ptr() == Arc::as_ptr(table) {
             return;
         }
@@ -78,8 +117,8 @@ impl Scratch {
             self.slots.extend(table.keys.iter().map(|k| inputs.keys.iter().position(|key| key == k)));
         }
         self.shifts.clear();
-        if bits * inputs.keys.len() + geometry_bits <= 64 {
-            self.shifts.extend(self.slots.iter().map(|slot| slot.map_or(64, |i| (i * bits + geometry_bits) as u8)));
+        if fields.fits(inputs.keys.len()) {
+            self.shifts.extend(self.slots.iter().map(|slot| slot.map_or(64, |i| fields.shift(i))));
         }
     }
 }
@@ -237,7 +276,7 @@ impl FilterWorker {
             return 0;
         }
         let scratch = self.many.get_or_insert_with(Box::default);
-        scratch.bind(table, inputs, (usize::BITS - missing.leading_zeros()) as usize, 0);
+        scratch.bind(table, inputs, PackedFields::new(missing, false));
         let direct =
             missing < MAX_DENSE_VALUES && missing <= len.saturating_mul(4) && !scratch.slots.contains(&Some(1));
         if direct {
@@ -342,10 +381,9 @@ impl FilterWorker {
                 && table.values.len() <= u32::MAX as usize
                 && let Some(inputs) = plan.batch_inputs.get_or_init(|| Inputs::collect(plan))
             {
-                let bits = (usize::BITS - table.values.len().leading_zeros()) as usize;
-                let geometry_bits = 2 * usize::from(inputs.geometry);
+                let fields = PackedFields::new(table.values.len(), inputs.geometry);
                 let scratch = self.many.get_or_insert_with(Box::default);
-                scratch.bind(table, inputs, bits, geometry_bits);
+                scratch.bind(table, inputs, fields);
                 let slots = &scratch.slots;
                 // With a single property, dictionary indices can address rows
                 // directly. Limit initialization for sparse or small samples.
@@ -361,10 +399,7 @@ impl FilterWorker {
                     done = written;
                     copied += reused;
                 } else {
-                    let (written, reused) = if bits * inputs.keys.len() + geometry_bits <= 64 {
-                        // Zero denotes a missing tag. Index + 1 fits even when the
-                        // dictionary length is a power of two. No bits are truncated.
-                        let field = (1u64 << bits) - 1;
+                    let (written, reused) = if fields.fits(inputs.keys.len()) {
                         let shifts = &scratch.shifts;
                         let dispatch = plan.dispatch.as_ref().and_then(|(name, groups)| {
                             if !plan.zooms.contains(&ctx.environment.globals.zoom)
@@ -374,7 +409,7 @@ impl FilterWorker {
                                 return None;
                             }
                             let slot = inputs.keys.iter().position(|k| k.as_ref() == name)?;
-                            Some((slot * bits + geometry_bits, groups))
+                            Some((fields.shift(slot), groups))
                         });
                         // Dispatch depends only on the plan and value dictionary. The
                         // selected group still runs against the current feature and zoom.
@@ -393,7 +428,7 @@ impl FilterWorker {
                                     evaluate(&mut self.cache, f, row);
                                     return;
                                 };
-                                let index = ((packed >> shift) & field) as usize;
+                                let index = fields.index(packed, shift);
                                 let group = cache[index].get_or_insert_with(|| {
                                     let value = if index == 0 {
                                         crate::PropertyRef::Null
@@ -438,7 +473,7 @@ impl FilterWorker {
                                         && (v as usize) < table.values.len()
                                     {
                                         // Replace the field so the last valid tag wins.
-                                        key = (key & !(field << shift)) | ((u64::from(v) + 1) << shift);
+                                        key = fields.replace(key, shift, v);
                                     }
                                 }
                                 Some(key)

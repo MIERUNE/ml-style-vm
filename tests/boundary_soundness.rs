@@ -164,7 +164,7 @@ fn verify_filter_plan_equivalence(filters: &[Arc<Expression>], zooms: &[f64], va
 
 #[test]
 fn ranges_table_matches_scalar_evaluation_at_all_ieee754_boundaries() {
-    // Exercise the extremal cuts in scripts/numeric-cuts.smt2 against the real VM.
+    // Exercise the extremal cuts covered by the Kani harnesses against the real VM.
     let stops =
         [f64::MIN, -1.0, -f64::MIN_POSITIVE, -SUBNORMAL, -0.0, 0.0, SUBNORMAL, f64::MIN_POSITIVE, 1.0, 8.0, f64::MAX];
     let ops = ["<", "<=", ">", ">=", "==", "!="];
