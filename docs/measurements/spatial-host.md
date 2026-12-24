@@ -61,6 +61,34 @@ The synthetic attribute-only bucket was slower in every pair. To isolate the cos
 
 The alternate path reduced the attribute bucket median from 89 to 81 µs and won all ten pairs. The paired change was −9.1% for that bucket and +1.1% for the synthetic frame. The four public paired changes in table order were +1.1%, −1.0%, −2.8% and −0.4%. Preparing spatial input for every row costs time in isolation. The experiment does not isolate any one instruction or explain a consistent end-to-end slowdown. The extra path remains experimental.
 
+## Isolating dispatch and feature preparation
+
+This independent run compares VM `34415c4` and ml2drender `50ffba5` with VM `36b7339` and the renderer code at `5e7e1da`, before the source-options merge. Use the same Rust toolchain and builds as above. The candidate browser artifact was 4,955,926 bytes, or 1,756,209 bytes with gzip (+3,313 against 1,752,896). Size builds exclude timing probes.
+
+The [samples in nanoseconds](spatial-controls.csv) contain three Wasm experiments and the native measurements below. Pair numbers restart for each experiment. In the Wasm rows each pair of columns represents a separate run. The first two time columns compare the two revisions. The next two compare entry points in a single candidate module. The last two repeat the same baseline binary. The table gives median times in milliseconds per tile, the ratio of medians, the median of the within-pair changes (100 × (second / first − 1)), and the number of pairs with a slower candidate. The A/A column gives the median absolute change for the identical binary. It estimates run-to-run variation. The last column gives the median paired change when using spatial entry points.
+
+| Style and site | Main | PR | Ratio | Paired | Slower | A/A | Spatial vs ordinary |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Americana Tokyo | 6.601 | 6.620 | +0.30% | +2.25% | 8/12 | 3.87% | +0.85% |
+| Americana Berlin | 4.299 | 4.290 | -0.20% | -0.47% | 4/12 | 3.55% | +0.59% |
+| Liberty Tokyo | 9.098 | 9.207 | +1.20% | +1.06% | 7/12 | 5.22% | +1.48% |
+| Liberty Berlin | 4.586 | 4.575 | -0.25% | +0.56% | 8/12 | 2.69% | +0.23% |
+
+Repeat the four-tile traversal above with Node 24.22.1 and `--no-liftoff`, alternating the two builds for 12 pairs. All 26 rendered images, six selections and 20 query results matched the baseline. The four ratios of medians ranged from −0.25% to +1.20%. Only Americana Tokyo exceeded +1.8% by the paired measure. The original across-the-board slowdown did not repeat.
+
+Neither style contains a spatial operator in its layers (378 Americana filters and 108 Liberty filters). In a single instrumented build, switch only filter and sort-key calls in bucket construction between `evaluate` and `evaluate_spatial` for 16 alternating pairs. Keep row construction and all other paths unchanged. Every real-style image matched in both modes. The spatial entry point checks `needs_geometry()` and uses ordinary evaluation for these expressions. There is no host geometry work to remove. The switch measures the cost of the entry path including the extra condition. It cannot isolate individual instructions or explain all differences between linked modules.
+
+For the A/A control, use three timed traversals and alternate four-process blocks A1, B1, B2, A2 and B2, A2, A1, B1. Both A samples use the same baseline. B uses the earlier `8c192f7` candidate and is excluded from the A/A calculation. Other local work ran during parts of these tests. Small differences need confirmation on an idle target device.
+
+### Native mixed_reject90
+
+| Timed scope for 10,000 points | Main (ms) | PR (ms) | Change |
+| --- | ---: | ---: | ---: |
+| Feature preparation and scan | 0.7655 | 0.5240 | −31.55% |
+| Scan with prebuilt inputs | 0.4720 | 0.4855 | +2.86% |
+
+Run the two VM revisions in release mode at zoom 5 on canonical tile 0/0/0. Use shared tags for 100 cycling classes and 20 ranks. For point i, advance a wrapping u64 starting at 0x123456789abcdef0 by multiplying by 6364136223846793005 and adding 1. Use the bits starting at offsets 16 and 40 masked to 8191 for x and y, and the upper 32 bits modulo 20 for rank. Use 14 circle layers matching classes 0, 5, …, 65, then two layers testing membership in classes 0 through 9 followed by containment in the rectangle from (−90, −45) to (90, 45). Evaluate radius 2 + rank / 4 and opacity 0.8. Include scan construction and a result checksum in both timings. For the first also construct features with owned point coordinates on main or indexed rows borrowing the input coordinates on the PR. For each of 12 alternating pairs, discard three warmups and take the median of 15 iterations. All checksums matched. The gain came from preparation, where the PR avoided per-feature coordinate copies. The prebuilt scan itself took slightly longer.
+
 ## Recheck after source option comparisons
 
-After #196, the same browser build procedure with VM `e044ebd` and renderer `50ffba5` produced 4,946,757 bytes, or 1,752,583 with gzip. VM `1f15808` and the renderer sources from `5e7e1da` produced 4,957,588 bytes, or 1,756,103 with gzip. The increase was 3,520 bytes. This recheck includes the additional state guard on direct filter plans and the encapsulated row methods. The timing table above predates these changes.
+After #196, the same browser build procedure with VM `e044ebd` and renderer `50ffba5` produced 4,946,757 bytes, or 1,752,583 with gzip. VM `1f15808` and the renderer sources from `5e7e1da` produced 4,957,588 bytes, or 1,756,103 with gzip. The increase was 3,520 bytes. This recheck includes the additional state guard on direct filter plans and the encapsulated row methods. The Node 26 timings predate those API refinements. The Node 24 timings include them. Both timing runs predate #196.
