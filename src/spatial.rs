@@ -44,8 +44,11 @@ pub struct DistanceTarget(pub(crate) Arc<Vec<geometry::SimpleGeometry>>);
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub enum GeometryRef<'a> {
+    /// A single longitude and latitude pair.
     Point([f64; 2]),
+    /// An ordered sequence of positions.
     LineString(&'a [[f64; 2]]),
+    /// Exterior ring followed by any holes.
     Polygon(&'a [Vec<[f64; 2]>]),
 }
 

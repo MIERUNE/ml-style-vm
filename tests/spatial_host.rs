@@ -160,3 +160,79 @@ fn decision_paths_use_the_same_row_and_bound_state() {
         assert_eq!(out, [expected]);
     }
 }
+
+#[test]
+fn host_can_cache_targets_and_inspect_their_geometry() {
+    use ml_style_vm::spatial::GeometryRef;
+    use std::{cell::RefCell, collections::HashSet};
+
+    #[derive(Default)]
+    struct Cache {
+        within: RefCell<HashSet<WithinTarget>>,
+        distance: RefCell<HashSet<DistanceTarget>>,
+    }
+
+    impl SpatialEvaluator for Cache {
+        fn within(&self, _: usize, t: &WithinTarget) -> Result<bool, SpatialError> {
+            assert_eq!(t.polygons()[0][0][0], [-2., -2.]);
+            self.within.borrow_mut().insert(t.clone());
+            Ok(true)
+        }
+        fn distance(&self, _: usize, t: &DistanceTarget) -> Result<f64, SpatialError> {
+            let mut parts = t.geometries();
+            assert_eq!(parts.len(), 3);
+            assert!(matches!(parts.next(), Some(GeometryRef::Point([1., 2.]))));
+            assert!(matches!(parts.next(),Some(GeometryRef::LineString(l)) if l==[[3.,4.],[5.,6.]]));
+            assert!(matches!(parts.next(),Some(GeometryRef::Polygon(p)) if p.len()==1 && p[0][1]==[2.,0.]));
+            self.distance.borrow_mut().insert(t.clone());
+            Ok(42.)
+        }
+    }
+    let input = json!(["distance",{"type":"FeatureCollection","features":[
+        {"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]}},
+        {"type":"Feature","geometry":{"type":"LineString","coordinates":[[3,4],[5,6]]}},
+        {"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[0,0],[2,0],[1,1],[0,0]]]}}
+    ]}]);
+    let host = Cache::default();
+    let f = Feature::default();
+    let ctx = EvalContext::new(&f);
+    let a = compile_expression(&poly(), &json!({"type":"boolean"}), None).unwrap();
+    let b = compile_expression(&input, &json!({"type":"number"}), None).unwrap();
+    for index in [0, 1] {
+        let row = Row { index, host: &host };
+        assert!(a.try_evaluate_spatial(&ctx, &row).unwrap().is_truthy());
+        assert_eq!(b.try_evaluate_spatial(&ctx, &row).unwrap().as_f64(), Some(42.));
+    }
+    assert_eq!(host.within.borrow().len(), 1);
+    assert_eq!(host.distance.borrow().len(), 1);
+}
+
+#[test]
+fn spatial_paint_can_read_state_without_leaking_it_to_other_rows() {
+    use ml_style_vm::{Object, Value, style::Paint};
+    let (layers, diagnostics) = CompiledLayers::compile(&json!({"layers":[{
+        "id":"dots","type":"circle","source":"s","paint":{
+            "circle-radius":["case",poly(),["number",["feature-state","radius"],3],1]
+        }
+    }]}));
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let plan = LayerPlan::new(&layers, [Paint::CircleRadius]).unwrap();
+    let env = Environment::at_zoom(5.);
+    let mut scan = plan.scan(&env);
+    let f = Feature::default();
+    let host = Local::default();
+    let row = Row { index: 4, host: &host };
+    assert_eq!(
+        scan.evaluate_many_spatial(&host, &[(4, &f)], |_, _, _| panic!()),
+        Err(LayerScanError::FeatureStateRequired)
+    );
+    assert_eq!(scan.evaluate_spatial(&f, None, &row, |_, _| panic!()), Err(LayerScanError::FeatureStateRequired));
+    let mut state = Object::default();
+    state.insert("radius".into(), Value::Number(9.));
+    let mut values = Vec::new();
+    for (index, s) in [(4, &state), (4, &Object::default()), (5, &state)] {
+        scan.evaluate_spatial(&f, Some(s), &Row { index, host: &host }, |_, v| values.push(v[0].as_f64().unwrap()))
+            .unwrap();
+    }
+    assert_eq!(values, [9., 3., 1.]);
+}

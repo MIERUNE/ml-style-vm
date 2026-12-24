@@ -24,11 +24,16 @@ export function prepare(root: string, dir: string) {
     symlinkSync(join(root, 'src'), join(dir, 'src'), 'dir');
     const benches = join(dir, 'benches');
     const property = join(root, 'src/style/batch/property.rs');
-    if (root !== headRoot && !legacy && existsSync(property) && /\bfn prepare_properties\b/.test(readFileSync(property, 'utf8'))) {
+    const oldPlan = root !== headRoot && !legacy && existsSync(property) && /\bfn prepare_properties\b/.test(readFileSync(property, 'utf8'));
+    const spatial = join(root, 'benches/spatial.rs');
+    const oldSpatial = root !== headRoot && !legacy && !existsSync(join(root, 'src/spatial.rs')) && existsSync(spatial);
+    if (oldPlan || oldSpatial) {
         // Before try_property_plan and FilterStats the same calls returned Option and usize.
         // Adapt only the API spellings in a private copy of the head workloads.
         cpSync(join(headRoot, 'benches'), benches, {recursive: true});
-        for (const name of ['styles.rs', 'tiles.rs', 'line_paint.rs']) {
+        // The coordinate-owning benchmark measures the same fixtures with the old API.
+        if (oldSpatial) copyFileSync(spatial, join(benches, 'spatial.rs'));
+        if (oldPlan) for (const name of ['styles.rs', 'tiles.rs', 'line_paint.rs']) {
             const file = join(benches, name);
             const source = readFileSync(file, 'utf8')
                 .replaceAll('.try_property_plan(', '.prepare_properties(')

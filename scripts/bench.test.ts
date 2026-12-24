@@ -26,6 +26,21 @@ test('older plan APIs use the same workloads without changing the head benchmark
     }
 });
 
+test('spatial comparisons keep the coordinate-owning driver on older revisions', () => {
+    using temp = mkdtempDisposableSync(join(tmpdir(), 'ml-style-spatial-api-'));
+    const root = join(temp.path, 'old');
+    mkdirSync(join(root, 'src'), {recursive: true});
+    mkdirSync(join(root, 'benches'));
+    for (const file of ['Cargo.toml', 'Cargo.lock', 'src/lib.rs']) writeFileSync(join(root, file), '');
+    writeFileSync(join(root, 'benches/spatial.rs'), 'owned');
+    const base = join(temp.path, 'base');
+    const head = join(temp.path, 'head');
+    prepare(root, base);
+    prepare(resolve(import.meta.dirname, '..'), head);
+    assert.equal(readFileSync(join(base, 'benches/spatial.rs'), 'utf8'), 'owned');
+    assert.match(readFileSync(join(head, 'benches/spatial.rs'), 'utf8'), /try_evaluate_spatial/);
+});
+
 function samples(head: number, count = 20) {
     return Array.from({ length: 20 }, (_, i) => ({ base: 100, head: i < count ? head : 200 - head }));
 }
