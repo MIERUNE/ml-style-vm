@@ -38,6 +38,8 @@ For `within` and `distance`, implement [`SpatialEvaluator`](../usage.md#supply-t
 
 Construct `ResolvedImage`, `ProjectionDefinition` and `Formatted` with `new`. Start with `Collator::default()` and set the desired fields. These four structs are now non-exhaustive.
 
+Wrap the contents of `Value::Color` and `Value::Padding` in an `Arc` when constructing them, or read them with `as_color` and `as_padding`. Replace the tuples in `ClusterOptions::properties` with `ClusterProperty`. Callbacks passed to `with_image_lookup` and `with_supported_script` must implement `Sync`.
+
 With `archive`, rename `ArchiveBuilder::document` to `ArchiveBuilder::style` and `Restored::document` to `Restored::style`. Rebuild cached archives from source. The archive version changed from 11 to 27. Include `archive::format_key()` in cache keys.
 
 ## Migrating from the development API

@@ -10,3 +10,11 @@ git_tag_name = "v{{ version }}"
 [[package]]
 name = "ml-style"
 release = false
+
+# CHANGELOG.md is written by hand under `## [Unreleased]`. Emit only the version
+# header, so that text becomes the release section and the GitHub release notes.
+[changelog]
+body = """
+
+## [{{ version | trim_start_matches(pat="v") }}]{%- if release_link -%}({{ release_link }}){% endif %} - {{ timestamp | date(format="%Y-%m-%d") }}
+"""
