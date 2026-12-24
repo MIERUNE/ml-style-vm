@@ -25,6 +25,14 @@ We benchmarked layer filters and selected properties on [129 zoom-14 tiles](docs
 
 Median times cover all 129 tiles in Node.js (macOS arm64), excluding decoding and rendering. Most of the speedup came from filtering. In these runs, GL JS evaluated properties faster for Positron and Liberty. [Breakdown and methodology](docs/render/integration/renderer.md#openmaptiles-traversal).
 
+## Installation
+
+```sh
+cargo add ml-style-vm
+```
+
+The examples on this branch target 0.2. If Cargo selects 0.1.0, see the [0.1.0 documentation](https://docs.rs/ml-style-vm/0.1.0/ml_style_vm/) and the [0.2 migration notes](docs/measurements/api-0.2.md#migrating-from-010). For embedded targets, see [Using no_std with alloc](docs/usage.md#using-no_std-with-alloc).
+
 ## Example
 
 To exclude paths from a road layer, compile the filter once and test it against each feature's `class` property.

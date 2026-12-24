@@ -113,6 +113,8 @@ impl GeoJsonOptions {
         }
     }
 
+    #[cfg(feature = "internal-testing")]
+    #[doc(hidden)]
     /// Classify option-level differences against another GeoJSON options block.
     ///
     /// Compiled `filter` and non-empty `clusterProperties` expressions are compared

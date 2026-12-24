@@ -376,7 +376,7 @@ For vector sources, `TileJson::sparse` defaults to `false`. A style can explicit
 
 For vector sources, `vector_encoding()` returns `VectorEncoding::Mvt` (the default) or `VectorEncoding::Mlt`. The caller supplies the tile decoder. For raster DEM sources, `dem_encoding()` defaults to `DemEncoding::Mapbox`. For `DemEncoding::Custom`, read the coefficients from `TiledSource::dem_factors`.
 
-Use `Source::diff_options(&other)` to classify option-level differences as `SourceChanges` bitflags (`ATTRIBUTION`, `IDENTITY`, `ZOOM_BOUNDS`, `TILING`, `ENCODING`, `RESOURCE`, `LINE_METRICS`, `CLUSTERING`, `FILTER`, `COORDINATES`, `TYPE`, `UNSUPPORTED`). GeoJSON `data` is excluded; compare or diff feature payloads in the host.
+Compare the original source declarations in the host when deciding which resources to refresh. Track changes to GeoJSON `data` separately from changes to source options. Parsed sources do not retain every declaration field.
 
 ### Find the feature properties a style reads
 
@@ -1435,7 +1435,7 @@ For `no_std` with `alloc`, disable the default features of both dependencies.
 
 ```toml
 [dependencies]
-ml-style-vm = { version = "0.1", default-features = false }
+ml-style-vm = { version = "0.2", default-features = false }
 serde_json = { version = "1", default-features = false, features = ["alloc"] }
 ```
 

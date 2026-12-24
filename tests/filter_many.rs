@@ -239,6 +239,14 @@ fn stateful_filter_batches_reject_before_writing_any_row() {
     assert_eq!(plan.evaluate_many(&ctx, &[], &mut []), err);
     assert_eq!(scan.evaluate_many(&[], &mut []), err);
 
+    #[cfg(feature = "internal-testing")]
+    {
+        assert_eq!(plan.evaluate_many_counted(&ctx, &features, &mut out), Err(ScanError::FeatureStateRequired));
+        assert_eq!(out, [true; 4]);
+        assert_eq!(scan.evaluate_many_counted(&features, &mut out), Err(ScanError::FeatureStateRequired));
+        assert_eq!(out, [true; 4]);
+    }
+
     #[cfg(feature = "archive")]
     {
         let mut builder = ml_style_vm::archive::ArchiveBuilder::default();
