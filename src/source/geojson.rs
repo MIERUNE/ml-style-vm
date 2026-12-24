@@ -112,6 +112,57 @@ impl GeoJsonOptions {
             filter,
         }
     }
+
+    /// Classify option-level differences against another GeoJSON options block.
+    ///
+    /// Compiled `filter` and non-empty `clusterProperties` expressions are compared
+    /// conservatively: absent/empty on both sides or equal by [`Arc::ptr_eq`] reports
+    /// no change, while distinct compiled expressions report a change.
+    pub fn diff_options(&self, other: &Self) -> super::SourceChanges {
+        use super::{SourceChanges as C, same_f64};
+        let mut out = C::NONE;
+        if self.attribution != other.attribution {
+            out |= C::ATTRIBUTION;
+        }
+        if self.generate_id != other.generate_id
+            || self.promote_id != other.promote_id
+            || self.layer_promote_id != other.layer_promote_id
+        {
+            out |= C::IDENTITY;
+        }
+        if !same_f64(self.max_zoom, other.max_zoom) {
+            out |= C::ZOOM_BOUNDS;
+        }
+        if !same_f64(self.buffer, other.buffer) || !same_f64(self.tolerance, other.tolerance) {
+            out |= C::TILING;
+        }
+        if self.line_metrics != other.line_metrics {
+            out |= C::LINE_METRICS;
+        }
+        let cluster_same = match (&self.cluster, &other.cluster) {
+            (None, None) => true,
+            (Some(a), Some(b)) => {
+                a.max_zoom == b.max_zoom
+                    && a.min_points == b.min_points
+                    && same_f64(a.radius, b.radius)
+                    && ((a.properties.is_empty() && b.properties.is_empty())
+                        || Arc::ptr_eq(&a.properties, &b.properties))
+            }
+            _ => false,
+        };
+        if !cluster_same {
+            out |= C::CLUSTERING;
+        }
+        let filter_same = match (&self.filter, &other.filter) {
+            (None, None) => true,
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        };
+        if !filter_same {
+            out |= C::FILTER;
+        }
+        out
+    }
 }
 
 // Source filters use boolean expressions, not legacy layer filter syntax.

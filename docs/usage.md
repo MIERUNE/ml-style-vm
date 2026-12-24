@@ -376,6 +376,8 @@ For vector sources, `TileJson::sparse` defaults to `false`. A style can explicit
 
 For vector sources, `vector_encoding()` returns `VectorEncoding::Mvt` (the default) or `VectorEncoding::Mlt`. The caller supplies the tile decoder. For raster DEM sources, `dem_encoding()` defaults to `DemEncoding::Mapbox`. For `DemEncoding::Custom`, read the coefficients from `TiledSource::dem_factors`.
 
+Use `Source::diff_options(&other)` to classify option-level differences as `SourceChanges` bitflags (`ATTRIBUTION`, `IDENTITY`, `ZOOM_BOUNDS`, `TILING`, `ENCODING`, `RESOURCE`, `LINE_METRICS`, `CLUSTERING`, `FILTER`, `COORDINATES`, `TYPE`, `UNSUPPORTED`). GeoJSON `data` is excluded; compare or diff feature payloads in the host.
+
 ### Find the feature properties a style reads
 
 `Expression::property_keys()` and `PropertyValue::property_keys()` inspect compiled expressions, filters and legacy functions on demand. `Layer::property_keys()` also includes paint, layout and token substitution in `text-field` and `icon-image`. Use `PropertyKeys::for_layers` to combine selected layers, or query a document by source, source layer and a half-open range of style zooms.
