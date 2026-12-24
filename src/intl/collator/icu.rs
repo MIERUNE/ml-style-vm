@@ -9,15 +9,7 @@ use icu_locale::{Locale, LocaleExpander};
 
 fn locale(settings: &Collator) -> Option<Locale> {
     let tag = settings.locale.as_deref()?;
-    let locale = if tag.contains('_') { tag.replace('_', "-").parse::<Locale>() } else { tag.parse() }.ok()?;
-    let mut language = locale.id.clone();
-    language.script = None;
-    language.region = None;
-    if language.language.is_unknown() {
-        return None;
-    }
-    LocaleExpander::new_common().maximize(&mut language);
-    language.script.map(|_| locale)
+    crate::intl::locale(tag)
 }
 
 pub(super) fn resolved(settings: &Collator) -> String {

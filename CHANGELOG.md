@@ -20,6 +20,8 @@ This release moves feature geometry to the host, adds incremental layer edits an
 - **Breaking:** `Formatted`, `ResolvedImage`, `ProjectionDefinition` and `Collator` are non-exhaustive.
 - More label, color, image and match expressions compile to bytecode. Filter batches reuse more work across features with the same MVT dictionary.
 
+- With [`intl-number`](https://github.com/MIERUNE/ml-style-vm/blob/v0.2.0/docs/usage.md#locale-sensitive-numbers), `number-format` uses the requested locale for numbers, currencies and common units. Enable `intl` to include locale-sensitive string comparisons too. The default build keeps US formatting.
+
 ### Added
 
 - [`LayerEditor`](https://github.com/MIERUNE/ml-style-vm/blob/v0.2.0/docs/usage.md#apply-a-batch-of-layer-edits) applies layer, source and state default edits atomically. `LayerChanges` reports the affected layers.
