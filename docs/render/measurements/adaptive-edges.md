@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Projected path refinement"
+status: stable
+---
+
 # Projected path refinement
 
 Base commit `6f4ea91`. Smooth projected line and fill buckets start with a

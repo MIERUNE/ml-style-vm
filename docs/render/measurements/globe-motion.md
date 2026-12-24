@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Globe memory and moving views"
+status: stable
+---
+
 # Globe memory and moving views
 
 The baseline is `20c049c`, which already caches rays across identical views.

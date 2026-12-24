@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Projected MVT export, 2026-12-23"
+status: stable
+---
+
 # Projected MVT export, 2026-12-23
 
 Measured `projected(crs).getTile()` on macOS arm64 with Rust 1.100.1 and Node

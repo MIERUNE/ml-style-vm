@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Skipping transparent SDF fragments"
+status: stable
+---
+
 # Skipping transparent SDF fragments
 
 Compared with 2e3bf42 on arm64 macOS, Rust 1.100.1 and Node 26.13.0.

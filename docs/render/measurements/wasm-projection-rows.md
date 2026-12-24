@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Wasm projection batches"
+status: stable
+---
+
 # Wasm projection batches
 
 Albers Equal Area, Lambert Conic Conformal, nonpolar Lambert Azimuthal

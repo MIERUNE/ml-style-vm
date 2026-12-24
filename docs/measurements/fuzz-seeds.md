@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Coverage from MapLibre integration styles"
+status: stable
+---
+
 # Coverage from MapLibre integration styles
 
 For current targets, see [typed mutations](#typed-mutations),

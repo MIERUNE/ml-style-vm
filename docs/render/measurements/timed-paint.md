@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Timed paint replay in the GL JS render tests"
+status: stable
+---
+
 # Timed paint replay in the GL JS render tests
 
 The CLI samples one batch of literal color or translation changes on the fixture

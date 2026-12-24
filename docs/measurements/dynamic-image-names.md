@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Dynamic image names"
+status: stable
+---
+
 # Dynamic image names
 
 Measured on macOS arm64 with Rust 1.100.1 on 2026-12-23 against fcaf81e.

@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Continuous camera replay"
+status: stable
+---
+
 # Continuous camera replay
 
 All three checks use the Berlin camera in `examples/browser/replay/trajectory.ts`.

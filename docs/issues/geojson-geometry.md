@@ -1,3 +1,9 @@
+---
+type: Issue
+title: "GeoJSON geometry preprocessing for spatial expressions"
+status: draft
+---
+
 # GeoJSON geometry preprocessing for spatial expressions
 
 Status — API changes deferred. The [compatibility notes](../compatibility.md#geojson-geometry)

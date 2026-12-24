@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Extended expression replay against Style Spec JS"
+status: stable
+---
+
 # Extended expression replay against Style Spec JS
 
 On 2026-12-22, two [generators](../../examples/expression_replay/generate/extended.rs)

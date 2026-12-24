@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Keeping tiles across zoom changes"
+status: stable
+---
+
 # Keeping tiles across zoom changes
 
 ## Paused GeoJSON tiles

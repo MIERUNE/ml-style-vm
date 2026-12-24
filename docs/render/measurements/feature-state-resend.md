@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Unchanged feature state"
+status: stable
+---
+
 # Unchanged feature state
 
 The Wasm package sends the caller's whole `featureState` array to the renderer

@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Polygon containment"
+status: stable
+---
+
 # Polygon containment
 
 On 2026-12-23 we compared the edge scan in `7889c1b` with the early

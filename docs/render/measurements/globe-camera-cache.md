@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Globe geometry during repeated zooms"
+status: stable
+---
+
 # Globe geometry during repeated zooms
 
 The Globe projection key includes the camera center and radius. A

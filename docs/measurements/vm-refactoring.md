@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Shared comparison tags, literal pools and dictionary lookups"
+status: stable
+---
+
 # Shared comparison tags, literal pools and dictionary lookups
 
 The baseline is `fc0a758`. Local measurements ran on macOS arm64 with

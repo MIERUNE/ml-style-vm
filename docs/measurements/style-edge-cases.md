@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Style Spec 27.6.0 edge cases"
+status: stable
+---
+
 # Style Spec 27.6.0 edge cases
 
 Local release builds of the styles benchmark on macOS arm64, Rust 1.100,

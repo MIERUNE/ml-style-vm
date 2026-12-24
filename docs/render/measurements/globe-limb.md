@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Globe horizon outline"
+status: stable
+---
+
 # Globe horizon outline
 
 Base commit `1d850c9`, fixtures at MapLibre GL JS `e99b5ba` (`scripts/fetch-fixtures.sh`). MapLibre GL JS draws the globe's backgrounds and

@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Clipping thin line segments"
+status: stable
+---
+
 # Clipping thin line segments
 
 At each cap or join, the thin-line rasterizer partitions a scanline by

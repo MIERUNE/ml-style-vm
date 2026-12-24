@@ -1,8 +1,12 @@
+---
+type: Measurement
+title: "Property scan caching, 2026-12-17"
+status: stable
+---
+
 # Property scan caching, 2026-12-17
 
-The row cache helped when a scan saw repeated inputs. Starting a new scan
-for each small group could cost more than the cache saved. See also the
-later [paint scan reuse experiment](composite-endpoints.md#reusing-a-paint-scan-across-buckets).
+The row cache helped when a scan saw repeated inputs. Starting a new scan for each small group could cost more than the cache saved. See also the later [paint scan reuse experiment](../render/integration/composite-endpoints.md#reusing-a-paint-scan-across-buckets).
 
 ## Property scan trade-offs
 

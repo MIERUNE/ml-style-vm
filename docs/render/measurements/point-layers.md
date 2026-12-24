@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Drawing circles and heatmaps, 2026-12-23"
+status: stable
+---
+
 # Drawing circles and heatmaps, 2026-12-23
 
 Circle and heatmap layers now read the tile's flat coordinates in source

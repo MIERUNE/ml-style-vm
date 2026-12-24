@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Glyph discovery after a preview"
+status: stable
+---
+
 # Glyph discovery after a preview
 
 A preview can use up the labels prepared by `needs()` while the glyph

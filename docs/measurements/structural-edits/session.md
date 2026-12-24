@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Style updates at the TypeScript session boundary"
+status: stable
+---
+
 # Style updates at the TypeScript session boundary
 
 On 2026-12-23 we ran [the session probe](session-probe.mjs) with Node

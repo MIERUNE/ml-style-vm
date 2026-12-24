@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Render quality limits"
+status: stable
+---
+
 # Render quality limits
 
 Full runs also check [render-coverage.txt](https://github.com/MIERUNE/ml2drender/blob/b8b9f02dd619a5f69e3ce8ae1738e495489f1db0/crates/cli/tests/render-coverage.txt).

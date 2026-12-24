@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Multi-section labels"
+status: stable
+---
+
 # Multi-section labels
 
 The [label evaluator](../../../src/compiler/label.rs) now compiles

@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Comparing the renderer with MapLibre GL JS on Metal"
+status: stable
+---
+
 # Comparing the renderer with MapLibre GL JS on Metal
 
 The upstream reference images come from SwiftShader, a software WebGL backend.

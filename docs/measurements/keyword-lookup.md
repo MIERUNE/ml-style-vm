@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Property and special form lookup"
+status: stable
+---
+
 # Property and special form lookup
 
 Local experiment on 2026-12-19, macOS arm64, Rust 1.100.1, a8d4472.

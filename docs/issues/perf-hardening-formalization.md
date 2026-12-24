@@ -1,8 +1,12 @@
+---
+type: Issue
+title: "Compiler and testing roadmap"
+status: draft
+---
+
 # Compiler and testing roadmap
 
-The table links each open question to the work already in place. The
-[renderer roadmap](renderer-cooperation-and-roadmap.md) covers how these
-changes affect a host application.
+The table links each open question to the work already in place. The [renderer roadmap](../render/integration/renderer-cooperation-and-roadmap.md) covers how these changes affect a host application.
 
 | Area | Next question | Current evidence |
 | --- | --- | --- |

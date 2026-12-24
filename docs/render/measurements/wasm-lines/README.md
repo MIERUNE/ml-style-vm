@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Wasm SIMD line profile on Americana"
+status: stable
+---
+
 # Wasm SIMD line profile on Americana
 
 On the December 20, 2026 renderer snapshot, **most spans were short.** Of 1,006,802 solid-line spans

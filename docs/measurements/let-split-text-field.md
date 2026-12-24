@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Label expressions with `let` and `split`"
+status: stable
+---
+
 # Label expressions with `let` and `split`
 
 Measured 2026-12-18 on macOS arm64 (Apple M4 Pro) with Rust 1.100.1.

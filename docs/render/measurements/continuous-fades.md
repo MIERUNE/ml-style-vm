@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Continuous symbol fades"
+status: stable
+---
+
 # Continuous symbol fades
 
 Compared 0f4826e with a fast path for unchanged ordered groups on macOS arm64, Node 26.13.0.

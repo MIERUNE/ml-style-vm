@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Replaying tile scans"
+status: stable
+---
+
 # Replaying tile scans
 
 The Tile replay workflow compares a PR with its base. A weekly run and manual

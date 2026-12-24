@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Property names and RGBA array conversion in expression replay"
+status: stable
+---
+
 # Property names and RGBA array conversion in expression replay
 
 On 2026-12-22 we reviewed the 4,586 reduced reports from the

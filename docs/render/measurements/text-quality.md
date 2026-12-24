@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Text edge quality"
+status: stable
+---
+
 # Text edge quality
 
 `Renderer::set_text_quality(TextQuality::Sharp)` narrows the antialiased edge

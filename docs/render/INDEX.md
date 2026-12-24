@@ -5,6 +5,8 @@ for the renderer API and its relationship to the style evaluator.
 These reports cover the [ml2drender source at b8b9f02](https://github.com/MIERUNE/ml2drender/tree/b8b9f02dd619a5f69e3ce8ae1738e495489f1db0)
 and the earlier revisions named in individual reports.
 
+See [VM integration](integration/README.md) for the renderer API roadmap, GL JS worker comparisons and frame measurements in this repository.
+
 ## Reproduce a measurement
 
 Commands, scripts and patches use the renderer repository layout. Paths like

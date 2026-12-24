@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Performance check baselines"
+status: stable
+---
+
 # Performance check baselines
 
 Measured on macOS arm64, Rust 1.100.1 and Node 26.13.0 on 2026-12-19.
