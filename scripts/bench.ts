@@ -56,6 +56,21 @@ export function prepare(root: string, dir: string) {
     } else {
         symlinkSync(join(legacy ? root : headRoot, 'benches'), benches, 'dir');
     }
+    // Base's Cargo.toml may declare a bench target removed in head's benches/.
+    if (root !== headRoot && !legacy) {
+        const manifest = join(dir, 'Cargo.toml');
+        const updated = readFileSync(manifest, 'utf8').replace(
+            /\n?\[\[bench\]\]\n(?:(?!\[)[^\n]*\n)*/g,
+            (block) => {
+                const match = block.match(/^name\s*=\s*"([^"]+)"/m);
+                if (!match) return block;
+                return existsSync(join(benches, `${match[1]}.rs`)) || existsSync(join(benches, match[1], 'main.rs'))
+                    ? block
+                    : '';
+            },
+        );
+        writeFileSync(manifest, updated);
+    }
     return legacy;
 }
 
