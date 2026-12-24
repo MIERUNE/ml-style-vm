@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Cache replay"
+status: stable
+---
+
 # Cache replay
 
 The Cache replay workflow runs on pull requests, weekly and on manual dispatch.

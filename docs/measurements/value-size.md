@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Value layout and baseline renderer heap"
+status: stable
+---
+
 # Value layout and baseline renderer heap
 
 ## Layout

@@ -35,32 +35,32 @@ numbers across runs. The [open issues](../issues/README.md) track follow-up work
 | Record | What it measures |
 | --- | --- |
 | [Tile replay](tile-replay.md) | Native and Wasm work counts and timings for dictionary and zoom changes, including [borrowed inputs](tile-replay.md#borrowed-matcher-inputs) and [compact bytecode](tile-replay.md#compact-bytecode-and-filter-dispatch) |
-| [Filter zoom migration](filter-zoom-migration.md) | Native and Wasm rendering of 235 Tokyo views before and after switching to general scans |
+| [Filter zoom migration](../render/integration/filter-zoom-migration.md) | Native and Wasm rendering of 235 Tokyo views before and after switching to general scans |
 | [Property scan caching](property-scan-cache.md) | Row reuse, short scans, dictionary changes and a [render regression check](property-scan-cache.md#render-regression-check) |
-| [Decoded tiles](renderer.md) | MapLibre GL JS and Wasm SIMD style evaluation across [129 OpenMapTiles tiles](renderer.md#openmaptiles-traversal) and on individual tiles |
-| [MVT bytes to JS arrays](boundary.md) | Decoding, evaluation and delivery of typed output to JavaScript |
-| [Composite endpoints](composite-endpoints.md) | Typed paint columns, paired zooms, JS delivery and scan reuse across tile buckets |
-| [Typed paint in rendered frames](typed-paint-frames/README.md) | Streaming rows and two ways to fill f64 columns over 21 Chicago frames on native and Wasm SIMD, with [recorded CSVs and replay instructions](typed-paint-frames/README.md#reproduction) |
-| [Line paint row cache](line-paint-cache/README.md) | Seven-attribute selections, paint row reuse, full frame timings and two-key controls |
+| [Decoded tiles](../render/integration/renderer.md) | MapLibre GL JS and Wasm SIMD style evaluation across [129 OpenMapTiles tiles](../render/integration/renderer.md#openmaptiles-traversal) and on individual tiles |
+| [Symbol order and property scans](../render/integration/symbol-order-and-scans.md) | Native symbol rendering with shared draw order, layer state lookups and dynamic layout scans |
+| [Renderer Wasm size](../render/integration/renderer-wasm-size.md) | Linked ml2drender and style VM sizes, compression and the cost of optimizing for size |
+| [MVT bytes to JS arrays](../render/integration/boundary.md) | Decoding, evaluation and delivery of typed output to JavaScript |
+| [Composite endpoints](../render/integration/composite-endpoints.md) | Typed paint columns, paired zooms, JS delivery and scan reuse across tile buckets |
+| [Typed paint in rendered frames](../render/integration/typed-paint-frames/README.md) | Streaming rows and two ways to fill f64 columns over 21 Chicago frames on native and Wasm SIMD, with [recorded CSVs and replay instructions](../render/integration/typed-paint-frames/README.md#reproduction) |
+| [Line paint row cache](../render/integration/line-paint-cache/README.md) | Seven-attribute selections, paint row reuse, full frame timings and two-key controls |
 
 ## Worker geometry and transfer
 
-Start with the [offline checks](worker-tiles.md#offline-checks). For a live
-comparison, follow the [GL JS setup](worker-tiles.md#gl-js-setup). These
-records use the same [style snapshots and 129 tiles](worker-tiles.md#traversal-inputs).
+Start with the [offline checks](../render/integration/worker-tiles.md#offline-checks). For a live comparison, follow the [GL JS setup](../render/integration/worker-tiles.md#gl-js-setup). These records use the same [style snapshots and 129 tiles](../render/integration/worker-tiles.md#traversal-inputs).
 
 | Record | What it measures |
 | --- | --- |
-| [GL JS worker tiles](worker-tiles.md) | Layout families, filter hits and sorted line and fill attributes on 129 OpenMapTiles tiles, plus sparse state updates |
-| [Worker vertex buffers](worker-vertices.md) | MVT decoding, filter groups, GL JS geometry and paint delivery with fresh and retained scans |
-| [Shared MVT decoding](worker-pipeline.md) | Selected source layers, one geometry load per distinct row and time to deliver the same line and fill buffers |
-| [Dynamic lines and cache lifetime](worker-cache.md) | GL JS line layouts, clipped distances, both dash buffers and the JS heap retained by tile inputs |
-| [Geometry peaks and worker transfer](worker-transfer.md) | Live projected points including pending dashes, sampled JS heap and one-way delivery of tile buffers |
-| [Streaming dashed lines](worker-dashes.md) | Incremental atlas placement, row reuse, live coordinates and the time cost of rereading MVT rows |
-| [Bounded geometry caches](worker-bounded.md) | Per-tile point limits, first-fit and longest-first reuse, repeated coordinate loads and sampled JS heap |
-| [Shared dash atlas](worker-atlas.md) | Asynchronous dash placement, deferred paint ranges and buffer capacity while a tile waits for positions |
-| [Concurrent tile delivery](worker-concurrent.md) | Simultaneous buffer peaks, worker heap and Wasm memory, packing time and delivery with up to eight workers |
-| [Hybrid tile transfer](worker-hybrid.md) | How the packing threshold affects bytes copied, receiver capacity and delivery cost |
+| [GL JS worker tiles](../render/integration/worker-tiles.md) | Layout families, filter hits and sorted line and fill attributes on 129 OpenMapTiles tiles, plus sparse state updates |
+| [Worker vertex buffers](../render/integration/worker-vertices.md) | MVT decoding, filter groups, GL JS geometry and paint delivery with fresh and retained scans |
+| [Shared MVT decoding](../render/integration/worker-pipeline.md) | Selected source layers, one geometry load per distinct row and time to deliver the same line and fill buffers |
+| [Dynamic lines and cache lifetime](../render/integration/worker-cache.md) | GL JS line layouts, clipped distances, both dash buffers and the JS heap retained by tile inputs |
+| [Geometry peaks and worker transfer](../render/integration/worker-transfer.md) | Live projected points including pending dashes, sampled JS heap and one-way delivery of tile buffers |
+| [Streaming dashed lines](../render/integration/worker-dashes.md) | Incremental atlas placement, row reuse, live coordinates and the time cost of rereading MVT rows |
+| [Bounded geometry caches](../render/integration/worker-bounded.md) | Per-tile point limits, first-fit and longest-first reuse, repeated coordinate loads and sampled JS heap |
+| [Shared dash atlas](../render/integration/worker-atlas.md) | Asynchronous dash placement, deferred paint ranges and buffer capacity while a tile waits for positions |
+| [Concurrent tile delivery](../render/integration/worker-concurrent.md) | Simultaneous buffer peaks, worker heap and Wasm memory, packing time and delivery with up to eight workers |
+| [Hybrid tile transfer](../render/integration/worker-hybrid.md) | How the packing threshold affects bytes copied, receiver capacity and delivery cost |
 
 ## Style and state updates
 
@@ -80,6 +80,10 @@ records use the same [style snapshots and 129 tiles](worker-tiles.md#traversal-i
 | --- | --- |
 | [Dictionary-coded filter groups](columnar-filters.md) | Repeated groups, numeric ranges, allocation bounds and Wasm size |
 | [Real-tile filter profile](filter-profile.md) | Initial binding, repeated scans, dispatch and VM work by source layer |
+| [Dictionary pruning after dispatch](filter-dictionary.md) | Candidates, whole batches and executed instructions ruled out on 12 OpenMapTiles tiles |
+| [String specialization after dispatch](filter-specialization/README.md) | First bind and repeated Matcher scans on Wasm and native across the same 12 tiles |
+| [SIMD comparisons over MVT class IDs](filter-columns/README.md) | Column preparation, equality masks and ordered feature lists on Wasm and native |
+| [Shared predicate bitmaps](filter-bitmap/README.md) | Compound transportation filters and dictionary lookup on Americana and Liberty |
 | [Cold filter binding](cold-bind/README.md) | String membership tables, first-use binding at z14 and z15, warm matching and Wasm size |
 | [Zoom intervals and dictionary reuse](zoom-bind/README.md) | Scan setup and the distribution of dictionary widths |
 | [Retained per-layer matches](filter-entry-points.md) | `FilterGroup` and `LayerPlan::filters_only` compared with the internal `Matcher` |

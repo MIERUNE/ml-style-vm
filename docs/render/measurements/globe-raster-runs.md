@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Sampling tiled rasters on the Globe"
+status: stable
+---
+
 # Sampling tiled rasters on the Globe
 
 The mesh renderer now tracks the first and last written column of each

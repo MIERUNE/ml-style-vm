@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Sharing line vertices and label quads"
+status: stable
+---
+
 # Sharing line vertices and label quads
 
 A long road can have many label anchors. Each used to copy the path and

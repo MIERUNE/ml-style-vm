@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Empty cells in projected tile masks"
+status: stable
+---
+
 # Empty cells in projected tile masks
 
 When every corner of a grid cell has a missing longitude, a visible

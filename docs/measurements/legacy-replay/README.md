@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Legacy filter and function replay"
+status: stable
+---
+
 # Legacy filter and function replay
 
 On 2026-12-22, three generators produced 180,000 requests for legacy layer

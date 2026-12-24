@@ -1,3 +1,9 @@
+---
+type: ADR
+title: "ADR 0002. Preserve evaluation across declarative map updates"
+status: draft
+---
+
 # ADR 0002. Preserve evaluation across declarative map updates
 
 Proposed on 2026-12-22
@@ -51,9 +57,7 @@ style. [The editor freezes inherited fields](../../src/style/edits/tests.rs)
 when it is created. Editing only the parent can leave the child with the old
 filter. Expand the edits to affected children or compile the document again.
 
-The [GL JS audit](../issues/gl-js-api.md) separates VM
-edit results from renderer invalidation. Keep compatible decoded tiles, glyphs,
-sprites and buckets. A paint change can still require new per-feature data.
+The [GL JS audit](../render/integration/gl-js-api.md) separates VM edit results from renderer invalidation. Keep compatible decoded tiles, glyphs, sprites and buckets. A paint change can still require new per-feature data.
 
 A feature-state change may affect several tile fragments. The renderer owns
 the association between scoped IDs and those fragments. It supplies the

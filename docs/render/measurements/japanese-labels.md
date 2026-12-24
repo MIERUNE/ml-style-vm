@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Japanese label benchmarks"
+status: stable
+---
+
 # Japanese label benchmarks
 
 Build both checkouts with `pnpm build:wasm` and install the usual render

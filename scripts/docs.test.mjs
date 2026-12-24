@@ -1,16 +1,43 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {readFileSync} from 'node:fs';
+import {existsSync, readFileSync} from 'node:fs';
 import {posix as path} from 'node:path';
 import {test} from 'node:test';
 
+const INDEXED_DIRS = ['docs/issues/', 'docs/measurements/', 'docs/render/integration/'];
+const CONCEPT_DIRS = ['docs/adr/', 'docs/render/measurements/', ...INDEXED_DIRS];
+const NON_CONCEPT_FILES = new Set(INDEXED_DIRS.map((dir) => dir + 'README.md'));
+const OKF_TYPES = new Set(['ADR', 'Issue', 'Measurement']);
+const OKF_STATUSES = new Set(['draft', 'stable', 'deprecated']);
+
+// Extract top-level scalar fields from a leading YAML frontmatter block.
+// Unknown keys are ignored to follow OKF v0.3's forgiving-consumer rule.
+function splitFrontmatter(markdown) {
+    const match = markdown.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
+    if (!match) return {frontmatter: null, body: markdown, bodyLineOffset: 0};
+    const fields = new Map();
+    for (const line of match[1].split(/\r?\n/)) {
+        const kv = line.match(/^([A-Za-z0-9_-]+):\s*(.*)$/);
+        if (kv) {
+            let value = kv[2].trim();
+            if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+                value = value.slice(1, -1);
+            }
+            fields.set(kv[1], value);
+        }
+    }
+    const bodyLineOffset = match[0].split(/\r?\n/).length - 1;
+    return {frontmatter: fields, body: markdown.slice(match[0].length), bodyLineOffset};
+}
+
 // The guides use ATX headings and inline Markdown links. Keep examples in
-// code spans and fenced blocks out of the link graph.
+// code spans and fenced blocks (and YAML frontmatter) out of the link graph.
 function parse(markdown) {
+    const {frontmatter, body, bodyLineOffset} = splitFrontmatter(markdown);
     const anchors = new Set();
     const links = [];
     let fence;
-    for (const [i, line] of markdown.split(/\r?\n/).entries()) {
+    for (const [i, line] of body.split(/\r?\n/).entries()) {
         const marker = line.match(/^\s*(`{3,}|~{3,})/)?.[1];
         if (fence) {
             if (marker?.startsWith(fence) && line.trim() === marker) fence = undefined;
@@ -30,10 +57,10 @@ function parse(markdown) {
         }
         const prose = line.replace(/(`+).*?\1/g, '');
         for (const [, url] of prose.matchAll(/\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g)) {
-            if (!/^(?:[a-z][\w+.-]*:|\/\/)/i.test(url)) links.push({url, line: i + 1});
+            if (!/^(?:[a-z][\w+.-]*:|\/\/)/i.test(url)) links.push({url, line: i + 1 + bodyLineOffset});
         }
     }
-    return {anchors, links};
+    return {frontmatter, anchors, links};
 }
 
 function check(pages, files) {
@@ -73,10 +100,22 @@ function check(pages, files) {
     for (const file of pages.keys()) {
         if (!file.startsWith('docs/')) continue;
         if (!reachable.has(file)) errors.push(`${file} is unreachable from README.md`);
-        for (const dir of ['docs/issues/', 'docs/measurements/']) {
+        for (const dir of INDEXED_DIRS) {
             const index = dir + 'README.md';
             if (file.startsWith(dir) && file !== index && !graph.get(index)?.has(file)) {
                 errors.push(`${index} needs a link to ${file}`);
+            }
+        }
+        if (CONCEPT_DIRS.some((dir) => file.startsWith(dir)) && !NON_CONCEPT_FILES.has(file)) {
+            const fm = pages.get(file).frontmatter;
+            if (!fm || !fm.get('type')) {
+                errors.push(`${file} needs OKF frontmatter with a non-empty type`);
+            } else if (!OKF_TYPES.has(fm.get('type'))) {
+                errors.push(`${file} has invalid OKF type ${fm.get('type')}`);
+            } else if (!fm.get('title') || !fm.get('status')) {
+                errors.push(`${file} needs an OKF title and status`);
+            } else if (!OKF_STATUSES.has(fm.get('status'))) {
+                errors.push(`${file} has invalid OKF status ${fm.get('status')}`);
             }
         }
     }
@@ -84,7 +123,9 @@ function check(pages, files) {
 }
 
 test('documentation links and indexes', () => {
-    const files = new Set(execFileSync('git', ['ls-files', '-z'], {encoding: 'utf8'}).split('\0').filter(Boolean));
+    // Include new documents and skip old paths during an unstaged move.
+    const paths = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {encoding: 'utf8'});
+    const files = new Set(paths.split('\0').filter((file) => file && existsSync(file)));
     const pages = new Map();
     for (const file of files) {
         if (file === 'README.md' || file === 'CHANGELOG.md' || /^docs\/.*\.md$/.test(file)) {
@@ -115,11 +156,39 @@ test('a reachable record still needs a direct index entry', () => {
     const pages = new Map([
         ['README.md', parse('[index](docs/measurements/) [run](docs/measurements/run/)')],
         ['docs/measurements/README.md', parse('')],
-        ['docs/measurements/run/README.md', parse('')],
+        ['docs/measurements/run/README.md', parse('---\ntype: Measurement\ntitle: Run\nstatus: stable\n---\n')],
         ['docs/orphan.md', parse('[self](orphan.md)')],
     ]);
     assert.deepEqual(check(pages, new Set(pages.keys())), [
         'docs/measurements/README.md needs a link to docs/measurements/run/README.md',
         'docs/orphan.md is unreachable from README.md',
+    ]);
+});
+
+test('OKF frontmatter validation and heading/link parsing', () => {
+    const pages = new Map([
+        ['README.md', parse('[good](docs/adr/0001-ok.md) [bad](docs/adr/0002-bad.md) [issues](docs/issues/README.md)')],
+        ['docs/adr/0001-ok.md', parse('---\ntype: ADR\ntitle: Real heading\nstatus: stable\nx-custom: ignored\n# ignored heading\n---\n\n# Real heading\n')],
+        ['docs/adr/0002-bad.md', parse('---\ntype: ADR\ntitle: Bad\nstatus: invalid\n---\n\n[broken](#nope)\n')],
+        ['docs/issues/README.md', parse('[open](open.md)')],
+        ['docs/issues/open.md', parse('# Missing frontmatter\n')],
+    ]);
+    assert.deepEqual(check(pages, new Set(pages.keys())), [
+        'docs/adr/0002-bad.md:7 missing heading #nope',
+        'docs/adr/0002-bad.md has invalid OKF status invalid',
+        'docs/issues/open.md needs OKF frontmatter with a non-empty type',
+    ]);
+});
+
+test('renderer records use the repository OKF fields', () => {
+    const pages = new Map([
+        ['README.md', parse('[reports](docs/render/integration/)')],
+        ['docs/render/integration/README.md', parse('[run](run.md) [issue](issue.md)')],
+        ['docs/render/integration/run.md', parse('---\ntype: Report\n---\n')],
+        ['docs/render/integration/issue.md', parse('---\ntype: Issue\n---\n')],
+    ]);
+    assert.deepEqual(check(pages, new Set(pages.keys())), [
+        'docs/render/integration/run.md has invalid OKF type Report',
+        'docs/render/integration/issue.md needs an OKF title and status',
     ]);
 });

@@ -1,3 +1,9 @@
+---
+type: Issue
+title: "VM performance and diagnostics"
+status: draft
+---
+
 # VM performance and diagnostics
 
 Use [execution paths](../benchmarks.md#inspect-a-styles-execution-paths)
@@ -29,10 +35,7 @@ and keep diagnostic work out of ordinary builds.
   the setup cost with the savings from repeated tags in groups of two to
   seven layers. Include small GeoJSON batches without a `TagTable`. The
   reported 0.1–0.2 ms slowdown on neighboring tiles remains unconfirmed.
-- The matcher skips tag dispatch below 32 features and on native builds
-  with exactly two dispatch keys. The [Wasm comparison](../measurements/renderer.md#matcher-dispatch-comparison-2026-12-20)
-  found no consistent speedup across three workloads. Measure how often
-  the path runs on sparse and dense tiles before changing either threshold.
+- The matcher skips tag dispatch below 32 features and on native builds with exactly two dispatch keys. The [Wasm comparison](../render/integration/renderer.md#matcher-dispatch-comparison-2026-12-20) found no consistent speedup across three workloads. Measure how often the path runs on sparse and dense tiles before changing either threshold.
 
 ## Results that inform these experiments
 

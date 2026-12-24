@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Flat GL JS render tests"
+status: stable
+---
+
 # Flat GL JS render tests
 
 GL JS `e99b5baab`, compared with ml2drender `0c435cd` on 2026-12-23. All 16

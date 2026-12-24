@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Rendering after the ml-style-vm update"
+status: stable
+---
+
 # Rendering after the ml-style-vm update
 
 The baseline is ml2drender `a2ed69a` with ml-style-vm `51da3e4`.

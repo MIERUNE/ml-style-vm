@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Globe fill redraw optimization"
+status: stable
+---
+
 # Globe fill redraw optimization
 
 Base: `main` (`16419e4`, after #126, #128, #132, #133).

@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Real-style VM fallback census (`ml-style explain`)"
+status: stable
+---
+
 # Real-style VM fallback census (`ml-style explain`)
 
 Measured on 2026-12-20 against `ml-style-vm` commit `01e6564` using the existing

@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "GeoJSON tiling and clustering, 2026-12-23"
+status: stable
+---
+
 # GeoJSON tiling and clustering, 2026-12-23
 
 Measured Wasm main-thread CPU time on macOS arm64 with Rust 1.100.1 and

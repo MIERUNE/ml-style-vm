@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Coverage during symbol transitions"
+status: stable
+---
+
 # Coverage during symbol transitions
 
 ## Bitmap icons (#173)

@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Globe raster sampling on a projected tile mesh"
+status: stable
+---
+
 # Globe raster sampling on a projected tile mesh
 
 This experiment measures two 512 × 512 globe views from the GL JS render fixtures on

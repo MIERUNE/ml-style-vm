@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Translucent fill scans and polygon bounds"
+status: stable
+---
+
 # Translucent fill scans and polygon bounds
 
 ## Direct blending with coverage counts

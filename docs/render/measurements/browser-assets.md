@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Sharing browser demo assets between workers"
+status: stable
+---
+
 # Sharing browser demo assets between workers
 
 On 2026-12-18 we compared 2711804 (direct worker loads) with 6842f84

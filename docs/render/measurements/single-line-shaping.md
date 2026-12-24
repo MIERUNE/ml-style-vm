@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Short horizontal label shaping"
+status: stable
+---
+
 # Short horizontal label shaping
 
 Tests used macOS arm64, Rust 1.100.1, Node 26.13.0 and the Japanese label

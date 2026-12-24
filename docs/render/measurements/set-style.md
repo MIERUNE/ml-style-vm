@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Inline style replacement"
+status: stable
+---
+
 # Inline style replacement
 
 Compared with `a2ed69a` using GL JS fixtures `e99b5baab` and demotiles

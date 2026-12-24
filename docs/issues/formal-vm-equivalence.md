@@ -1,3 +1,9 @@
+---
+type: Issue
+title: "VM equivalence and differential testing"
+status: draft
+---
+
 # VM equivalence and differential testing
 
 The tree evaluator, compiled programs, zoom specializations, batched plans

@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Overzoom geometry bounds"
+status: stable
+---
+
 # Overzoom geometry bounds
 
 The control is 1a8c87b. Follow the [Mercator grid procedure](mercator-margin.md#reproduction)

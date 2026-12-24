@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Projected fill pruning and edge reuse"
+status: stable
+---
+
 # Projected fill pruning and edge reuse
 
 Base `2e2efb4`, MapLibre GL JS fixtures `e99b5ba`. Native release builds.

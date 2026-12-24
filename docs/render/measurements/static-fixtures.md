@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Flat camera roll and PNG-backed Canvas fixtures"
+status: stable
+---
+
 # Flat camera roll and PNG-backed Canvas fixtures
 
 The reference is ml2drender `d137b3d` with GL JS `e99b5baa` and demotiles

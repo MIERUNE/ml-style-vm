@@ -1,3 +1,9 @@
+---
+type: Issue
+title: "Optional locale support for style expressions"
+status: draft
+---
+
 # Optional locale support for style expressions
 
 Status — partially addressed (`intl-collator` via ICU4X merged in PR #38); `intl-number` remains deferred. The remaining feature names below are proposals.

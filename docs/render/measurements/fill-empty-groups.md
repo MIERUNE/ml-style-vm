@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Empty fill groups"
+status: stable
+---
+
 # Empty fill groups
 
 On a repeated Bright view at z15.25 (512 × 512, DPR 1), 31 of 68 fill passes

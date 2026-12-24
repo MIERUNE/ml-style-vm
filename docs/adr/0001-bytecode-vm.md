@@ -1,3 +1,9 @@
+---
+type: ADR
+title: "ADR 0001. Keep the bytecode VM and remove the Cranelift JIT"
+status: stable
+---
+
 # ADR 0001. Keep the bytecode VM and remove the Cranelift JIT
 
 Accepted on 2026-12-15

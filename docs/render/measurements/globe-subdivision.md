@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Globe fill and line subdivision"
+status: stable
+---
+
 # Globe fill and line subdivision
 
 Base: the globe outline change (`docs/measurements/globe-limb.md`) on

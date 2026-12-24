@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Layer edit render coverage"
+status: stable
+---
+
 # Layer edit render coverage
 
 Compared with `main` at `28c8c53` using GL JS fixtures `e99b5ba` and

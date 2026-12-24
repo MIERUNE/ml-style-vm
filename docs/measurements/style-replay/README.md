@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Style migration replay"
+status: stable
+---
+
 # Style migration replay
 
 The [expression replay runner](../expression-replay/README.md) also accepts

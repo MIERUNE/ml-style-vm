@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Tile edges in the browser demo"
+status: stable
+---
+
 # Tile edges in the browser demo
 
 Measured on 2026-12-19 with Node 26.13.0 and a local WASM build from

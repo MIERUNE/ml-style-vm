@@ -1,3 +1,9 @@
+---
+type: Issue
+title: "Resource limits and archive checks"
+status: draft
+---
+
 # Resource limits and archive checks
 
 Archives still require a trusted source. Compilation and evaluation budgets,

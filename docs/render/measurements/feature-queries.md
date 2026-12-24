@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Querying a displayed frame, 2026-12-23"
+status: stable
+---
+
 # Querying a displayed frame, 2026-12-23
 
 Compared with `dc2ac88` on macOS arm64 using Rust 1.100.1 and Node 26.13.0.
