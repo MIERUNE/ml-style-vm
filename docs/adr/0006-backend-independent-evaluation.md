@@ -1,12 +1,12 @@
 ---
 type: ADR
 title: Keep style evaluation independent of the host and rendering backend
-status: draft
+status: stable
 ---
 
 # ADR 0006. Keep style evaluation independent of the host and rendering backend
 
-Proposed on 2026-12-24
+Accepted on 2026-12-24
 
 ## Decision
 
