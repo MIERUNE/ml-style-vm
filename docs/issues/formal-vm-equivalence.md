@@ -16,7 +16,8 @@ Full-program proofs and generated comparisons of complete styles remain open.
 | What must hold | Coverage |
 | --- | --- |
 | Each bytecode path has valid jumps, operands and initialized temporaries | The [structural verifier](../development.md#bytecode-verification-and-testing-features) runs on emission in debug builds, tests and `internal-verify-vm`, and on restoration in every build. |
-| Range masks and pruning preserve binary64 comparisons | The [single-threshold model](../../scripts/numeric-cuts.smt2) checks the rules in Z3. [Boundary tests](../../tests/boundary_soundness.rs) sample the Rust implementation. |
+| Range masks and pruning preserve binary64 comparisons | [Kani proofs](../measurements/numeric-cuts.md) check property bounds, interval composition, clipped zoom ranges, sorted insertion and lookup for up to four cuts. [Boundary tests](../../tests/boundary_soundness.rs) sample complete plans. |
+| Packed fields and masks preserve filter decisions | [Kani proofs](../measurements/numeric-cuts.md#vm-and-filter-invariants) cover slot isolation, comparison decoding, ordered mask iteration and fallback. |
 | Filter constraints keep every matching feature | [Lattice tests](../../src/constraints/mod.rs) and [generated and exhaustive cases](../../tests/constraints_soundness.rs) cover representative values, widening and visit limits. |
 | Changing an unreported input leaves results unchanged | [Dependency tests](../../tests/dependency_noninterference.rs) also check that optimization preserves results and does not widen dependencies. |
 | Filtered rows agree with the tree | [Mixed outputs](../../tests/filtered_rows.rs) cover color and layout values, dictionary reuse, split/join, optimization and archive restoration. |
@@ -75,10 +76,7 @@ the parser with the VM, so independent Style Spec comparisons still matter.
 
 ### Bounded verification
 
-Check `Ranges::build` cuts at adjacent floats, NaN and signed zero.
-Verify comparison and zoom pruning in Rust against tree semantics with
-Kani or an SMT solver. The single-threshold model covers only one
-comparison. See also [translation validation](perf-hardening-formalization.md#verification).
+Check mask construction in `Ranges::build`, including the 64-cut limit and fallback. The [Kani proofs](../measurements/numeric-cuts.md) check insertion and representative selection separately for up to four cuts. Verify stored zoom ranges and compound pruning against tree semantics. See also [translation validation](perf-hardening-formalization.md#verification).
 
 ### Generated styles
 

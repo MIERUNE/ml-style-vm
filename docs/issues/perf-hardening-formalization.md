@@ -55,7 +55,7 @@ The table links each open question to the work already in place. The [renderer r
 ## Verification
 
 [VM equivalence](formal-vm-equivalence.md) tracks the structural verifier,
-numeric boundary model and comparisons with Style Spec JS. The
+[numeric and filter proofs](../measurements/numeric-cuts.md) and comparisons with Style Spec JS. The
 [constraint tests](../../tests/constraints_soundness.rs) check that pruning
 keeps every matching input across representative values, widening limits
 and exhausted visit budgets. The following questions remain open.

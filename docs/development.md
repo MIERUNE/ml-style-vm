@@ -403,7 +403,6 @@ CLIPPY_CONF_DIR="$PWD/scripts/vm-lints" cargo clippy --locked --lib --all-featur
 CLIPPY_CONF_DIR="$PWD/scripts/vm-lints" cargo clippy --locked --lib --no-default-features -- -D warnings -D clippy::disallowed_types
 PROPTEST_CASES=4096 cargo test --locked --features "internal-testing archive" --test filtered_rows
 cargo test --locked --features internal-testing --test boundary_soundness
-z3 -T:30 scripts/numeric-cuts.smt2
 ```
 
 The filtered rows tests compare ordered matcher indices (with `internal-testing`) and LayerPlan outputs
@@ -411,13 +410,17 @@ with the original tree across a paint rewrite and archive round trip. They
 compare premultiplied color channels bit for bit and check Unicode split/join
 against literal replacement for nonempty delimiters.
 
-Z3 must print `unsat` (run in CI on pushes to `main` and on pull requests that
-touch `scripts/numeric-cuts.smt2`, `src/constraints/` or `src/compiler/bytecode.rs`).
-The model checks single finite binary64 thresholds,
-including signed zero, adjacent subnormals and overflow to infinity. It models
-the separate NaN bucket, closed property bounds and half-open zoom ranges.
-The Rust tests sample the implementation independently. Changes to the
-comparison rewrites must be reflected in both places.
+### Kani proofs
+
+Install [Kani](https://model-checking.github.io/kani/install-guide.html) once at the version pinned in CI. The library and regular tests do not require it.
+
+```sh
+cargo install --locked kani-verifier --version 0.69.0
+cargo kani setup
+cargo kani --lib -j 2 --output-format terse
+```
+
+The `kani` CI job runs on pushes to `main` and pull requests that change the compiler, constraints, expressions, root Cargo manifest or lockfile, or CI workflow. The [proofs](measurements/numeric-cuts.md) cover numeric pruning, range tables with up to four cuts, bytecode operands, filter masks and packed dictionary keys. Use `--harness zoom_bounds` to run just the zoom proof. Keep the boundary tests for complete range tables, storage and evaluation.
 
 ## Updating the Style Spec
 
