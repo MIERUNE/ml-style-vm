@@ -1,5 +1,5 @@
 //! One attribute sample per ordered hit. GL JS supplies the actual vertex buffers.
-#[path = "../../benches/support/worker_paint.rs"]
+#[path = "shared.rs"]
 mod shared;
 use ml_style_vm::{
     Environment, Feature, Value,

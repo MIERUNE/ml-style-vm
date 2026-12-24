@@ -5,7 +5,7 @@ import {posix as path} from 'node:path';
 import {test} from 'node:test';
 
 const INDEXED_DIRS = ['docs/issues/', 'docs/measurements/'];
-const CONCEPT_DIRS = ['docs/adr/', ...INDEXED_DIRS];
+const CONCEPT_DIRS = ['docs/decisions/', ...INDEXED_DIRS];
 const NON_CONCEPT_FILES = new Set(INDEXED_DIRS.map((dir) => dir + 'README.md'));
 const OKF_TYPES = new Set(['ADR', 'Issue', 'Measurement']);
 const OKF_STATUSES = new Set(['draft', 'stable', 'deprecated']);
@@ -167,15 +167,15 @@ test('a reachable record still needs a direct index entry', () => {
 
 test('OKF frontmatter validation and heading/link parsing', () => {
     const pages = new Map([
-        ['README.md', parse('[good](docs/adr/0001-ok.md) [bad](docs/adr/0002-bad.md) [issues](docs/issues/README.md)')],
-        ['docs/adr/0001-ok.md', parse('---\ntype: ADR\ntitle: Real heading\nstatus: stable\nx-custom: ignored\n# ignored heading\n---\n\n# Real heading\n')],
-        ['docs/adr/0002-bad.md', parse('---\ntype: ADR\ntitle: Bad\nstatus: invalid\n---\n\n[broken](#nope)\n')],
+        ['README.md', parse('[good](docs/decisions/0001-ok.md) [bad](docs/decisions/0002-bad.md) [issues](docs/issues/README.md)')],
+        ['docs/decisions/0001-ok.md', parse('---\ntype: ADR\ntitle: Real heading\nstatus: stable\nx-custom: ignored\n# ignored heading\n---\n\n# Real heading\n')],
+        ['docs/decisions/0002-bad.md', parse('---\ntype: ADR\ntitle: Bad\nstatus: invalid\n---\n\n[broken](#nope)\n')],
         ['docs/issues/README.md', parse('[open](open.md)')],
         ['docs/issues/open.md', parse('# Missing frontmatter\n')],
     ]);
     assert.deepEqual(check(pages, new Set(pages.keys())), [
-        'docs/adr/0002-bad.md:7 missing heading #nope',
-        'docs/adr/0002-bad.md has invalid OKF status invalid',
+        'docs/decisions/0002-bad.md:7 missing heading #nope',
+        'docs/decisions/0002-bad.md has invalid OKF status invalid',
         'docs/issues/open.md needs OKF frontmatter with a non-empty type',
     ]);
 });

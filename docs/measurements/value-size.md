@@ -40,21 +40,7 @@ in MiB. The final sample includes the renderer and returned RGBA image.
 | Same points, eight numeric attributes | 42.56 | 16.18 |
 | Bright vector tile, fill and line workload | 3.61 | 3.10 |
 
-Wrap System in a counting GlobalAlloc. Track successful allocations,
-deallocations and the net change on successful reallocation. Start a fresh
-process per case. Subtract live bytes just before loading the style and
-record the high-water mark through the first render. Include input buffers
-during loading. Use View::tile(14, 8802, 5374, 512), retain buckets, provide
-one local resource and drop its input bytes before rendering.
-
-- GeoJSON uses a single default circle layer and a URL-backed FeatureCollection.
-  For grid indices 0 through 99 on each axis, inverse-project tile fractions
-  0.1 + 0.008 times the index. Assign p0 through p7 the row-major point
-  index plus the attribute index. Serialize with Python json.dump defaults.
-- For Bright v9 retain the 47 layers with explicit background, fill or line
-  type, omit sprite and glyph URLs and use the Berlin fixture
-  14-8802-5374.mvt at maxzoom 14. Sum feature vector lengths and capacities
-  on FillBucket and LineBucket construction and subtract on drop.
+See [ml2drender’s heap probe](https://github.com/MIERUNE/ml2drender/blob/main/docs/measurements/integration/vm-replays/README.md#value-storage-and-renderer-heap) for the fixtures and allocator setup.
 
 The eight attributes add 10.60 MiB of retained heap including keys, maps
 and other storage. At 48 bytes per occupied slot, 80,000 numeric values
@@ -150,8 +136,7 @@ Use the inputs and allocator above. The table shows peak and live heap in
 MiB including the first returned image. Live bytes measure outstanding Rust
 allocation requests. They exclude allocator overhead, JS memory and unused
 WASM pages. Each WASM case used a new instance with fixtures embedded in the
-module and copied into owned buffers for loading. Build the renderer in
-release mode with simd128 on wasm32. Treat each platform as its own comparison.
+module and copied into owned buffers for loading. Treat each platform as its own comparison.
 
 | Platform and input | Peak baseline | Peak Arc | Live baseline | Live Arc | Redraw time change |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -162,10 +147,7 @@ release mode with simd128 on wasm32. Treat each platform as its own comparison.
 | wasm32 points, 8 attributes | 30.03 | 24.88 | 13.11 | 7.96 | −1.9% |
 | wasm32 Bright | 3.09 | 2.89 | 2.59 | 2.38 | +1.8% |
 
-For redraws, disable allocation counting, warm up with one render and time
-16 more on native or 12 on WASM. Alternate pair order. Report the median
-paired change after discarding two of 16 native pairs and three of 14 WASM
-pairs. Positive means slower. A fourth case used the 8-attribute grid and
+Positive redraw changes mean slower rendering. A fourth case used the 8-attribute grid and
 circle-color interpolated linearly from red at p0 = −1 to blue at 10000.
 Its paired changes were −1.1% and −2.0% respectively, with 10,000 additional
 native allocation calls per redraw. All four native RGBA outputs matched
@@ -191,10 +173,6 @@ handle. Only the first two variants were compared in the renderer.
 
 The prototype is a measurement build. Archive compatibility, the full
 public API migration and symbol-heavy real-world styles remain untested.
-For local reproduction, unpack the separate value-size-probe.tar.gz into
-an empty directory on macOS, run `bash setup.sh "$VM_REPO" "$RENDER_REPO"`
-with absolute Git checkout paths containing the revisions above, then
-`bash run.sh` with the wasm32-unknown-unknown target installed.
 
 ## Final implementation vs `6ce6b8f`
 

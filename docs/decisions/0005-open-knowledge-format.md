@@ -18,7 +18,7 @@ Accepted on 2026-12-23
 
 ## Decision
 
-Use **Open Knowledge Format (OKF)** YAML frontmatter on knowledge records under `docs/adr/`, `docs/issues/`, and `docs/measurements/`, currently targeting **v0.3**.[^okf-spec]
+Use **Open Knowledge Format (OKF)** YAML frontmatter on knowledge records under `docs/decisions/`, `docs/issues/`, and `docs/measurements/`, currently targeting **v0.3**.[^okf-spec]
 
 Proactively track the latest OKF specification. When upstream releases a new OKF version, adopt its new conventions, migrate existing records, bump the pinned revision in `scripts/check-okf.py`, and update `scripts/docs.test.mjs` accordingly. Update this ADR for compatible revisions, or supersede it with a newer ADR for breaking changes.
 
@@ -42,7 +42,7 @@ Do not fabricate `generated`, `verified`, or `stale_after` timestamps for histor
 
 ## Context
 
-`AGENTS.md` directs contributors and agents to review `docs/adr/`, `docs/issues/`, and `docs/measurements/` before starting work and to keep them current. Previously, those records carried status and provenance only in free prose (for example, `Accepted on 2026-12-15` or `Proposed on 2026-12-22`), which required ad hoc text parsing to distinguish active decisions from proposals or superseded notes.
+`AGENTS.md` directs contributors and agents to review `docs/decisions/`, `docs/issues/`, and `docs/measurements/` before starting work and to keep them current. Previously, those records carried status and provenance only in free prose (for example, `Accepted on 2026-12-15` or `Proposed on 2026-12-22`), which required ad hoc text parsing to distinguish active decisions from proposals or superseded notes.
 
 OKF v0.3 standardizes YAML 1.2 frontmatter with only `type` strictly required, plus opt-in fields for lifecycle (`status`, `superseded_by`), provenance (`sources`, `generated`), trust (`verified`), and freshness (`stale_after`).
 

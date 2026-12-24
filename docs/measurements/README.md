@@ -32,28 +32,28 @@ numbers across runs. The [open issues](../issues/README.md) track follow-up work
 
 ## Tiles and renderer integration
 
-See the [ml2drender report index](https://github.com/MIERUNE/ml2drender/blob/main/docs/render/INDEX.md) for the maintained reports and tools. The tables link to archived revisions of the measurements so that the original scripts and inputs stay together.
+See the [ml2drender report index](https://github.com/MIERUNE/ml2drender/blob/main/docs/measurements/README.md) for the maintained reports and tools. VM benchmarks live here. Links to historical renderer studies preserve the original scripts and inputs.
 
 | Record | What it measures |
 | --- | --- |
 | [Tile replay](tile-replay.md) | Native and Wasm work counts and timings for dictionary and zoom changes, including [borrowed inputs](tile-replay.md#borrowed-matcher-inputs) and [compact bytecode](tile-replay.md#compact-bytecode-and-filter-dispatch) |
 | [Filter zoom migration](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/filter-zoom-migration.md) | Native and Wasm rendering of 235 Tokyo views before and after switching to general scans |
 | [Property scan caching](property-scan-cache.md) | Row reuse, short scans, dictionary changes and a [render regression check](property-scan-cache.md#render-regression-check) |
-| [Decoded tiles](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/renderer.md) | MapLibre GL JS and Wasm SIMD style evaluation across [129 OpenMapTiles tiles](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/renderer.md#openmaptiles-traversal) and on individual tiles |
+| [Decoded tiles](renderer.md) | MapLibre GL JS and Wasm SIMD style evaluation across [129 OpenMapTiles tiles](renderer.md#openmaptiles-traversal) and on individual tiles |
 | [Symbol order and property scans](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/symbol-order-and-scans.md) | Native symbol rendering with shared draw order, layer state lookups and dynamic layout scans |
 | [Renderer Wasm size](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/renderer-wasm-size.md) | Linked ml2drender and style VM sizes, compression and the cost of optimizing for size |
-| [MVT bytes to JS arrays](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/boundary.md) | Decoding, evaluation and delivery of typed output to JavaScript |
+| [MVT bytes to JS arrays](boundary.md) | Decoding, evaluation and delivery of typed output to JavaScript |
 | [Composite endpoints](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/composite-endpoints.md) | Typed paint columns, paired zooms, JS delivery and scan reuse across tile buckets |
 | [Typed paint in rendered frames](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/typed-paint-frames/README.md) | Streaming rows and two ways to fill f64 columns over 21 Chicago frames on native and Wasm SIMD, with [recorded CSVs and replay instructions](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/typed-paint-frames/README.md#reproduction) |
-| [Line paint row cache](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/line-paint-cache/README.md) | Seven-attribute selections, paint row reuse, full frame timings and two-key controls |
+| [Line paint row cache](line-paint-cache/README.md) | Seven-attribute selections, paint row reuse, full frame timings and two-key controls |
 
 ## Worker geometry and transfer
 
-Start with the [offline checks](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/worker-tiles.md#offline-checks). For a live comparison, follow the [GL JS setup](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/worker-tiles.md#gl-js-setup). These records use the same [style snapshots and 129 tiles](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/worker-tiles.md#traversal-inputs).
+Start with the [offline checks](worker-tiles.md#offline-checks). For a live comparison, follow the [GL JS setup](worker-tiles.md#gl-js-setup). These records use the same [style snapshots and 129 tiles](worker-tiles.md#traversal-inputs).
 
 | Record | What it measures |
 | --- | --- |
-| [GL JS worker tiles](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/worker-tiles.md) | Layout families, filter hits and sorted line and fill attributes on 129 OpenMapTiles tiles, plus sparse state updates |
+| [GL JS worker tiles](worker-tiles.md) | Layout families, filter hits and sorted line and fill attributes on 129 OpenMapTiles tiles, plus sparse state updates |
 | [Worker vertex buffers](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/worker-vertices.md) | MVT decoding, filter groups, GL JS geometry and paint delivery with fresh and retained scans |
 | [Shared MVT decoding](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/worker-pipeline.md) | Selected source layers, one geometry load per distinct row and time to deliver the same line and fill buffers |
 | [Dynamic lines and cache lifetime](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/worker-cache.md) | GL JS line layouts, clipped distances, both dash buffers and the JS heap retained by tile inputs |

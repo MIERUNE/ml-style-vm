@@ -105,29 +105,7 @@ median paired change in filter time.
 | Normalized | POI | +4.0% | −2.6% |
 | Normalized | All filters | +3.4% | −2.5% |
 
-The [renderer probe](frame.rs) used `ml2drender` at `c7a397f` with local
-vector tiles, glyphs and sprites. It omits DEM layers. Each round used two
-fresh renderers with alternating order per frame. The path starts with a
-512×512 untiled view at 14/8801/5374, repeats it four times, pans east
-eight times by 0.375 tiles, then zooms eight times by 0.25 to z16.
-Preparation and rendering are timed. Construction, file I/O and pixel
-comparison are excluded.
-
-A separate instrumented round on each engine saw **12 successful scans
-on six of 21 frames**, covering 17,770 of 26,028 matcher inputs. The
-remaining frames never used the trial. In the final timing run all 420
-RGBA pairs per engine matched byte for byte. Each change is the median
-of 20 paired ratios of total time for a round. The individual time columns
-are independent medians. See the [paired measurements](timing.csv).
-
-| Engine | Baseline ms | Trial ms | Paired change | Faster rounds |
-|---|---:|---:|---:|---:|
-| Native | 90.77 | 91.10 | −0.40% | 14/20 |
-| Wasm +SIMD | 97.85 | 98.01 | +0.26% | 8/20 |
-
-The table includes all 21 views, measured after the test suite finished.
-A preliminary pass during testing gave +1.71% on native and +0.97% on
-Wasm. Results on this path do not establish a repeatable rendering benefit.
+In a [21-view renderer replay](https://github.com/MIERUNE/ml2drender/blob/main/docs/measurements/integration/vm-replays/README.md#two-key-frame-replay), all 420 RGBA pairs per engine matched. The [paired timings](timing.csv) showed no repeatable rendering benefit (native −0.40%, Wasm SIMD +0.26%).
 
 ## Wasm size
 
@@ -176,29 +154,3 @@ For each version, use the same tile array and style as above.
 cargo bench --offline --locked --bench traversal -- "$style" "${tiles[@]}"
 CARGO_NET_OFFLINE=true node --no-liftoff --no-wasm-lazy-compilation benches/traversal.ts "$style" "${tiles[@]}"
 ```
-
-For rendering, place the two-key tree at `$WORK/vm` and an empty directory
-at `$WORK/renderer`. Set `RENDERER` to a local ml2drender checkout. The
-`ASSETS` directory contains `americana.json` and the local resources by URL
-with query and fragment omitted, slashes replaced by `%2F` and spaces by
-`%20`. The [host](frame.mjs) reads local files only.
-
-```bash
-d="$WORK/vm/docs/measurements/vm-profile"
-git -C "$RENDERER" archive c7a397f Cargo.toml Cargo.lock crates/core/Cargo.toml crates/core/src \
-    | tar -x -C "$WORK/renderer"
-cd "$WORK/renderer"
-git apply "$d/renderer.patch"
-cp -n "$d/frame.rs" crates/core/src/probe.rs
-cargo metadata --offline --format-version 1 > /dev/null
-cargo build --offline --locked --release --bin frame
-target/release/frame "$ASSETS" 20
-RUSTFLAGS="-C target-feature=+simd128" cargo build --offline --locked --release \
-    --lib --target wasm32-unknown-unknown
-node --no-liftoff --no-wasm-lazy-compilation "$d/frame.mjs" \
-    target/wasm32-unknown-unknown/release/ml2drender.wasm "$ASSETS" 20
-```
-
-For coverage add `--features trace` to both builds and run one round.
-Output fields are round, frame, mode (0 baseline, 1 trial), preparation
-ms, drawing ms, matcher inputs, successful trial scans and trial inputs.

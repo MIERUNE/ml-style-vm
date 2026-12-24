@@ -10,7 +10,7 @@ Resolved for 0.2. Keep both operators built in, including in `no_std` builds. Th
 
 ## Can ml2drender avoid copying coordinates?
 
-The renderer can borrow tile geometry during filtering, so a feature rejected by an attribute predicate can skip coordinate conversion. Spatial layout, paint and queries can still need geometry after selection. A retained query index must remain usable after the renderer is dropped. The [native scan comparison](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/spatial-host.md#native-mixed_reject90) separates preparation from evaluation.
+The renderer can borrow tile geometry during filtering, so a feature rejected by an attribute predicate can skip coordinate conversion. Spatial layout, paint and queries can still need geometry after selection. The host controls the [lifetime of query data](https://github.com/MIERUNE/ml2drender/blob/main/docs/issues/session-reconciliation.md#source-data-and-queries). The [native scan comparison](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/spatial-host.md#native-mixed_reject90) separates preparation from evaluation.
 
 ## Should the host evaluate spatial operators?
 
@@ -32,7 +32,7 @@ The [renderer measurements](https://github.com/MIERUNE/ml-style-vm/blob/833b0280
 
 The [12-pair comparison](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/spatial-host.md#recheck-after-source-option-comparisons) found median paired frame changes from −2.92% to +1.08% on four non-spatial workloads. The earlier slowdown of 1.8–2.7% across all four did not recur. The [dispatch controls](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/spatial-host.md#isolating-dispatch-and-feature-preparation) found a small cost at the evaluation entry point, but skipping host setup did not consistently improve complete frames.
 
-Keep one path in 0.2. Reconsider a separate path if measurements on a target device show a repeatable frame improvement with identical images and queries, following [ADR 0006](../adr/0006-backend-independent-evaluation.md).
+Keep one path in 0.2. Reconsider a separate path if measurements on a target device show a repeatable frame improvement with identical images and queries, following [ADR 0006](../decisions/0006-backend-independent-evaluation.md).
 
 ## Should filters evaluate spatial operands last?
 

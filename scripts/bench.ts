@@ -40,8 +40,6 @@ export function prepare(root: string, dir: string) {
         // The coordinate-owning benchmark measures the same fixtures with the old API.
         if (oldSpatial) {
             copyFileSync(spatial, join(benches, 'spatial.rs'));
-            const worker = join(benches, 'worker_vertices.rs');
-            writeFileSync(worker, readFileSync(worker, 'utf8').replace('scan.write(rows,', 'scan.write(None, rows,'));
         }
         // Filter and property evaluations returned bare values before spatial preflight.
         if (infallible) for (const name of ['styles', 'tiles', 'line_paint', 'boundary', 'renderer', 'zoom']) {

@@ -18,7 +18,7 @@ A caller should be able to consume results in its own order and storage where th
 
 Replacing the style evaluator in MapLibre GL JS with ml-style-vm is a thought experiment. We do not intend to ship or maintain a backend for GL JS. The exercise asks where the VM API assumes too much about ml2drender. For example, would a worker have to copy feature data twice or repeat a scan to evaluate paint at two zoom endpoints?
 
-Use [GL JS call sites](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/gl-js-api.md) to find these assumptions and GL JS results to check compatibility. A gap in this hypothetical integration alone does not justify a public API change. Identify a concrete cost or limitation for a use case in the table below.
+Use [GL JS call sites](../issues/gl-js-api.md) to find these assumptions and GL JS results to check compatibility. A gap in this hypothetical integration alone does not justify a public API change. Identify a concrete cost or limitation for a use case in the table below.
 
 ## Current and potential uses
 
@@ -46,7 +46,7 @@ Consider a data-driven road color that happens to be white for every selected fe
 
 Distinguish a constant proven before evaluation from equal results observed during a scan. Only the former can avoid the initial evaluations. The API reports the former today, for example through `PropertyValue::is_feature_constant`. Reporting observed equality is a possible extension that must meet the criteria below. It applies to those rows and inputs only. Reconsider reuse when the selection, zoom, state or style changes. Equal values at two zoom endpoints alone do not prove a constant interval. Proving constancy over a zoom interval from `zoom_stops` and expression structure is an example of a static fact the VM can report without evaluating features.
 
-Keep [streaming and retained results](../usage.md#choose-a-plan) available for callers with different lifetimes. Caller-owned typed paint columns remain an [internal experiment](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/renderer-cooperation-and-roadmap.md#paint-columns-and-paired-endpoints). A GIS adapter for columnar input or an opt-in trace explaining a rejected feature would also need a concrete workload before becoming public API.
+Keep [streaming and retained results](../usage.md#choose-a-plan) available for callers with different lifetimes. Caller-owned typed paint columns remain an [internal experiment](../issues/renderer-cooperation-and-roadmap.md#paint-columns-and-paired-endpoints). A GIS adapter for columnar input or an opt-in trace explaining a rejected feature would also need a concrete workload before becoming public API.
 
 ### Keep editing and resource lifetimes separate
 

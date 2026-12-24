@@ -78,28 +78,4 @@ bash docs/measurements/filter-bitmap/delivery.sh "$DATA"
 
 ## Rendering transportation lines
 
-The [renderer experiment](render.rs) uses an isolated export of ml2drender `cdb97b0` and its pinned ml-style-vm `9736dc9`. This is a different baseline from the selection-only probes above. Use the [script](render.sh) with the same DATA directory and a local ml2drender clone containing the revision and cached dependencies.
-
-```sh
-bash docs/measurements/filter-bitmap/render.sh "$DATA" "$ML2DRENDER"
-```
-
-The [instrumentation](renderer.py) injects a fixture-specific executor into the exported renderer. It derives the classifier and streaming loop from the probe files. All variants run in the same binary. Each style is restricted to visible transportation lines at z14, with 309 layers for Americana and 58 for Liberty. Each 510 × 510 viewport is centered on a 512-pixel tile to avoid adjacent tile requests. The host supplies one local MVT per view. Only Renderer::render is timed, including RGBA production. Each view is drawn twice. Every image is compared byte for byte with the corresponding baseline image on that engine.
-
-- Mode 0 uses the existing FilterGroup and line bucket cache.
-- Mode 1 computes ordered lists in blocks of 64 and shares identical roots. A test-only thread-local plan is built once per style outside timing. The baseline may build its visible matcher lazily on the first tile.
-- Mode 2 checks a previously computed group result when a line bucket is absent. If the result is empty, the renderer stores an empty bucket before translation, paint and dash setup. It never starts a filter scan to do this check.
-- Mode 3 combines modes 1 and 2.
-
-A fresh renderer visits the 12 tiles per mode and round. Order rotates across four modes. Each of three processes discards four rounds and measures eight. The [report](render_report.py) takes the median of the process medians. Percent changes use paired ratios within each round. The first tile is excluded from the primary comparison to reduce the planning asymmetry. These are road-line rendering times, excluding resource preparation, style setup, other source layers and symbols. The harness assumes one style and fixed visibility per run and does not implement production invalidation or query handling.
-
-First draw of tiles 2–12, with baseline in milliseconds and paired changes relative to baseline. The last column reports the change for drawing those same views a second time with mode 3.
-
-| Engine | Style | Baseline ms | Bitmap | Skip known empty | Both | Both, repeat |
-|---|---|---:|---:|---:|---:|---:|
-| Wasm | Americana | 25.940 | −1.65% | −3.99% | −5.72% | −0.78% |
-| Wasm | Liberty | 33.424 | −0.60% | −0.60% | −0.49% | −0.22% |
-| Native | Americana | 23.957 | −2.02% | −3.29% | −4.77% | +0.54% |
-| Native | Liberty | 30.450 | −0.42% | −0.70% | −0.72% | +0.18% |
-
-For Americana the combined first-draw changes in the three Wasm processes were −5.72%, −5.37% and −6.19%. The corresponding native changes were −5.69%, −4.77% and −4.62%. The Liberty changes were small and the combined Wasm changes ranged from −1.94% to +1.47%. Repeat draws showed no consistent advantage across processes. Including tile 1 made the combined Americana change −10.51% on Wasm and −8.84% on native, which includes the asymmetric plan setup. All images matched. This supports testing the early empty check independently before adding a general bitmap planner. Full styles, production Wasm size and renderer cache invalidation still need validation.
+The separate [renderer experiment](https://github.com/MIERUNE/ml2drender/blob/main/docs/measurements/integration/vm-replays/README.md#rendering-transportation-lines) combined bitmap selection with early rejection of empty groups. For Americana road lines on tiles 2–12, first draws took 5.72% less time on Wasm and 4.77% less on native. Liberty and repeat draws showed no consistent benefit. All images matched. The experiment used a different baseline and did not cover full styles.

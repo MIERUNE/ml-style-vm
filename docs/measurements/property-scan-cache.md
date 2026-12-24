@@ -57,33 +57,4 @@ pixel tolerance in both builds and their rendered images had matching hashes.
 | ml2drender projected views | 11 | 0 | 0 | 11 | 11 |
 | Total | 1,098 | 9 | 744 | 1,851 | 1,107 |
 
-Run the native CLI once per VM revision in separate ml2drender checkouts
-with separate build directories. Set the workspace dependency
-`ml2drender-style` to the corresponding VM path. Use the same toolchain
-(Rust 1.100.1 on macOS arm64) and fixtures in both runs. The recorded
-`fixtures/VERSION` lists MapLibre GL JS `99db4c8b80c0c2edd160fb753468cc6c2d7987a8`
-and demotiles `601ae60796ceceda2cbd2ed3d2ea92d17a84be4b`.
-
-```sh
-cargo run --release --locked --bin ml2drender -- render-tests
-```
-
-Compare `target/test-report/render/results.json` from each checkout by
-unique case ID. The CLI computes `hash` with fixed-key SipHash over RGBA
-bytes. The following check includes skipped statuses and detects missing
-or additional cases. Run it from the parent of the two checkouts.
-
-```python
-import json
-from pathlib import Path
-
-def results(checkout):
-    rows = json.loads((Path(checkout) / "target/test-report/render/results.json").read_text())
-    cases = {r["id"]: (r["status"], r.get("hash")) for r in rows}
-    assert len(cases) == len(rows)
-    return cases
-
-before, after = results("before"), results("after")
-assert before == after
-print(len(after), sum(bool(h) for _, h in after.values()))
-```
+See [ml2drender’s regression checks](https://github.com/MIERUNE/ml2drender/blob/main/docs/measurements/integration/vm-replays/README.md#regression-checks) for fixture revisions, CLI commands and the comparison by case ID.

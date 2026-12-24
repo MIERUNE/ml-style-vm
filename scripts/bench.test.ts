@@ -41,8 +41,6 @@ test('spatial comparisons keep the coordinate-owning driver on older revisions',
     assert.match(readFileSync(join(base, 'benches/styles.rs'), 'utf8'), /scan\.evaluate_many\(features, out\);/);
     assert.match(readFileSync(join(head, 'benches/styles.rs'), 'utf8'), /scan\.evaluate_many\(features, out\)\.unwrap\(\);/);
     assert.equal(readFileSync(join(base, 'tests/support/allocations.rs'), 'utf8'), readFileSync(join(head, 'tests/support/allocations.rs'), 'utf8'));
-    assert.match(readFileSync(join(base, 'benches/worker_vertices.rs'), 'utf8'), /scan\.write\(None, rows,/);
-    assert.match(readFileSync(join(head, 'benches/worker_vertices.rs'), 'utf8'), /scan\.write\(rows,/);
     assert.match(readFileSync(join(base, 'benches/boundary.rs'), 'utf8'), /\.evaluate\(None\)\);/);
     assert.match(readFileSync(join(head, 'benches/spatial.rs'), 'utf8'), /try_evaluate_spatial/);
 });
