@@ -25,9 +25,9 @@ new files. CI checks relative inline links and heading fragments in the README,
 changelog and Markdown under `docs/` against the files tracked by Git.
 It skips external URLs and examples in code spans and fenced blocks.
 
-Every guide needs a path from the repository README. Link each issue note
-and measurement directly from its [issue index](issues/README.md) or
-[measurement index](measurements/README.md), including nested guides.
+Every guide needs a path from the repository README. Link each issue note and measurement directly from its [issue index](issues/README.md) or [measurement index](measurements/README.md), including nested guides.
+
+Knowledge records under `docs/decisions/`, `docs/issues/` and `docs/measurements/` follow [Open Knowledge Format (OKF)](https://github.com/open-knowledge-format/open-knowledge-format) v0.3, with [docs/index.md](index.md) as the bundle root (`okf_version: "0.3"`). Every record requires YAML frontmatter with `type` (`ADR`, `Issue` or `Measurement`), `title` matching the `#` heading, and `status` (`draft` for proposals or open issues, `stable` for accepted decisions or recorded measurements, `deprecated` with `superseded_by` when superseded). Optional OKF fields (`tags`, `sources`, `generated`, `verified`, `stale_after`) may be added when creating or updating records without fabricating historical timestamps. Guides and index files without a `type` field remain plain Markdown (`W120` non-concept files). Run `python3 scripts/check-okf.py` to check OKF conformance against the pinned upstream validator; when upstream releases a new OKF version, update the pinned revision in `scripts/check-okf.py` and the frontmatter checks in `scripts/docs.test.mjs`.
 
 ## Architecture decisions
 
