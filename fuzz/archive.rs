@@ -168,7 +168,7 @@ fn write_seeds(dir: &Path) {
     std::fs::write(dir.join("filter-plan"), plan_bytes).expect("write plan seed");
 
     let mut bundle = ArchiveBuilder::default();
-    bundle.document(&style).expect("bundle doc");
+    bundle.style(&style).expect("bundle doc");
     bundle.filter_plan(&plan).expect("bundle plan");
     bundle.property_keys(&PropertyKeys::for_layers(style.layers())).expect("bundle keys");
     bundle.expression(&Arc::new(exprs[0].1.clone())).expect("bundle expr");
@@ -397,7 +397,7 @@ fn exercise(bytes: &[u8], features: &[(Feature, Shape)]) {
         return;
     };
 
-    if restored.document.is_some() {
+    if restored.style.is_some() {
         let doc = timed("Style::from_archive", || {
             Style::from_archive(Archive::from_bytes(bytes).expect("re-decode valid bytes"))
                 .expect("document already restored")

@@ -1,12 +1,12 @@
 ---
 type: Issue
 title: Supply geometry for within and distance
-status: draft
+status: stable
 ---
 
 # Supply geometry for `within` and `distance`
 
-The 0.2 candidate keeps both operators built in, including in `no_std` builds. The [host supplies geometry](../usage.md#supply-tile-coordinates) and the VM owns the compiled targets. The remaining decision is whether non-spatial rendering needs a separate path before release. See the [frame timings and controls](../render/integration/spatial-host.md) and [ADR 0006](../adr/0006-backend-independent-evaluation.md).
+Resolved for 0.2. Keep both operators built in, including in `no_std` builds. The [host supplies geometry](../usage.md#supply-tile-coordinates) and the VM owns the compiled targets. Use the same renderer path for styles with and without spatial operators.
 
 ## Can ml2drender avoid copying coordinates?
 
@@ -28,9 +28,11 @@ The [renderer measurements](../render/integration/spatial-host.md#recheck-after-
 2. Keep gzip growth within 4,096 bytes and investigate measurable slowdowns on styles without spatial operators. The size check passed. The timings did not show a consistent frame regression across all four cases. A small cost remains possible.
 3. Include preparation when comparing filters whose attribute conditions reject most features before `within`. These workloads improved even though the scan with prebuilt inputs was slightly slower.
 
-### Finish the change before 0.2
+### No separate renderer path in 0.2
 
-Review non-spatial frame times on a target device, decide whether to skip host setup for eligible buckets, and record the release decision. Update the renderer dependency after the VM change lands.
+The [12-pair comparison](../render/integration/spatial-host.md#recheck-after-source-option-comparisons) found median paired frame changes from −2.92% to +1.08% on four non-spatial workloads. The earlier slowdown of 1.8–2.7% across all four did not recur. The [dispatch controls](../render/integration/spatial-host.md#isolating-dispatch-and-feature-preparation) found a small cost at the evaluation entry point, but skipping host setup did not consistently improve complete frames.
+
+Keep one path in 0.2. Reconsider a separate path if measurements on a target device show a repeatable frame improvement with identical images and queries, following [ADR 0006](../adr/0006-backend-independent-evaluation.md).
 
 ## Should filters evaluate spatial operands last?
 

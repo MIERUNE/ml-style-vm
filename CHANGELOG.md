@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking** [Filter evaluation](docs/usage.md#evaluate-multiple-filters-at-a-known-zoom) returns `Result<(), ScanError>`. Read matches from the output buffer. Batch evaluation rejects filters that read feature state before writing results. Use per-feature calls for these filters.
+- **Breaking** [Spatial evaluation](docs/usage.md#supply-tile-coordinates) uses a host evaluator and row index. Replace `LayerScanError` with `ScanError` and handle errors from property scans.
+- **Breaking** With `archive`, use `ArchiveBuilder::style` and `Restored::style` in place of `document`. See the [0.2 migration guide](docs/measurements/api-0.2.md#migrating-from-010) for more changes.
+
+### Added
+
+- [Layer edits](docs/usage.md#apply-a-batch-of-layer-edits) report changes through borrowed slices on `LayerChanges`. For example, `changes.inserted()` returns new layer positions in drawing order.
+
 ## [0.1.0](https://github.com/MIERUNE/ml-style-vm/releases/tag/ml-style-vm-v0.1.0) - 2026-12-19
 
 ### Added

@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 use super::tile_inputs::BoundDictionary;
 mod plan;
 pub(crate) use plan::FilterWorker;
-pub use plan::{FilterPlan, FilterScan, FilterStats};
+pub use plan::{FilterPlan, FilterScan};
 
 /// Enable fused filter evaluation in tests.
 pub const FILTERS: u8 = 2;

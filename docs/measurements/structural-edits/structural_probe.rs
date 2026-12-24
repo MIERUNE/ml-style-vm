@@ -152,7 +152,7 @@ fn main() {
         let _ = std::hint::black_box(retained.compile(if flip { &large } else { &small }));
     });
     let mut bound = LayerEditor::new(&small).unwrap();
-    let consumers = bound.set_state_default("overlay-size", 7).unwrap().edited.len();
+    let consumers = bound.set_state_default("overlay-size", 7).unwrap().edited().len();
     let ctx = ml_style_vm::EvalContext::at_zoom(0.);
     let radius = |editor: &LayerEditor| {
         editor.layer("overlay-point").unwrap().paint(ml_style_vm::style::Paint::CircleRadius).evaluate(&ctx).as_f64()

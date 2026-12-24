@@ -32,11 +32,35 @@ fn features(values: Vec<Value>, n: usize) -> Vec<Feature> {
         .collect()
 }
 
-fn check(plan: &FilterPlan, expressions: &[Arc<Expression>], batch: &[Feature], z: f64) -> usize {
+// Saved work is visible only with internal-testing. Other builds check the public results.
+fn evaluate_many(plan: &FilterPlan, ctx: &EvalContext, batch: &[Feature], out: &mut [bool]) -> Option<usize> {
+    #[cfg(feature = "internal-testing")]
+    {
+        let mut public = out.to_vec();
+        plan.evaluate_many(ctx, batch, &mut public).unwrap();
+        let copied = plan.evaluate_many_counted(ctx, batch, out).unwrap();
+        assert_eq!(public, out);
+        Some(copied)
+    }
+    #[cfg(not(feature = "internal-testing"))]
+    {
+        plan.evaluate_many(ctx, batch, out).unwrap();
+        None
+    }
+}
+
+#[track_caller]
+fn assert_copied(copied: Option<usize>, expected: usize) {
+    if let Some(copied) = copied {
+        assert_eq!(copied, expected);
+    }
+}
+
+fn check(plan: &FilterPlan, expressions: &[Arc<Expression>], batch: &[Feature], z: f64) -> Option<usize> {
     let mut ctx = EvalContext::default();
     ctx.set_zoom(z);
     let mut out = vec![true; batch.len() * expressions.len()];
-    let reused = plan.evaluate_many(&ctx, batch, &mut out).unwrap().copied_rows;
+    let reused = evaluate_many(plan, &ctx, batch, &mut out);
     assert!(ctx.feature().is_none());
     for (row, feature) in out.chunks_exact(expressions.len()).zip(batch) {
         ctx.set_feature(feature);
@@ -57,7 +81,7 @@ fn truthy_filters_share_a_dictionary_with_other_string_tests() {
     let plan = FilterPlan::new(&filters);
     let values = vec![Value::from("road"), Value::from(""), Value::from("other"), Value::Number(0.), Value::Null];
     let batch = features(values, 200);
-    assert!(check(&plan, &filters, &batch, 0.) > 0);
+    assert!(check(&plan, &filters, &batch, 0.).is_none_or(|n| n > 0));
 }
 
 #[test]
@@ -72,9 +96,9 @@ fn rows_are_local_to_the_call_and_dictionary() {
     batch.push(Feature::default());
     batch.extend(features(vec![Value::from("b"), Value::from("a")], 100));
     for zoom in [9., 12., 9.] {
-        assert_eq!(check(&plan, &filters, &batch, zoom), 192);
+        assert_copied(check(&plan, &filters, &batch, zoom), 192);
     }
-    assert_eq!(check(&plan, &filters, &batch[..3], 9.), 0);
+    assert_copied(check(&plan, &filters, &batch[..3], 9.), 0);
 }
 
 #[test]
@@ -82,14 +106,14 @@ fn distinct_inputs_and_non_property_dependencies_fall_back() {
     let batch = features((0..120).map(|i| Value::Number(i as f64)).collect(), 240);
     let by_tag = filters([json!(["==", ["get", "kind"], 3])]);
     let plan = FilterPlan::new(&by_tag);
-    assert_eq!(check(&plan, &by_tag, &batch, 0.), 0);
+    assert_copied(check(&plan, &by_tag, &batch, 0.), 0);
 
     let by_id = filters([json!(["==", ["id"], 37])]);
     let batch = features(vec![Value::Number(0.)], 120);
-    assert_eq!(check(&FilterPlan::new(&by_id), &by_id, &batch, 0.), 0);
+    assert_copied(check(&FilterPlan::new(&by_id), &by_id, &batch, 0.), 0);
 
     let dynamic = filters([json!(["has", ["to-string", ["get", "kind"]]])]);
-    assert_eq!(check(&FilterPlan::new(&dynamic), &dynamic, &batch, 0.), 0);
+    assert_copied(check(&FilterPlan::new(&dynamic), &dynamic, &batch, 0.), 0);
 }
 
 #[test]
@@ -99,7 +123,7 @@ fn batch_size_does_not_limit_the_number_of_results() {
     // A repetitive start followed by more unique rows than the index retains.
     let first = batch[64].clone();
     batch[..64].fill(first);
-    assert!(check(&FilterPlan::new(&filters), &filters, &batch, 0.) > 0);
+    assert!(check(&FilterPlan::new(&filters), &filters, &batch, 0.).is_none_or(|n| n > 0));
 }
 
 #[test]
@@ -108,9 +132,9 @@ fn missing_and_null_are_distinct_for_has() {
     let table = Arc::new(TagTable::new(vec!["kind".into()], vec![Value::Null], vec![0, 0]));
     let batch: Vec<_> = (0..80).map(|i| Feature::new(Properties::tags(table.clone(), 0..2 * (i % 2)))).collect();
     let plan = FilterPlan::new(&filters);
-    assert_eq!(check(&plan, &filters, &batch, 0.), 78);
-    assert_eq!(plan.evaluate_many(&EvalContext::default(), &[], &mut []).unwrap().copied_rows, 0);
-    assert_eq!(FilterPlan::new(&[]).evaluate_many(&EvalContext::default(), &batch, &mut []).unwrap().copied_rows, 0);
+    assert_copied(check(&plan, &filters, &batch, 0.), 78);
+    assert_copied(evaluate_many(&plan, &EvalContext::default(), &[], &mut []), 0);
+    assert_copied(evaluate_many(&FilterPlan::new(&[]), &EvalContext::default(), &batch, &mut []), 0);
 }
 
 #[test]
@@ -137,13 +161,13 @@ fn packed_tag_keys_preserve_missing_and_last_valid_at_the_word_boundary() {
                 Feature::new(Properties::tags(table.clone(), start..end))
             })
             .collect();
-        assert_eq!(
+        assert_copied(
             check(&plan, &filters, &batch, 0.),
             match n {
                 0 => 79,
                 256 => 74,
                 _ => 75,
-            }
+            },
         );
     }
 }
@@ -154,23 +178,24 @@ fn small_batches_with_geometry() {
         json!(["all", ["==", ["geometry-type"], "Point"], ["==", ["get", "kind"], i]])
     }));
     let plan = FilterPlan::new(&filters);
+    #[cfg(feature = "internal-testing")]
     assert_eq!(plan.scan(&ml_style_vm::Environment::at_zoom(12.)).dispatch_key(), Some("kind"));
     let mut batch = features(vec![Value::Number(1.), Value::Number(2.)], 16);
     for (i, f) in batch.iter_mut().enumerate() {
         f.geometry_type =
             [None, Some(GeometryType::Point), Some(GeometryType::LineString), Some(GeometryType::Polygon)][i % 4];
     }
-    assert_eq!(check(&plan, &filters, &batch, 0.), 12);
+    assert_copied(check(&plan, &filters, &batch, 0.), 12);
     // The same dictionary index selects a different group in the next run.
     let mut reversed = features(vec![Value::Number(2.), Value::Number(1.)], 16);
     for (f, original) in reversed.iter_mut().zip(&batch) {
         f.geometry_type = original.geometry_type;
     }
     let joined = [batch.as_slice(), reversed.as_slice()].concat();
-    assert_eq!(check(&plan, &filters, &joined, 0.), 24);
+    assert_copied(check(&plan, &filters, &joined, 0.), 24);
     batch[10].geometry_type = Some(GeometryType::Unknown);
-    assert_eq!(check(&plan, &filters, &batch, 0.), 6);
-    assert_eq!(check(&plan, &filters, &batch[..7], 0.), 0);
+    assert_copied(check(&plan, &filters, &batch, 0.), 6);
+    assert_copied(check(&plan, &filters, &batch[..7], 0.), 0);
 }
 
 #[test]
@@ -196,6 +221,45 @@ fn image_availability_can_change_between_rows() {
 }
 
 #[test]
+fn stateful_filter_batches_reject_before_writing_any_row() {
+    use ml_style_vm::{analysis::Dependencies, plan::ScanError};
+
+    let filters = filters([json!(false), json!(["all", ["has", "absent"], ["==", ["feature-state", "x"], 12]])]);
+    let plan = FilterPlan::new(&filters);
+    assert!(plan.dependencies().contains(Dependencies::FEATURE_PROPERTIES | Dependencies::FEATURE_STATE));
+    let ctx = EvalContext::at_zoom(3.);
+    let mut scan = plan.scan(ctx.environment());
+    let features = [Feature::default(), Feature::default()];
+    let mut out = [true; 4];
+    let err = Err(ScanError::FeatureStateRequired);
+    assert_eq!(plan.evaluate_many(&ctx, &features, &mut out), err);
+    assert_eq!(out, [true; 4]);
+    assert_eq!(scan.evaluate_many(&features, &mut out), err);
+    assert_eq!(out, [true; 4]);
+    assert_eq!(plan.evaluate_many(&ctx, &[], &mut []), err);
+    assert_eq!(scan.evaluate_many(&[], &mut []), err);
+
+    #[cfg(feature = "internal-testing")]
+    {
+        assert_eq!(plan.evaluate_many_counted(&ctx, &features, &mut out), Err(ScanError::FeatureStateRequired));
+        assert_eq!(out, [true; 4]);
+        assert_eq!(scan.evaluate_many_counted(&features, &mut out), Err(ScanError::FeatureStateRequired));
+        assert_eq!(out, [true; 4]);
+    }
+
+    #[cfg(feature = "archive")]
+    {
+        let mut builder = ml_style_vm::archive::ArchiveBuilder::default();
+        let id = builder.filter_plan(&plan).unwrap();
+        let restored = builder.finish().restore().unwrap();
+        let copy = &restored.filter_plans[id as usize];
+        assert_eq!(copy.dependencies(), plan.dependencies());
+        assert_eq!(copy.evaluate_many(&ctx, &features, &mut out), err);
+        assert_eq!(out, [true; 4]);
+    }
+}
+
+#[test]
 fn replacing_features_never_reuses_the_previous_state() {
     let first = Feature::default();
     let second = Feature::default();
@@ -207,8 +271,9 @@ fn replacing_features_never_reuses_the_previous_state() {
     let mut out = [false];
     scan.evaluate_with_state(&first, &state, &mut out).unwrap();
     assert!(out[0]);
-    plan.evaluate_many(&ctx, std::slice::from_ref(&second), &mut out).unwrap();
-    assert!(!out[0]);
+    let err = Err(ml_style_vm::plan::ScanError::FeatureStateRequired);
+    assert_eq!(plan.evaluate_many(&ctx, std::slice::from_ref(&second), &mut out), err);
+    assert!(out[0]);
     assert!(std::ptr::eq(ctx.feature_state().unwrap(), &state));
     ctx.set_feature(&second);
     assert!(ctx.feature_state().is_none());
@@ -260,8 +325,9 @@ fn chunked_scan_rebinds_dictionaries_and_never_copies_across_calls() {
         let mut scan = plan.scan(ctx.environment());
         for chunk in [&a, &b, &a].into_iter().flat_map(|batch| batch.chunks(40)) {
             let mut rows = vec![false; chunk.len() * plan.filter_count()];
-            let copied = scan.evaluate_many(chunk, &mut rows).unwrap().copied_rows;
-            assert!(copied <= chunk.len() - 2);
+            scan.evaluate_many(chunk, &mut rows).unwrap();
+            #[cfg(feature = "internal-testing")]
+            assert!(scan.evaluate_many_counted(chunk, &mut rows.clone()).unwrap() <= chunk.len() - 2);
             for (feature, row) in chunk.iter().zip(rows.chunks_exact(plan.filter_count())) {
                 ctx.set_feature(feature);
                 for (expr, &actual) in filters.iter().zip(row) {
@@ -278,6 +344,7 @@ fn packed_dispatch_rebinds_for_reordered_keys_values_and_zoom_changes() {
         json!(["all", ["==", ["get", "kind"], kind], ["has", "active"], ["step", ["zoom"], false, 10, true]])
     }));
     let plan = FilterPlan::new(&filters);
+    #[cfg(feature = "internal-testing")]
     assert_eq!(plan.scan(&ml_style_vm::Environment::at_zoom(12.)).dispatch_key(), Some("kind"));
     let mut scans = [11., 9., 10.].map(|z| (z, plan.scan(&ml_style_vm::Environment::at_zoom(z))));
     for reversed in [false, true, false] {
@@ -301,7 +368,9 @@ fn packed_dispatch_rebinds_for_reordered_keys_values_and_zoom_changes() {
             for chunk in batch.chunks(40) {
                 let mut rows = vec![true; chunk.len() * filters.len()];
                 let mut ctx = EvalContext::at_zoom(zoom);
-                assert_eq!(scan.evaluate_many(chunk, &mut rows).unwrap().copied_rows, chunk.len() - 3);
+                scan.evaluate_many(chunk, &mut rows).unwrap();
+                #[cfg(feature = "internal-testing")]
+                assert_eq!(scan.evaluate_many_counted(chunk, &mut rows.clone()).unwrap(), chunk.len() - 3);
                 for (row, feature) in rows.chunks_exact(filters.len()).zip(chunk) {
                     ctx.set_feature(feature);
                     for (hit, filter) in row.iter().zip(&filters) {

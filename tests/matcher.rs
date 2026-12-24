@@ -505,6 +505,7 @@ fn depth_two_dispatch_matches_scalar_evaluation() {
 
     let plan = FilterPlan::new(&filters);
     let mut scan = plan.scan(&Environment::at_zoom(14.));
+    #[cfg(feature = "internal-testing")]
     assert_eq!(scan.dispatch_key(), Some("class"));
 
     let mut actual = vec![false; filters.len()];

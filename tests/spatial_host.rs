@@ -305,6 +305,11 @@ fn spatial_scans_require_state_only_when_read_and_do_not_reuse_it() {
         plan.evaluate_spatial(&env.context().with_feature(&f), &row, &mut out),
         Err(ScanError::FeatureStateRequired)
     );
+    // As with LayerScan, a mixed plan must switch to single-row evaluation first.
+    let err = Err(ScanError::FeatureStateRequired);
+    assert_eq!(plan.evaluate_many(&env.context(), std::slice::from_ref(&f), &mut out), err);
+    assert_eq!(filters.evaluate_many(std::slice::from_ref(&f), &mut out), err);
+    assert_eq!(filters.evaluate(&f, &mut out), Err(ScanError::MissingEvaluator));
     assert_eq!(filters.evaluate_spatial(&f, None, &row, &mut out), Err(ScanError::FeatureStateRequired));
     assert!(matches!(props.evaluate_spatial(&f, None, &row), Err(ScanError::FeatureStateRequired)));
     assert_eq!(host.0.get(), 0);

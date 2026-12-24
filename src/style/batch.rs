@@ -31,6 +31,15 @@ impl core::fmt::Display for ScanError {
 impl core::error::Error for ScanError {}
 
 impl ScanError {
+    /// Batches have no per-feature state. Report that before a missing host
+    /// so callers know they must switch to single-row evaluation.
+    pub(crate) fn check_batch(inputs: crate::Dependencies) -> Result<(), Self> {
+        if inputs.contains(crate::Dependencies::FEATURE_STATE) {
+            return Err(Self::FeatureStateRequired);
+        }
+        Self::check_non_spatial(inputs)
+    }
+
     pub(crate) fn check_non_spatial(inputs: crate::Dependencies) -> Result<(), Self> {
         if inputs.contains(crate::Dependencies::GEOMETRY) {
             return Err(Self::MissingEvaluator);

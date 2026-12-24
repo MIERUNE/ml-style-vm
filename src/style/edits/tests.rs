@@ -53,8 +53,8 @@ fn default_edits_rebind_only_consumers_and_survive_moves_and_overrides() {
     let mut editor = LayerEditor::new(&doc).unwrap();
     let old = editor.clone();
     let changes = editor.set_state_default("ink", "blue").unwrap();
-    assert_eq!(changes.changed_defaults, ["ink"]);
-    assert_eq!(changes.edited, [0]);
+    assert_eq!(changes.changed_defaults(), ["ink"]);
+    assert_eq!(changes.edited(), [0]);
     assert!(changes.is_paint_only(0));
     assert!(Arc::ptr_eq(&old.layers()[1].data, &editor.layers()[1].data));
     assert!(Arc::ptr_eq(old.layers()[0].filter().unwrap(), editor.layers()[0].filter().unwrap()));
@@ -74,17 +74,17 @@ fn default_edits_rebind_only_consumers_and_survive_moves_and_overrides() {
             LayerEdit::paint("a", Paint::LineWidth, 4),
         ])
         .unwrap();
-    assert_eq!(changed.changed_defaults, ["keep", "show"]);
-    assert_eq!(changed.edited, [1]);
-    assert_eq!(changed.filter_edited, [1]);
-    assert_eq!(changed.layout_edited, [1]);
-    assert_eq!(changed.paint_edited, [1]);
+    assert_eq!(changed.changed_defaults(), ["keep", "show"]);
+    assert_eq!(changed.edited(), [1]);
+    assert_eq!(changed.filter_edited(), [1]);
+    assert_eq!(changed.layout_edited(), [1]);
+    assert_eq!(changed.paint_edited(), [1]);
     doc["state"]["keep"]["default"] = json!(false);
     doc["state"]["show"]["default"] = json!("none");
     doc["layers"][0]["paint"]["line-width"] = json!(4);
     doc["layers"].as_array_mut().unwrap().reverse();
     compare(&editor, &doc);
-    assert_eq!(editor.set_state_default("ink", "red").unwrap().edited, [1]);
+    assert_eq!(editor.set_state_default("ink", "red").unwrap().edited(), [1]);
     doc["state"]["ink"]["default"] = json!("red");
     compare(&editor, &doc);
 }
@@ -98,8 +98,8 @@ fn default_edits_clear_cached_programs_even_without_current_readers() {
     editor.set_layout_property("a", Layout::Visibility, "visible").unwrap();
     assert!(editor.cache.is_some());
     let change = editor.set_state_default("show", "visible").unwrap();
-    assert_eq!(change.changed_defaults, ["show"]);
-    assert!(change.edited.is_empty());
+    assert_eq!(change.changed_defaults(), ["show"]);
+    assert!(change.edited().is_empty());
     assert!(editor.cache.is_none());
     editor.set_layout_property("b", Layout::Visibility, expression.clone()).unwrap();
     doc["layers"][1]["layout"] = json!({"visibility":"visible"});
@@ -119,13 +119,13 @@ fn default_edits_clear_cached_programs_even_without_current_readers() {
 fn declared_null_removal_last_write_and_bounded_literals() {
     let mut editor = LayerEditor::new(&sample()).unwrap();
     let set = editor.set_state_default("k", J::Null).unwrap();
-    assert_eq!(set.changed_defaults, ["k"]);
+    assert_eq!(set.changed_defaults(), ["k"]);
     assert!(editor.state_defaults().values().contains_key("k"));
     let noop = editor
         .apply_edits([LayerEdit::remove_state_declaration("k"), LayerEdit::set_state_default("k", J::Null)])
         .unwrap();
     assert_eq!(noop, LayerChanges::default());
-    assert_eq!(editor.remove_state_declaration("k").unwrap().changed_defaults, ["k"]);
+    assert_eq!(editor.remove_state_declaration("k").unwrap().changed_defaults(), ["k"]);
     assert!(!editor.state_defaults().values().contains_key("k"));
     assert_eq!(editor.remove_state_declaration("k").unwrap(), LayerChanges::default());
     let nested = json!({"a":[1,2]});
@@ -155,8 +155,8 @@ fn moving_layers_keeps_programs_and_recomputes_both_leaders() {
     assert!(changes.order_changed());
     let order = [0, 3, 1, 5, 4, 2];
     assert_eq!(order.map(Some), core::array::from_fn(|i| changes.previous_index(i)));
-    assert_eq!(changes.affected, [1, 2, 3, 4]);
-    assert!(changes.edited.is_empty());
+    assert_eq!(changes.affected(), [1, 2, 3, 4]);
+    assert!(changes.edited().is_empty());
     for (i, layer) in editor.layers().iter().enumerate() {
         assert_eq!(editor.layer_index(layer.id()), Some(i));
         let from = changes.previous_index(i).unwrap();
@@ -205,9 +205,9 @@ fn moves_are_atomic_and_report_property_changes_at_final_positions() {
             LayerEdit::filter("d", true),
         ])
         .unwrap();
-    assert_eq!(delta.edited, [1, 2]);
-    assert_eq!(delta.filter_edited, [1]);
-    assert_eq!(delta.paint_edited, [2]);
+    assert_eq!(delta.edited(), [1, 2]);
+    assert_eq!(delta.filter_edited(), [1]);
+    assert_eq!(delta.paint_edited(), [2]);
     let layers = doc["layers"].as_array_mut().unwrap();
     let last = layers.pop().unwrap();
     layers.insert(1, last);
@@ -250,8 +250,8 @@ fn simultaneous_splits_merges_and_repeated_writes_match_fresh_programs() {
             LayerEdit::Layout { id: "other", property: "visibility", value: json!(["global-state", "show"]) },
         ])
         .unwrap();
-    assert_eq!(changes.edited, [1, 2, 5]);
-    assert_eq!(changes.affected, [1, 2, 3, 4, 5]);
+    assert_eq!(changes.edited(), [1, 2, 5]);
+    assert_eq!(changes.affected(), [1, 2, 3, 4, 5]);
     assert_eq!(editor.cache.as_ref().unwrap().cached_expressions(), 3);
     for i in [0, 3, 4] {
         assert!(Arc::ptr_eq(&before.layers()[i].data, &editor.layers()[i].data));
@@ -536,8 +536,8 @@ fn paint_only_edit_preserves_layout_groups_and_peer_layers() {
             LayerEdit::Paint { id: "a", property: "line-color", value: json!("#ff0000") },
         ])
         .unwrap();
-    assert_eq!(changes.edited, [1]);
-    assert_eq!(changes.affected, [1]);
+    assert_eq!(changes.edited(), [1]);
+    assert_eq!(changes.affected(), [1]);
     assert_eq!(editor.layers()[1].layout_group_index(), before.layers()[1].layout_group_index());
     assert_eq!(editor.layers()[1].layout_zoom_group_index(), before.layers()[1].layout_zoom_group_index());
     assert!(Arc::ptr_eq(&before.layers()[3].data, &editor.layers()[3].data));
@@ -554,8 +554,8 @@ fn paint_only_edit_preserves_layout_groups_and_peer_layers() {
             LayerEdit::Paint { id: "a", property: "line-color", value: J::Null },
         ])
         .unwrap();
-    assert_eq!(changes.edited, [1]);
-    assert_eq!(changes.affected, [1]);
+    assert_eq!(changes.edited(), [1]);
+    assert_eq!(changes.affected(), [1]);
     compare(&editor, &sample());
 
     // Cancelling paint edits is a no-op.
@@ -578,8 +578,8 @@ fn paint_edit_combined_with_peer_layout_edit_regroups_correctly() {
             LayerEdit::Layout { id: "b", property: "visibility", value: json!("none") },
         ])
         .unwrap();
-    assert_eq!(changes.edited, [1, 3]);
-    assert_eq!(changes.affected, [1, 3]);
+    assert_eq!(changes.edited(), [1, 3]);
+    assert_eq!(changes.affected(), [1, 3]);
     doc["layers"][1]["paint"] = json!({"line-width": 6});
     doc["layers"][3]["layout"] = json!({"visibility": "none"});
     compare(&editor, &doc);
@@ -663,11 +663,11 @@ fn single_edits_accept_typed_keys_and_json_names_and_preserve_the_revision_on_er
     let mut editor = LayerEditor::new(&doc).unwrap();
     let paint = editor.set_paint_property("a", Paint::LineWidth, json!(5)).unwrap();
     assert!(paint.is_paint_only(1));
-    assert_eq!(paint.affected, [1]);
+    assert_eq!(paint.affected(), [1]);
     assert_eq!(editor.set_paint_property("a", "line-width", json!(5)).unwrap(), LayerChanges::default());
-    assert_eq!(editor.set_layout_property("a", Layout::Visibility, json!("none")).unwrap().layout_edited, [1]);
-    assert_eq!(editor.set_filter("a", json!(false)).unwrap().filter_edited, [1]);
-    assert_eq!(editor.set_zoom_range("a", Some(2.), Some(8.)).unwrap().zoom_edited, [1]);
+    assert_eq!(editor.set_layout_property("a", Layout::Visibility, json!("none")).unwrap().layout_edited(), [1]);
+    assert_eq!(editor.set_filter("a", json!(false)).unwrap().filter_edited(), [1]);
+    assert_eq!(editor.set_zoom_range("a", Some(2.), Some(8.)).unwrap().zoom_edited(), [1]);
 
     doc["layers"][1]["paint"] = json!({"line-width":5});
     doc["layers"][1]["layout"] = json!({"visibility":"none"});
@@ -705,12 +705,12 @@ fn changes_report_edit_categories_and_lookup_helpers() {
             LayerEdit::Paint { id: "a", property: "line-width", value: json!(5) },
         ])
         .unwrap();
-    assert_eq!(changes.edited, [1]);
-    assert_eq!(changes.affected, [1]);
-    assert!(changes.filter_edited.is_empty());
-    assert!(changes.layout_edited.is_empty());
-    assert_eq!(changes.paint_edited, [1]);
-    assert!(changes.zoom_edited.is_empty());
+    assert_eq!(changes.edited(), [1]);
+    assert_eq!(changes.affected(), [1]);
+    assert!(changes.filter_edited().is_empty());
+    assert!(changes.layout_edited().is_empty());
+    assert_eq!(changes.paint_edited(), [1]);
+    assert!(changes.zoom_edited().is_empty());
     assert!(changes.is_paint_only(1));
     assert!(!changes.is_paint_only(0));
 
@@ -723,10 +723,10 @@ fn changes_report_edit_categories_and_lookup_helpers() {
             LayerEdit::ZoomRange { id: "d", min: Some(2.), max: Some(12.) },
         ])
         .unwrap();
-    assert_eq!(mixed.filter_edited, [1]);
-    assert_eq!(mixed.layout_edited, [2]);
-    assert_eq!(mixed.paint_edited, [3]);
-    assert_eq!(mixed.zoom_edited, [5]);
+    assert_eq!(mixed.filter_edited(), [1]);
+    assert_eq!(mixed.layout_edited(), [2]);
+    assert_eq!(mixed.paint_edited(), [3]);
+    assert_eq!(mixed.zoom_edited(), [5]);
     assert!(!mixed.is_paint_only(1));
     assert!(!mixed.is_paint_only(2));
     assert!(mixed.is_paint_only(3));
@@ -775,7 +775,7 @@ fn filter_groups_for_layers_rebuilds_only_touched_source_layers() {
             LayerEdit::Filter { id: "d", filter: J::Null },
         ])
         .unwrap();
-    let updated = editor.layers().filter_groups_for_layers(&changes.edited);
+    let updated = editor.layers().filter_groups_for_layers(changes.edited());
     // Only source "s" layers (indices 1, 3, 4, 5) are rebuilt; background (0) and source "t" (2) are untouched.
     let indices: Vec<_> = updated.iter().map(|(i, _)| *i).collect();
     assert_eq!(indices, [1, 3, 4, 5]);
@@ -818,8 +818,8 @@ fn typed_keys_literal_values_and_layer_lookup_ergonomics() {
         editor.layer("roads-casing").unwrap().layout_group_index()
     );
     let changes = editor.set_paint_property("roads", Paint::LineColor, "red").unwrap();
-    assert_eq!(changes.edited, [0]);
-    assert_eq!(changes.affected, [0]);
+    assert_eq!(changes.edited(), [0]);
+    assert_eq!(changes.affected(), [0]);
 
     editor.set_paint_property("roads", "line-width", 3.0).unwrap();
     editor
@@ -833,8 +833,8 @@ fn typed_keys_literal_values_and_layer_lookup_ergonomics() {
         ])
         .unwrap();
     // Filter/layout/zoom edits report both old/new layout-group peers in `affected`.
-    assert_eq!(batch.edited, [0]);
-    assert_eq!(batch.affected, [0, 1]);
+    assert_eq!(batch.edited(), [0]);
+    assert_eq!(batch.affected(), [0, 1]);
     assert_eq!(editor.layer("roads").unwrap().min_zoom(), 8.0);
 
     editor.set_layout_property("roads", Layout::Visibility, J::Null).unwrap();
@@ -872,6 +872,12 @@ fn order_changed_compares_final_layer_identities() {
     assert!(changes.order_changed());
     assert_eq!(changes.previous_index(0), None);
     assert_eq!(changes.previous_index(1), Some(1));
+
+    editor.remove_layer("a").unwrap();
+    let changes = editor.remove_layer("b").unwrap();
+    assert_eq!(changes.removed(), [0]);
+    assert!(changes.inserted().is_empty());
+    assert!(changes.order_changed());
 }
 
 #[test]
@@ -951,8 +957,8 @@ fn membership_uses_final_sources_and_defaults_and_tracks_replacements() {
         ])
         .unwrap();
     assert!(delta.order_changed());
-    assert_eq!(delta.inserted, [0]);
-    assert_eq!(delta.added_sources, ["local"]);
+    assert_eq!(delta.inserted(), [0]);
+    assert_eq!(delta.added_sources(), ["local"]);
     assert_eq!(delta.previous_index(0), None);
     assert_eq!(delta.previous_index(1), Some(0));
     assert!(Arc::ptr_eq(&old.layers()[0].data, &editor.layers()[1].data));
@@ -970,8 +976,8 @@ fn membership_uses_final_sources_and_defaults_and_tracks_replacements() {
             LayerEdit::set_state_default("size", 5),
         ])
         .unwrap();
-    assert_eq!(delta.removed, [0]);
-    assert_eq!(delta.inserted, [1]);
+    assert_eq!(delta.removed(), [0]);
+    assert_eq!(delta.inserted(), [1]);
     assert_eq!(delta.previous_index(1), None);
     assert_eq!(editor.layer_index("dot"), Some(1));
     doc["layers"].as_array_mut().unwrap().reverse();
@@ -987,8 +993,8 @@ fn membership_uses_final_sources_and_defaults_and_tracks_replacements() {
         ])
         .unwrap();
     assert!(delta.order_changed());
-    assert_eq!(delta.removed, [0, 1]);
-    assert_eq!(delta.removed_sources, ["local"]);
+    assert_eq!(delta.removed(), [0, 1]);
+    assert_eq!(delta.removed_sources(), ["local"]);
     assert!(
         editor.layers().is_empty() && editor.ids.is_empty() && editor.readers.is_empty() && editor.members.is_empty()
     );
@@ -1102,8 +1108,8 @@ fn source_metadata_tracks_generations_without_retaining_payloads() {
         ])
         .unwrap();
     assert!(!changes.order_changed());
-    assert_eq!(changes.added_sources, ["g"]);
-    assert_eq!(changes.removed_sources, ["g"]);
+    assert_eq!(changes.added_sources(), ["g"]);
+    assert_eq!(changes.removed_sources(), ["g"]);
     assert!(editor.sources["g"]["lineMetrics"] == true);
 }
 
@@ -1119,7 +1125,7 @@ fn source_membership_validates_the_final_graph_and_rolls_back() {
     let roads = json!({"id":"roads","source":"tiles","source-layer":"road","type":"line"});
     assert!(editor.apply_edits([add("vector"), add("raster")]).is_err());
     let delta = editor.apply_edits([LayerEdit::add_layer(roads.clone(), None), add("vector")]).unwrap();
-    assert_eq!(delta.added_sources, ["tiles"]);
+    assert_eq!(delta.added_sources(), ["tiles"]);
     assert!(editor.apply_edits([remove()]).is_err());
     assert!(editor.apply_edits([remove(), add("raster")]).is_err());
     compare(
@@ -1127,7 +1133,7 @@ fn source_membership_validates_the_final_graph_and_rolls_back() {
         &json!({"version":8,"sources":{"tiles":{"type":"vector","tiles":["test://tile"]}},"layers":[roads]}),
     );
     let delta = editor.apply_edits([remove(), LayerEdit::remove_layer("roads")]).unwrap();
-    assert_eq!(delta.removed_sources, ["tiles"]);
+    assert_eq!(delta.removed_sources(), ["tiles"]);
     assert!(editor.apply_edits([remove()]).is_err());
     compare(&editor, &base);
 }

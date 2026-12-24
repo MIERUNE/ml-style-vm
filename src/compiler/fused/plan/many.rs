@@ -211,9 +211,8 @@ fn memoize<'a, K: Copy + Eq + core::hash::Hash>(
 }
 
 impl FilterPlan {
-    /// Evaluate every filter for each feature using the globals, tile and images from `ctx`.
-    /// The feature and its state in `ctx` are ignored. For per-feature state, use
-    /// [`Self::scan`] with [`super::FilterScan::evaluate_with_state`].
+    /// Evaluate every filter for each feature using the environment from `ctx`.
+    /// The feature and its state in `ctx` never apply to the batch.
     /// Results are in feature order, with one row in filter order per feature.
     /// Filters see the environment's filter zoom, as in [`Self::evaluate`].
     ///
@@ -234,6 +233,12 @@ impl FilterPlan {
     /// assert_eq!(rows, [true, false]);
     /// ```
     ///
+    /// # Errors
+    /// Even for an empty batch, returns [`super::ScanError::FeatureStateRequired`]
+    /// if any filter reads feature state, otherwise [`super::ScanError::MissingEvaluator`]
+    /// if a filter needs geometry. Neither error writes to `out`. Use [`Self::scan`]
+    /// with [`super::FilterScan::evaluate_with_state`] or [`super::FilterScan::evaluate_spatial`].
+    ///
     /// # Panics
     /// Panics unless `out.len() == features.len() * number_of_filters`.
     pub fn evaluate_many(
@@ -241,10 +246,11 @@ impl FilterPlan {
         ctx: &EvalContext,
         features: &[Feature],
         out: &mut [bool],
-    ) -> Result<super::FilterStats, super::ScanError> {
-        super::ScanError::check_non_spatial(self.inputs)?;
+    ) -> Result<(), super::ScanError> {
+        super::ScanError::check_batch(self.inputs)?;
         let ctx = super::at_filter_zoom(ctx);
-        Ok(super::FilterStats::copied(self.worker(ctx.environment.globals.zoom).evaluate_many(&ctx, features, out)))
+        self.worker(ctx.environment.globals.zoom).evaluate_many(&ctx, features, out);
+        Ok(())
     }
 }
 

@@ -175,6 +175,8 @@ impl TiledSource {
         }
     }
 
+    #[cfg(feature = "internal-testing")]
+    #[doc(hidden)]
     /// Classify option-level differences against another tiled source before TileJSON resolution.
     pub fn diff_options(&self, other: &Self) -> super::SourceChanges {
         use super::SourceChanges as C;
