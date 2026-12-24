@@ -11,6 +11,15 @@ pub(super) struct Bounds {
     excluded: Vec<Value>,
 }
 
+fn intersection(a: &RangeInclusive<f64>, b: &RangeInclusive<f64>) -> RangeInclusive<f64> {
+    a.start().max(*b.start())..=a.end().min(*b.end())
+}
+
+// A disjunction may span a gap. Keep the smallest enclosing interval.
+fn hull(a: &RangeInclusive<f64>, b: &RangeInclusive<f64>) -> RangeInclusive<f64> {
+    a.start().min(*b.start())..=a.end().max(*b.end())
+}
+
 impl Bounds {
     #[cfg(test)]
     pub(super) fn from_parts(
@@ -46,7 +55,7 @@ impl Bounds {
         }
         if let Some(range) = other.numbers {
             let existing = self.numbers.get_or_insert(f64::NEG_INFINITY..=f64::INFINITY);
-            *existing = existing.start().max(*range.start())..=existing.end().min(*range.end());
+            *existing = intersection(existing, &range);
         }
         if let Some(range) = &self.numbers {
             if range.is_empty() {
@@ -63,11 +72,7 @@ impl Bounds {
         if self.present != other.present {
             self.present = None;
         }
-        self.numbers = self
-            .numbers
-            .as_ref()
-            .zip(other.numbers.as_ref())
-            .map(|(a, b)| a.start().min(*b.start())..=a.end().max(*b.end()));
+        self.numbers = self.numbers.as_ref().zip(other.numbers.as_ref()).map(|(a, b)| hull(a, b));
         self.excluded.retain(|a| other.excluded.iter().any(|b| a.strict_eq(b)));
     }
 
@@ -139,17 +144,66 @@ impl FilterConstraints {
             && let Value::Number(n) = value
             && n.is_finite()
         {
-            let range = match op {
-                Lt => f64::NEG_INFINITY..=n.next_down(),
-                Le => f64::NEG_INFINITY..=*n,
-                Gt => n.next_up()..=f64::INFINITY,
-                Ge => *n..=f64::INFINITY,
-                Eq | Ne => unreachable!(),
-            };
             let bounds = self.bounds.entry(key.into()).or_default();
             bounds.present = Some(true);
-            bounds.numbers = Some(range);
+            bounds.numbers = Some(order_bounds(op, *n));
         }
         self
     }
+}
+
+fn order_bounds(op: CmpOp, n: f64) -> RangeInclusive<f64> {
+    match op {
+        CmpOp::Lt => f64::NEG_INFINITY..=n.next_down(),
+        CmpOp::Le => f64::NEG_INFINITY..=n,
+        CmpOp::Gt => n.next_up()..=f64::INFINITY,
+        CmpOp::Ge => n..=f64::INFINITY,
+        CmpOp::Eq | CmpOp::Ne => unreachable!(),
+    }
+}
+
+#[cfg(kani)]
+#[kani::proof]
+fn property_bounds() {
+    let n: f64 = kani::any();
+    kani::assume(n.is_finite());
+    let x: f64 = kani::any();
+    assert_eq!(order_bounds(CmpOp::Lt, n).contains(&x), x < n);
+    assert_eq!(order_bounds(CmpOp::Le, n).contains(&x), x <= n);
+    assert_eq!(order_bounds(CmpOp::Gt, n).contains(&x), x > n);
+    assert_eq!(order_bounds(CmpOp::Ge, n).contains(&x), x >= n);
+}
+
+#[cfg(kani)]
+fn numeric_interval() -> RangeInclusive<f64> {
+    let lo: f64 = kani::any();
+    let hi: f64 = kani::any();
+    // Empty intervals are allowed. NaNs cannot be generated as endpoints.
+    kani::assume(!lo.is_nan() && !hi.is_nan());
+    lo..=hi
+}
+
+#[cfg(kani)]
+#[kani::proof]
+fn numeric_intersection_sound() {
+    let a = numeric_interval();
+    let b = numeric_interval();
+    let x: f64 = kani::any();
+    let result = intersection(&a, &b);
+    assert_eq!(result.contains(&x), a.contains(&x) && b.contains(&x));
+    assert_eq!(result.is_empty(), a.is_empty() || b.is_empty() || a.end() < b.start() || b.end() < a.start());
+}
+
+#[cfg(kani)]
+#[kani::proof]
+fn numeric_union_sound() {
+    let a = numeric_interval();
+    let b = numeric_interval();
+    let x: f64 = kani::any();
+    let result = hull(&a, &b);
+    if a.contains(&x) || b.contains(&x) {
+        assert!(result.contains(&x));
+    }
+    assert!(result.start() == a.start() || result.start() == b.start());
+    assert!(result.end() == a.end() || result.end() == b.end());
 }

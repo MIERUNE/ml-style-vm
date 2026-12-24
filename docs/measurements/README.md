@@ -16,6 +16,7 @@ numbers across runs. The [open issues](../issues/README.md) track follow-up work
 
 | Record | What it checks |
 | --- | --- |
+| [Kani proofs](numeric-cuts.md) | Numeric pruning, range tables, packed fields, masks and negative controls |
 | [0.2 source compatibility](api-0.2.md) | Release and development baselines, renderer migration and packaged targets |
 | [GL JS style corpus](strict-corpus-oracle.md) | Style Spec JS and Rust validation, raw evaluation results, defaults and numeric tolerances on render and query styles |
 | [Typed expression tests](expression-diff-oracle.md) | Eight expression families, specification invariants and live comparisons with Style Spec JS through the expression replay oracle |

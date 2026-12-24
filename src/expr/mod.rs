@@ -106,10 +106,11 @@ macro_rules! comparison_ops {
     ($($op:ident = $tag:literal => $symbol:tt),+ $(,)?) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
         #[repr(u8)]
+        #[cfg_attr(kani, derive(kani::Arbitrary))]
         pub enum CmpOp { $($op = $tag),+ }
 
         impl CmpOp {
-            #[cfg(any(debug_assertions, test, feature = "internal-verify-vm", feature = "archive"))]
+            #[cfg(any(kani, debug_assertions, test, feature = "internal-verify-vm", feature = "archive"))]
             pub(crate) fn from_tag(tag: u8) -> Option<Self> {
                 match tag { $($tag => Some(Self::$op),)+ _ => None }
             }
