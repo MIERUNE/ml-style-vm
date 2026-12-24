@@ -1,7 +1,7 @@
 # Open design questions
 
 Use the [usage guide](../usage.md) for the current API, the
-[decision index](../README.md#understand-the-design) for accepted and
+[decision index](../index.md#architecture-decisions) for accepted and
 proposed designs, and the [measurement index](../measurements/README.md)
 for reproduction steps.
 

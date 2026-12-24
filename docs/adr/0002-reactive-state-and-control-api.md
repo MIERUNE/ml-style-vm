@@ -1,12 +1,12 @@
 ---
 type: ADR
 title: "ADR 0002. Preserve evaluation across declarative map updates"
-status: draft
+status: stable
 ---
 
 # ADR 0002. Preserve evaluation across declarative map updates
 
-Proposed on 2026-12-22
+Accepted on 2026-12-24
 
 ## Decision
 

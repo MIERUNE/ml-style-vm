@@ -4,7 +4,7 @@ title: Linked ml2drender Wasm size and rendering speed
 status: stable
 ---
 
-# Linked ml2drender Wasm size
+# Linked ml2drender Wasm size and rendering speed
 
 Measured on 2026-12-23 on macOS arm64 with Rust 1.100.1 and Node 26.13.0. Each row measures one locally built `ml2drender_wasm.wasm` including the style VM. All sizes are bytes. JavaScript, fixtures and runtime memory are excluded. The compressed sizes assume static compression.
 

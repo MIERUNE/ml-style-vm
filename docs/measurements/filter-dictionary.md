@@ -4,7 +4,7 @@ title: Dictionary pruning after filter dispatch on 12 OpenMapTiles tiles
 status: draft
 ---
 
-# Dictionary pruning after dispatch
+# Dictionary pruning after filter dispatch on 12 OpenMapTiles tiles
 
 On 2026-12-23, we profiled the first native Matcher scan on revision `0f1f175` with Rust 1.100.1 on macOS arm64. Each row sums work across 12 z14 tiles. The source-layer rows are subsets of the Americana total. The tiles differ from the two in the [earlier profile](filter-profile.md).
 

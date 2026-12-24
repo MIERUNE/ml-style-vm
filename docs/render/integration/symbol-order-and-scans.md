@@ -4,7 +4,7 @@ title: Symbol order, feature state and layout scans in ml2drender
 status: stable
 ---
 
-# Symbol order and property scans
+# Symbol order, feature state and layout scans in ml2drender
 
 On 2026-12-23, compare local ml2drender revisions `72adb21` and `2aacd1c` on macOS arm64 with Rust 1.100.1. Both pin ml-style-vm `92af9b2`. The intermediate renderer revision `0a14182` shares one viewport order per bucket and bearing, streams symbol indices and binds the feature-state map once per paint scan. The final revision also groups dynamic label properties and pairs dynamic icon images with active sort keys.
 
