@@ -14,7 +14,8 @@ release = false
 # CHANGELOG.md is written by hand under `## [Unreleased]`. Emit only the version
 # header, so that text becomes the release section and the GitHub release notes.
 [changelog]
+# 0.1.0 shipped without a tag. Use its commit only at the start of a comparison.
 body = """
 
-## [{{ version | trim_start_matches(pat="v") }}]{%- if release_link -%}({{ release_link }}){% endif %} - {{ timestamp | date(format="%Y-%m-%d") }}
+## [{{ version | trim_start_matches(pat="v") }}]{%- if release_link -%}({{ release_link | replace(from="/compare/v0.1.0...", to="/compare/bcfa61528823a4afbc9ce692c0e20c4676969fa8...") }}){% endif %} - {{ timestamp | date(format="%Y-%m-%d") }}
 """

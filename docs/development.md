@@ -42,11 +42,9 @@ memory allocation and output handling.
 
 ## Public API compatibility
 
-Tag stable releases as `vX.Y.Z`. CI compares the default public API with the highest
-stable version tag reachable from the pull request’s base commit or the pushed
-commit on main. Until the first tag, the job records a skip in the Actions summary.
-To reproduce the comparison locally, run `cargo semver-checks --default-features --baseline-rev v0.1.0`
-with the relevant release tag.
+Tag stable releases as `vX.Y.Z`. CI compares the default public API with the highest stable version tag reachable from the pull request’s base commit or the pushed commit on main. Until the first tag, the job records a skip in the Actions summary.
+
+The [0.1.0 release](https://github.com/MIERUNE/ml-style-vm/tree/bcfa61528823a4afbc9ce692c0e20c4676969fa8) has no Git tag. To compare against it locally, run `cargo semver-checks -p ml-style-vm --default-features --baseline-rev bcfa615`. The [0.2 migration checks](measurements/api-0.2.md#reproduction) force a minor comparison to list breaking changes. For subsequent releases, use the corresponding tag as the baseline.
 
 ## Compatibility cases
 
