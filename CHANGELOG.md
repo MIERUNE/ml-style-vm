@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0](https://github.com/MIERUNE/ml-style-vm/compare/bcfa61528823a4afbc9ce692c0e20c4676969fa8...v0.2.0) - 2026-12-24
 This release moves feature geometry to the host, adds incremental layer edits and tightens the batch evaluation API.
 
 ### Changed
