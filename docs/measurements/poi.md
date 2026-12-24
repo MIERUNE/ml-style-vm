@@ -6,7 +6,7 @@ status: stable
 
 # Americana POI filter experiment, 2026-12-20
 
-Native macOS arm64, Rust 1.100.1, release LTO, 7b893b4 plus this benchmark. A and B are [the renderer fixtures](../render/integration/renderer.md) at 14/8803/5377 and 14/14554/6452. The trial is confined to the benchmark.
+Native macOS arm64, Rust 1.100.1, release LTO, 7b893b4 plus this benchmark. A and B are [the renderer fixtures](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/renderer.md) at 14/8803/5377 and 14/14554/6452. The trial is confined to the benchmark.
 
 ## Decision
 
@@ -68,7 +68,7 @@ MVT decoding, paint, layout or drawing.
 
 ## Reproduction
 
-Set `STYLES` and `TILES` as in the [renderer measurements](../render/integration/renderer.md#reproduction). The [current filter benchmark](filter-profile.md#reproduction) and the [matcher property tests](../../tests/matcher_properties.rs) require `internal-testing`.
+Set `STYLES` and `TILES` as in the [renderer measurements](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/renderer.md#reproduction). The [current filter benchmark](filter-profile.md#reproduction) and the [matcher property tests](../../tests/matcher_properties.rs) require `internal-testing`.
 
 ```sh
 for pass in 1 2 3; do

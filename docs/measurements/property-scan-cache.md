@@ -6,7 +6,7 @@ status: stable
 
 # Property scan caching, 2026-12-17
 
-The row cache helped when a scan saw repeated inputs. Starting a new scan for each small group could cost more than the cache saved. See also the later [paint scan reuse experiment](../render/integration/composite-endpoints.md#reusing-a-paint-scan-across-buckets).
+The row cache helped when a scan saw repeated inputs. Starting a new scan for each small group could cost more than the cache saved. See also the later [paint scan reuse experiment](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/composite-endpoints.md#reusing-a-paint-scan-across-buckets).
 
 ## Property scan trade-offs
 

@@ -18,11 +18,11 @@ Accepted on 2026-12-23
 
 ## Decision
 
-Use **Open Knowledge Format (OKF)** YAML frontmatter on knowledge records under `docs/adr/`, `docs/issues/`, `docs/measurements/`, [renderer integration](../render/integration/README.md), and `docs/render/measurements/`, currently targeting **v0.3**.[^okf-spec]
+Use **Open Knowledge Format (OKF)** YAML frontmatter on knowledge records under `docs/adr/`, `docs/issues/`, and `docs/measurements/`, currently targeting **v0.3**.[^okf-spec]
 
 Proactively track the latest OKF specification. When upstream releases a new OKF version, adopt its new conventions, migrate existing records, bump the pinned revision in `scripts/check-okf.py`, and update `scripts/docs.test.mjs` accordingly. Update this ADR for compatible revisions, or supersede it with a newer ADR for breaking changes.
 
-Keep `README.md` as the directory landing page for GitHub rendering and subdirectory indexes, and provide `docs/index.md` as the OKF bundle-root metadata file (`okf_version: "0.3"`, `license: BSD-3-Clause`). Per OKF v0.3, Markdown files without a `type` field (`README.md`, `AGENTS.md`, `docs/issues/README.md`, `docs/measurements/README.md`, `docs/render/integration/README.md`, and guides under `docs/`) are skipped by conformant consumers as non-concept files. Measurement subdirectories whose `README.md` holds the record itself (for example, `docs/measurements/cold-bind/README.md`) are concept files and carry `type: Measurement`.
+Keep `README.md` as the directory landing page for GitHub rendering and subdirectory indexes, and provide `docs/index.md` as the OKF bundle-root metadata file (`okf_version: "0.3"`, `license: BSD-3-Clause`). Per OKF v0.3, Markdown files without a `type` field (`README.md`, `AGENTS.md`, `docs/issues/README.md`, `docs/measurements/README.md`, and guides under `docs/`) are skipped by conformant consumers as non-concept files. Measurement subdirectories whose `README.md` holds the record itself (for example, `docs/measurements/cold-bind/README.md`) are concept files and carry `type: Measurement`.
 
 This repository requires `type`, `title` and `status` on every record. OKF itself requires only `type`.
 

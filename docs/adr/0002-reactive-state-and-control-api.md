@@ -57,7 +57,7 @@ style. [The editor freezes inherited fields](../../src/style/edits/tests.rs)
 when it is created. Editing only the parent can leave the child with the old
 filter. Expand the edits to affected children or compile the document again.
 
-The [GL JS audit](../render/integration/gl-js-api.md) separates VM edit results from renderer invalidation. Keep compatible decoded tiles, glyphs, sprites and buckets. A paint change can still require new per-feature data.
+The [GL JS audit](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/gl-js-api.md) separates VM edit results from renderer invalidation. Keep compatible decoded tiles, glyphs, sprites and buckets. A paint change can still require new per-feature data.
 
 A feature-state change may affect several tile fragments. The renderer owns
 the association between scoped IDs and those fragments. It supplies the
@@ -69,11 +69,11 @@ work only when the analysis rules out computed reads.
 Compare accepted batches with fresh compilation, including inherited values,
 property removal and repeated edits. After a rejected batch, compare with
 the last accepted revision. The [native measurements](../measurements/layer-edits/README.md)
-cover compilation. The [Wasm measurements](../measurements/reactive-map/README.md)
+cover compilation. The [Wasm measurements](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/measurements/reactive-map/README.md)
 cover transfer, framework updates and replay after cache expiry.
 
 This ADR records the cross-project architectural decisions and VM contract.
-The [renderer interactive map specification](https://github.com/MIERUNE/ml2drender/blob/main/docs/interactive-map-api.md)
+The [renderer interactive map specification](https://github.com/MIERUNE/ml2drender/blob/main/docs/render/interactive-map-api.md)
 specifies the TypeScript session lifecycle (`submit`, `dispose`, overlay edge
 cases), scheduling, camera approval, presentation, query identity, transition
 history and React and Svelte acceptance checks. See the merged

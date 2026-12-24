@@ -6,7 +6,7 @@ status: stable
 
 # Real-tile filter profile, 2026-12-20
 
-c16d560 with the filter harness, macOS arm64, rustc 1.100.1, Node 26.13.0, Wasm SIMD. A and B are OpenMapTiles 14/8803/5377 and 14/14554/6452 from the [renderer fixtures](../render/integration/renderer.md). Inputs are decoded once. All numbers exclude MVT, style parsing, paint and layout. No evaluation changes.
+c16d560 with the filter harness, macOS arm64, rustc 1.100.1, Node 26.13.0, Wasm SIMD. A and B are OpenMapTiles 14/8803/5377 and 14/14554/6452 from the [renderer fixtures](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/renderer.md). Inputs are decoded once. All numbers exclude MVT, style parsing, paint and layout. No evaluation changes.
 
 ## Persistent groups on native
 
@@ -54,7 +54,7 @@ tile. Matcher destruction is excluded. Timings use default features.
 | Wasm | Americana B | 209.29 | 1758.00 | 308.91 | 87.32 |
 | Wasm | Liberty A | 15.96 | 70.58 | 26.05 | 20.09 |
 
-For Americana A, transportation alone spends 1073 μs native and 1777 μs Wasm in bind. The [boundary experiment](../render/integration/boundary.md) builds fresh matchers inside every evaluation. Retain plans across tiles as a separate control before projecting those results onto a persistent worker.
+For Americana A, transportation alone spends 1073 μs native and 1777 μs Wasm in bind. The [boundary experiment](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/boundary.md) builds fresh matchers inside every evaluation. Retain plans across tiles as a separate control before projecting those results onto a persistent worker.
 
 ## Work counts
 
@@ -96,7 +96,7 @@ group member against scalar results on A, B, A before timing.
 
 ## Reproduction
 
-Use the same STYLES and TILES as the [renderer benchmark](../render/integration/renderer.md#reproduction). The original timings used default features. The [current harness](../../benches/filters.rs) requires `internal-testing` because `Matcher` is now internal. The Wasm runner selects this feature automatically. Use `internal-filter-profile` (Wasm `--counts`) for counters in a separate run. Sum counts and phase medians across source layers for the tables above.
+Use the same STYLES and TILES as the [renderer benchmark](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/renderer.md#reproduction). The original timings used default features. The [current harness](../../benches/filters.rs) requires `internal-testing` because `Matcher` is now internal. The Wasm runner selects this feature automatically. Use `internal-filter-profile` (Wasm `--counts`) for counters in a separate run. Sum counts and phase medians across source layers for the tables above.
 
 ```sh
 a="$TILES/14-8803-5377.mvt"

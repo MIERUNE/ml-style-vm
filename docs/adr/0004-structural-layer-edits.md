@@ -29,10 +29,10 @@ renderer compares required inputs and frees retired buckets, transitions
 and source state. Its ID maps contain only live groups. New vector consumers
 can widen the attributes required by the decoder and force a tile reload.
 
-For existing inline GeoJSON sources with unchanged options, the session can send changed features and removed IDs. This requires unique stable IDs, the same order among survivors and append-only insertions. Filtering, clustering, generated IDs, ambiguous IDs, reordering and dense changes use whole-source replacement. The [GeoJSON submission probe](../measurements/structural-edits/geojson-submit.md) compares wire size and frame latency. The renderer stages both kinds of data changes before applying declaration edits. A data-only batch skips the layer editor. The session retains the latest complete capture per source for replay and keeps the previous frame's query results until presentation.
+For existing inline GeoJSON sources with unchanged options, the session can send changed features and removed IDs. This requires unique stable IDs, the same order among survivors and append-only insertions. Filtering, clustering, generated IDs, ambiguous IDs, reordering and dense changes use whole-source replacement. The [GeoJSON submission probe](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/measurements/structural-edits/geojson-submit.md) compares wire size and frame latency. The renderer stages both kinds of data changes before applying declaration edits. A data-only batch skips the layer editor. The session retains the latest complete capture per source for replay and keeps the previous frame's query results until presentation.
 
 The [VM probe](../measurements/structural-edits/README.md) checks both move
-directions against a fresh compile. The [session probe](../measurements/structural-edits/session.md)
+directions against a fresh compile. The [session probe](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/measurements/structural-edits/session.md)
 measures patch sizes. The prototype now accepts simple default declarations
 and their removal in the same batch. The session falls back when entering
 or leaving scoped mode changes the encoding of reserved base names.
@@ -53,7 +53,7 @@ See the [measurement](../measurements/structural-edits/README.md).
 
 Declarative bindings add and remove layers often. Svelte `{#if}` blocks,
 scoped overlays and drawing tools mount layers on top of a large base style.
-Sharing helps when array positions stay fixed. In the [session probe](../measurements/structural-edits/session.md),
+Sharing helps when array positions stay fixed. In the [session probe](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/measurements/structural-edits/session.md),
 moving a single base layer left only 10 of 384 captured references intact.
 Changing just the overlay anchor or a declared default sent the entire
 style to the backend, including 1 MiB of unchanged inline GeoJSON.

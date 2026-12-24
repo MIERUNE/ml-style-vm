@@ -1,7 +1,7 @@
 ---
 type: Measurement
 title: Dictionary pruning after filter dispatch on 12 OpenMapTiles tiles
-status: draft
+status: stable
 ---
 
 # Dictionary pruning after filter dispatch on 12 OpenMapTiles tiles

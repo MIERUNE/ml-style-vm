@@ -6,7 +6,7 @@ status: draft
 
 # Compiler and testing roadmap
 
-The table links each open question to the work already in place. The [renderer roadmap](../render/integration/renderer-cooperation-and-roadmap.md) covers how these changes affect a host application.
+The table links each open question to the work already in place. The [renderer roadmap](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/renderer-cooperation-and-roadmap.md) covers how these changes affect a host application.
 
 | Area | Next question | Current evidence |
 | --- | --- | --- |

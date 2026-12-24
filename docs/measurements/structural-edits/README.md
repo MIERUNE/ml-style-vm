@@ -56,7 +56,7 @@ direction. Each value below is median thread CPU in microseconds for
 | `LayerEditor::move_layer` | 4.79 | 4.71 | 4.79 |
 
 Compare rows within this run. These timings cover the VM only.
-The [session probe](session.md) covers the transfer to the renderer.
+The [session probe](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/measurements/structural-edits/session.md) covers the transfer to the renderer.
 On macOS arm64 with Rust 1.100.1 we used a separate release binary with
 LTO and the default VM features. From the patched VM checkout, with
 `ASSETS` pointing to the styles checked below, run
@@ -99,7 +99,7 @@ resulting radius in both directions. Exactly one layer was refreshed.
 Use the release binary and three invocations in the move section above.
 Each invocation performs 10 warmups and 60 measured updates per method.
 The VM time depends on how many layers read the key and the complexity of
-their declarations. The [session probe](session.md) covers the binding.
+their declarations. The [session probe](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/measurements/structural-edits/session.md) covers the binding.
 
 ## Overlay membership, 2026-12-23
 
@@ -117,7 +117,7 @@ CPU in microseconds over 60 operations after 10 warmups.
 | `LayerEditor` with source metadata | 19.96 | 19.62 | 19.12 |
 
 The three medians meet the 50 µs target for this workload. The [session
-probe](session.md#overlay-membership-2026-12-23) measures serialized
+probe](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/measurements/structural-edits/session.md#overlay-membership-2026-12-23) measures serialized
 payloads separately. The renderer also measures submission through render
 and tests mesh retention on 384 independently filtered layers.
 
