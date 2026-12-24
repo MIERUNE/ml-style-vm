@@ -1,3 +1,12 @@
 [workspace]
 # Publish only after a release PR has been merged into main.
 release_always = false
+
+[[package]]
+name = "ml-style-vm"
+# Match `.github/workflows/ci.yml`'s SemVer baseline tag pattern (`vX.Y.Z`).
+git_tag_name = "v{{ version }}"
+
+[[package]]
+name = "ml-style"
+release = false

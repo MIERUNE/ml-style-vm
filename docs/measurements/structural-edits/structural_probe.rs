@@ -1,5 +1,6 @@
 //! Where a retained StyleCompiler spends time on structural revisions.
 //! cargo run --release --example structural_probe -- <style.json>
+use ml_style_vm::source::Source;
 use ml_style_vm::style::{LayerEdit, LayerEditor, StyleCompiler};
 use serde_json::{Value as J, json};
 
@@ -96,15 +97,16 @@ fn main() {
         let anchor = if flip { forward } else { back };
         std::hint::black_box(editor.move_layer(id, Some(anchor)).unwrap());
     });
+    let overlay = Source::parse("overlay", added["sources"]["overlay"].clone()).unwrap();
     let mount = |editor: &mut LayerEditor, present: bool| {
         if present {
             editor.apply_edits([
                 LayerEdit::add_layer(added["layers"][count].clone(), None),
-                LayerEdit::AddGeoJsonSource { id: "overlay", line_metrics: false },
+                LayerEdit::add_source("overlay", &overlay).unwrap(),
             ])
         } else {
             editor.apply_edits([
-                LayerEdit::RemoveGeoJsonSource { id: "overlay" },
+                LayerEdit::remove_source("overlay"),
                 LayerEdit::remove_layer("overlay-point"),
             ])
         }

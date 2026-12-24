@@ -15,8 +15,8 @@ pub(crate) use coercion::{convert_property_array, rgba as rgba_value, valid_proj
 pub(crate) use context::ScanInput;
 pub use context::{Environment, EvalContext, Globals};
 pub use feature::{
-    CanonicalTileId, EqualityKey, Feature, FeatureParts, GeometryType, Properties, PropertyRef, PropertyString,
-    TagRange, TagTable, TagValue,
+    CanonicalTileId, EqualityKey, Feature, GeometryType, Properties, PropertyRef, PropertyString, TagRange, TagTable,
+    TagValue,
 };
 use interpolation::lower_stop_index;
 pub use interpolation::{ColorRamp, ColorStops, InterpolateNode, Interpolation};

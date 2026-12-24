@@ -1,7 +1,6 @@
 use ml_style_vm::GeometryType;
 use ml_style_vm::{
-    Environment, EvalContext, Feature, FeatureParts, Properties, PropertyRef, PropertyValue, TagTable, Value,
-    compile_expression,
+    Environment, EvalContext, Feature, Properties, PropertyValue, TagTable, Value, compile_expression,
     style::{Paint, Style},
 };
 use serde_json::{Value as Json, json};
@@ -40,11 +39,6 @@ fn scans_handle_interleaved_dictionaries_missing_null_type_errors_and_duplicate_
             let f = tagged(t, start, end);
             for (scan, z) in [(&mut first, 1.5), (&mut second, 2.5)] {
                 let ctx = EvalContext::at_zoom(z).with_feature(&f);
-                let parts = FeatureParts::new(&f.properties).with_geometry_type(f.geometry_type);
-                let borrowed = scan.evaluate_parts(parts).to_vec();
-                for (value, key) in borrowed.iter().zip(keys) {
-                    assert_eq!(value.to_json(), doc.layers()[0].paint(key).evaluate(&ctx).to_json());
-                }
                 for (value, key) in scan.evaluate(&f).iter().zip(keys) {
                     assert_eq!(value.to_json(), doc.layers()[0].paint(key).evaluate(&ctx).to_json());
                 }
@@ -241,7 +235,7 @@ fn additional_zoom_reads_prevent_endpoint_reuse() {
 }
 
 #[test]
-fn borrowed_rows_preserve_id_type_and_state_across_identical_tags() {
+fn feature_rows_preserve_id_type_and_state_across_identical_tags() {
     let doc = line(json!({
         "line-width":["case", ["==",["id"],"42"], 1, ["==",["id"],42], 2, 3],
         "line-offset":["case",["==",["geometry-type"],"LineString"],["number",["get","offset"]],0],
@@ -253,16 +247,15 @@ fn borrowed_rows_preserve_id_type_and_state_across_identical_tags() {
     let props = Properties::tags(table.into(), 0..2);
     let state = object(json!({"selected":true}));
     let mut scan = plan.scan(&Environment::at_zoom(8.));
-    let parts =
-        FeatureParts::new(&props).with_geometry_type(GeometryType::LineString).with_id(PropertyRef::Number(42.));
+    let numeric = Feature::new(props.clone()).with_geometry_type(GeometryType::LineString).with_id(Value::Number(42.));
     let numbers = |row: &[Value]| row.iter().map(|v| v.as_f64().unwrap()).collect::<Vec<_>>();
-    assert_eq!(numbers(scan.evaluate_parts_with_state(parts, state.as_ref())), [2., 7., 0.8]);
-    let name = String::from("42");
-    let text = parts.with_id(PropertyRef::from(name.as_str())).with_geometry_type(None);
-    assert_eq!(numbers(scan.evaluate_parts(text)), [1., 0., 0.1]);
+    assert_eq!(numbers(scan.evaluate_with_state(&numeric, state.as_ref())), [2., 7., 0.8]);
+    let text = Feature::new(props.clone()).with_id(Value::from("42"));
+    assert_eq!(numbers(scan.evaluate(&text)), [1., 0., 0.1]);
     assert_eq!(numbers(scan.evaluate(None)), [3., 0., 0.1]);
-    assert_eq!(numbers(scan.evaluate_parts(parts.with_id(None))), [3., 7., 0.1]);
-    assert_eq!(numbers(scan.evaluate_parts(parts)), [2., 7., 0.1]);
+    let without_id = Feature::new(props).with_geometry_type(GeometryType::LineString);
+    assert_eq!(numbers(scan.evaluate(&without_id)), [3., 7., 0.1]);
+    assert_eq!(numbers(scan.evaluate(&numeric)), [2., 7., 0.1]);
 }
 
 #[test]

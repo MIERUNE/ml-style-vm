@@ -191,7 +191,7 @@ pub mod js {
 }
 
 pub use expr::{
-    CanonicalTileId, ColorRamp, Environment, EvalContext, Feature, FeatureParts, GeometryType, Globals, Interpolation,
+    CanonicalTileId, ColorRamp, Environment, EvalContext, Feature, GeometryType, Globals, Interpolation,
     MAX_BOUND_BYTES, MAX_BUILT_STRING, MAX_SPLIT_PARTS, Properties, PropertyRef, PropertyString, RuntimeError,
     TagRange, TagTable, TagValue,
 };

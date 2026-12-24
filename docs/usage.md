@@ -608,7 +608,7 @@ and shares the compiled expressions. It can be stored alongside the document
 or retained after the document is dropped.
 
 ```rust
-use ml_style_vm::{Feature, FeatureParts, GeometryType, Properties, PropertyRef, Value, style::{Style, Paint}};
+use ml_style_vm::{Feature, Properties, Value, style::{Style, Paint}};
 use serde_json::json;
 
 let doc = Style::parse(json!({"version": 8,
@@ -625,22 +625,7 @@ let feature = Feature::new(Properties::Object(
 let row = scan.evaluate(&feature);
 assert_eq!(row[0].as_f64(), Some(6.));
 assert_eq!(row[1].as_f64(), Some(0.8));
-
-let parts = FeatureParts::new(&feature.properties)
-    .with_geometry_type(GeometryType::Point)
-    .with_id(PropertyRef::Number(17.));
-assert_eq!(scan.evaluate_parts(parts)[0].as_f64(), Some(6.));
 ```
-
-For a compact tile row, borrow the same `Properties` passed to `FilterGroup::evaluate_many`
-and supply its geometry type and optional ID with `FeatureParts::new(..)`,
-`with_geometry_type` and `with_id`. A string ID can borrow a `&str` via
-`PropertyRef::from(name)`. Use
-`scan.evaluate_parts_with_state(parts, &state)` for per-feature state.
-Use the same input with `EvalContext::with_feature_parts` or
-`set_feature_parts` for individual expressions and properties. Switching
-inputs clears feature state. Attach it after selecting the new row.
-Coordinates still require a full `Feature`.
 
 Output order follows the request, including duplicate keys. Consume the returned
 slice before the next call. Keep one scan per worker. It shares identical scalar
@@ -1046,7 +1031,9 @@ assert!(editor.layers()[0].paint_properties().declared(Paint::LineWidth).is_none
 assert_eq!(editor.layers()[0].paint(Paint::LineWidth).evaluate(&ctx).as_f64(), Some(1.));
 
 let moved = editor.move_layer("labels", Some("roads"))?;
-assert_eq!(moved.previous_indices, [1, 0]);
+assert!(moved.order_changed());
+assert_eq!(moved.previous_index(0), Some(1));
+assert_eq!(moved.previous_index(1), Some(0));
 assert_eq!(editor.layer_index("labels"), Some(0));
 assert!(moved.edited.is_empty());
 
@@ -1089,13 +1076,7 @@ changes returns empty lists.
 | `affected` | Edited layers and peers whose layout or zoom group may have changed. A paint-only edit adds no peers on its own. |
 | `filter_edited`, `layout_edited`, `paint_edited`, `zoom_edited` | Layers with changes to that part of the final revision. |
 
-These lists use final drawing order. Move a layer before an anchor ID or pass
-`None` to move it to the top. A move can change group leaders without
-recompiling any layers. For each valid final index `i`, use
-`changes.previous_index(i)` to locate the layer's previous resources.
-`previous_indices` is empty when the final order is unchanged. A layout
-group's first index can move even when the group's contents stay the same.
-Keep its cache identity separate from that index.
+These lists use final drawing order. Move a layer before an anchor ID or pass `None` to move it to the top. A move can change group leaders without recompiling any layers. Use `changes.order_changed()` to detect a change to layer identities or their order, including removal of the last layer. For each valid final index `i`, `changes.previous_index(i)` locates the previous resources. A layout group's first index can move even when its contents stay the same. Keep its cache identity separate from that index.
 
 Insert a complete declaration before an existing ID or pass `None` to append it. Stage the source in the host and use `LayerEdit::add_source` to register just its type and line metrics flag. The edit borrows the ID only. It returns `None` for unsupported source types. Publish the staged source after the batch succeeds. The editor checks the final set of sources even when the layer appears first. A source cannot be removed while a layer uses it. For new inherited layers or changes to existing source options use a retained `StyleCompiler`.
 
@@ -1116,12 +1097,15 @@ let mounted = editor.apply_edits([
 assert_eq!(mounted.inserted, [0]);
 assert_eq!(mounted.previous_index(0), None);
 let unmounted = editor.apply_edits([
-    LayerEdit::RemoveSource { id: "tool" },
+    LayerEdit::remove_source("tool"),
     LayerEdit::remove_layer("dot"),
 ])?;
+assert!(unmounted.order_changed());
 assert_eq!(unmounted.removed, [0]);
 # Ok::<(), ml_style_vm::Errors<ml_style_vm::style::Diagnostic>>(())
 ```
+
+When migrating from a development snapshot, replace `AddGeoJsonSource` with `LayerEdit::add_source(id, &source)`. The edit stores `source::SourceMetadata`, with `line_metrics` only on GeoJSON. Replace `RemoveGeoJsonSource` with `LayerEdit::remove_source(id)`. Removal accepts any source type. If an operation must target GeoJSON, check its type in the host before staging removal.
 
 `removed` uses previous positions and `inserted` uses final positions.
 A removed and re-added name appears in both lists and has no predecessor.
@@ -1265,10 +1249,13 @@ name and JSON metadata. Use `center()`, `center_altitude()`, `zoom()`,
 `None` when the style omits that setting.
 
 `transition()` returns `None` for an absent section. An empty transition
-object gives a 300 ms duration and a 0 ms delay. `font_faces()` lists
-families in document order. A URL string becomes one face with an empty
-Unicode range list. Use `Style::into_parts()` to take ownership of these
-fields.
+object gives a 300 ms duration and a 0 ms delay. Per-property paint overrides
+such as `fill-color-transition` are exposed via `Layer::paint_transition` and
+`Layer::paint_transitions`, returning a `PaintTransition` whose omitted fields
+resolve against the style's root transition via `PaintTransition::resolve`.
+`font_faces()` lists families in document order. A URL string becomes one face
+with an empty Unicode range list. Use `Style::into_parts()` to take ownership of
+these fields.
 
 ## Cache compiled styles and expressions
 
