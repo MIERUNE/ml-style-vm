@@ -152,7 +152,7 @@ mod wasm {
                     out.ids.push(ids.len() as u32);
                     out.ids.extend(ids.iter().map(|&x| x as u32));
                     if fixed.output_count() > 0 {
-                        values.extend_from_slice(fixed.scan(ctx.environment()).evaluate(None));
+                        values.extend_from_slice(fixed.scan(ctx.environment()).evaluate(None).unwrap());
                     }
                     for (plan, env) in [(dynamic, ctx.environment()), (next, upper.environment())] {
                         if plan.output_count() == 0 || ids.is_empty() {

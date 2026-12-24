@@ -17,6 +17,11 @@ export function prepare(root: string, dir: string) {
     for (const subdir of ['cli', 'examples']) {
         if (existsSync(join(root, subdir))) symlinkSync(join(root, subdir), join(dir, subdir), 'dir');
     }
+    // Wasm worker benchmarks count allocations using a shared test helper.
+    if (existsSync(join(headRoot, 'tests/support'))) {
+        mkdirSync(join(dir, 'tests'));
+        symlinkSync(join(headRoot, 'tests/support'), join(dir, 'tests/support'), 'dir');
+    }
     // The head benchmarks import ml_style_vm even when the base package predates the rename.
     // Before the scan API migration, the equivalent workloads used EvalCtx and Document.
     const legacy = root !== headRoot && /\bEvalCtx\b/.test(readFileSync(join(root, 'src/lib.rs'), 'utf8'));
@@ -33,7 +38,11 @@ export function prepare(root: string, dir: string) {
         // Adapt only the API spellings in a private copy of the head workloads.
         cpSync(join(headRoot, 'benches'), benches, {recursive: true});
         // The coordinate-owning benchmark measures the same fixtures with the old API.
-        if (oldSpatial) copyFileSync(spatial, join(benches, 'spatial.rs'));
+        if (oldSpatial) {
+            copyFileSync(spatial, join(benches, 'spatial.rs'));
+            const worker = join(benches, 'worker_vertices.rs');
+            writeFileSync(worker, readFileSync(worker, 'utf8').replace('scan.write(rows,', 'scan.write(None, rows,'));
+        }
         // Filter and property evaluations returned bare values before spatial preflight.
         if (infallible) for (const name of ['styles', 'tiles', 'line_paint', 'boundary', 'renderer', 'zoom']) {
             const file = join(benches, name + '.rs');
