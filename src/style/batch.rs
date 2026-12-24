@@ -22,7 +22,7 @@ pub enum ScanError {
 impl core::fmt::Display for ScanError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str(match self {
-            Self::FeatureStateRequired => "feature state required, supply state for this row",
+            Self::FeatureStateRequired => "feature state required, pass it to evaluate_with_state or evaluate_spatial",
             Self::MissingEvaluator => "spatial evaluation requires a host",
         })
     }
