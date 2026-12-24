@@ -1,0 +1,110 @@
+--- a/src/filter_profile.rs
++++ b/src/filter_profile.rs
+@@ -5,6 +5,12 @@
+
+ #[derive(Debug, Default)]
+ pub struct Profile {
++    pub absent_key: usize,
++    pub absent_value: usize,
++    pub absent_pair_only: usize,
++    pub dead_fused_slots: usize,
++    pub dead_batches: usize,
++    pub dead_instructions: usize,
+     pub matcher_inputs: usize,
+     pub matcher_plans: usize,
+     pub constraint_analyses: usize,
+@@ -58,3 +64,42 @@
+     p.vm_bails = p.vm_calls - returns("Return") - returns("ReturnMask");
+     p
+ }
++
++// Offline upper bound for a single MVT layer at an exact filter zoom.
++// Inspect tags only to measure what a key-specific index might add.
++pub(crate) fn dictionary_rejects(f: &crate::Expression, props: &crate::Properties, zoom: f64) -> bool {
++    let crate::Properties::Tags(tags) = props else { return false };
++    if f.dependencies().intersects(crate::Dependencies::HOST_CALLBACKS) {
++        return false;
++    }
++    let table = tags.table();
++    let bounds = f.filter_constraints(zoom..zoom.next_up());
++    let mut absent_value = false;
++    let mut absent_pair = false;
++    for (key, values) in bounds.finite_properties() {
++        if values.iter().any(|v| matches!(v, crate::Value::Null)) {
++            continue;
++        }
++        if !table.keys().any(|k| k == key) {
++            update(|p| p.absent_key += 1);
++            return true;
++        }
++        let allowed = |v: crate::PropertyRef| values.iter().any(|a| v.strict_eq(a));
++        if !table.values().any(allowed) {
++            absent_value = true;
++        } else if !absent_value && !absent_pair {
++            absent_pair = !table
++                .tags
++                .chunks_exact(2)
++                .any(|pair| table.key(pair[0]) == Some(key) && table.value(pair[1]).is_some_and(allowed));
++        }
++    }
++    update(|p| {
++        if absent_value {
++            p.absent_value += 1;
++        } else if absent_pair {
++            p.absent_pair_only += 1;
++        }
++    });
++    absent_value
++}
+--- a/src/compiler/fused/plan.rs
++++ b/src/compiler/fused/plan.rs
+@@ -507,12 +507,25 @@
+     ) -> usize {
+         #[cfg(feature = "internal-filter-profile")]
+         crate::filter_profile::update(|p| p.candidates += self.indices.len());
++        #[cfg(feature = "internal-filter-profile")]
++        let dead: Vec<_> = self
++            .indices
++            .iter()
++            .map(|&i| {
++                let zoom = ctx.environment.filter_zoom.unwrap_or(ctx.environment.globals.zoom);
++                crate::filter_profile::dictionary_rejects(&filters[i], properties, zoom)
++            })
++            .collect();
+         let mut individual = self.indices.len();
+         let mut next = 0;
+         for (range, batch) in &self.batches {
+             // Only filters unique to this group can enter a batch. Its first
+             // filter therefore identifies the batch across the whole plan.
+             let local = cache.as_deref_mut().map(|c| ScanCache::slot(&mut c.batches, self.indices[range.start]));
++            #[cfg(feature = "internal-filter-profile")]
++            let mut before = 0;
++            #[cfg(feature = "internal-filter-profile")]
++            crate::filter_profile::update(|p| before = p.instructions);
+             let mask = batch.run(
+                 ctx.environment.globals.zoom,
+                 ctx.geometry_type().map(GeometryType::as_str),
+@@ -535,6 +548,12 @@
+             crate::filter_profile::update(|p| {
+                 p.fused += range.len();
+                 p.batches += 1;
++                let skipped = dead[range.clone()].iter().filter(|&&d| d).count();
++                p.dead_fused_slots += skipped;
++                if skipped == range.len() {
++                    p.dead_batches += 1;
++                    p.dead_instructions += p.instructions - before;
++                }
+             });
+             individual -= range.len();
+             next = range.end;
+@@ -545,6 +564,10 @@
+                 Value::Bool(true)
+             );
+         }
++        #[cfg(feature = "internal-filter-profile")]
++        for (&i, rejected) in self.indices.iter().zip(dead) {
++            assert!(!rejected || !out[i]);
++        }
+         if let Some((sub_key, sub_groups)) = self.sub.as_deref()
+             && let Some(value) = properties.get(sub_key).unwrap_or(crate::PropertyRef::Null).equality_key()
+             && let Some(sub_group) = sub_groups.get(&value)

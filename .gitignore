@@ -1,1 +1,6 @@
 /target/
+
+# Keep local renderer reports private while tracking the VM integration records.
+!/docs/render/
+/docs/render/*
+!/docs/render/integration/

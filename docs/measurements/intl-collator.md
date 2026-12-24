@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Optional ICU4X collation"
+status: stable
+---
+
 # Optional ICU4X collation
 
 Compressed sizes of the release `styles` benchmark for wasm32 on macOS

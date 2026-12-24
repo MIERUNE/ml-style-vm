@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Cold filter binding, 2026-12-22"
+status: stable
+---
+
 # Cold filter binding, 2026-12-22
 
 Americana's z14 transportation filters contain 205 occurrences of a

@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Retained per-layer matches, 2026-12-22"
+status: stable
+---
+
 # Retained per-layer matches, 2026-12-22
 
 This compares three ways to collect matching feature indices per layer for

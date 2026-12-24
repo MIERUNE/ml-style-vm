@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Updating one point in an inline GeoJSON source"
+status: stable
+---
+
 # Updating one point in an inline GeoJSON source
 
 The [native example](https://github.com/MIERUNE/ml2drender/blob/b8b9f02dd619a5f69e3ce8ae1738e495489f1db0/crates/core/examples/geojson_updates.rs) moves one

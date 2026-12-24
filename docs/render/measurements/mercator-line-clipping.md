@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Skipping offscreen Mercator lines"
+status: stable
+---
+
 # Skipping offscreen Mercator lines
 
 `draw_feature` already checks the screen vertices of some projected line

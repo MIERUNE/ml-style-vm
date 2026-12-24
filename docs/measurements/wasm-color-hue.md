@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Wasm color interpolation"
+status: stable
+---
+
 # Wasm color interpolation
 
 On Wasm with `simd128`, HCL and OKLCH evaluate the sine and cosine of

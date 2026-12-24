@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "`FilterBatch::build` pre-factor `MAX_OPS` budget and binary-split thrashing, 2026-12-20"
+status: stable
+---
+
 # `FilterBatch::build` pre-factor `MAX_OPS` budget and binary-split thrashing, 2026-12-20
 
 macOS arm64, Rust 1.100 (`bench` release profile), based on `c16d560`. Measured

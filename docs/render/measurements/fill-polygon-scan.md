@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Polygon scans for opaque fills"
+status: stable
+---
+
 # Polygon scans for opaque fills
 
 Compared with ml2drender 6f4ea91 on macOS arm64 (Apple M4 Pro) under a load

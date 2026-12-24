@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Stationary symbol fades"
+status: stable
+---
+
 # Stationary symbol fades
 
 Compared with ml2drender 6f4ea91 on macOS arm64 using Node 26.13.0.

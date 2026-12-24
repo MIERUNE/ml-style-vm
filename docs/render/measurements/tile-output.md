@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Reserving output for a grid of cached tiles"
+status: stable
+---
+
 # Reserving output for a grid of cached tiles
 
 Bright reached 289 Wasm pages in a sequence of 340 tiles on `3e3411f`.

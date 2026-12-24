@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Host-provided glyphs"
+status: stable
+---
+
 # Host-provided glyphs
 
 The optional `font-faces` build accepts a host's precomputed SDF bitmaps.

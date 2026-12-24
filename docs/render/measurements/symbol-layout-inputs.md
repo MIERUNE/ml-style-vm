@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Sharing layout inputs during symbol bucket construction"
+status: stable
+---
+
 # Sharing layout inputs during symbol bucket construction
 
 Compared with b61990f, including #92 and #94, on macOS arm64, Rust 1.100.1

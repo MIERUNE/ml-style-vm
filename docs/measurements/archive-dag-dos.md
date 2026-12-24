@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Archive DAG-expansion DoS measurement, 2026-12-20"
+status: stable
+---
+
 # Archive DAG-expansion DoS measurement, 2026-12-20
 
 Measured on macOS arm64, Rust 1.100.1 (release), `ml-style-vm` at `6a1eeeb` (`features = ["archive"]`). Quantifies the DAG-sharing gap noted in [archive-and-dos-hardening.md](../issues/archive-and-dos-hardening.md) (`src/archive/codec.rs:171-218`), where `Reader::index` bounds transitive DAG **height** (`DEPTH = 192`) and record allocation **budget** (`LIMIT = 64 MiB`), but not cumulative **expanded node count**.

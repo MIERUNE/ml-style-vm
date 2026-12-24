@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Decoding SDF glyph ranges"
+status: stable
+---
+
 # Decoding SDF glyph ranges
 
 Local comparison against 2e3bf42 on macOS arm64, Rust 1.100.1 and Node

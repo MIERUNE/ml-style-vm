@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Scalar color evaluation"
+status: stable
+---
+
 # Scalar color evaluation
 
 Measured on macOS arm64 with Rust 1.100.1, based on 3ac914f (#64).

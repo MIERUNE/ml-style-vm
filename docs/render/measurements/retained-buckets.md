@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Memory retained by symbol and fill buckets"
+status: stable
+---
+
 # Memory retained by symbol and fill buckets
 
 A glyph quad can recover its full texture rectangle and SDF flag from the

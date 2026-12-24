@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Seeded mutations"
+status: stable
+---
+
 # Seeded mutations
 
 Each mutant in [mutation-check/mutants.py](mutation-check/mutants.py)

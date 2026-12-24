@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Empty line buckets"
+status: stable
+---
+
 # Empty line buckets
 
 `draw_line` used to evaluate translation, paint, dash textures and thin-line

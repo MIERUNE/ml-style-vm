@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Live layer, source and image render tests"
+status: stable
+---
+
 # Live layer, source and image render tests
 
 The runner draws an initial view before replaying edits. It applies each

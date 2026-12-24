@@ -164,6 +164,13 @@ jobs:
           package-manager-cache: false
       - name: Check documentation links and indexes
         run: node --test scripts/docs.test.mjs
+      - name: Check OKF conformance
+        run: |
+          if ! python3 -c 'import yaml' 2>/dev/null; then
+            sudo apt-get update
+            sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y --no-install-recommends python3-yaml
+          fi
+          python3 scripts/check-okf.py
       - name: Install the pinned toolchain
         run: rustup toolchain install "${{ env.RUSTUP_TOOLCHAIN }}" --profile minimal --component clippy,rustfmt --target wasm32-unknown-unknown
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

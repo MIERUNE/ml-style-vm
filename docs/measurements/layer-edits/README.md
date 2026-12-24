@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Compiling a batch of layer edits"
+status: stable
+---
+
 # Compiling a batch of layer edits
 
 Pass the changes for one user action to a single

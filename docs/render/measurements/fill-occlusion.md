@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Skipping redundant fill work"
+status: stable
+---
+
 # Skipping redundant fill work
 
 Compare 27a7fbb and the initial candidate (625c2ce) on macOS arm64, Rust 1.100 and Node

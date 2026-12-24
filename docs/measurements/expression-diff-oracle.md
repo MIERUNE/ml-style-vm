@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Typed expression differential proptest and spec invariants (2026-12-22)"
+status: stable
+---
+
 # Typed expression differential proptest and spec invariants (2026-12-22)
 
 `tests/expression_properties.rs` pairs typed recursive expression generators (`number`, `string`,

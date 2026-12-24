@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Differential expression replay"
+status: stable
+---
+
 # Differential expression replay
 
 On 2026-12-22 we compared 20,000 generated expressions with Style Spec JS

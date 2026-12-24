@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Line drawing, 2026-12-23"
+status: stable
+---
+
 # Line drawing, 2026-12-23
 
 Compared the renderer before and after the changes in `render/line.rs`.

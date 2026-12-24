@@ -29,8 +29,8 @@ five roads from the [illustrated walkthrough](how-it-works.md) to
 - To investigate performance, [inspect execution paths](benchmarks.md#inspect-a-styles-execution-paths),
   [run benchmarks](benchmarks.md) or [interpret PR results](benchmarks.md#pull-request-comparisons).
   The [measurement index](measurements/README.md) lists experiments and reproduction steps.
-- For renderer benchmarks, image comparisons and the interactive map API, see the
-  [ml2drender reports and tools](render/INDEX.md).
+- See [renderer integration](render/integration/README.md) for VM benchmarks and GL JS worker comparisons. The [ml2drender reports](render/INDEX.md) cover rendering, image comparisons and the interactive map API.
+- The [OKF bundle index](index.md) lists design decisions, issues and measurements.
 - [Releasing](releasing.md) covers the first publication and subsequent releases.
 
 ## Understand the design
@@ -39,8 +39,10 @@ five roads from the [illustrated walkthrough](how-it-works.md) to
 | --- | --- | --- |
 | [0001 · Bytecode VM](adr/0001-bytecode-vm.md) | Accepted | Native and WebAssembly builds share an evaluator. |
 | [0002 · Declarative map updates](adr/0002-reactive-state-and-control-api.md) | Proposed | Incremental updates should agree with a fresh compile. |
-| [0003 · Rendering quality](adr/0003-gl-js-compatible-defaults-and-quality-options.md) | Accepted | ml2drender follows GL JS defaults and offers opt-in quality settings. |
+| [0003 · Rendering quality](render/integration/0003-gl-js-compatible-defaults-and-quality-options.md) | Accepted | ml2drender follows GL JS defaults and offers opt-in quality settings. |
 | [0004 · Structural edits](adr/0004-structural-layer-edits.md) | Proposed | Apply layer changes, simple GeoJSON source declarations and state defaults in one batch. |
+| [0005 · Open Knowledge Format](adr/0005-open-knowledge-format.md) | Accepted | Use OKF v0.3 YAML frontmatter on ADRs, issues and measurements. |
+| [0006 · Backend-independent evaluation](adr/0006-backend-independent-evaluation.md) | Proposed | Review VM APIs for rendering, tileset queries and GIS editing. Use GL JS as a design check. |
 
 The [issue index](issues/README.md) tracks open questions and the evidence
 behind them. For structural changes today, use a retained

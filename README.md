@@ -23,7 +23,7 @@ We benchmarked layer filters and selected properties on [129 zoom-14 tiles](docs
 | [Positron](https://github.com/openmaptiles/positron-gl-style) | 38.8 ms | 6.9 ms | 5.7× |
 | [Americana](https://github.com/osm-americana/openstreetmap-americana) | 1,550.3 ms | 51.7 ms | 29.9× |
 
-Median times cover all 129 tiles in Node.js (macOS arm64), excluding decoding and rendering. Most of the speedup came from filtering. In these runs, GL JS evaluated properties faster for Positron and Liberty. [Breakdown and methodology](docs/measurements/renderer.md#openmaptiles-traversal).
+Median times cover all 129 tiles in Node.js (macOS arm64), excluding decoding and rendering. Most of the speedup came from filtering. In these runs, GL JS evaluated properties faster for Positron and Liberty. [Breakdown and methodology](docs/render/integration/renderer.md#openmaptiles-traversal).
 
 ## Example
 

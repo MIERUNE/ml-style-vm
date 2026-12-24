@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Stricter GL JS corpus differential (2026-12-22)"
+status: stable
+---
+
 # Stricter GL JS corpus differential (2026-12-22)
 
 `tests/upstream_corpus.rs` compares ml-style-vm with `@maplibre/maplibre-gl-style-spec` on the

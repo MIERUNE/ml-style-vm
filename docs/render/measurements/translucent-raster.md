@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Translucent raster shading and RGBA output"
+status: stable
+---
+
 # Translucent raster shading and RGBA output
 
 Compare 305ae43 with this change on macOS arm64, Rust 1.100.1 and

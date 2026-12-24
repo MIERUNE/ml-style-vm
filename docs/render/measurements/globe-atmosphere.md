@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Globe atmosphere at zero pitch"
+status: stable
+---
+
 # Globe atmosphere at zero pitch
 
 Styles with a globe or vertical-perspective camera can request a scattering

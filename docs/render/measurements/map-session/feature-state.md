@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Feature state transfers in MapSession"
+status: stable
+---
+
 # Feature state transfers in MapSession
 
 A map can have thousands of selected features while only one changes at

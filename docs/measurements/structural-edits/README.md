@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Structural revisions through a retained StyleCompiler"
+status: stable
+---
+
 # Structural revisions through a retained StyleCompiler
 
 Measured on 2026-12-22 at `93979e8` on macOS arm64, Rust 1.100.1, release

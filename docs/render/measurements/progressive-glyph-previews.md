@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Progressive glyph previews in a Chrome worker"
+status: stable
+---
+
 # Progressive glyph previews in a Chrome worker
 
 [Glyph discovery](glyph-preview.md) avoids rescanning completed buckets after

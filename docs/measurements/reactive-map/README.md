@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Reactive map updates over Wasm"
+status: stable
+---
+
 # Reactive map updates over Wasm
 
 Measured on 2026-12-22 with [ml2drender `bd5e4e1`](https://github.com/MIERUNE/ml2drender/tree/bd5e4e1b2ae04b1a0b1684ed866dd90cefec3201)

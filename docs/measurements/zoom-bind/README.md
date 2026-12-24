@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Filter zoom intervals and MVT dictionary reuse, 2026-12-20"
+status: stable
+---
+
 # Filter zoom intervals and MVT dictionary reuse, 2026-12-20
 
 Native arm64, macOS, Rust 1.100.1 release. [Nanoseconds per operation](results.csv)
@@ -65,11 +71,7 @@ depends on how many scans touch each table. No Wasm timings were taken.
 
 ## Reproduction
 
-Use the [renderer benchmark assets](../renderer.md#reproduction) for
-Liberty and Americana. The style files are liberty.json and americana.json. Set ASSETS and TILES to absolute paths.
-Use two disposable copies of the VM before and after the change, with
-the same toolchain and dependencies. Set OLD and NEW to those paths. OLD is 3976a15 and NEW is 4007ff0.
-From this checkout run the following with Bash.
+Use the [renderer benchmark assets](../../render/integration/renderer.md#reproduction) for Liberty and Americana. The style files are liberty.json and americana.json. Set ASSETS and TILES to absolute paths. Use two disposable copies of the VM before and after the change, with the same toolchain and dependencies. Set OLD and NEW to those paths. OLD is 3976a15 and NEW is 4007ff0. From this checkout run the following with Bash.
 
 ```bash
 set -euo pipefail

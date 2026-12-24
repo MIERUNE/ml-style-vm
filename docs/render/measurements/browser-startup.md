@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Browser demo startup in Web Mercator"
+status: stable
+---
+
 # Browser demo startup in Web Mercator
 
 Deferring proj4 and the GL worker projection handler reduced the JavaScript

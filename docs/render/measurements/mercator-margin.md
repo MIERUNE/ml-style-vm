@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Output-sized Mercator framebuffers"
+status: stable
+---
+
 # Output-sized Mercator framebuffers
 
 The renderer keeps the source and label placement margin. For Mercator

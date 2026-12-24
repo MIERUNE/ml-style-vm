@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "MapSession verification"
+status: stable
+---
+
 # MapSession verification
 
 Tested on macOS arm64 with Node.js 26.13.0 and Rust 1.100.1, 2026-12-22.

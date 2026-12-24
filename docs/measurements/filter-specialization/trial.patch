@@ -1,0 +1,272 @@
+diff --git a/src/compiler/fused/plan.rs b/src/compiler/fused/plan.rs
+index e7925a2..15d2953 100644
+--- a/src/compiler/fused/plan.rs
++++ b/src/compiler/fused/plan.rs
+@@ -398,7 +398,7 @@ impl Interval {
+
+         let mut common: Vec<_> = bounds.iter().map(|c| !c.is_impossible()).collect();
+         if let Some((key, mut groups)) = dispatch(&bounds, filters) {
+-            for g in groups.values_mut() {
++            for (value, g) in &mut groups {
+                 for &i in &g.indices {
+                     common[i] = false;
+                 }
+@@ -408,11 +408,11 @@ impl Interval {
+                     && let Some((sub_key, mut sub_groups)) = dispatch_subset(&g.indices, &bounds, filters, Some(&key))
+                 {
+                     let mut moved = vec![false; filters.len()];
+-                    for sg in sub_groups.values_mut() {
++                    for (sub_value, sg) in &mut sub_groups {
+                         for &i in &sg.indices {
+                             moved[i] = true;
+                         }
+-                        sg.compile(filters, zoom, &|i| {
++                        sg.compile(filters, zoom, &[(&key, value), (&sub_key, sub_value)], &|i| {
+                             matches!(bounds[i].property_values(&key), Some([_]))
+                                 && matches!(bounds[i].property_values(&sub_key), Some([_]))
+                         });
+@@ -423,12 +423,12 @@ impl Interval {
+                 }
+                 // Compile each filter at most once. Shared candidates keep
+                 // their original expressions and run only for matching values.
+-                g.compile(filters, zoom, &|i| matches!(bounds[i].property_values(&key), Some([_])));
++                g.compile(filters, zoom, &[(&key, value)], &|i| matches!(bounds[i].property_values(&key), Some([_])));
+             }
+             plan.dispatch = Some((key, groups.into_iter().map(|(k, g)| (k, Arc::new(g))).collect()));
+         }
+         plan.common.indices.extend((0..filters.len()).filter(|&i| common[i]));
+-        plan.common.compile(filters, zoom, &|_| true);
++        plan.common.compile(filters, zoom, &[], &|_| true);
+         plan
+     }
+
+@@ -467,7 +467,13 @@ impl Interval {
+
+ impl Group {
+     #[cfg_attr(target_arch = "wasm32", inline(never))]
+-    fn compile(&mut self, filters: &[Arc<Expression>], zoom: f64, unique: &dyn Fn(usize) -> bool) {
++    fn compile(
++        &mut self,
++        filters: &[Arc<Expression>],
++        zoom: f64,
++        known: &[(&str, &EqualityKey)],
++        unique: &dyn Fn(usize) -> bool,
++    ) {
+         let eligible = |i: &usize| {
+             unique(*i)
+                 && !filters[*i].dependencies().intersects(Dependencies::HOST_CALLBACKS)
+@@ -494,7 +500,7 @@ impl Group {
+             candidates.sort_by_cached_key(|&i| filters[i].filter_inputs().map(|inputs| inputs.properties));
+         }
+         let selected: Vec<_> = candidates.iter().map(|&i| filters[i].as_ref()).collect();
+-        self.batches = FilterBatch::compile_batches(&selected, Some(zoom));
++        self.batches = FilterBatch::compile_batches(&selected, Some(zoom), known);
+     }
+
+     fn run(
+diff --git a/src/compiler/fused.rs b/src/compiler/fused.rs
+index d404f40..eaf1304 100644
+--- a/src/compiler/fused.rs
++++ b/src/compiler/fused.rs
+@@ -213,24 +213,29 @@ impl FilterBatch {
+     /// Return disjoint ranges into the input slice. Evaluate uncovered filters individually.
+     #[cfg(any(test, feature = "internal-testing"))]
+     pub fn compile(filters: &[&Expression]) -> Vec<(core::ops::Range<usize>, Self)> {
+-        Self::compile_batches(filters, None)
++        Self::compile_batches(filters, None, &[])
+     }
+
+-    fn compile_batches(filters: &[&Expression], zoom: Option<f64>) -> Vec<(core::ops::Range<usize>, Self)> {
++    fn compile_batches(
++        filters: &[&Expression],
++        zoom: Option<f64>,
++        known: &[(&str, &crate::analysis::EqualityKey)],
++    ) -> Vec<(core::ops::Range<usize>, Self)> {
+         fn split(
+             filters: &[&Expression],
+             start: usize,
+             zoom: Option<f64>,
++            known: &[(&str, &crate::analysis::EqualityKey)],
+             out: &mut Vec<(core::ops::Range<usize>, FilterBatch)>,
+         ) {
+             let min_split = if zoom.is_some() { 1 } else { 2 };
+-            if let Some(batch) = FilterBatch::build(filters, zoom) {
++            if let Some(batch) = FilterBatch::build_known(filters, zoom, known) {
+                 out.push((start..start + filters.len(), batch));
+             } else if filters.len() > min_split {
+                 // A shared frame or program can exceed the budget even if each predicate fits.
+                 let (left, right) = filters.split_at(filters.len() / 2);
+-                split(left, start, zoom, out);
+-                split(right, start + left.len(), zoom, out);
++                split(left, start, zoom, known, out);
++                split(right, start + left.len(), zoom, known, out);
+             }
+         }
+
+@@ -244,7 +249,7 @@ impl FilterBatch {
+                 continue;
+             }
+             let end = (pos + MAX_FILTERS).min(filters.len());
+-            let (arena, inputs, terms, rebuild_prefix) = Self::lower_prefix(&filters[pos..end], zoom, eligible);
++            let (arena, inputs, terms, rebuild_prefix) = Self::lower_prefix(&filters[pos..end], zoom, eligible, known);
+             let count = terms.len();
+             if count == 0
+                 || (count == 1 && (zoom.is_none() || !filters[pos].dependencies().contains(crate::Dependencies::ZOOM)))
+@@ -253,14 +258,14 @@ impl FilterBatch {
+                 continue;
+             }
+             if rebuild_prefix {
+-                split(&filters[pos..pos + count], pos, zoom, &mut out);
++                split(&filters[pos..pos + count], pos, zoom, known, &mut out);
+             } else if let Some(batch) = Self::finish(arena, inputs, terms) {
+                 out.push((pos..pos + count, batch));
+             } else if count > min_split {
+                 let slice = &filters[pos..pos + count];
+                 let (left, right) = slice.split_at(slice.len() / 2);
+-                split(left, pos, zoom, &mut out);
+-                split(right, pos + left.len(), zoom, &mut out);
++                split(left, pos, zoom, known, &mut out);
++                split(right, pos + left.len(), zoom, known, &mut out);
+             }
+             pos += count;
+         }
+@@ -283,6 +288,7 @@ impl FilterBatch {
+         filters: &[&Expression],
+         zoom: Option<f64>,
+         eligible: fn(&Expression) -> bool,
++        known: &[(&str, &crate::analysis::EqualityKey)],
+     ) -> (Arena, InputLayout, Vec<(NodeId, u32)>, bool) {
+         let arena = Arena::default();
+         let mut inputs = InputLayout::default();
+@@ -307,6 +313,7 @@ impl FilterBatch {
+                 state: e.global_state.as_ref(),
+                 on_error: Some(false),
+                 filter_zoom: zoom,
++                known,
+                 zoom: None,
+                 conditional: false,
+             }
+@@ -339,7 +346,15 @@ impl FilterBatch {
+         })
+     }
+
++    #[cfg(test)]
+     fn build(filters: &[&Expression], zoom: Option<f64>) -> Option<Self> {
++        Self::build_known(filters, zoom, &[])
++    }
++    fn build_known(
++        filters: &[&Expression],
++        zoom: Option<f64>,
++        known: &[(&str, &crate::analysis::EqualityKey)],
++    ) -> Option<Self> {
+         let eligible = if zoom.is_some() { Self::can_specialize } else { Self::supports };
+         if filters.is_empty() || filters.len() > MAX_FILTERS {
+             return None;
+@@ -350,7 +365,7 @@ impl FilterBatch {
+         {
+             return None;
+         }
+-        let (arena, inputs, terms, _) = Self::lower_prefix(filters, zoom, eligible);
++        let (arena, inputs, terms, _) = Self::lower_prefix(filters, zoom, eligible, known);
+         if terms.len() != filters.len() {
+             return None;
+         }
+@@ -442,7 +457,7 @@ mod tests {
+             "combined pair must exceed MAX_OPS to exercise the count == 2 split"
+         );
+
+-        let batches = FilterBatch::compile_batches(&[&f0, &f1], Some(10.0));
++        let batches = FilterBatch::compile_batches(&[&f0, &f1], Some(10.0), &[]);
+         assert_eq!(batches.len(), 2);
+         assert_eq!(batches[0].0, 0..1);
+         assert_eq!(batches[1].0, 1..2);
+diff --git a/src/compiler/lower/compound.rs b/src/compiler/lower/compound.rs
+index 01e6716..e10e5fc 100644
+--- a/src/compiler/lower/compound.rs
++++ b/src/compiler/lower/compound.rs
+@@ -119,8 +119,8 @@ impl Lowering<'_> {
+             }
+             ("filter-==" | "filter-type-==", Boolean) => {
+                 let field = if name == "filter-==" { prop(&args[0])? } else { InputField::Geometry };
+-                let i = self.inputs.field(field)?;
+-                self.equal_value(self.arena.tag(i), self.arena.data(i), literal(args.last()?)?)?
++                let (ty, x) = self.read(InputSource::Field(field))?;
++                self.equal_value(ty, x, literal(args.last()?)?)?
+             }
+             ("filter-in-small" | "filter-in-large" | "filter-type-in", Boolean) => {
+                 let i =
+diff --git a/src/compiler/lower.rs b/src/compiler/lower.rs
+index 3c393a5..c45050d 100644
+--- a/src/compiler/lower.rs
++++ b/src/compiler/lower.rs
+@@ -67,6 +67,7 @@ pub(super) struct Lowering<'a> {
+     pub(super) on_error: Option<bool>,
+     // Direct zoom steps can be specialized over an entire interval.
+     pub(super) filter_zoom: Option<f64>,
++    pub(super) known: &'a [(&'a str, &'a crate::analysis::EqualityKey)],
+     // Only set for programs guarded by an exact zoom check.
+     pub(super) zoom: Option<f64>,
+     // True inside any branch that may be skipped at runtime, so eager
+@@ -92,7 +93,18 @@ impl Lowering<'_> {
+     fn read(&mut self, input: InputSource<'_>) -> Option<(NodeId, NodeId)> {
+         let i = match input {
+             InputSource::Id => self.inputs.id()?,
+-            InputSource::Field(field) => self.inputs.field(field)?,
++            InputSource::Field(field) => {
++                if let InputField::Property(key) = &field {
++                    for &(name, value) in self.known {
++                        if name == &**key
++                            && let Some(s) = value.dispatched_string()
++                        {
++                            return Some((self.arena.lit(STR), self.arena.lit(self.inputs.string(s))));
++                        }
++                    }
++                }
++                self.inputs.field(field)?
++            }
+             InputSource::Global(key) => {
+                 if let Some(state) = self.state {
+                     self.inputs.uses_globals = true;
+diff --git a/src/compiler/mod.rs b/src/compiler/mod.rs
+index ad319d0..7b1a771 100644
+--- a/src/compiler/mod.rs
++++ b/src/compiler/mod.rs
+@@ -210,6 +210,7 @@ impl Program {
+             state,
+             on_error: None,
+             filter_zoom: None,
++            known: &[],
+             zoom,
+             conditional: false,
+         };
+diff --git a/src/compiler/zoom.rs b/src/compiler/zoom.rs
+index 9dbee4b..025d785 100644
+--- a/src/compiler/zoom.rs
++++ b/src/compiler/zoom.rs
+@@ -76,6 +76,7 @@ impl Program {
+             state,
+             on_error: None,
+             filter_zoom: None,
++            known: &[],
+             zoom: None,
+             conditional: false,
+         }
+diff --git a/src/expr/feature.rs b/src/expr/feature.rs
+index c1309ec..64f434f 100644
+--- a/src/expr/feature.rs
++++ b/src/expr/feature.rs
+@@ -250,6 +250,14 @@ enum ScalarKey {
+     String(Arc<str>),
+ }
+
++impl EqualityKey {
++    // Dispatch merges absent and null, and both signs of zero.
++    // Only string keys provide the exact input for every use of get.
++    pub(crate) fn dispatched_string(&self) -> Option<&str> {
++        if let ScalarKey::String(value) = &self.0 { Some(value) } else { None }
++    }
++}
++
+ impl<'a> PropertyRef<'a> {
+     /// Build a key for [`Value::strict_eq`] comparisons of null, booleans,
+     /// numbers and strings. Signed zeros share a key. NaN and non-scalar

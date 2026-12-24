@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Browser demo tile size and margin"
+status: stable
+---
+
 # Browser demo tile size and margin
 
 Measured on macOS arm64 with Node 26.13.0 and the WASM build of 8cf10a5.

@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Style-declared OpenType fonts"
+status: stable
+---
+
 # Style-declared OpenType fonts
 
 Measured on macOS arm64 with Rust 1.100.1, Node 26 and GL JS fixtures

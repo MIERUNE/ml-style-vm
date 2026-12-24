@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "Parallel GL JS render tests"
+status: stable
+---
+
 # Parallel GL JS render tests
 
 On a 12-logical-CPU macOS machine, the median elapsed time for the release

@@ -1,3 +1,9 @@
+---
+type: Measurement
+title: "VM diagnostics and two filter experiments, 2026-12-22"
+status: stable
+---
+
 # VM diagnostics and two filter experiments, 2026-12-22
 
 Keep both optimizations experimental. A normalized cache saved many short VM
