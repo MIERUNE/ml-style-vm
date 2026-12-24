@@ -33,6 +33,7 @@ icu_locale = { version = "~2.4", optional = true }
 crc32fast = { version = "1", default-features = false, optional = true }
 foldhash = { version = "0.2", default-features = false }
 zmij = "1"
+serde_core = { version = "1", default-features = false }
 serde_json = { version = "1", default-features = false, features = ["alloc", "preserve_order", "float_roundtrip"] }
 indexmap = { version = "2.2", default-features = false }
 unicode-normalization = { version = "0.1", default-features = false }

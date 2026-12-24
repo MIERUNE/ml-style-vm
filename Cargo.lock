@@ -342,6 +342,7 @@ dependencies = [
  "libm",
  "proptest",
  "prost",
+ "serde_core",
  "serde_json",
  "spin",
  "unicode-normalization",
