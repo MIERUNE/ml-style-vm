@@ -29,6 +29,9 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
 lto = true
 
 [dependencies]
+icu_decimal = { version = "~2.4", optional = true }
+icu_experimental = { version = "~0.7", optional = true }
+fixed_decimal = { version = "0.7", optional = true, default-features = false }
 icu_collator = { version = "~2.4", optional = true }
 icu_locale = { version = "~2.4", optional = true }
 crc32fast = { version = "1", default-features = false, optional = true }
@@ -55,6 +58,8 @@ std = [
     "serde_json/std", "indexmap/std", "unicode-normalization/std", "foldhash/std",
     "crc32fast?/std",
 ]
+intl = ["intl-collator", "intl-number"]
+intl-number = ["dep:icu_decimal", "dep:icu_experimental", "dep:icu_locale", "dep:fixed_decimal"]
 intl-collator = ["dep:icu_collator", "dep:icu_locale"]
 archive = ["dep:crc32fast"]
 

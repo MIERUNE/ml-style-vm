@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- [Localized number labels](docs/usage.md#locale-sensitive-numbers) are available with `intl-number`. Enable `intl` to include locale-sensitive string comparisons too.
 - [Layer edits](docs/usage.md#apply-a-batch-of-layer-edits) report changes through borrowed slices on `LayerChanges`. For example, `changes.inserted()` returns new layer positions in drawing order.
 
 ## [0.1.0](https://github.com/MIERUNE/ml-style-vm/releases/tag/ml-style-vm-v0.1.0) - 2026-12-19

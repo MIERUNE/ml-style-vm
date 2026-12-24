@@ -25,8 +25,7 @@ for reproduction steps.
 
 ## Deferred spec extensions
 
-- [Locale support](intl.md) tracks localized number formatting.
-  [ICU4X collation](../usage.md#locale-sensitive-comparisons) is available with `intl-collator`.
+- [Locale support](intl.md) tracks remaining differences in currency and unit labels. See [number formatting](../usage.md#locale-sensitive-numbers) and [collation](../usage.md#locale-sensitive-comparisons) for the available features.
 
 ## Resolved
 

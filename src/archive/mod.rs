@@ -43,7 +43,7 @@ use schema::SCHEMA;
 pub const ARCHIVE_VERSION: u16 = 27;
 const RELEASE: &str = env!("CARGO_PKG_VERSION");
 
-/// Opaque cache key component for the archive version, schema, math backend and crate release.
+/// Opaque cache key component for the archive version, schema, math and locale backends, and crate release.
 /// Include a digest of the input and compilation options separately. A matching
 /// key does not validate the bytes. Only load archives from trusted sources.
 pub fn format_key() -> String {
@@ -348,14 +348,25 @@ mod tests {
     #[test]
     fn incompatible_collation_backend() {
         let mut archive = sample();
-        archive.schema = schema::for_backend(cfg!(feature = "std"), !cfg!(feature = "intl-collator"));
+        archive.schema =
+            schema::for_backend(cfg!(feature = "std"), !cfg!(feature = "intl-collator"), cfg!(feature = "intl-number"));
+        assert!(matches!(archive.restore(), Err(ArchiveError::Version)));
+    }
+
+    #[test]
+    fn incompatible_number_backend() {
+        let mut archive = sample();
+        archive.schema =
+            schema::for_backend(cfg!(feature = "std"), cfg!(feature = "intl-collator"), !cfg!(feature = "intl-number"));
+        assert!(matches!(Archive::from_bytes(&archive.to_bytes().unwrap()), Err(ArchiveError::Version)));
         assert!(matches!(archive.restore(), Err(ArchiveError::Version)));
     }
 
     #[test]
     fn incompatible_math_backend() {
         let mut archive = sample();
-        archive.schema = schema::for_backend(!cfg!(feature = "std"), cfg!(feature = "intl-collator"));
+        archive.schema =
+            schema::for_backend(!cfg!(feature = "std"), cfg!(feature = "intl-collator"), cfg!(feature = "intl-number"));
         let bytes = archive.to_bytes().unwrap();
         assert!(matches!(Archive::from_bytes(&bytes), Err(ArchiveError::Version)));
         assert!(matches!(archive.restore(), Err(ArchiveError::Version)));

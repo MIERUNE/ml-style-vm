@@ -43,7 +43,9 @@ jobs:
       # Build separately from tests so dev-dependencies cannot enable std.
       - run: cargo build --locked --lib --no-default-features --target thumbv7em-none-eabihf
       - run: cargo build --locked --lib --no-default-features --features archive --target thumbv7em-none-eabihf
+      - run: cargo build --locked --lib --no-default-features --features intl,archive --target thumbv7em-none-eabihf
       - run: cargo test --locked --no-default-features
+      - run: cargo test --locked --no-default-features --features intl-number,archive --test fixed_number
 
   coverage:
     runs-on: ubuntu-24.04
