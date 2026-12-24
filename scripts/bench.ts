@@ -34,7 +34,7 @@ export function prepare(root: string, dir: string) {
     const oldSpatial = root !== headRoot && !legacy && !existsSync(join(root, 'src/spatial.rs')) && existsSync(spatial);
     const infallible = root !== headRoot && !legacy && !/\bScanError\b/.test(readFileSync(join(root, 'src/lib.rs'), 'utf8'));
     if (oldPlan || oldSpatial || infallible) {
-        // Before try_property_plan and FilterStats the same calls returned Option and usize.
+        // Before try_property_plan the same call returned Option.
         // Adapt only the API spellings in a private copy of the head workloads.
         cpSync(join(headRoot, 'benches'), benches, {recursive: true});
         // The coordinate-owning benchmark measures the same fixtures with the old API.
@@ -52,9 +52,7 @@ export function prepare(root: string, dir: string) {
         if (oldPlan) for (const name of ['styles.rs', 'tiles.rs', 'line_paint.rs']) {
             const file = join(benches, name);
             const source = readFileSync(file, 'utf8')
-                .replaceAll('.try_property_plan(', '.prepare_properties(')
-                .replaceAll('.decided_without_evaluation', '')
-                .replaceAll('.copied_rows', '');
+                .replaceAll('.try_property_plan(', '.prepare_properties(');
             writeFileSync(file, source);
         }
     } else {

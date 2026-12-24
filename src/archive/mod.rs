@@ -61,7 +61,7 @@ pub enum ArchiveError {
     Corrupt,
     /// The archive exceeds a size, depth or allocation limit.
     Limit,
-    /// A document has already been added.
+    /// A style has already been added.
     Duplicate,
     /// The program uses a testing backend or unsupported representation.
     Unsupported,
@@ -158,7 +158,7 @@ pub struct Archive {
 #[derive(Default)]
 pub struct ArchiveBuilder {
     writer: Writer,
-    document: bool,
+    has_style: bool,
 }
 
 /// Checked objects in archive ID order. Keep the original order when resolving IDs.
@@ -166,7 +166,7 @@ pub struct ArchiveBuilder {
 #[non_exhaustive]
 pub struct Restored {
     /// Compiled style, when included.
-    pub document: Option<Style>,
+    pub style: Option<Style>,
     /// Property analyses in registration order, indexed by [`ArchiveBuilder::property_keys`].
     pub property_keys: Vec<PropertyKeys>,
     /// Explicit expressions and expressions referenced from the style or plans.
@@ -176,13 +176,13 @@ pub struct Restored {
 }
 
 impl ArchiveBuilder {
-    /// Include the compiled document once.
-    pub fn document(&mut self, doc: &Style) -> Result<()> {
-        if self.document {
+    /// Include the compiled style once.
+    pub fn style(&mut self, style: &Style) -> Result<()> {
+        if self.has_style {
             return Err(ArchiveError::Duplicate);
         }
-        self.writer.intern(Tag::Style, doc)?;
-        self.document = true;
+        self.writer.intern(Tag::Style, style)?;
+        self.has_style = true;
         Ok(())
     }
     /// Store an existing analysis and return its index in [`Restored::property_keys`].
@@ -194,7 +194,7 @@ impl ArchiveBuilder {
     ///     {"id":"roads","type":"line","filter":["has","class"]}
     /// ]}));
     /// let mut builder = ArchiveBuilder::default();
-    /// builder.document(&doc)?;
+    /// builder.style(&doc)?;
     /// let id = builder.property_keys(&PropertyKeys::for_layers(doc.layers()))?;
     /// let restored = builder.finish().restore()?;
     /// assert!(restored.property_keys[id as usize].contains("class"));
@@ -274,10 +274,10 @@ impl Archive {
             match tag {
                 Tag::Style => {
                     let doc = r.get::<Style>()?;
-                    if out.document.is_some() || !doc.valid() {
+                    if out.style.is_some() || !doc.valid() {
                         return Err(Corrupt);
                     }
-                    out.document = Some(doc)
+                    out.style = Some(doc)
                 }
                 Tag::FilterPlan => push!(filter_plans, FilterPlan),
                 Tag::PropertyKeys => push!(property_keys, PropertyKeys),
@@ -300,12 +300,12 @@ impl Style {
     /// Snapshot compiled layers, sources, resources and global state.
     pub fn to_archive(&self) -> Result<Archive> {
         let mut b = ArchiveBuilder::default();
-        b.document(self)?;
+        b.style(self)?;
         Ok(b.finish())
     }
     /// Restore the document in a checked archive.
     pub fn from_archive(a: Archive) -> Result<Self> {
-        a.restore()?.document.ok_or(Corrupt)
+        a.restore()?.style.ok_or(Corrupt)
     }
 }
 impl Expression {
@@ -318,7 +318,7 @@ impl Expression {
     /// Restore a standalone expression snapshot.
     pub fn from_archive(a: Archive) -> Result<Self> {
         let mut out = a.restore()?;
-        if out.expressions.len() != 1 || out.document.is_some() {
+        if out.expressions.len() != 1 || out.style.is_some() {
             return Err(Corrupt);
         }
         Ok(Arc::unwrap_or_clone(out.expressions.pop().ok_or(Corrupt)?))
@@ -374,7 +374,7 @@ mod tests {
             {"id":"a","type":"line","filter":["==",["get","class"],"road"]}
         ]}));
         let mut builder = ArchiveBuilder::default();
-        builder.document(&doc).unwrap();
+        builder.style(&doc).unwrap();
         let keys = PropertyKeys::for_layers(doc.layers());
         assert_eq!(keys, PropertyKeys::Known(["class".into()].into()));
         builder.property_keys(&keys).unwrap();

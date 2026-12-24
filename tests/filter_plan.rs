@@ -13,9 +13,33 @@ fn feature(props: Json) -> Feature {
     Feature::new(Properties::Object(values))
 }
 
-fn verify(plan: &FilterPlan, filters: &[Arc<Expression>], ctx: &mut EvalContext) -> usize {
+// Saved work is visible only with internal-testing. Other builds check the public results.
+fn evaluate(plan: &FilterPlan, ctx: &EvalContext, out: &mut [bool]) -> Option<usize> {
+    #[cfg(feature = "internal-testing")]
+    {
+        let mut public = out.to_vec();
+        plan.evaluate(ctx, &mut public).unwrap();
+        let decided = plan.evaluate_counted(ctx, out).unwrap();
+        assert_eq!(public, out);
+        Some(decided)
+    }
+    #[cfg(not(feature = "internal-testing"))]
+    {
+        plan.evaluate(ctx, out).unwrap();
+        None
+    }
+}
+
+#[track_caller]
+fn assert_decided(decided: Option<usize>, expected: usize) {
+    if let Some(decided) = decided {
+        assert_eq!(decided, expected);
+    }
+}
+
+fn verify(plan: &FilterPlan, filters: &[Arc<Expression>], ctx: &mut EvalContext) -> Option<usize> {
     let mut actual = vec![true; filters.len()];
-    let fast = plan.evaluate(ctx, &mut actual).unwrap().decided_without_evaluation;
+    let fast = evaluate(plan, ctx, &mut actual);
     let expected = filters.iter().map(|f| matches!(f.evaluate(ctx), Value::Bool(true))).collect::<Vec<_>>();
     assert_eq!(actual, expected, "at zoom {} on {:?}", ctx.globals().zoom, ctx.feature());
     fast
@@ -117,7 +141,7 @@ fn selected_steps_compile_even_with_unsupported_inactive_arms() {
     ctx.set_globals(ctx.globals().clone().with_pitch(40.));
     for z in [11., 12., 14f64.next_down(), 14., 15.75, 16f64.next_down(), 16., 17., f64::NAN] {
         ctx.set_zoom(z);
-        assert_eq!(
+        assert_decided(
             verify(&plan, &filters, &mut ctx),
             if !z.is_finite() {
                 0
@@ -125,12 +149,12 @@ fn selected_steps_compile_even_with_unsupported_inactive_arms() {
                 1
             } else {
                 2
-            }
+            },
         );
     }
     ctx.set_feature(None);
     ctx.set_zoom(15.);
-    assert_eq!(verify(&plan, &filters, &mut ctx), 0);
+    assert_decided(verify(&plan, &filters, &mut ctx), 0);
 }
 
 #[test]
@@ -148,6 +172,7 @@ fn dispatch_uses_necessary_conditions_anywhere_and_preserves_order() {
     ];
     let filters = expressions.map(Arc::new);
     let plan = FilterPlan::new(&filters);
+    #[cfg(feature = "internal-testing")]
     assert_eq!(plan.scan(&ml_style_vm::Environment::at_zoom(12.)).dispatch_key(), Some("kind"));
     for props in [
         json!({}),
@@ -162,7 +187,7 @@ fn dispatch_uses_necessary_conditions_anywhere_and_preserves_order() {
     ] {
         let f = feature(props);
         let mut ctx = EvalContext::default().with_feature(&f);
-        assert!(verify(&plan, &filters, &mut ctx) >= 4);
+        assert!(verify(&plan, &filters, &mut ctx).is_none_or(|n| n >= 4));
     }
     // A repeated MVT key uses the last valid value.
     let table = TagTable::new(vec!["kind".into()], vec![Value::Number(0.), Value::from("0")], vec![0, 0, 0, 1, 0, 99]);
@@ -191,6 +216,7 @@ fn runtime_state_guard_failures_and_defaults_stay_local() {
     ];
     let filters = expressions.map(Arc::new);
     let plan = FilterPlan::new(&filters);
+    #[cfg(feature = "internal-testing")]
     assert_eq!(plan.scan(&ml_style_vm::Environment::at_zoom(12.)).dispatch_key(), Some("kind"));
     for props in [json!({"kind":"a","n":1}), json!({"kind":"b","n":"oops","ok":true}), json!({"kind":"c"})] {
         let f = feature(props);
@@ -215,20 +241,24 @@ fn continuous_zoom_and_large_batches() {
         ctx.set_zoom(z);
         let mut scan = plan.scan(&ml_style_vm::Environment::at_zoom(17.).with_filter_zoom(z));
         let mut hits = vec![false; filters.len()];
-        let n = scan.evaluate(&f, &mut hits).unwrap().decided_without_evaluation;
-        assert_eq!(n, verify(&plan, &filters, &mut ctx));
+        scan.evaluate(&f, &mut hits).unwrap();
+        let n = verify(&plan, &filters, &mut ctx);
         assert_eq!(
             hits,
             filters.iter().map(|filter| matches!(filter.evaluate(&ctx), Value::Bool(true))).collect::<Vec<_>>()
         );
+        assert!(n.is_none_or(|n| if z.is_finite() { n > 31 } else { n == 0 }));
+        #[cfg(feature = "internal-testing")]
+        {
+            let mut counted = vec![false; filters.len()];
+            assert_eq!(scan.evaluate_counted(&f, &mut counted).ok(), n);
+            assert_eq!(counted, hits);
+        }
         if z.is_finite() {
             assert_eq!(scan.zoom_range(), f64::NEG_INFINITY..f64::INFINITY);
-            assert!(n > 31);
-        } else {
-            assert_eq!(n, 0);
         }
     }
-    assert_eq!(FilterPlan::new(&[]).evaluate(&ctx, &mut []).unwrap(), Default::default());
+    assert_decided(evaluate(&FilterPlan::new(&[]), &ctx, &mut []), 0);
 }
 
 #[test]
@@ -241,7 +271,7 @@ fn planned_batches_dispatch_step_filters() {
     let plan = FilterPlan::new(&filters);
     let f = feature(json!({"x":1,"kind":2}));
     let mut ctx = EvalContext::default().with_feature(&f);
-    assert_eq!(verify(&plan, &filters, &mut ctx), 6);
+    assert_decided(verify(&plan, &filters, &mut ctx), 6);
 }
 
 #[test]
@@ -277,6 +307,7 @@ fn overlapping_lists_dispatch_once_and_keep_residual_checks() {
     filters.push(Arc::new(filter(json!(["==", ["get", "code"], 70]))));
     filters.push(Arc::new(filter(json!(["has", "other"]))));
     let plan = FilterPlan::new(&filters);
+    #[cfg(feature = "internal-testing")]
     assert_eq!(plan.scan(&ml_style_vm::Environment::at_zoom(12.)).dispatch_key(), Some("code"));
     for code in [json!(70), json!(0), json!(214), json!(500), json!("70"), json!(null), json!([])] {
         for props in [json!({"code":code,"other":true}), json!({"code":code,"ok":false})] {
@@ -377,9 +408,9 @@ fn string_ordering_mirrored_operands_assertions_and_threshold_shifts() {
     for (props, is_string) in samples {
         let f = feature(props);
         let mut ctx = EvalContext::default().with_feature(&f);
-        assert_eq!(verify(&plan, &filters, &mut ctx), filters.len());
+        assert_decided(verify(&plan, &filters, &mut ctx), filters.len());
         let any_compiled = verify(&any_plan, &any_filters, &mut ctx);
-        assert_eq!(any_compiled, if is_string { any_filters.len() } else { 0 });
+        assert_decided(any_compiled, if is_string { any_filters.len() } else { 0 });
         if !is_string {
             assert!(filters[0].try_evaluate(&ctx).is_err());
             assert!(filters[4].try_evaluate(&ctx).is_err());
@@ -421,6 +452,7 @@ fn mixed_zoom_dispatch_uses_the_whole_step_interval() {
         let mut scan = plan.scan(&env);
         if (10.0..11.0).contains(&z) {
             assert_eq!(scan.zoom_range(), 10.0..11.0);
+            #[cfg(feature = "internal-testing")]
             assert_eq!(scan.dispatch_key(), Some("kind"));
         }
         let mut rows = vec![false; features.len() * filters.len()];

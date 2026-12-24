@@ -153,7 +153,8 @@ fn state_is_local_to_one_feature() {
     scan.evaluate_with_state(&f, &state, |_, v| widths.push(v[0].as_f64())).unwrap();
 
     scan.evaluate(&f, |_, v| widths.push(v[0].as_f64())).unwrap();
-    assert_eq!(widths, [Some(7.), Some(2.)]);
+    scan.evaluate_with_state(&f, None, |_, v| widths.push(v[0].as_f64())).unwrap();
+    assert_eq!(widths, [Some(7.), Some(2.), Some(2.)]);
 }
 
 #[test]

@@ -278,13 +278,13 @@ impl LayerScan<'_> {
     }
 
     /// Visit accepted layers with state supplied for this feature only.
-    pub fn evaluate_with_state(
+    pub fn evaluate_with_state<'f>(
         &mut self,
-        feature: &Feature,
-        state: &crate::Object,
+        feature: &'f Feature,
+        state: impl Into<Option<&'f crate::Object>>,
         visit: impl FnMut(usize, &[Value]),
     ) -> Result<(), ScanError> {
-        self.run(feature, Some(state), visit)
+        self.run(feature, state.into(), visit)
     }
 
     fn run(

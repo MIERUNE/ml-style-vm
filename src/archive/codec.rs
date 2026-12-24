@@ -832,7 +832,7 @@ mod tests {
     }
 
     fn finish_writer(writer: Writer) -> Archive {
-        ArchiveBuilder { writer, document: false }.finish()
+        ArchiveBuilder { writer, has_style: false }.finish()
     }
 
     #[test]

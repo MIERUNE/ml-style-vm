@@ -106,6 +106,7 @@ fn editor_uses_only_the_parsed_metadata_and_validates_the_final_batch() {
     }
 }
 
+#[cfg(feature = "internal-testing")]
 #[test]
 fn diff_options_classifies_tiled_geojson_image_and_unsupported_changes() {
     use super::SourceChanges as C;

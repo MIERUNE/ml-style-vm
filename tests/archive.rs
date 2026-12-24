@@ -20,8 +20,8 @@ fn snapshot() -> Archive {
     let doc = style();
     let filters: Vec<_> = doc.layers().iter().map(|l| l.filter().unwrap().clone()).collect();
     let mut b = ArchiveBuilder::default();
-    b.document(&doc).unwrap();
-    assert_eq!(b.document(&doc), Err(ArchiveError::Duplicate));
+    b.style(&doc).unwrap();
+    assert_eq!(b.style(&doc), Err(ArchiveError::Duplicate));
     assert_eq!(b.expression(&filters[0]).unwrap(), 0);
     let distinct = Arc::new((*filters[0]).clone());
     assert_ne!(b.expression(&distinct).unwrap(), 0);
@@ -40,7 +40,7 @@ fn shared_plans() {
     shared::<ArchiveBuilder>();
     shared::<ml_style_vm::archive::Restored>();
     let out = round_trip(snapshot()).restore().unwrap();
-    let doc = out.document.unwrap();
+    let doc = out.style.unwrap();
     let e = doc.layers()[0].filter().unwrap();
     assert!(Arc::ptr_eq(e, &out.expressions[0]));
     assert!(!Arc::ptr_eq(e, out.expressions.last().unwrap()));
@@ -61,14 +61,14 @@ fn property_analyses_keep_registration_order_and_distinguish_empty_from_all() {
     let empty = PropertyKeys::Known(Default::default());
     let extra = PropertyKeys::Known(["a".into(), "class".into(), "地名".into()].into());
     let mut b = ArchiveBuilder::default();
-    b.document(&doc).unwrap();
+    b.style(&doc).unwrap();
     let expected = [keys.clone(), PropertyKeys::All, empty, extra, keys];
     for (i, k) in expected.iter().enumerate() {
         assert_eq!(b.property_keys(k).unwrap() as usize, i);
     }
     let out = round_trip(b.finish()).restore().unwrap();
     assert_eq!(out.property_keys, expected);
-    assert_eq!(PropertyKeys::for_layers(out.document.unwrap().layers()), out.property_keys[0]);
+    assert_eq!(PropertyKeys::for_layers(out.style.unwrap().layers()), out.property_keys[0]);
 }
 
 #[test]
@@ -92,11 +92,11 @@ fn feature_state_keys_survive_archive_round_trip() {
         .unwrap(),
     );
     let mut b = ArchiveBuilder::default();
-    b.document(&doc).unwrap();
+    b.style(&doc).unwrap();
     let expr_id = b.expression(&expr).unwrap() as usize;
     b.property_keys(&doc.layers()[0].feature_state_keys()).unwrap();
     let out = round_trip(b.finish()).restore().unwrap();
-    let restored = out.document.unwrap();
+    let restored = out.style.unwrap();
     for (orig, copy) in doc.layers().iter().zip(restored.layers()) {
         assert_eq!(copy.feature_state_keys(), orig.feature_state_keys());
     }
@@ -222,8 +222,8 @@ fn sparse_override_survives_archive_restore() {
         "layers": []
     }));
     let mut builder = ArchiveBuilder::default();
-    builder.document(&doc).unwrap();
-    let restored = round_trip(builder.finish()).restore().unwrap().document.unwrap();
+    builder.style(&doc).unwrap();
+    let restored = round_trip(builder.finish()).restore().unwrap().style.unwrap();
     let ml_style_vm::source::Source::Vector(source) = &restored.sources()[0].1 else {
         panic!("expected vector source")
     };
@@ -240,8 +240,8 @@ fn attribution_survives_archive_restore() {
         }
     }));
     let mut builder = ArchiveBuilder::default();
-    builder.document(&doc).unwrap();
-    let restored = round_trip(builder.finish()).restore().unwrap().document.unwrap();
+    builder.style(&doc).unwrap();
+    let restored = round_trip(builder.finish()).restore().unwrap().style.unwrap();
     let source = |name: &str| &restored.sources().iter().find(|(id, _)| id == name).unwrap().1;
     let Source::Vector(tiles) = source("tiles") else { panic!() };
     assert_eq!(tiles.tile_json(Some(&json!({"attribution":"fallback"}))).attribution.as_deref(), Some(""));
@@ -475,7 +475,7 @@ fn crc32_repaired_archive_mutations_do_not_panic() {
                     for e in &restored.expressions {
                         let _ = e.evaluate(&ctx);
                     }
-                    if let Some(doc) = &restored.document {
+                    if let Some(doc) = &restored.style {
                         for layer in doc.layers() {
                             if let Some(filter) = layer.filter() {
                                 let _ = filter.evaluate(&ctx);
@@ -555,8 +555,8 @@ fn compiled_feature_state_reads_survive_archive_restore() {
             "line-color": ["case", ["==", ["feature-state", "mode"], "on"], "red", "blue"],
             "line-gap-width": ["number", ["feature-state", ["get", "dyn"]], 0]}}]}));
     let mut builder = ArchiveBuilder::default();
-    builder.document(&doc).unwrap();
-    let restored = round_trip(builder.finish()).restore().unwrap().document.unwrap();
+    builder.style(&doc).unwrap();
+    let restored = round_trip(builder.finish()).restore().unwrap().style.unwrap();
     let Value::Object(props) = Value::from_json(&json!({"w": 3, "dyn": "gap"})) else { unreachable!() };
     let f = Feature::new(Properties::Object(props));
     for name in ["line-width", "line-opacity", "line-color", "line-gap-width"] {
@@ -594,8 +594,8 @@ fn cluster_properties_survive_archive_restore() {
     }))
     .unwrap();
     let mut builder = ArchiveBuilder::default();
-    builder.document(&doc).unwrap();
-    let restored = round_trip(builder.finish()).restore().unwrap().document.unwrap();
+    builder.style(&doc).unwrap();
+    let restored = round_trip(builder.finish()).restore().unwrap().style.unwrap();
     let Source::GeoJson(orig) = &doc.sources()[0].1 else { unreachable!() };
     let Source::GeoJson(copy) = &restored.sources()[0].1 else { unreachable!() };
     let orig_props = &orig.options.cluster.as_ref().unwrap().properties;

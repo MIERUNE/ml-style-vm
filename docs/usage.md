@@ -376,7 +376,7 @@ For vector sources, `TileJson::sparse` defaults to `false`. A style can explicit
 
 For vector sources, `vector_encoding()` returns `VectorEncoding::Mvt` (the default) or `VectorEncoding::Mlt`. The caller supplies the tile decoder. For raster DEM sources, `dem_encoding()` defaults to `DemEncoding::Mapbox`. For `DemEncoding::Custom`, read the coefficients from `TiledSource::dem_factors`.
 
-Use `Source::diff_options(&other)` to classify option-level differences as `SourceChanges` bitflags (`ATTRIBUTION`, `IDENTITY`, `ZOOM_BOUNDS`, `TILING`, `ENCODING`, `RESOURCE`, `LINE_METRICS`, `CLUSTERING`, `FILTER`, `COORDINATES`, `TYPE`, `UNSUPPORTED`). GeoJSON `data` is excluded; compare or diff feature payloads in the host.
+Compare the original source declarations in the host when deciding which resources to refresh. Track changes to GeoJSON `data` separately from changes to source options. Parsed sources do not retain every declaration field.
 
 ### Find the feature properties a style reads
 
@@ -564,15 +564,13 @@ let env = Environment::at_zoom(zoom);
 let mut scan = plan.scan(&env);
 let mut results = vec![false; filters.len()];
 for feature in &features {
-    let stats = scan.evaluate(feature, &mut results).unwrap();
-    assert!(stats.decided_without_evaluation <= filters.len());
+    scan.evaluate(feature, &mut results).unwrap();
     assert_eq!(results.iter().filter(|&&hit| hit).count(), 1);
 }
 
 // Or evaluate all features with the same context, one row per feature.
 let mut rows = vec![false; features.len() * filters.len()];
-let stats = scan.evaluate_many(&features, &mut rows).unwrap();
-assert_eq!(stats.copied_rows, 0); // These features use object properties.
+scan.evaluate_many(&features, &mut rows).unwrap();
 assert_eq!(rows, [false, true, true, false]);
 ```
 
@@ -587,16 +585,7 @@ For a hash index, convert each required literal with `PropertyRef::from(equality
 
 For MVT input, `Expression::scan()`, `PropertyValue::scan()`, and `FilterPlan::scan(&env)` keep dictionary mappings local to the caller. Create one scan per worker and reuse it across features. A change of dictionary rebuilds the mapping. For a single evaluation, call `evaluate` directly. `FilterPlan::evaluate_many` already uses local mappings.
 
-The plan skips impossible filters and can select a group of candidates by
-property value. `scan.dispatch_key()` reports the first such property. Large
-groups can narrow the candidates again using a second property.
-
-Read matches from the output buffer. The returned `FilterStats` describes
-work saved during the call.
-
-- `evaluate` and `evaluate_with_state` report `decided_without_evaluation`,
-  the number of filter decisions made without individual evaluation.
-- `evaluate_many` reports `copied_rows`. It can reuse earlier rows in the same call when MVT features share a dictionary and have identical filter inputs.
+Read matches from the output buffer. The plan skips impossible filters and can select candidates by property value. `evaluate_many` can reuse earlier rows in the same call when MVT features share a dictionary and have identical filter inputs.
 
 For chunked input, reuse a `FilterScan` and call `scan.evaluate_many` with
 a buffer of `chunk.len() * plan.filter_count()` booleans. Dictionary bindings
@@ -1446,7 +1435,7 @@ For `no_std` with `alloc`, disable the default features of both dependencies.
 
 ```toml
 [dependencies]
-ml-style-vm = { version = "0.1", default-features = false }
+ml-style-vm = { version = "0.2", default-features = false }
 serde_json = { version = "1", default-features = false, features = ["alloc"] }
 ```
 

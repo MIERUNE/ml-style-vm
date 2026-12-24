@@ -102,10 +102,19 @@ fn check_batches(
                 filters.iter().map(|f| matches!(f.evaluate_tree(&ctx), Ok(Value::Bool(true)))).collect::<Vec<_>>();
             prop_assert_eq!(row, &expected);
             let mut single = vec![false; filters.len()];
-            let count = plan.evaluate(&ctx, &mut single).unwrap();
+            plan.evaluate(&ctx, &mut single).unwrap();
             prop_assert_eq!(&single, &expected);
             single.iter_mut().for_each(|v| *v = !*v);
-            prop_assert_eq!(filter_scan.evaluate(feature, &mut single).unwrap(), count);
+            filter_scan.evaluate(feature, &mut single).unwrap();
+            #[cfg(feature = "internal-testing")]
+            {
+                let mut counted = vec![false; single.len()];
+                prop_assert_eq!(
+                    filter_scan.evaluate_counted(feature, &mut counted),
+                    plan.evaluate_counted(&ctx, &mut counted.clone())
+                );
+                prop_assert_eq!(&counted, &single);
+            }
             prop_assert_eq!(&single, &expected);
             for (range, batch) in &batches {
                 let result = batch.evaluate(z, feature.geometry_type.unwrap(), &feature.properties);
