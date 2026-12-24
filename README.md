@@ -31,7 +31,7 @@ Median times cover all 129 tiles in Node.js (macOS arm64), excluding decoding an
 cargo add ml-style-vm
 ```
 
-The examples on this branch target 0.2. If Cargo selects 0.1.0, see the [0.1.0 documentation](https://docs.rs/ml-style-vm/0.1.0/ml_style_vm/) and the [0.2 migration notes](docs/measurements/api-0.2.md#migrating-from-010). For embedded targets, see [Using no_std with alloc](docs/usage.md#using-no_std-with-alloc).
+The examples on this branch target 0.2. For embedded targets, see [Using no_std with alloc](docs/usage.md#using-no_std-with-alloc).
 
 ## Example
 
