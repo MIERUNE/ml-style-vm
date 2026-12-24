@@ -1,7 +1,7 @@
 ---
 type: Issue
 title: "GeoJSON geometry preprocessing for spatial expressions"
-status: stable
+status: deprecated
 ---
 
 # GeoJSON geometry preprocessing for spatial expressions

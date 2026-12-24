@@ -4,7 +4,7 @@ title: Call-scoped spatial evaluation in ml2drender
 status: draft
 ---
 
-# Call-scoped spatial evaluation
+# Call-scoped spatial evaluation in ml2drender
 
 Compared the coordinate-owning VM at `8fbdc9e` and ml2drender at `50ffba5` with this branch and its companion renderer changes. Both builds used a sibling path dependency. The size comparison uses the browser artifact on macOS arm64, Rust 1.100.1, the default renderer features and no benchmark exports.
 

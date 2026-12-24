@@ -31,10 +31,7 @@ and measurement directly from its [issue index](issues/README.md) or
 
 ## Architecture decisions
 
-The [decision index](README.md#understand-the-design) distinguishes accepted
-decisions from proposals. Track remaining questions in the [issue index](issues/README.md)
-and link to [measurements](measurements/README.md) for the revision, workload,
-results and reproduction steps.
+Find architecture decisions in the [record index](index.md#architecture-decisions). The `status` of each record is `stable` once accepted and `draft` while proposed. Track remaining questions in the [issue index](issues/README.md) and link to [measurements](measurements/README.md) for the revision, workload, results and reproduction steps.
 
 ## Evaluating changes to batch APIs
 
