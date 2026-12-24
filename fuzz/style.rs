@@ -13,6 +13,7 @@ use ml_style_vm::{
     color::Color,
     compile_filter, compile_property_expression,
     plan::{FilterBatch, FilterPlan, FilterSet, ScanError},
+    spatial::{DistanceTarget, SpatialError, SpatialEvaluator, SpatialRow, WithinTarget},
     style::{Style, optimize},
 };
 use serde_json::{Value as Json, json};
@@ -177,6 +178,18 @@ fn check_analysis(e: &Expression, features: &[Feature], filter: bool) -> Vec<[Ou
     results
 }
 
+// The reference tree has no provider. Reproduce its runtime failure only
+// when a spatial operator is reached so guards and defaults still get tested.
+struct Unavailable;
+impl SpatialEvaluator for Unavailable {
+    fn within(&self, _: usize, _: &WithinTarget) -> Result<bool, SpatialError> {
+        Err(SpatialError::PreparationFailed)
+    }
+    fn distance(&self, _: usize, _: &DistanceTarget) -> Result<f64, SpatialError> {
+        Err(SpatialError::PreparationFailed)
+    }
+}
+
 fn check_filter(input: &Json, features: &[Feature]) {
     const FILTERS: usize = 4;
     let Ok(filter) = timed("compiling a filter", || compile_filter(input, None)) else { return };
@@ -197,12 +210,14 @@ fn check_filter(input: &Json, features: &[Feature]) {
         // Start with opposite values so missing writes show up even on reused buffers.
         many.fill(true);
         scanned.fill(false);
+        let empty = ml_style_vm::Object::default();
         let planned = timed("evaluate_many", || plan.evaluate_many(&ctx, features, &mut many));
         let spatial = filter.dependencies().contains(Dependencies::GEOMETRY);
         let result = scan.evaluate_many(features, &mut scanned);
         if spatial {
             assert_eq!(planned, Err(ScanError::MissingEvaluator));
             assert_eq!(result, Err(ScanError::MissingEvaluator));
+            assert!(many.iter().all(|&x| x) && scanned.iter().all(|&x| !x));
         } else {
             planned.unwrap();
             result.unwrap();
@@ -225,13 +240,17 @@ fn check_filter(input: &Json, features: &[Feature]) {
             if spatial {
                 assert_eq!(planned, Err(ScanError::MissingEvaluator));
                 assert_eq!(result, Err(ScanError::MissingEvaluator));
+                let row = SpatialRow::new(fi, &Unavailable);
+                ctx.set_feature_state(&empty);
+                plan.evaluate_spatial(&ctx, &row, &mut single).unwrap();
+                scan.evaluate_spatial(feature, Some(&empty), &row, &mut local).unwrap();
             } else {
                 planned.unwrap();
                 result.unwrap();
                 assert_eq!(row, &expected[..], "evaluate_many z={z} {feature:?}");
-                assert_eq!(single, expected, "plan.evaluate z={z} {feature:?}");
-                assert_eq!(local, expected, "plan scan z={z} {feature:?}");
             }
+            assert_eq!(single, expected, "plan.evaluate z={z} {feature:?}");
+            assert_eq!(local, expected, "plan scan z={z} {feature:?}");
             assert_eq!(matches!(expression.evaluate(&ctx), Value::Bool(true)), expected[0]);
             for (range, batch) in &batches {
                 let result = batch.evaluate(z, feature.geometry_type.unwrap(), &feature.properties);
@@ -304,19 +323,20 @@ fn check_line(doc: &Style, optimized: Option<&Style>, features: &[Feature]) {
             j
         });
         let mut expected = [const { Outcome::Null }; PAINT.len()];
-        let plan = layer.try_property_plan([LineOpacity, LineWidth, LineGapWidth, LineOffset, LineBlur, LineColor]).ok();
+        let plan =
+            layer.try_property_plan([LineOpacity, LineWidth, LineGapWidth, LineOffset, LineBlur, LineColor]).ok();
         let spatial = plan.as_ref().is_some_and(|p| p.dependencies().contains(Dependencies::GEOMETRY));
         for z in ZOOMS {
             let mut scan = plan.as_ref().map(|p| p.scan(&ml_style_vm::Environment::at_zoom(z)));
-            for feature in features {
+            let empty = ml_style_vm::Object::default();
+            for (index, feature) in features.iter().enumerate() {
                 let ctx = EvalContext::at_zoom(z).with_feature(feature);
-                let row = scan.as_mut().and_then(|s| {
-                    let result = s.evaluate(feature);
+                let row = scan.as_mut().map(|s| {
                     if spatial {
-                        assert!(matches!(result, Err(ScanError::MissingEvaluator)));
-                        None
+                        assert!(matches!(s.evaluate(feature), Err(ScanError::MissingEvaluator)));
+                        s.evaluate_spatial(feature, Some(&empty), &SpatialRow::new(index, &Unavailable)).unwrap()
                     } else {
-                        Some(result.unwrap())
+                        s.evaluate(feature).unwrap()
                     }
                 });
                 if let Some(values) = row {
