@@ -214,9 +214,11 @@ fn check_filter(input: &Json, features: &[Feature]) {
         let planned = timed("evaluate_many", || plan.evaluate_many(&ctx, features, &mut many));
         let spatial = filter.dependencies().contains(Dependencies::GEOMETRY);
         let result = scan.evaluate_many(features, &mut scanned);
-        if spatial {
-            assert_eq!(planned, Err(ScanError::MissingEvaluator));
-            assert_eq!(result, Err(ScanError::MissingEvaluator));
+        let stateful = filter.dependencies().contains(Dependencies::FEATURE_STATE);
+        if stateful || spatial {
+            let error = if stateful { ScanError::FeatureStateRequired } else { ScanError::MissingEvaluator };
+            assert_eq!(planned, Err(error));
+            assert_eq!(result, Err(error));
             assert!(many.iter().all(|&x| x) && scanned.iter().all(|&x| !x));
         } else {
             planned.unwrap();
@@ -247,7 +249,9 @@ fn check_filter(input: &Json, features: &[Feature]) {
             } else {
                 planned.unwrap();
                 result.unwrap();
-                assert_eq!(row, &expected[..], "evaluate_many z={z} {feature:?}");
+                if !stateful {
+                    assert_eq!(row, &expected[..], "evaluate_many z={z} {feature:?}");
+                }
             }
             assert_eq!(single, expected, "plan.evaluate z={z} {feature:?}");
             assert_eq!(local, expected, "plan scan z={z} {feature:?}");

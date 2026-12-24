@@ -335,10 +335,7 @@ impl LayerScan<'_> {
         features: &[Feature],
         visit: impl FnMut(usize, usize, &[Value]),
     ) -> Result<(), ScanError> {
-        if self.plan.inputs.contains(D::FEATURE_STATE) {
-            return Err(ScanError::FeatureStateRequired);
-        }
-        ScanError::check_non_spatial(self.plan.inputs)?;
+        ScanError::check_batch(self.plan.inputs)?;
         let ctx = EvalContext::from(&self.environment);
         self.evaluate_batch(ctx, features.len(), |i| ScanInput::Full(&features[i]), visit);
         Ok(())

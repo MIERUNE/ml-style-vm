@@ -200,7 +200,13 @@ impl<'a> LayerEdit<'a> {
     }
 }
 
-/// Layer lists contain unique indices in final drawing order.
+/// Read-only results of an edit batch. Layer indices are unique and in final
+/// drawing order, except [Self::removed] which refers to the previous revision.
+///
+/// ```compile_fail
+/// let mut changes = ml_style_vm::style::LayerChanges::default();
+/// changes.removed.clear();
+/// ```
 #[derive(Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct LayerChanges {
@@ -208,38 +214,82 @@ pub struct LayerChanges {
     /// order or an empty result. Prefer [Self::previous_index] for lookup.
     /// A pure move changes no declaration. It can still change group leaders.
     previous_indices: Vec<usize>,
+    removed: Vec<usize>,
+    inserted: Vec<usize>,
+    added_sources: Vec<String>,
+    removed_sources: Vec<String>,
+    changed_defaults: Vec<String>,
+    edited: Vec<usize>,
+    affected: Vec<usize>,
+    filter_edited: Vec<usize>,
+    layout_edited: Vec<usize>,
+    paint_edited: Vec<usize>,
+    zoom_edited: Vec<usize>,
+}
+
+impl LayerChanges {
     /// Positions in the previous revision that lost their layer identity.
-    pub removed: Vec<usize>,
+    pub fn removed(&self) -> &[usize] {
+        &self.removed
+    }
+
     /// Positions in the final revision with a new layer identity.
-    pub inserted: Vec<usize>,
+    pub fn inserted(&self) -> &[usize] {
+        &self.inserted
+    }
+
     /// Source IDs introduced in this revision, sorted by name. A replacement
     /// appears in both source lists even if its metadata is identical.
-    pub added_sources: Vec<String>,
+    pub fn added_sources(&self) -> &[String] {
+        &self.added_sources
+    }
+
     /// Previous source IDs removed by this batch, sorted by name.
-    pub removed_sources: Vec<String>,
+    pub fn removed_sources(&self) -> &[String] {
+        &self.removed_sources
+    }
+
     /// Added, changed or removed default keys, sorted by name. A declared null
     /// is distinct from a missing declaration.
-    pub changed_defaults: Vec<String>,
+    pub fn changed_defaults(&self) -> &[String] {
+        &self.changed_defaults
+    }
+
     /// Layers recompiled for declaration changes or a changed default binding.
-    pub edited: Vec<usize>,
+    pub fn edited(&self) -> &[usize] {
+        &self.edited
+    }
+
     /// Edited layers and any peers whose layout or zoom group may have changed.
     ///
     /// Layout, filter and zoom edits include peers in the old and new layout groups.
     /// A hash collision can add extra peers. A paint-only edit adds no peers on its own,
     /// but a renderer may still need to rebuild shared geometry or attributes if the
     /// edited paint now depends on feature data.
-    pub affected: Vec<usize>,
-    /// Layers whose filter declaration or default binding changed.
-    pub filter_edited: Vec<usize>,
-    /// Layers whose layout declarations or default bindings changed.
-    pub layout_edited: Vec<usize>,
-    /// Layers whose paint declarations or default bindings changed.
-    pub paint_edited: Vec<usize>,
-    /// Edited layers whose zoom range changed.
-    pub zoom_edited: Vec<usize>,
-}
+    pub fn affected(&self) -> &[usize] {
+        &self.affected
+    }
 
-impl LayerChanges {
+    /// Layers whose filter declaration or default binding changed.
+    pub fn filter_edited(&self) -> &[usize] {
+        &self.filter_edited
+    }
+
+    /// Layers whose layout declarations or default bindings changed.
+    pub fn layout_edited(&self) -> &[usize] {
+        &self.layout_edited
+    }
+
+    /// Layers whose paint declarations or default bindings changed.
+    pub fn paint_edited(&self) -> &[usize] {
+        &self.paint_edited
+    }
+
+    /// Edited layers whose zoom range changed.
+    pub fn zoom_edited(&self) -> &[usize] {
+        &self.zoom_edited
+    }
+
     /// Whether the final layer sequence differs by identity or drawing order.
     /// Removing the last layer or replacing a layer under the same ID counts.
     /// Source-only edits and moves that cancel each other do not count.
@@ -354,7 +404,7 @@ impl Definition {
 ///     LayerEdit::Layout { id: "labels", property: "visibility", value: json!("none") },
 ///     LayerEdit::ZoomRange { id: "roads", min: Some(8.), max: None },
 /// ])?;
-/// assert_eq!(changes.edited, [0, 1]);
+/// assert_eq!(changes.edited(), [0, 1]);
 /// assert_eq!(editor.layers()[0].min_zoom(), 8.);
 /// # Ok::<(), ml_style_vm::Errors<ml_style_vm::style::Diagnostic>>(())
 /// ```

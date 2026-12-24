@@ -50,8 +50,9 @@ fn at_filter_zoom<'c, 'a>(ctx: &'c EvalContext<'a>) -> alloc::borrow::Cow<'c, Ev
 /// can outlive the document.
 /// The caller selects layers by display zoom separately.
 /// For plans containing spatial operators, use [Self::evaluate_spatial] or
-/// [FilterScan::evaluate_spatial]. Ordinary evaluation returns [ScanError::MissingEvaluator]
-/// before changing the output, even if a guard would skip the operator.
+/// [FilterScan::evaluate_spatial]. A missing host is detected before changing
+/// the output, even if a guard would skip the operator. Batch methods reject
+/// state-dependent plans first, including those that also need a host.
 ///
 /// ```
 /// use ml_style_vm::{EvalContext, Feature, plan::FilterPlan, compile_filter};
@@ -175,8 +176,8 @@ fn dispatch_subset(
 }
 
 /// Worker-local dictionary bindings for one plan. Reuse across features and tiles.
-/// A spatial plan requires [Self::evaluate_spatial]. Other methods return
-/// [ScanError::MissingEvaluator] before changing the output.
+/// A spatial plan requires [Self::evaluate_spatial]. Missing inputs are
+/// reported before changing the output.
 pub struct FilterScan<'a> {
     inputs: Dependencies,
     worker: FilterWorker,
@@ -232,12 +233,13 @@ impl<'a> FilterScan<'a> {
         Ok(FilterStats::decided(self.worker.evaluate(&ctx, out)))
     }
 
-    /// Evaluate features without feature state, as in [FilterPlan::evaluate_many].
+    /// Evaluate a batch as in [FilterPlan::evaluate_many]. State-dependent filters
+    /// require [Self::evaluate_with_state] or [Self::evaluate_spatial] per row.
     ///
     /// # Panics
     /// Panics unless the output has one boolean per feature and filter.
     pub fn evaluate_many(&mut self, features: &[Feature], out: &mut [bool]) -> Result<FilterStats, ScanError> {
-        ScanError::check_non_spatial(self.inputs)?;
+        ScanError::check_batch(self.inputs)?;
         let ctx = self.context();
         Ok(FilterStats::copied(self.worker.evaluate_many(&ctx, features, out)))
     }
@@ -350,6 +352,12 @@ impl FilterPlan {
             drop(evicted);
         }
         plan
+    }
+
+    /// Union of inputs read by all filters before zoom specialization.
+    /// Use this to select the appropriate evaluation method before scanning.
+    pub fn dependencies(&self) -> Dependencies {
+        self.inputs
     }
 
     /// Number of booleans per feature for [Self::evaluate] and [Self::evaluate_many].
