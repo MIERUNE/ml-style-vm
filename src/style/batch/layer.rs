@@ -6,7 +6,7 @@ use super::{
     tiles,
 };
 use crate::{
-    CanonicalTileId, Dependencies as D, Environment, EvalContext, Feature, Value,
+    Dependencies as D, Environment, EvalContext, Feature, Value,
     compiler::fused::FilterWorker,
     expr::ScanInput,
     hash::HashMap,
@@ -64,15 +64,15 @@ impl core::error::Error for LayerPlanError {}
 pub enum LayerScanError {
     /// Bulk evaluation cannot supply state for individual features.
     FeatureStateRequired,
-    /// The feature has no embedded tile ID and the scan has no fallback tile.
-    MissingTile,
+    /// The caller did not supply a spatial evaluator.
+    MissingEvaluator,
 }
 
 impl core::fmt::Display for LayerScanError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str(match self {
             Self::FeatureStateRequired => "feature state required, use evaluate_with_state",
-            Self::MissingTile => "spatial evaluation requires a feature tile or set_tile",
+            Self::MissingEvaluator => "spatial evaluation requires a host",
         })
     }
 }
@@ -210,7 +210,7 @@ impl LayerPlan {
         let filter_zoom = env.filter_zoom.unwrap_or(zoom);
         LayerScan {
             environment: env.clone(),
-            tile: None,
+
             plan: self,
             tiles: tiles::TileCache::new(DEFAULT_TILE_BUDGET),
             filter_zoom,
@@ -227,7 +227,7 @@ pub(super) const DEFAULT_TILE_BUDGET: usize = 256 * 1024;
 /// One worker's filter and output buffers.
 pub struct LayerScan<'a> {
     pub(super) environment: Environment<'a>,
-    tile: Option<CanonicalTileId>,
+
     pub(super) plan: &'a LayerPlan,
     pub(super) tiles: tiles::TileCache,
     pub(super) filter_zoom: f64,
@@ -250,23 +250,54 @@ impl LayerScan<'_> {
         self
     }
 
-    /// Set or clear the fallback tile for features with unbound geometry.
-    /// A tile carried by the feature takes precedence.
-    pub fn set_tile(&mut self, tile: impl Into<Option<CanonicalTileId>>) {
-        self.tile = tile.into();
-    }
-
-    fn check_tile(&self, feature: &Feature) -> Result<(), LayerScanError> {
-        if self.plan.inputs.contains(D::GEOMETRY) && self.tile.is_none() && feature.geometry_tile().is_none() {
-            return Err(LayerScanError::MissingTile);
+    /// Evaluate spatial rows using original host indices. The visitor receives
+    /// the caller's index, including for repeated or reordered rows. Each tuple
+    /// pairs that index with its feature. For feature state use [Self::evaluate_spatial].
+    pub fn evaluate_many_spatial(
+        &mut self,
+        host: &dyn crate::spatial::SpatialEvaluator,
+        rows: &[(usize, &Feature)],
+        mut visit: impl FnMut(usize, usize, &[Value]),
+    ) -> Result<(), LayerScanError> {
+        if self.plan.inputs.contains(D::FEATURE_STATE) {
+            return Err(LayerScanError::FeatureStateRequired);
+        }
+        let env = EvalContext::from(&self.environment);
+        let row = crate::spatial::Row { host, index: 0 };
+        if self.plan.inputs.contains(D::GEOMETRY) {
+            self.batch_with_host(
+                env,
+                Some(&row),
+                rows.len(),
+                |i| ScanInput::Indexed(&rows[i]),
+                |i, l, v| visit(rows[i].0, l, v),
+            );
+        } else {
+            self.evaluate_batch(env, rows.len(), |i| ScanInput::Full(rows[i].1), |i, l, v| visit(rows[i].0, l, v));
         }
         Ok(())
     }
-
     /// Visit accepted layers in input order with no feature state.
     /// Each row contains values in the requested order.
     pub fn evaluate(&mut self, feature: &Feature, visit: impl FnMut(usize, &[Value])) -> Result<(), LayerScanError> {
         self.run(feature, None, visit)
+    }
+
+    /// Visit one spatial row. Supply feature state for plans that require it.
+    pub fn evaluate_spatial(
+        &mut self,
+        feature: &Feature,
+        state: Option<&crate::Object>,
+        row: &crate::spatial::Row,
+        visit: impl FnMut(usize, &[Value]),
+    ) -> Result<(), LayerScanError> {
+        if self.plan.inputs.contains(D::FEATURE_STATE) && state.is_none() {
+            return Err(LayerScanError::FeatureStateRequired);
+        }
+        let mut ctx = EvalContext::from(&self.environment).with_feature(feature);
+        ctx.feature_state = state;
+        self.context_with_host(&ctx, Some(row), visit);
+        Ok(())
     }
 
     /// Visit accepted layers with state supplied for this feature only.
@@ -285,25 +316,35 @@ impl LayerScan<'_> {
         state: Option<&crate::Object>,
         visit: impl FnMut(usize, &[Value]),
     ) -> Result<(), LayerScanError> {
-        self.check_tile(feature)?;
+        if self.plan.inputs.contains(D::GEOMETRY) {
+            return Err(LayerScanError::MissingEvaluator);
+        }
         let mut ctx = EvalContext::from(&self.environment).with_feature(feature);
         ctx.feature_state = state;
-        ctx.canonical = self.tile;
+
         self.evaluate_context(&ctx, visit);
         Ok(())
     }
 
     pub(super) fn evaluate_context(&mut self, ctx: &EvalContext, visit: impl FnMut(usize, &[Value])) {
+        self.context_with_host(ctx, None, visit)
+    }
+    fn context_with_host(
+        &mut self,
+        ctx: &EvalContext,
+        host: Option<&crate::spatial::Row>,
+        visit: impl FnMut(usize, &[Value]),
+    ) {
         let filter_zoom = self.filter_zoom;
         self.matches.truncate(self.plan.filters.filter_count());
         if filter_zoom.to_bits() == ctx.environment.globals.zoom.to_bits() {
-            self.filters.evaluate(ctx, &mut self.matches);
+            self.filters.with_host(ctx, &mut self.matches, host);
         } else {
             let mut tile = ctx.clone();
             tile.set_zoom(filter_zoom);
-            self.filters.evaluate(&tile, &mut self.matches);
+            self.filters.with_host(&tile, &mut self.matches, host);
         }
-        self.plan.visit(&mut self.properties, &mut self.accepted, &self.matches, ctx, filter_zoom, visit);
+        self.plan.visit(&mut self.properties, &mut self.accepted, &self.matches, (ctx, host), filter_zoom, visit);
     }
 
     /// Visit matching layers in feature order, then plan order. The callback receives
@@ -312,7 +353,7 @@ impl LayerScan<'_> {
     /// relevant inputs agree. See [Self::with_cache_budget] for cross-tile reuse.
     ///
     /// # Errors
-    /// Rejects plans that read feature state and spatial inputs missing a tile
+    /// Rejects plans that read feature state and spatial inputs missing a provider
     /// before emitting any rows. Use [Self::evaluate_with_state] for stateful paint.
     pub fn evaluate_many(
         &mut self,
@@ -322,20 +363,27 @@ impl LayerScan<'_> {
         if self.plan.inputs.contains(D::FEATURE_STATE) {
             return Err(LayerScanError::FeatureStateRequired);
         }
-        if self.plan.inputs.contains(D::GEOMETRY) && self.tile.is_none() {
-            for feature in features {
-                self.check_tile(feature)?;
-            }
+        if self.plan.inputs.contains(D::GEOMETRY) {
+            return Err(LayerScanError::MissingEvaluator);
         }
-        let mut ctx = EvalContext::from(&self.environment);
-        ctx.canonical = self.tile;
+        let ctx = EvalContext::from(&self.environment);
         self.evaluate_batch(ctx, features.len(), |i| ScanInput::Full(&features[i]), visit);
         Ok(())
     }
 
     pub(super) fn evaluate_batch<'a>(
         &mut self,
+        local: EvalContext<'a>,
+        len: usize,
+        at: impl Fn(usize) -> ScanInput<'a>,
+        visit: impl FnMut(usize, usize, &[Value]),
+    ) {
+        self.batch_with_host(local, None, len, at, visit)
+    }
+    fn batch_with_host<'a>(
+        &mut self,
         mut local: EvalContext<'a>,
+        host: Option<&crate::spatial::Row>,
         len: usize,
         at: impl Fn(usize) -> ScanInput<'a>,
         mut visit: impl FnMut(usize, usize, &[Value]),
@@ -350,7 +398,7 @@ impl LayerScan<'_> {
         {
             for i in 0..len {
                 local.set_input(at(i));
-                self.evaluate_context(&local, |layer, row| visit(i, layer, row));
+                self.context_with_host(&local, host, |layer, row| visit(i, layer, row));
             }
             return;
         }
@@ -360,13 +408,18 @@ impl LayerScan<'_> {
         }
         let filtered = self.plan.selection.can_skip_empty();
         let mut tile = local.clone();
-        tile.set_feature(None);
+        tile.set_input(None);
         tile.set_zoom(filter_zoom);
         let mut apply = |i: usize, matches: &[bool]| {
             local.set_input(at(i));
-            self.plan.visit(&mut self.properties, &mut self.accepted, matches, &local, filter_zoom, |layer, row| {
-                visit(i, layer, row)
-            });
+            self.plan.visit(
+                &mut self.properties,
+                &mut self.accepted,
+                matches,
+                (&local, host),
+                filter_zoom,
+                |layer, row| visit(i, layer, row),
+            );
         };
         if filtered && offset == 0 {
             offset = self.filters.visit_matching_prefix(&tile, len, &at, &mut apply);
@@ -376,7 +429,7 @@ impl LayerScan<'_> {
         while offset < len {
             let count = rows.min(len - offset);
             self.matches.resize(count * width, false);
-            self.filters.evaluate_rows(&tile, count, |i| at(offset + i), &mut self.matches);
+            self.filters.evaluate_rows(&tile, host, count, |i| at(offset + i), &mut self.matches);
             if filtered && width == 1 {
                 visit_hits(&self.matches, |i| apply(offset + i, &[true]));
             } else {
@@ -399,7 +452,7 @@ impl LayerPlan {
         properties: &mut PropertyRows<'_>,
         accepted: &mut Vec<u64>,
         matches: &[bool],
-        ctx: &EvalContext,
+        (ctx, host): (&EvalContext, Option<&crate::spatial::Row>),
         filter_zoom: f64,
         mut visit: impl FnMut(usize, &[Value]),
     ) {
@@ -413,9 +466,9 @@ impl LayerPlan {
             let range = row * width..(row + 1) * width;
             let values = if filter_zoom.is_finite() && ctx.environment.globals.zoom.is_finite() {
                 let ready = *bound.get_or_insert_with(|| properties.bind(ctx.properties()));
-                properties.row(ctx, ready, range)
+                properties.row(ctx, ready, range, host)
             } else {
-                properties.unprepared(ctx, range)
+                properties.unprepared(ctx, range, host)
             };
             visit(row, values);
         });

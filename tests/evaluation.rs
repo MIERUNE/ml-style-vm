@@ -142,14 +142,8 @@ fn within_tracks_the_canonical_zoom_and_tile_across_calls() {
     let contains = |tile, point| {
         let mut feature = Feature::default();
         feature.geometry_type = Some(GeometryType::Point);
-        feature = feature.with_geometry(vec![vec![point]]);
-
-        expr.evaluate(&{
-            let mut input = EvalContext::default().with_feature(&feature);
-            input.canonical = Some(tile);
-            input
-        })
-        .is_truthy()
+        let shape = Shape::new(&feature, tile, vec![vec![point]]);
+        expr.evaluate_spatial(&EvalContext::new(&feature), &shape.row()).is_truthy()
     };
     let tile = CanonicalTileId { z: 1, x: 1, y: 1 };
     assert!(contains(WORLD, [4096., 4096.]));
@@ -173,14 +167,8 @@ fn within_wraps_short_lines_and_rejects_lines_crossing_a_hole() {
     let contains = |a, b| {
         let mut feature = Feature::default();
         feature.geometry_type = Some(GeometryType::LineString);
-        feature = feature.with_geometry(vec![vec![[a, 4096.], [b, 4096.]]]);
-
-        expr.evaluate(&{
-            let mut input = EvalContext::default().with_feature(&feature);
-            input.canonical = Some(WORLD);
-            input
-        })
-        .is_truthy()
+        let shape = Shape::new(&feature, WORLD, vec![vec![[a, 4096.], [b, 4096.]]]);
+        expr.evaluate_spatial(&EvalContext::new(&feature), &shape.row()).is_truthy()
     };
     assert!(contains(40., 80.));
     assert!(!contains(-40., 40.));
@@ -203,10 +191,11 @@ fn spatial_expressions_accept_different_layer_extents_on_the_same_tile() {
     .unwrap();
     let distance = distance_to(json!({"type":"Point","coordinates":[60,-60]}));
     let tile = CanonicalTileId { z: 1, x: 1, y: 1 };
-    let evaluate = |feature: &Feature| {
-        let ctx = EvalContext::new(feature).with_canonical(tile);
-        let inside = within.try_evaluate(&ctx).unwrap().is_truthy();
-        let meters = distance.try_evaluate(&ctx).unwrap().as_f64().unwrap();
+    let evaluate = |feature: &Feature, paths| {
+        let shape = Shape::new(feature, tile, paths);
+        let ctx = EvalContext::new(feature);
+        let inside = within.try_evaluate_spatial(&ctx, &shape.row()).unwrap().is_truthy();
+        let meters = distance.try_evaluate_spatial(&ctx, &shape.row()).unwrap().as_f64().unwrap();
         assert!(meters.is_finite() && meters > 0.);
         (inside, meters.to_bits())
     };
@@ -217,15 +206,11 @@ fn spatial_expressions_accept_different_layer_extents_on_the_same_tile() {
     ] {
         let coords = |unit: f64| vec![points.iter().map(|[x, y]| [x * unit, y * unit]).collect()];
         let feature = Feature::default().with_geometry_type(kind);
-        let expected = evaluate(&feature.clone().with_geometry(coords(512.)));
+        let expected = evaluate(&feature, coords(512.));
         assert_eq!(expected.0, kind != GeometryType::Polygon);
         for extent in [4096, 8192, 1000, 16384, 4096] {
-            let input = feature.clone().with_tile_geometry(
-                coords(f64::from(extent) / 16.),
-                NonZeroU32::new(extent).unwrap(),
-                tile,
-            );
-            assert_eq!(evaluate(&input), expected, "{kind} at {extent}");
+            let input = normalize(coords(f64::from(extent) / 16.), NonZeroU32::new(extent).unwrap());
+            assert_eq!(evaluate(&feature, input), expected, "{kind} at {extent}");
         }
     }
 }
@@ -234,27 +219,25 @@ fn spatial_expressions_accept_different_layer_extents_on_the_same_tile() {
 fn normalizing_tile_geometry_keeps_fractional_and_buffered_coordinates() {
     let input = vec![vec![], vec![[-1., 16385.], [0.5, 1.]]];
     let buffer = input[1].as_ptr();
-    let feature = Feature::default().with_tile_geometry(input, std::num::NonZeroU32::new(16384).unwrap(), WORLD);
-    let parts = feature.geometry().unwrap();
+    let parts = normalize(input, std::num::NonZeroU32::new(16384).unwrap());
     assert!(parts[0].is_empty());
     assert_eq!(parts[1].as_ptr(), buffer);
     assert_eq!(parts[1], [[-0.5, 8192.5], [0.25, 0.5]]);
 }
 
-fn origin() -> Feature {
-    {
-        let mut input = Feature::default();
-        input.geometry_type = Some(GeometryType::Point);
-        input = input.with_geometry(vec![vec![[4096., 4096.]]]);
-        input
+fn normalize(mut paths: Vec<Vec<[f64; 2]>>, extent: std::num::NonZeroU32) -> Vec<Vec<[f64; 2]>> {
+    let scale = 8192. / f64::from(extent.get());
+    for v in paths.iter_mut().flatten().flatten() {
+        *v *= scale;
     }
+    paths
 }
 
 #[test]
 fn distance_to_no_geometries_keeps_the_initial_infinity() {
-    let feature = origin();
-    let mut ctx = EvalContext::default().with_feature(&feature);
-    ctx.canonical = Some(WORLD);
+    let feature = Feature::default().with_geometry_type(GeometryType::Point);
+    let shape = Shape::new(&feature, WORLD, vec![vec![[4096., 4096.]]]);
+    let ctx = EvalContext::new(&feature);
 
     for target in [
         json!({"type":"FeatureCollection", "features":[]}),
@@ -262,16 +245,16 @@ fn distance_to_no_geometries_keeps_the_initial_infinity() {
         json!({"type":"MultiPolygon", "coordinates":[]}),
     ] {
         let expr = distance_to(target);
-        assert_eq!(expr.try_evaluate(&ctx).unwrap().as_f64(), Some(f64::INFINITY));
-        assert_eq!(expr.evaluate(&ctx).as_f64(), Some(f64::INFINITY));
+        assert_eq!(expr.try_evaluate_spatial(&ctx, &shape.row()).unwrap().as_f64(), Some(f64::INFINITY));
+        assert_eq!(expr.evaluate_spatial(&ctx, &shape.row()).as_f64(), Some(f64::INFINITY));
     }
 }
 
 #[test]
 fn distance_to_an_empty_component_fails_when_reached() {
-    let feature = origin();
-    let mut ctx = EvalContext::default().with_feature(&feature);
-    ctx.canonical = Some(WORLD);
+    let feature = Feature::default().with_geometry_type(GeometryType::Point);
+    let shape = Shape::new(&feature, WORLD, vec![vec![[4096., 4096.]]]);
+    let ctx = EvalContext::new(&feature);
 
     for target in [
         json!({"type":"LineString", "coordinates":[]}),
@@ -285,16 +268,16 @@ fn distance_to_an_empty_component_fails_when_reached() {
         ]}),
     ] {
         let expr = distance_to(target.clone());
-        assert!(expr.try_evaluate(&ctx).is_err(), "{target}");
-        assert_eq!(expr.evaluate(&ctx).as_f64(), Some(-1.), "{target}");
+        assert!(expr.try_evaluate_spatial(&ctx, &shape.row()).is_err(), "{target}");
+        assert_eq!(expr.evaluate_spatial(&ctx, &shape.row()).as_f64(), Some(-1.), "{target}");
     }
 }
 
 #[test]
 fn distance_zero_short_circuits_before_a_later_empty_component() {
-    let feature = origin();
-    let mut ctx = EvalContext::default().with_feature(&feature);
-    ctx.canonical = Some(WORLD);
+    let feature = Feature::default().with_geometry_type(GeometryType::Point);
+    let shape = Shape::new(&feature, WORLD, vec![vec![[4096., 4096.]]]);
+    let ctx = EvalContext::new(&feature);
 
     for target in [
         json!({"type":"MultiLineString", "coordinates":[[[0,0],[10,10]], []]}),
@@ -303,33 +286,32 @@ fn distance_zero_short_circuits_before_a_later_empty_component() {
             {"type":"Feature", "geometry":{"type":"Polygon", "coordinates":[[]]}}
         ]}),
     ] {
-        assert_eq!(distance_to(target).try_evaluate(&ctx).unwrap().as_f64(), Some(0.));
+        assert_eq!(distance_to(target).try_evaluate_spatial(&ctx, &shape.row()).unwrap().as_f64(), Some(0.));
     }
 }
 
 #[test]
 fn distance_to_polygon_does_not_index_an_empty_interior_ring() {
-    let feature = origin();
-    let mut ctx = EvalContext::default().with_feature(&feature);
-    ctx.canonical = Some(WORLD);
+    let feature = Feature::default().with_geometry_type(GeometryType::Point);
+    let shape = Shape::new(&feature, WORLD, vec![vec![[4096., 4096.]]]);
+    let ctx = EvalContext::new(&feature);
 
     let expr = distance_to(json!({"type":"Polygon", "coordinates":[[[10,10],[20,10],[20,20],[10,10]], []]}));
-    assert!(expr.try_evaluate(&ctx).unwrap().as_f64().unwrap().is_nan());
-    assert_eq!(expr.evaluate(&ctx).as_f64(), Some(-1.));
+    assert!(expr.try_evaluate_spatial(&ctx, &shape.row()).unwrap().as_f64().unwrap().is_nan());
+    assert_eq!(expr.evaluate_spatial(&ctx, &shape.row()).as_f64(), Some(-1.));
 }
 
 #[test]
 fn distance_from_polygon_to_empty_line_is_an_error() {
     let mut feature = Feature::default();
     feature.geometry_type = Some(GeometryType::Polygon);
-    feature = feature.with_geometry(vec![vec![[0., 0.], [10., 0.], [10., 10.], [0., 0.]]]);
+    let shape = Shape::new(&feature, WORLD, vec![vec![[0., 0.], [10., 0.], [10., 10.], [0., 0.]]]);
 
-    let mut ctx = EvalContext::default().with_feature(&feature);
-    ctx.canonical = Some(WORLD);
+    let ctx = EvalContext::new(&feature);
 
     let expr = distance_to(json!({"type":"LineString", "coordinates":[]}));
-    assert!(expr.try_evaluate(&ctx).is_err());
-    assert_eq!(expr.evaluate(&ctx).as_f64(), Some(-1.));
+    assert!(expr.try_evaluate_spatial(&ctx, &shape.row()).is_err());
+    assert_eq!(expr.evaluate_spatial(&ctx, &shape.row()).as_f64(), Some(-1.));
 }
 
 #[test]
@@ -345,13 +327,12 @@ fn distance_with_only_zero_area_rings_uses_the_property_fallback() {
     let ring = vec![[0., 0.], [1., 0.], [2., 0.], [0., 0.]];
     let mut feature = Feature::default();
     feature.geometry_type = Some(GeometryType::Polygon);
-    feature = feature.with_geometry(vec![ring.clone(), ring]);
+    let shape = Shape::new(&feature, WORLD, vec![ring.clone(), ring]);
 
-    let mut ctx = EvalContext::default().with_feature(&feature);
-    ctx.canonical = Some(WORLD);
+    let ctx = EvalContext::new(&feature);
 
-    assert!(expr.try_evaluate(&ctx).is_err());
-    assert_eq!(expr.evaluate(&ctx).as_f64(), Some(-1.));
+    assert!(expr.try_evaluate_spatial(&ctx, &shape.row()).is_err());
+    assert_eq!(expr.evaluate_spatial(&ctx, &shape.row()).as_f64(), Some(-1.));
 }
 
 #[test]
@@ -393,13 +374,13 @@ fn nested_distance_reports_the_failing_expression_path() {
         None,
     )
     .unwrap();
-    let feature = origin();
-    let mut ctx = EvalContext::default().with_feature(&feature);
-    ctx.canonical = Some(WORLD);
+    let feature = Feature::default().with_geometry_type(GeometryType::Point);
+    let shape = Shape::new(&feature, WORLD, vec![vec![[4096., 4096.]]]);
+    let ctx = EvalContext::new(&feature);
 
-    let error = expr.try_evaluate(&ctx).unwrap_err();
+    let error = expr.try_evaluate_spatial(&ctx, &shape.row()).unwrap_err();
     assert_eq!(error.path, "[2]");
-    assert_eq!(expr.evaluate(&ctx).as_f64(), Some(-1.));
+    assert_eq!(expr.evaluate_spatial(&ctx, &shape.row()).as_f64(), Some(-1.));
 }
 
 #[test]
@@ -515,10 +496,10 @@ fn interpolation_preserves_anchor_order_and_blends_each_component() {
 
 #[test]
 fn empty_point_within_requires_nonempty_polygon_bounds() {
-    let mut feature = Feature::default().with_geometry(vec![]);
+    let mut feature = Feature::default();
     feature.geometry_type = Some(GeometryType::Point);
-    let mut ctx = EvalContext::new(&feature);
-    ctx.canonical = Some(WORLD);
+    let ctx = EvalContext::new(&feature);
+    let shape = Shape::new(&feature, WORLD, vec![]);
     for (coords, expected) in [(json!([]), false), (json!([[[[-1, -1], [1, -1], [1, 1], [-1, -1]]]]), true)] {
         let expr = compile_expression(
             &json!(["within", {"type":"MultiPolygon","coordinates":coords}]),
@@ -526,7 +507,7 @@ fn empty_point_within_requires_nonempty_polygon_bounds() {
             None,
         )
         .unwrap();
-        assert_eq!(expr.try_evaluate(&ctx).unwrap().is_truthy(), expected);
+        assert_eq!(expr.try_evaluate_spatial(&ctx, &shape.row()).unwrap().is_truthy(), expected);
     }
 }
 
@@ -594,3 +575,7 @@ fn environment_context_carries_the_camera_and_shared_inputs() {
         camera.evaluate(&EvalContext::from(&env).with_feature(&feature)).as_f64()
     );
 }
+
+#[path = "support/spatial.rs"]
+mod spatial;
+use spatial::Shape;

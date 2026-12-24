@@ -77,16 +77,14 @@ fn bucket_rows_borrow_geometry_at_the_supplied_tile() {
     }]}));
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     let plan = layers[0].property_plan([Paint::LineWidth]);
-    let feature = Feature::default()
-        .with_geometry_type(GeometryType::LineString)
-        .with_geometry(vec![vec![[4096., 4096.], [5000., 4096.]]]);
+    let feature = Feature::default().with_geometry_type(GeometryType::LineString);
     let mut width = [[0.]; 1];
     let env = Environment::at_zoom(1.5);
     let mut scan = PaintScan::new(&plan, &env);
     for (tile, expected) in [(CanonicalTileId { z: 0, x: 0, y: 0 }, 7.), (CanonicalTileId { z: 1, x: 1, y: 0 }, 2.)] {
-        scan.write(
-            Some(tile),
-            std::iter::once((&feature, None)),
+        let shape = Shape::new(&feature, tile, vec![vec![[4096., 4096.], [5000., 4096.]]]);
+        scan.write_spatial(
+            std::iter::once((&feature, None, Some(shape.row()))),
             PaintMode::Direct,
             &mut [PaintColumn::Number(&mut width)],
         );
@@ -112,7 +110,6 @@ fn preserve_line_precision_until_the_renderer_applies_opacity() {
     write_paint_rows(
         &plan,
         &Environment::at_zoom(14.25),
-        None,
         features.iter().map(|f| (f, None)),
         PaintMode::Direct,
         &mut [PaintColumn::Number(&mut width), PaintColumn::Number(&mut opacity), PaintColumn::Color(&mut color)],
@@ -156,7 +153,6 @@ fn direct_vm_respects_failed_guards_defaults_and_prepared_colors() {
         write_paint_rows(
             &plan,
             &Environment::at_zoom(14.25),
-            None,
             features.iter().map(|f| (f, None)),
             mode,
             &mut [PaintColumn::Number(&mut width), PaintColumn::Color(&mut color)],
@@ -244,7 +240,6 @@ fn reused_scan_rebinds_dictionaries_and_never_reads_a_previous_buffer() {
         let mut widths = vec![[f64::NAN; 2]; n];
         let mut colors = vec![[[f64::NAN; 4]; 2]; n];
         scan.write(
-            None,
             std::iter::repeat_n((feature, None), n),
             mode,
             &mut [PaintColumn::Number(&mut widths), PaintColumn::Color(&mut colors)],
@@ -277,7 +272,6 @@ fn reused_scan_applies_each_buckets_state_to_shared_outputs() {
         let mut first = [[f64::NAN]; 1];
         let mut second = first;
         scan.write(
-            None,
             std::iter::once((&feature, state.as_ref())),
             PaintMode::Direct,
             &mut [PaintColumn::Number(&mut first), PaintColumn::Number(&mut second)],
@@ -327,3 +321,7 @@ fn rejects_mismatched_output_types() {
         &mut [PaintColumn::Color(&mut [[[0.; 4]; 1]; 1])],
     );
 }
+
+#[path = "support/spatial.rs"]
+mod spatial;
+use spatial::Shape;

@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, hint::black_box, time::Instant};
 
 fn write<const N: usize>(job: &mut Job<'_, N>, scan: &mut PaintScan<'_, N>) {
     let rows = job.ids.iter().map(|&id| (&job.features[id], None));
-    scan.write(None, rows, PaintMode::Direct, &mut job.columns);
+    scan.write(rows, PaintMode::Direct, &mut job.columns);
 }
 
 pub(super) fn compare<const N: usize>(style: &Style, tiles: &[mvt::Input]) {

@@ -28,7 +28,7 @@ impl Dependencies {
     pub const FEATURE_STATE: Self = Self(1 << 2);
     /// Geometry kind without coordinate access.
     pub const GEOMETRY_TYPE: Self = Self(1 << 3);
-    /// Feature coordinates and the canonical tile ID for spatial predicates.
+    /// Spatial predicates that require answers from a host.
     pub const GEOMETRY: Self = Self(1 << 4);
     /// Evaluation zoom.
     pub const ZOOM: Self = Self(1 << 5);
@@ -138,7 +138,7 @@ impl Dependencies {
         match &e.node {
             Node::GlobalState(_) => Self::GLOBAL_STATE,
             Node::Image(_) => Self::AVAILABLE_IMAGES,
-            Node::Distance { .. } | Node::Within(_) => Self::GEOMETRY_TYPE | Self::GEOMETRY,
+            Node::Distance { .. } | Node::Within { .. } => Self::GEOMETRY_TYPE | Self::GEOMETRY,
             Node::Compound { evaluation, .. } => evaluation.dependencies(),
             // These nodes depend only on their children. A variable's binding is visited at its let.
             Node::Literal(_)

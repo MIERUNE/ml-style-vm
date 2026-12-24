@@ -1,9 +1,8 @@
 //! Camera inputs and per-feature evaluation state.
-use super::{CanonicalTileId, Feature, GeometryType, Properties, PropertyRef};
+use super::{Feature, GeometryType, Properties, PropertyRef};
 use crate::{Object, Value};
 use alloc::string::String;
 use alloc::sync::Arc;
-use alloc::vec::Vec;
 
 /// Camera inputs and dynamic global state. Start from [`Globals::at_zoom`] and chain the `with_` methods.
 #[derive(Debug, Clone)]
@@ -180,11 +179,12 @@ impl<'a> From<&Environment<'a>> for EvalContext<'a> {
     }
 }
 
-// Borrow the data required by each kind of scan. Only full features can
-// supply coordinates, and filter matches never need a feature ID.
+// Indexed rows retain the original host key through batching and selection.
+// A filter-only matcher can use tags and geometry type without a full feature.
 #[derive(Clone, Copy)]
 pub(crate) enum ScanInput<'a> {
     Full(&'a Feature),
+    Indexed(&'a (usize, &'a Feature)),
     Filter(&'a Properties, GeometryType),
 }
 
@@ -193,6 +193,7 @@ impl<'a> ScanInput<'a> {
     pub(crate) fn properties(self) -> &'a Properties {
         match self {
             Self::Full(f) => &f.properties,
+            Self::Indexed(pair) => &pair.1.properties,
             Self::Filter(properties, _) => properties,
         }
     }
@@ -201,6 +202,7 @@ impl<'a> ScanInput<'a> {
     pub(crate) fn geometry_type(self) -> Option<GeometryType> {
         match self {
             Self::Full(f) => f.geometry_type,
+            Self::Indexed(pair) => pair.1.geometry_type,
             Self::Filter(_, kind) => Some(kind),
         }
     }
@@ -224,8 +226,6 @@ pub struct EvalContext<'a> {
 
     pub(crate) input: Option<ScanInput<'a>>,
     pub(crate) feature_state: Option<&'a Object>,
-    /// Tile used to locate feature geometry for spatial expressions.
-    pub canonical: Option<CanonicalTileId>,
 }
 
 impl<'a> EvalContext<'a> {
@@ -292,6 +292,7 @@ impl<'a> EvalContext<'a> {
     pub fn feature(&self) -> Option<&'a Feature> {
         match self.input {
             Some(ScanInput::Full(f)) => Some(f),
+            Some(ScanInput::Indexed(pair)) => Some(pair.1),
             _ => None,
         }
     }
@@ -333,17 +334,6 @@ impl<'a> EvalContext<'a> {
     /// Use [`Self::with_feature_and_state`] to supply both inputs together.
     pub fn with_feature(mut self, feature: &'a Feature) -> Self {
         self.set_feature(feature);
-        self
-    }
-
-    pub(super) fn spatial_input(&self) -> Option<(&[Vec<[f64; 2]>], CanonicalTileId)> {
-        let feature = self.feature()?;
-        Some((feature.geometry()?, feature.geometry_tile().or(self.canonical)?))
-    }
-
-    /// Fallback tile for unbound coordinates supplied by [Feature::with_geometry].
-    pub fn with_canonical(mut self, tile: CanonicalTileId) -> Self {
-        self.canonical = Some(tile);
         self
     }
 
@@ -396,9 +386,16 @@ impl<'a> EvalContext<'a> {
         self.input.map(ScanInput::properties)
     }
 
+    pub(crate) fn spatial_index(&self, single: usize) -> usize {
+        match self.input {
+            Some(ScanInput::Indexed(pair)) => pair.0,
+            _ => single,
+        }
+    }
     pub(crate) fn feature_id(&self) -> Option<PropertyRef<'a>> {
         match self.input? {
             ScanInput::Full(f) => f.id.as_ref().map(PropertyRef::from),
+            ScanInput::Indexed(pair) => pair.1.id.as_ref().map(PropertyRef::from),
             ScanInput::Filter(..) => None,
         }
     }

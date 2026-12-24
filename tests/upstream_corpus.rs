@@ -11,7 +11,7 @@
 //! groups and mixed property scans on live and archive-restored styles. Set `ML_GL_JS_ROOT`
 //! to the GL JS source tree to compare symbol substitution with its TypeScript helper.
 use ml_style_vm::{
-    CanonicalTileId, Environment, Feature, GeometryType, Object, Properties, Value,
+    Environment, Feature, GeometryType, Object, Properties, Value,
     style::{
         CompiledLayers, Key, Layer, Layout, Paint, Property, Severity, Style, lint, migrate, optimize, resolve_tokens,
         validate,
@@ -338,7 +338,6 @@ fn differential_features() -> Vec<Feature> {
 }
 
 const ZOOMS: [f64; 7] = [0., 2.5, 5., 10., 13.75, 14., 22.];
-const TILE: CanonicalTileId = CanonicalTileId { z: 10, x: 512, y: 384 };
 
 fn check_groups(style: &Style, groups: &Json, label: &str) {
     let mut by_head = BTreeMap::<usize, Vec<&str>>::new();
@@ -393,8 +392,7 @@ impl OracleInputs {
             for zoom in ZOOMS {
                 let env = Environment::at_zoom(zoom);
                 for feature in &self.features {
-                    let mut ctx = env.context().with_feature(feature);
-                    ctx.canonical = Some(TILE);
+                    let ctx = env.context().with_feature(feature);
                     out.push(Json::Bool(filter.evaluate(&ctx).is_truthy()));
                 }
             }
@@ -408,8 +406,7 @@ impl OracleInputs {
         for zoom in ZOOMS {
             let env = Environment::at_zoom(zoom).with_available_images(&self.images);
             for feature in &self.features {
-                let mut ctx = env.context().with_feature_and_state(feature, &self.state);
-                ctx.canonical = Some(TILE);
+                let ctx = env.context().with_feature_and_state(feature, &self.state);
                 out.push(serialize_value(&prop.evaluate(&ctx), c.name, &self.images));
                 raw.push(match prop.try_evaluate(&ctx) {
                     Ok(Value::Null) => Json::Null,
@@ -447,7 +444,7 @@ impl OracleInputs {
         for (zi, &zoom) in zooms.iter().enumerate() {
             let env = Environment::at_zoom(zoom).with_available_images(&self.images);
             let mut scan = plan.scan(&env);
-            scan.set_tile(TILE);
+
             for (fi, feature) in self.features.iter().enumerate() {
                 let idx = zi * self.features.len() + fi;
                 let row = scan.evaluate_with_state(feature, self.state.as_ref());

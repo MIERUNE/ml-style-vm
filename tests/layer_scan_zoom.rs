@@ -309,7 +309,7 @@ fn sample_inputs_are_not_layer_outputs() {
 }
 
 #[test]
-fn spatial_scan_preflights_the_whole_batch_and_prefers_feature_tiles() {
+fn spatial_scan_preflights_the_whole_batch_and_uses_host_tiles() {
     use ml_style_vm::{CanonicalTileId, Environment, Feature, GeometryType, plan::LayerScanError};
     let style = json!({"layers":[{"id":"a","type":"circle","filter":["within",
         {"type":"Polygon","coordinates":[[[-5,-5],[5,-5],[5,5],[-5,5],[-5,-5]]]}]}]});
@@ -319,19 +319,31 @@ fn spatial_scan_preflights_the_whole_batch_and_prefers_feature_tiles() {
     let world = CanonicalTileId { z: 0, x: 0, y: 0 };
     let point = Feature::default().with_geometry_type(GeometryType::Point);
     let geom = vec![vec![[4096., 4096.]]];
-    let features =
-        [point.clone().with_tile_geometry(geom.clone(), 8192u32.try_into().unwrap(), world), point.with_geometry(geom)];
+    let features = [point.clone(), point];
     let err = scan.evaluate_many(&features, |_, _, _| panic!()).unwrap_err();
-    assert_eq!(err, LayerScanError::MissingTile);
-    assert!(err.to_string().contains("set_tile"));
-    for (tile, expected) in [(world, vec![0, 1]), (CanonicalTileId { z: 1, x: 0, y: 0 }, vec![0])] {
-        scan.set_tile(tile);
-        let mut hits = vec![];
-        scan.evaluate_many(&features, |i, _, _| hits.push(i)).unwrap();
-        assert_eq!(hits, expected);
+    assert_eq!(err, LayerScanError::MissingEvaluator);
+    assert!(err.to_string().contains("host"));
+
+    use ml_style_vm::spatial::{DistanceTarget, SpatialError, SpatialEvaluator, WithinTarget};
+    struct Tiles([Shape; 2]);
+    impl SpatialEvaluator for Tiles {
+        fn within(&self, i: usize, t: &WithinTarget) -> Result<bool, SpatialError> {
+            self.0[i].within(0, t)
+        }
+        fn distance(&self, i: usize, t: &DistanceTarget) -> Result<f64, SpatialError> {
+            self.0[i].distance(0, t)
+        }
     }
-    scan.set_tile(None);
-    assert_eq!(scan.evaluate(&features[1], |_, _| panic!()), Err(LayerScanError::MissingTile));
+    for (tile, expected) in [(world, vec![0, 1]), (CanonicalTileId { z: 1, x: 0, y: 0 }, vec![0])] {
+        let host = Tiles([Shape::new(&features[0], world, geom.clone()), Shape::new(&features[1], tile, geom.clone())]);
+        let mut hits = vec![];
+        scan.evaluate_many_spatial(&host, &[(0, &features[0]), (1, &features[1])], |i, _, _| hits.push(i)).unwrap();
+        assert_eq!(hits, expected);
+        let mut single = vec![];
+        scan.evaluate_spatial(&features[0], None, &host.0[0].row(), |l, _| single.push(l)).unwrap();
+        assert_eq!(single, [0]);
+    }
+    assert_eq!(scan.evaluate(&features[1], |_, _| panic!()), Err(LayerScanError::MissingEvaluator));
 }
 
 #[test]
@@ -375,3 +387,7 @@ fn layer_scan_owns_its_environment_across_tiles() {
         }
     }
 }
+
+#[path = "support/spatial.rs"]
+mod spatial;
+use spatial::Shape;

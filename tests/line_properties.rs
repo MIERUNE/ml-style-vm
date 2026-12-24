@@ -65,11 +65,11 @@ fn property_scan_passes_tile_to_individual_properties() {
     let mut scan = plan.scan(&Environment::at_zoom(5.));
     let mut f = feature(json!({"w":3,"alpha":0.5}));
     f.geometry_type = Some(GeometryType::LineString);
-    f = f.with_geometry(vec![vec![[4096., 4096.], [4097., 4097.]]]);
+    let paths = vec![vec![[4096., 4096.], [4097., 4097.]]];
     for (z, expected) in [(0, 2.), (1, 0.), (0, 2.)] {
         let tile = CanonicalTileId { z, x: 0, y: 0 };
-        scan.set_tile(tile);
-        assert_eq!(scan.evaluate(&f)[0].as_f64(), Some(expected));
+        let shape = Shape::new(&f, tile, paths.clone());
+        assert_eq!(scan.evaluate_spatial(&f, None, &shape.row())[0].as_f64(), Some(expected));
     }
 }
 
@@ -156,3 +156,7 @@ fn numeric_and_property_scans_follow_the_current_feature_state() {
     assert_eq!(numeric.evaluate(&empty).as_f64(), prop.evaluate(&empty).as_f64());
     assert_eq!(scan.evaluate(None)[0].as_f64(), prop.evaluate(&empty).as_f64());
 }
+
+#[path = "support/spatial.rs"]
+mod spatial;
+use spatial::Shape;

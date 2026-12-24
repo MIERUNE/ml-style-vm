@@ -39,7 +39,7 @@ fn tile_coordinates(p: P, world: f64) -> P {
     [round(mercator_x(p[0]) * world), round(mercator_y(p[1]) * world)]
 }
 
-fn tile_to_lnglat(c: CanonicalTileId) -> impl Fn(&P) -> P + Copy {
+fn tile_to_lnglat(c: CanonicalTileId) -> impl Fn(P) -> P + Copy {
     let tiles = math::powi(2.0, c.z as i32);
     move |p| {
         let x = (p[0] / EXTENT + c.x as f64) / tiles;
@@ -147,7 +147,7 @@ fn wrap_point(mut p: P, poly: &BBox, world: f64) -> P {
 
 #[derive(Debug)]
 pub struct Within {
-    polygons: Vec<Vec<Vec<P>>>,
+    pub(crate) polygons: Vec<Vec<Vec<P>>>,
     // Global tile coordinates depend only on zoom. Retain at most one projection per expression.
     projected: Mutex<Option<Projection>>,
 }
@@ -172,7 +172,11 @@ impl Within {
         Projection { zoom, world, bbox, polygons }
     }
 
-    pub fn contains(&self, geometry_type: Option<GeometryType>, geometry: &[Vec<P>], c: CanonicalTileId) -> bool {
+    pub fn contains<I, L>(&self, geometry_type: Option<GeometryType>, paths: impl Fn() -> I, c: CanonicalTileId) -> bool
+    where
+        I: Iterator<Item = L>,
+        L: Iterator<Item = P> + Clone,
+    {
         let is_line = match geometry_type {
             Some(GeometryType::Point) => false,
             Some(GeometryType::LineString) => true,
@@ -190,26 +194,26 @@ impl Within {
             return false;
         }
         let shift = [c.x as f64 * EXTENT, c.y as f64 * EXTENT];
-        let translate = |p: &P| [p[0] + shift[0], p[1] + shift[1]];
-        let points = geometry.iter().flatten().map(translate);
+        let translate = |p: P| [p[0] + shift[0], p[1] + shift[1]];
+        let points = || paths().flatten().map(translate);
         let wrap = |p| wrap_point(p, &projected.bbox, projected.world);
         if !is_line {
-            return points.map(wrap).all(|p| {
+            return points().map(wrap).all(|p| {
                 bounds_strictly_inside(&[p[0], p[1], p[0], p[1]], &projected.bbox)
                     && projected.polygons.iter().any(|poly| poly.contains(p))
             });
         }
         // Lines wider than half a world must keep their original X coordinates.
-        let mut bbox = bounds(points.clone());
+        let mut bbox = bounds(points());
         let wrap_line = bbox[2] - bbox[0] <= projected.world * 0.5;
         if wrap_line {
-            bbox = bounds(points.map(wrap));
+            bbox = bounds(points().map(wrap));
         }
         if !bounds_strictly_inside(&bbox, &projected.bbox) {
             return false;
         }
-        geometry.iter().all(|line| {
-            let line = line.iter().map(translate).map(|p| if wrap_line { wrap(p) } else { p });
+        paths().all(|line| {
+            let line = line.map(translate).map(|p| if wrap_line { wrap(p) } else { p });
             projected.polygons.iter().any(|poly| poly.contains_line(line.clone()))
         })
     }
@@ -570,27 +574,31 @@ fn distance_between_parts(
     Some(best)
 }
 
-fn signed_area(ring: &[P]) -> f64 {
+fn signed_area(ring: impl DoubleEndedIterator<Item = P> + Clone) -> f64 {
+    let Some(mut prev) = ring.clone().next_back() else { return 0. };
     let mut sum = 0.0;
-    let len = ring.len();
-    for i in 0..len {
-        let j = if i == 0 { len - 1 } else { i - 1 };
-        sum += (ring[j][0] - ring[i][0]) * (ring[i][1] + ring[j][1]);
+    for p in ring {
+        sum += (prev[0] - p[0]) * (p[1] + prev[1]);
+        prev = p;
     }
     sum
 }
 
 /// Classify in tile coordinates, projecting each retained ring directly into its polygon.
-fn project_polygons(rings: &[Vec<P>], c: CanonicalTileId) -> Vec<Vec<Vec<P>>> {
+fn project_polygons<L: DoubleEndedIterator<Item = P> + Clone>(
+    rings: impl ExactSizeIterator<Item = L>,
+    c: CanonicalTileId,
+) -> Vec<Vec<Vec<P>>> {
     let to_ll = tile_to_lnglat(c);
-    let project = |ring: &[P]| ring.iter().map(to_ll).collect();
-    if let [ring] = rings {
-        return vec![vec![project(ring)]];
-    }
+    let project = |ring: L| ring.map(to_ll).collect();
+    let single = rings.len() == 1;
     let mut polygons: Vec<Vec<Vec<P>>> = Vec::new();
     let mut outer_ccw = None;
     for ring in rings {
-        let area = signed_area(ring);
+        if single {
+            return vec![vec![project(ring)]];
+        }
+        let area = signed_area(ring.clone());
         if area == 0.0 {
             continue;
         }
@@ -606,28 +614,26 @@ fn project_polygons(rings: &[Vec<P>], c: CanonicalTileId) -> Vec<Vec<Vec<P>>> {
 
 /// Return `None` if a required vertex is missing. With no target geometries the
 /// minimum stays at infinity, provided the feature itself can be evaluated.
-pub fn distance(
+pub fn distance<L: ExactSizeIterator<Item = P> + DoubleEndedIterator + Clone>(
     geometry_type: Option<GeometryType>,
-    geometry: &[Vec<P>],
+    geometry: impl ExactSizeIterator<Item = L>,
     c: CanonicalTileId,
     geoms: &[SimpleGeometry],
 ) -> Option<f64> {
+    let mut geometry = geometry.peekable();
+    let count = geometry.len();
+    let Some(first) = geometry.peek() else { return Some(f64::NAN) };
     match geometry_type {
         Some(t @ (GeometryType::Point | GeometryType::LineString)) => {
-            if geometry.is_empty() {
-                return Some(f64::NAN);
-            }
             let kind = if t == GeometryType::LineString { Connectivity::Line } else { Connectivity::Points };
             let to_ll = tile_to_lnglat(c);
             let single;
             let many;
-            let pts: &[P] = if let [part] = geometry
-                && let [p] = part.as_slice()
-            {
-                single = to_ll(p);
+            let pts: &[P] = if count == 1 && first.len() == 1 {
+                single = to_ll(first.clone().next()?);
                 core::slice::from_ref(&single)
             } else {
-                many = geometry.iter().flatten().map(to_ll).collect::<Vec<_>>();
+                many = geometry.flatten().map(to_ll).collect::<Vec<_>>();
                 &many
             };
             let ruler = CheapRuler::new(pts.first()?[1]);
@@ -652,7 +658,7 @@ pub fn distance(
             Some(d)
         }
         Some(GeometryType::Polygon) => {
-            if geometry.is_empty() || geometry[0].is_empty() {
+            if first.len() == 0 {
                 return Some(f64::NAN);
             }
             let polygons = project_polygons(geometry, c);

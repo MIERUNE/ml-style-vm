@@ -8,8 +8,8 @@ mod many;
 use super::{BoundDictionary, FILTERS, FilterBatch, enabled};
 use crate::analysis::EqualityKey;
 use crate::hash::HashMap;
-use crate::{CanonicalTileId, Environment, Feature, GeometryType, Properties};
 use crate::{Dependencies, EvalContext, Expr, Expression, FilterConstraints, Value};
+use crate::{Environment, Feature, GeometryType, Properties};
 use alloc::{collections::BTreeMap, sync::Arc};
 use core::ops::Range;
 
@@ -173,19 +173,17 @@ fn dispatch_subset(
 pub struct FilterScan<'a> {
     worker: FilterWorker,
     environment: Environment<'a>,
-    tile: Option<CanonicalTileId>,
 }
 
 impl<'a> FilterScan<'a> {
-    /// Set or clear the fallback tile for features with unbound geometry.
-    pub fn set_tile(&mut self, tile: impl Into<Option<CanonicalTileId>>) {
-        self.tile = tile.into();
+    fn context(&self) -> EvalContext<'a> {
+        EvalContext::from(&self.environment)
     }
 
-    fn context(&self) -> EvalContext<'a> {
-        let mut ctx = EvalContext::from(&self.environment);
-        ctx.canonical = self.tile;
-        ctx
+    /// Evaluate one host row. The output must hold one boolean per filter.
+    pub fn evaluate_spatial(&mut self, feature: &Feature, row: &crate::spatial::Row, out: &mut [bool]) -> FilterStats {
+        let ctx = self.context().with_feature(feature);
+        FilterStats::decided(self.worker.with_host(&ctx, out, Some(row)))
     }
 
     /// Filter zooms covered by the current specialization.
@@ -258,7 +256,15 @@ impl FilterWorker {
 
     /// Equivalent to [`FilterPlan::evaluate`] with worker-local MVT caches.
     pub fn evaluate(&mut self, ctx: &EvalContext, out: &mut [bool]) -> usize {
-        self.plan.evaluate_local(ctx, out, Some(&mut self.cache))
+        self.with_host(ctx, out, None)
+    }
+    pub(crate) fn with_host(
+        &mut self,
+        ctx: &EvalContext,
+        out: &mut [bool],
+        host: Option<&crate::spatial::Row>,
+    ) -> usize {
+        self.plan.evaluate_local(ctx, out, Some(&mut self.cache), host)
     }
 }
 
@@ -334,11 +340,18 @@ impl FilterPlan {
     pub fn scan<'a>(&'a self, env: &Environment<'a>) -> FilterScan<'a> {
         let mut environment = env.clone();
         environment.globals.zoom = env.filter_zoom.unwrap_or(env.globals.zoom);
-        FilterScan { worker: self.worker(environment.globals.zoom), environment, tile: None }
+        FilterScan { worker: self.worker(environment.globals.zoom), environment }
     }
 
     pub(crate) fn worker(&self, zoom: f64) -> FilterWorker {
         FilterWorker::shared(self.at(zoom))
+    }
+
+    /// Evaluate a spatial row at the filter zoom, preserving the supplied feature state.
+    /// The output must hold one boolean per filter.
+    pub fn evaluate_spatial(&self, ctx: &EvalContext, row: &crate::spatial::Row, out: &mut [bool]) -> FilterStats {
+        let ctx = at_filter_zoom(ctx);
+        FilterStats::decided(self.at(ctx.environment.globals.zoom).evaluate_local(&ctx, out, None, Some(row)))
     }
 
     /// Evaluate once at the environment's filter zoom ([Environment::with_filter_zoom]),
@@ -348,7 +361,7 @@ impl FilterPlan {
     /// Panics unless the output has one entry per filter.
     pub fn evaluate(&self, ctx: &EvalContext, out: &mut [bool]) -> FilterStats {
         let ctx = at_filter_zoom(ctx);
-        FilterStats::decided(self.at(ctx.environment.globals.zoom).evaluate_local(&ctx, out, None))
+        FilterStats::decided(self.at(ctx.environment.globals.zoom).evaluate_local(&ctx, out, None, None))
     }
 }
 
@@ -437,13 +450,19 @@ impl Interval {
         self.zooms.clone()
     }
 
-    fn evaluate_local(&self, ctx: &EvalContext, out: &mut [bool], mut cache: Option<&mut ScanCache>) -> usize {
+    fn evaluate_local(
+        &self,
+        ctx: &EvalContext,
+        out: &mut [bool],
+        mut cache: Option<&mut ScanCache>,
+        host: Option<&crate::spatial::Row>,
+    ) -> usize {
         assert_eq!(out.len(), self.filters.len());
         let z = ctx.environment.globals.zoom;
         let Some(properties) = ctx.properties().filter(|_| z.is_finite() && self.zooms.contains(&z)) else {
             for (i, (f, dst)) in self.filters.iter().zip(out).enumerate() {
                 *dst = matches!(
-                    f.evaluate_local(ctx, cache.as_deref_mut().map(|c| ScanCache::slot(&mut c.individual, i))),
+                    eval_filter(f, ctx, host, cache.as_deref_mut().map(|c| ScanCache::slot(&mut c.individual, i))),
                     Value::Bool(true)
                 );
             }
@@ -454,17 +473,31 @@ impl Interval {
         }
         #[cfg(feature = "internal-filter-profile")]
         crate::filter_profile::update(|p| p.before_dispatch += self.filters.len());
-        let mut individual = self.common.run(&self.filters, ctx, properties, out, cache.as_deref_mut());
+        let mut individual = self.common.run(&self.filters, ctx, properties, out, cache.as_deref_mut(), host);
         if let Some((key, groups)) = &self.dispatch
             && let Some(value) = properties.get(key).unwrap_or(crate::PropertyRef::Null).equality_key()
             && let Some(group) = groups.get(&value)
         {
-            individual += group.run(&self.filters, ctx, properties, out, cache);
+            individual += group.run(&self.filters, ctx, properties, out, cache, host);
         }
         out.len() - individual
     }
 }
 
+fn eval_filter(
+    expr: &Expression,
+    ctx: &EvalContext,
+    host: Option<&crate::spatial::Row>,
+    dict: Option<&mut BoundDictionary>,
+) -> Value {
+    if let Some(h) = host
+        && expr.needs_geometry()
+    {
+        expr.evaluate_spatial(ctx, h)
+    } else {
+        expr.evaluate_local(ctx, dict)
+    }
+}
 impl Group {
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn compile(&mut self, filters: &[Arc<Expression>], zoom: f64, unique: &dyn Fn(usize) -> bool) {
@@ -504,6 +537,7 @@ impl Group {
         properties: &Properties,
         out: &mut [bool],
         mut cache: Option<&mut ScanCache>,
+        host: Option<&crate::spatial::Row>,
     ) -> usize {
         #[cfg(feature = "internal-filter-profile")]
         crate::filter_profile::update(|p| p.candidates += self.indices.len());
@@ -524,7 +558,12 @@ impl Group {
             }
             for &i in &self.indices[next..range.start] {
                 out[i] = matches!(
-                    filters[i].evaluate_local(ctx, cache.as_deref_mut().map(|c| ScanCache::slot(&mut c.individual, i))),
+                    eval_filter(
+                        &filters[i],
+                        ctx,
+                        host,
+                        cache.as_deref_mut().map(|c| ScanCache::slot(&mut c.individual, i))
+                    ),
                     Value::Bool(true)
                 );
             }
@@ -541,7 +580,12 @@ impl Group {
         }
         for &i in &self.indices[next..] {
             out[i] = matches!(
-                filters[i].evaluate_local(ctx, cache.as_deref_mut().map(|c| ScanCache::slot(&mut c.individual, i))),
+                eval_filter(
+                    &filters[i],
+                    ctx,
+                    host,
+                    cache.as_deref_mut().map(|c| ScanCache::slot(&mut c.individual, i))
+                ),
                 Value::Bool(true)
             );
         }
@@ -549,7 +593,7 @@ impl Group {
             && let Some(value) = properties.get(sub_key).unwrap_or(crate::PropertyRef::Null).equality_key()
             && let Some(sub_group) = sub_groups.get(&value)
         {
-            individual += sub_group.run(filters, ctx, properties, out, cache);
+            individual += sub_group.run(filters, ctx, properties, out, cache, host);
         }
         individual
     }

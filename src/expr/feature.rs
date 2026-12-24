@@ -1,6 +1,6 @@
 //! Feature data and shared vector tile dictionaries.
 
-use crate::{Object, Value, geometry};
+use crate::{Object, Value};
 use alloc::string::String;
 use alloc::string::ToString;
 use alloc::sync::Arc;
@@ -73,10 +73,6 @@ pub struct Feature {
     pub geometry_type: Option<GeometryType>,
     /// Attributes exposed to property lookups.
     pub properties: Properties,
-    /// Tile coordinates in an extent of 8192. Use [`Feature::with_tile_geometry`]
-    /// to supply coordinates in the source layer's extent.
-    pub(crate) geometry: Option<Vec<Vec<[f64; 2]>>>,
-    pub(crate) geometry_tile: Option<CanonicalTileId>,
 }
 
 /// Feature attributes stored in an object or as pairs of indices into a shared tile dictionary.
@@ -491,7 +487,7 @@ impl Feature {
         #[cfg(feature = "internal-filter-profile")]
         crate::filter_profile::update(|p| p.owned_features += 1);
         // Using ..Self::default() here would allocate and immediately drop an empty property object.
-        Self { id: None, geometry_type: None, properties, geometry: None, geometry_tile: None }
+        Self { id: None, geometry_type: None, properties }
     }
 
     /// Create a feature from an attribute dictionary, such as the object in a
@@ -507,52 +503,8 @@ impl Feature {
     }
 
     /// Set the type used by `geometry-type` expressions and legacy `$type` filters.
-    /// This leaves the coordinates unchanged. Supply them separately with [Self::with_geometry].
     pub fn with_geometry_type(mut self, geometry_type: GeometryType) -> Self {
         self.geometry_type = Some(geometry_type);
-        self
-    }
-
-    /// Coordinates in an extent of 8192, grouped by point, line or ring.
-    pub fn geometry(&self) -> Option<&[Vec<[f64; 2]>]> {
-        self.geometry.as_deref()
-    }
-
-    /// Tile bound to the coordinates by the GeoJSON or tile input builder.
-    pub fn geometry_tile(&self) -> Option<CanonicalTileId> {
-        self.geometry_tile
-    }
-
-    /// Set points, lines or rings already expressed in an extent of 8192.
-    /// This clears any bound tile and uses [crate::EvalContext::with_canonical] for spatial operators.
-    pub fn with_geometry(mut self, geometry: Vec<Vec<[f64; 2]>>) -> Self {
-        self.geometry = Some(geometry);
-        self.geometry_tile = None;
-        self
-    }
-
-    /// Set tile coordinates in the source layer's extent. Convert in place once,
-    /// without rounding fractional coordinates or clipping buffered geometry.
-    /// The supplied tile takes precedence over the evaluation context.
-    pub fn with_tile_geometry(
-        self,
-        mut geometry: Vec<Vec<[f64; 2]>>,
-        extent: core::num::NonZeroU32,
-        tile: CanonicalTileId,
-    ) -> Self {
-        let scale = geometry::EXTENT / f64::from(extent.get());
-        if scale != 1.0 {
-            for [x, y] in geometry.iter_mut().flatten() {
-                *x *= scale;
-                *y *= scale;
-            }
-        }
-        self.with_projected_geometry(geometry, tile)
-    }
-
-    pub(crate) fn with_projected_geometry(mut self, geometry: Vec<Vec<[f64; 2]>>, tile: CanonicalTileId) -> Self {
-        self.geometry = Some(geometry);
-        self.geometry_tile = Some(tile);
         self
     }
 }

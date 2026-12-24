@@ -259,7 +259,7 @@ impl FilterWorker {
                 let mut row = [false; SHORT_ROW];
                 misses += 1;
                 current.set_input(feature);
-                plan.evaluate_local(&current, &mut row[..width], Some(&mut self.cache));
+                plan.evaluate_local(&current, &mut row[..width], Some(&mut self.cache), None);
                 row
             };
             let row = if direct {
@@ -290,12 +290,13 @@ impl FilterWorker {
     /// # Panics
     /// Panics unless the output has one boolean per feature and filter.
     pub fn evaluate_many(&mut self, ctx: &EvalContext, features: &[Feature], out: &mut [bool]) -> usize {
-        self.evaluate_rows(ctx, features.len(), |i| ScanInput::Full(&features[i]), out)
+        self.evaluate_rows(ctx, None, features.len(), |i| ScanInput::Full(&features[i]), out)
     }
 
     pub(crate) fn evaluate_rows<'a>(
         &mut self,
         ctx: &EvalContext<'a>,
+        host: Option<&crate::spatial::Row>,
         len: usize,
         at: impl Fn(usize) -> ScanInput<'a>,
         out: &mut [bool],
@@ -309,7 +310,7 @@ impl FilterWorker {
         let mut current = ctx.clone();
         let mut evaluate = |cache: &mut super::ScanCache, f, row: &mut [bool]| {
             current.set_input(f);
-            plan.evaluate_local(&current, row, Some(cache));
+            plan.evaluate_local(&current, row, Some(cache), host);
         };
         let mut copied = 0;
         let mut start = 0;
@@ -399,9 +400,16 @@ impl FilterWorker {
                                 row.fill(false);
                                 #[cfg(feature = "internal-filter-profile")]
                                 crate::filter_profile::update(|p| p.before_dispatch += plan.filters.len());
-                                plan.common.run(&plan.filters, &local, f.properties(), row, Some(&mut self.cache));
+                                plan.common.run(
+                                    &plan.filters,
+                                    &local,
+                                    f.properties(),
+                                    row,
+                                    Some(&mut self.cache),
+                                    None,
+                                );
                                 if let Some(g) = group {
-                                    g.run(&plan.filters, &local, f.properties(), row, Some(&mut self.cache));
+                                    g.run(&plan.filters, &local, f.properties(), row, Some(&mut self.cache), None);
                                 }
                             },
                             &mut scratch.packed,

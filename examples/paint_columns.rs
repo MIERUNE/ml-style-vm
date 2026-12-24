@@ -143,7 +143,7 @@ impl<'a, const N: usize> Job<'a, N> {
 
     fn typed(&mut self, env: &Environment<'_>, mode: PaintMode) {
         let rows = self.ids.iter().map(|&id| (&self.features[id], None));
-        write_paint_rows(self.plan, env, None, rows, mode, &mut self.columns);
+        write_paint_rows(self.plan, env, rows, mode, &mut self.columns);
     }
 
     fn verify(&mut self, endpoints: &[Environment<'_>; N]) -> usize {

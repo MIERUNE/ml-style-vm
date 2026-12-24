@@ -252,8 +252,12 @@ fn items(value: &Value) -> impl Iterator<Item = &Value> {
 // Each fixture input is a [globals, feature] pair. Preserve absent inputs
 // such as a missing image list or an unspecified zoom (NaN).
 fn evaluate_input(expr: &ex::Expression, input: &Value, root_key: &str, is_color: bool) -> Value {
-    with_input(input, |ctx| {
-        match expr.try_evaluate(&ctx) {
+    with_input(input, |ctx, shape| {
+        let result = match shape {
+            Some(s) => expr.try_evaluate_spatial(&ctx, &s.row()),
+            None => expr.try_evaluate(&ctx),
+        };
+        match result {
             // The fixture format uses RGBA tuples only for declared color results.
             Ok(ex::Value::Color(color)) if is_color => json!(color.premultiplied_rgba()),
             Ok(value) => value.to_json(),
@@ -262,14 +266,14 @@ fn evaluate_input(expr: &ex::Expression, input: &Value, root_key: &str, is_color
     })
 }
 
-fn with_input<T>(input: &Value, evaluate: impl FnOnce(ex::EvalContext) -> T) -> T {
+fn with_input<T>(input: &Value, evaluate: impl FnOnce(ex::EvalContext, Option<&Shape>) -> T) -> T {
     let (globals, data) = (&input[0], &input[1]);
     let canonical = globals["canonicalID"].as_object().map(|tile| ex::CanonicalTileId {
         z: tile["z"].as_u64().unwrap_or_default() as u8,
         x: tile["x"].as_u64().unwrap_or_default() as u32,
         y: tile["y"].as_u64().unwrap_or_default() as u32,
     });
-    let feature = fixture_feature(data, canonical);
+    let (feature, shape) = fixture_feature(data, canonical);
     let feature_state = fixture_object(&data["featureState"]);
     let images: Option<Vec<String>> = globals["availableImages"]
         .as_array()
@@ -291,12 +295,12 @@ fn with_input<T>(input: &Value, evaluate: impl FnOnce(ex::EvalContext) -> T) -> 
     ctx.line_progress = globals["lineProgress"].as_f64();
 
     ctx.set_feature_state(feature_state.as_deref());
-    ctx.canonical = canonical;
+
     if let Some(images) = images.as_deref() {
         ctx = ctx.with_available_images(images);
     }
 
-    evaluate(ctx)
+    evaluate(ctx, shape.as_ref())
 }
 
 #[test]
@@ -316,18 +320,46 @@ fn fixture_programs_agree_when_inputs_change() {
         let mut fixed_scan = property.scan();
         let plan = PropertyPlan::new([&property]);
         for input in items(&fixture["inputs"]) {
-            with_input(input, |original| {
+            with_input(input, |original, shape| {
                 let mut altered = ex::EvalContext::at_zoom(8.);
                 altered.set_feature(original.feature());
                 altered.set_feature_state(changed.as_ref());
                 altered = altered.with_available_images(&images);
-                altered.canonical = original.canonical;
+
                 altered.line_progress = Some(0.75);
                 // Revisit identical tags at the prepared zoom after changing only
                 // context inputs. A cache keyed solely by the tags would miss this.
                 let other =
                     ex::EvalContext::at_zoom(8.).with_feature_and_state(&tagged, &changed).with_image_lookup(&|_| true);
-                for ctx in [&original, &altered, &plain, &other, &plain, &original] {
+                for (ctx, geometry) in [
+                    (&original, shape),
+                    (&altered, shape),
+                    (&plain, None),
+                    (&other, None),
+                    (&plain, None),
+                    (&original, shape),
+                ] {
+                    if let Some(shape) = geometry {
+                        let row = shape.row();
+                        let raw = expr.try_evaluate_spatial(ctx, &row).map(|v| v.to_json());
+                        for result in [scan.try_evaluate_spatial(ctx, &row), fixed_scan.try_evaluate_spatial(ctx, &row)]
+                        {
+                            assert_eq!(result.map(|v| v.to_json()), raw, "{id}");
+                        }
+                        let expected = property.evaluate_spatial(ctx, &row).to_json();
+                        assert_eq!(fixed_scan.evaluate_spatial(ctx, &row).to_json(), expected, "{id}");
+                        let mut batch = plan.scan(ctx.environment());
+                        batch.heatmap_density = ctx.heatmap_density;
+                        batch.line_progress = ctx.line_progress;
+                        batch.elevation = ctx.elevation;
+                        batch.accumulated = ctx.accumulated.clone();
+                        assert_eq!(
+                            batch.evaluate_spatial(ctx.feature().unwrap(), ctx.feature_state(), &row)[0].to_json(),
+                            expected,
+                            "{id}"
+                        );
+                        continue;
+                    }
                     let raw = expr.try_evaluate(ctx).map(|v| v.to_json());
                     #[cfg(feature = "internal-testing")]
                     assert_eq!(expr.evaluate_tree(ctx).map(|v| v.to_json()), raw, "{id}");
@@ -336,7 +368,7 @@ fn fixture_programs_agree_when_inputs_change() {
                     }
                     let expected = property.evaluate(ctx);
                     let mut batch = plan.scan(ctx.environment());
-                    batch.set_tile(ctx.canonical);
+
                     batch.heatmap_density = ctx.heatmap_density;
                     batch.line_progress = ctx.line_progress;
                     batch.elevation = ctx.elevation;
@@ -360,7 +392,8 @@ fn fixture_object(value: &Value) -> Option<std::sync::Arc<ex::Object>> {
     }
 }
 
-fn fixture_feature(data: &Value, canonical: Option<ex::CanonicalTileId>) -> ex::Feature {
+fn fixture_feature(data: &Value, canonical: Option<ex::CanonicalTileId>) -> (ex::Feature, Option<Shape>) {
+    let mut shape = None;
     let mut feature = {
         let mut input =
             ex::Feature::new(ex::Properties::Object(fixture_object(&data["properties"]).unwrap_or_default()));
@@ -368,7 +401,7 @@ fn fixture_feature(data: &Value, canonical: Option<ex::CanonicalTileId>) -> ex::
         input
     };
     let geometry = &data["geometry"];
-    let Some(kind) = geometry["type"].as_str() else { return feature };
+    let Some(kind) = geometry["type"].as_str() else { return (feature, None) };
 
     // The upstream harness keeps the GeoJSON name without a tile ID, including
     // the Multi prefix. No fixture reads the type of such a feature, and
@@ -379,11 +412,11 @@ fn fixture_feature(data: &Value, canonical: Option<ex::CanonicalTileId>) -> ex::
             if let Some(coordinates) = geometry.get("coordinates") {
                 let (base_type, parts) = tile_geometry(tile, kind, coordinates);
                 feature.geometry_type = Some(base_type);
-                feature = feature.with_geometry(parts);
+                shape = Some(Shape::new(&feature, tile, parts));
             }
         }
     }
-    feature
+    (feature, shape)
 }
 
 fn base_type(kind: &str) -> ex::GeometryType {
@@ -414,23 +447,9 @@ fn tile_geometry(tile: ex::CanonicalTileId, kind: &str, coordinates: &Value) -> 
     (base_type(kind), parts)
 }
 
-fn tile_point(tile: ex::CanonicalTileId, longitude: f64, latitude: f64) -> [f64; 2] {
-    use std::f64::consts::PI;
-    const EXTENT: f64 = 8192.0;
-
-    // Reproduce the fixture harness independently of the evaluator. Round
-    // world coordinates before subtracting the tile origin.
-    let x = (180.0 + longitude) / 360.0;
-    let y = (180.0 - (180.0 / PI) * (PI / 4.0 + latitude * PI / 360.0).tan().ln()) / 360.0;
-    let tiles = 2f64.powi(i32::from(tile.z));
-    let local = |fraction: f64, origin: u32| {
-        let world = fraction * tiles * EXTENT;
-        let lower = world.floor();
-        let rounded = if world - lower >= 0.5 { lower + 1.0 } else { lower };
-        rounded - f64::from(origin) * EXTENT
-    };
-    [local(x, tile.x), local(y, tile.y)]
-}
+#[path = "support/project.rs"]
+mod project;
+use project::tile_point;
 
 /// Match the fixture runner's recursive comparison at six significant figures.
 fn deep_equal(a: &Value, b: &Value) -> bool {
@@ -492,3 +511,7 @@ fn bundled_expression_names_are_registered() {
         assert!(ex::is_expression(&json!([name])), "unregistered expression {name}");
     }
 }
+
+#[path = "support/spatial.rs"]
+mod spatial;
+use spatial::Shape;

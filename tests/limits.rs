@@ -162,12 +162,12 @@ fn distance_to_far_longitudes_ends() {
     let compiled = compile_expression(&json!(["distance", line]), &json!({"type": "number"}), None).unwrap();
     let mut feature = Feature::default();
     feature.geometry_type = Some(GeometryType::Point);
-    feature = feature.with_geometry(vec![vec![[4096.0, 4096.0]]]);
+    let paths = vec![vec![[4096.0, 4096.0]]];
 
-    let mut ctx = EvalContext::default().with_feature(&feature);
-    ctx.canonical = Some(CanonicalTileId { z: 3, x: 4, y: 2 });
+    let ctx = EvalContext::default().with_feature(&feature);
+    let shape = Shape::new(&feature, CanonicalTileId { z: 3, x: 4, y: 2 }, paths);
 
-    let distance = compiled.try_evaluate(&ctx).unwrap().as_f64().unwrap();
+    let distance = compiled.try_evaluate_spatial(&ctx, &shape.row()).unwrap().as_f64().unwrap();
     assert!(distance.is_finite(), "{distance}");
 }
 
@@ -763,3 +763,7 @@ fn single_image_success_queries_the_host_once() {
         assert_eq!(calls.load(Ordering::Relaxed), 1);
     }
 }
+
+#[path = "support/spatial.rs"]
+mod spatial;
+use spatial::Shape;

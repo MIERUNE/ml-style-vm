@@ -42,7 +42,7 @@ impl Columns {
         &mut self,
         scan: &mut PaintScan<'_, 1>,
         mode: usize,
-        tile: CanonicalTileId,
+        _tile: CanonicalTileId,
         rows: impl ExactSizeIterator<Item = &'a Feature>,
     ) {
         let n = rows.len();
@@ -60,7 +60,6 @@ impl Columns {
             PaintColumn::Color(&mut self.color),
         ];
         scan.write(
-            Some(tile),
             rows.map(|f| (f, None)),
             if mode == 1 {
                 PaintMode::Values

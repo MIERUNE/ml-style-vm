@@ -20,19 +20,19 @@ fn measure(input: &Value, ty: GeometryType, geometry: Vec<Vec<[f64; 2]>>) {
     let expr = compile_expression(input, &json!({}), None).unwrap();
     let mut feature = Feature::default();
     feature.geometry_type = Some(ty);
-    feature = feature.with_geometry(geometry);
+    let paths = geometry;
 
-    let mut ctx = EvalContext::default().with_feature(&feature);
-    ctx.canonical = Some(CanonicalTileId { z: 0, x: 0, y: 0 });
+    let ctx = EvalContext::default().with_feature(&feature);
+    let shape = Shape::new(&feature, CanonicalTileId { z: 0, x: 0, y: 0 }, paths);
 
-    let expected = expr.try_evaluate(&ctx).unwrap();
+    let expected = expr.try_evaluate_spatial(&ctx, &shape.row()).unwrap();
     assert!(expected.is_truthy(), "{input} returned {expected:?}");
     let mut times = Vec::new();
     let rounds = if ci::SAMPLING { 3 } else { 9 };
     for _ in 0..rounds {
         let start = Instant::now();
         for _ in 0..CALLS {
-            black_box(expr.try_evaluate(black_box(&ctx)).unwrap());
+            black_box(expr.try_evaluate_spatial(black_box(&ctx), &shape.row()).unwrap());
         }
         times.push(start.elapsed());
     }
@@ -56,3 +56,7 @@ fn main() {
     let distance = json!(["distance", {"type": "Point", "coordinates": [20., 10.]}]);
     measure(&distance, GeometryType::Polygon, vec![ring(4096., 200.)]);
 }
+
+#[path = "../tests/support/spatial.rs"]
+mod spatial;
+use spatial::Shape;

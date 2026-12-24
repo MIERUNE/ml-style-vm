@@ -495,38 +495,45 @@ It costs 4–6 bytes per indexed key. See the [binding measurements](measurement
 
 ### Supply tile coordinates
 
-For `within` and `distance`, pass the source layer's extent and canonical tile ID to
-`Feature::with_tile_geometry`. Both this method and `with_geojson_geometry` bind the tile ID to the coordinates.
-`EvalContext::with_canonical` only supplies a fallback for raw coordinates from `with_geometry`.
-An extent of zero is invalid. The builder scales each point in place to an
-extent of 8192, preserving fractional values and coordinates outside the tile.
-Use `Feature::with_geometry` for coordinates already in those units.
-Use `GeometryType::from_mvt(code)` for a tile geometry code. Code zero maps to
-`GeometryType::Unknown`. An absent geometry type yields null. GeoJSON input
-maps multi-part geometries to the type of their parts.
+Keep the feature's geometry type on `Feature`. Only `within` and `distance` need a spatial host. The host pairs a caller-defined row index with the coordinates used for rendering. It can borrow tile data, project coordinates on demand or reuse prepared results. Use the original row index after filtering or sorting, even when several rows have the same feature ID or dictionary tags.
 
-If your host already tiles GeoJSON, pass the resulting coordinates to
-`with_tile_geometry` to evaluate the same shapes the renderer draws.
-`with_geojson_geometry` projects the original coordinates directly.
-See [GeoJSON preprocessing](compatibility.md#geojson-geometry) for cases
-where clipping or simplification changes the result.
+The bundled helpers accept paths in canonical tile coordinates at extent 8192. For another extent, scale by `8192.0 / extent` before calling them. Follow the renderer's rounding, clipping and winding rules. See [GeoJSON preprocessing](compatibility.md#geojson-geometry).
 
 ```rust
 use ml_style_vm::{CanonicalTileId, EvalContext, Feature, GeometryType, compile_expression};
+use ml_style_vm::spatial::{DistanceTarget, Row, SpatialError, SpatialEvaluator, WithinTarget};
 use serde_json::json;
-use std::num::NonZeroU32;
 
-let feature = Feature::default()
-    .with_geometry_type(GeometryType::Point)
-    .with_tile_geometry(vec![vec![[2048., 2048.]]], NonZeroU32::new(4096).unwrap(), CanonicalTileId { z: 0, x: 0, y: 0 });
-let ctx = EvalContext::new(&feature);
+struct Points<'a> {
+    tile: CanonicalTileId,
+    positions: &'a [[f64; 2]],
+}
+
+impl SpatialEvaluator for Points<'_> {
+    fn within(&self, i: usize, target: &WithinTarget) -> Result<bool, SpatialError> {
+        let Some(&p) = self.positions.get(i) else { return Ok(false) };
+        Ok(target.test(Some(GeometryType::Point), self.tile, || [[p].into_iter()].into_iter()))
+    }
+    fn distance(&self, i: usize, target: &DistanceTarget) -> Result<f64, SpatialError> {
+        let Some(&p) = self.positions.get(i) else { return Ok(f64::NAN) };
+        target.measure(Some(GeometryType::Point), self.tile, [[p].into_iter()].into_iter())
+    }
+}
+
+let host = Points { tile: CanonicalTileId { z: 0, x: 0, y: 0 }, positions: &[[4096., 4096.]] };
+let feature = Feature::default().with_geometry_type(GeometryType::Point);
+let row = Row { index: 0, host: &host };
 let distance = compile_expression(
     &json!(["distance", {"type": "Point", "coordinates": [0, 0]}]),
     &json!({"type": "number"}),
     None,
 ).unwrap();
-assert_eq!(distance.try_evaluate(&ctx).unwrap().as_f64(), Some(0.));
+assert_eq!(distance.try_evaluate_spatial(&EvalContext::new(&feature), &row).unwrap().as_f64(), Some(0.));
 ```
+
+A reached spatial operator without a host returns a runtime error in `try_evaluate`. Ordinary `evaluate` can hide this error by applying the property default. Missing coordinates for an individual row are different. Return `Ok(false)` for containment and `Ok(f64::NAN)` for distance. Report preparation failures only for targets the expression actually visits.
+
+Use `LayerScan::evaluate_many_spatial(&host, &[(index, &feature)], visit)` for a batch. The visitor receives the original index. Use `LayerScan::evaluate_spatial` for stateful paint. A scan never retains the host. Its answers must be stable for each row and target during the call.
 
 ## Evaluate multiple filters at a known zoom
 
@@ -636,7 +643,7 @@ and clears it when the tag dictionary changes. Expressions that read
 feature state, geometry, image availability or script support prevent whole-row reuse.
 Create a new scan for a different
 zoom, global state or host callbacks. Use `scan.evaluate_with_state(&feature, &state)`
-for per-feature state and `scan.set_tile(tile)` for unbound geometry. Set sample
+for per-feature state or `scan.evaluate_spatial(&feature, state, &row)` for spatial expressions. Set sample
 inputs such as `scan.line_progress` or `scan.distance_from_camera` before evaluating.
 
 ## Evaluate a group of layers
@@ -771,7 +778,7 @@ and when evaluating the features.
 | --- | --- | --- |
 | Display zoom | `Environment::at_zoom(12.5)` | `Layer::is_hidden` and paint or layout expressions |
 | Filter zoom | `.with_filter_zoom(12.)` on the environment | Filters in `FilterPlan`, `LayerPlan` and `FilterGroup`. Defaults to display zoom. |
-| Canonical tile ID | [Bind geometry to the feature](#supply-tile-coordinates) or call `scan.set_tile(tile)` | Spatial predicates on tile coordinates. A feature's own tile takes precedence. Clear the fallback with `scan.set_tile(None)`. |
+| Canonical tile ID | Keep it with the [spatial host](#supply-tile-coordinates). | The bundled containment and distance helpers use it to project coordinates. |
 
 The [Style Spec](https://maplibre.org/maplibre-style-spec/layers/#filter)
 uses integer zooms for layer filters. For GL JS vector tiles use the tile's
@@ -797,7 +804,7 @@ callback. After correcting the inputs, you can retry the whole batch.
 | `LayerPlanErrorKind::Unavailable` | Check that every selected layer supports every output. Split line and fill layers before requesting line widths. |
 | `LayerPlanErrorKind::SampleInput` | Evaluate the property separately with an `EvalContext` or [property scan](#evaluate-selected-properties) supplying inputs such as `line_progress`. |
 | `LayerScanError::FeatureStateRequired` | Switch from `evaluate_many` to [one call per feature](#select-updates-by-feature-state-key) with its state. |
-| `LayerScanError::MissingTile` | Supply the canonical tile for each feature with unbound geometry. A scan fallback works for features from the same tile. |
+| `LayerScanError::MissingEvaluator` | Supply a [spatial host](#supply-tile-coordinates) with the single-row or batch spatial method. |
 
 ### Reuse a layer scan across tiles
 

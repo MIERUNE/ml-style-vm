@@ -25,7 +25,9 @@ for reproduction steps.
 
 ## Deferred spec extensions
 
-- [GeoJSON preprocessing](geojson-geometry.md) considers optional tiling behavior.
-  Hosts can already [supply tiled coordinates](../usage.md#supply-tile-coordinates).
 - [Locale support](intl.md) tracks localized number formatting.
   [ICU4X collation](../usage.md#locale-sensitive-comparisons) is available with `intl-collator`.
+
+## Resolved
+
+- [GeoJSON preprocessing](geojson-geometry.md) stays with the host that [supplies geometry](../usage.md#supply-tile-coordinates).

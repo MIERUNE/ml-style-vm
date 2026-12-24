@@ -226,7 +226,6 @@ fn warmed_paint_scan_reuses_storage_across_buckets() {
     let mut offset = [[0.; 2]; 8];
     let mut write = |scan: &mut PaintScan<'_, 2>| {
         scan.write(
-            None,
             std::iter::repeat_n((&feature, None), 8),
             PaintMode::Direct,
             &mut [PaintColumn::Number(&mut width), PaintColumn::Number(&mut offset)],

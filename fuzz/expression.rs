@@ -11,11 +11,11 @@ use std::time::{Duration, Instant};
 // Flag unusually slow compilations or evaluations separately from libFuzzer's
 // per-input timeout. Allow headroom for scheduling delays under load.
 const SLOW: Duration = Duration::from_secs(1);
-static FEATURES: LazyLock<Vec<Feature>> = LazyLock::new(features);
+static FEATURES: LazyLock<Vec<(Feature, Shape)>> = LazyLock::new(features);
 static SPECS: LazyLock<[Json; 4]> =
     LazyLock::new(|| [json!({}), json!({"type":"number"}), json!({"type":"boolean"}), json!({"type":"string"})]);
 
-fn features() -> Vec<Feature> {
+fn features() -> Vec<(Feature, Shape)> {
     let Value::Object(props) = Value::from_json(&json!({"x": 2, "y": -0.0, "class": "road", "name": "ab"})) else {
         unreachable!()
     };
@@ -34,8 +34,8 @@ fn features() -> Vec<Feature> {
         .map(|(ty, geometry)| {
             let mut input = Feature::new(Properties::Object(props.clone()));
             input.geometry_type = Some(ty);
-            input = input.with_geometry(geometry);
-            input
+            let shape = Shape::new(&input, CanonicalTileId { z: 3, x: 4, y: 2 }, geometry);
+            (input, shape)
         })
         .collect()
 }
@@ -49,24 +49,24 @@ pub unsafe extern "C" fn LLVMFuzzerTestOneInput(data: *const u8, size: usize) ->
     }
     let bytes = unsafe { std::slice::from_raw_parts(data, size) };
     let Ok(input) = serde_json::from_slice::<Json>(bytes) else { return -1 };
-    let canonical = Some(CanonicalTileId { z: 3, x: 4, y: 2 });
+
     for spec in SPECS.iter() {
         let start = Instant::now();
         let compiled = compile_expression(&input, spec, None);
         assert!(start.elapsed() < SLOW, "compiling took {:?}", start.elapsed());
         let Ok(expr) = compiled else { continue };
-        for feature in FEATURES.iter() {
+        for (feature, shape) in FEATURES.iter() {
             for zoom in [0., 2., 14.5] {
-                let ctx = {
-                    let mut input = EvalContext::at_zoom(zoom).with_feature(feature);
-                    input.canonical = canonical;
-                    input
-                };
+                let ctx = EvalContext::at_zoom(zoom).with_feature(feature);
                 let start = Instant::now();
-                let _ = expr.try_evaluate(&ctx);
+                let _ = expr.try_evaluate_spatial(&ctx, &shape.row());
                 assert!(start.elapsed() < SLOW, "evaluating took {:?}", start.elapsed());
             }
         }
     }
     0
 }
+
+#[path = "../tests/support/spatial.rs"]
+mod spatial;
+use spatial::Shape;
