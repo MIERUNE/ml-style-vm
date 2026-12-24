@@ -153,7 +153,7 @@ fn decision_paths_use_the_same_row_and_bound_state() {
         let expected = index < 5;
         assert_eq!(expr.try_evaluate_spatial(&ctx, &row).unwrap().is_truthy(), expected);
         let mut out = [!expected];
-        plan.evaluate_spatial(&ctx, &row, &mut out);
+        plan.evaluate_spatial(&ctx, &row, &mut out).unwrap();
         assert_eq!(out, [expected]);
         out[0] = !expected;
         scan.evaluate_spatial(&f, None, &row, &mut out).unwrap();
@@ -301,15 +301,47 @@ fn spatial_scans_require_state_only_when_read_and_do_not_reuse_it() {
     let props = layers[0].try_property_plan([Paint::CircleRadius]).unwrap();
     let mut props = props.scan(&env);
     let mut out = [true];
+    assert_eq!(
+        plan.evaluate_spatial(&env.context().with_feature(&f), &row, &mut out),
+        Err(ScanError::FeatureStateRequired)
+    );
     assert_eq!(filters.evaluate_spatial(&f, None, &row, &mut out), Err(ScanError::FeatureStateRequired));
     assert!(matches!(props.evaluate_spatial(&f, None, &row), Err(ScanError::FeatureStateRequired)));
     assert_eq!(host.0.get(), 0);
     assert!(out[0]);
     let visible = Object::from_iter([("visible".into(), Value::Bool(true))]);
     for (state, hit) in [(&visible, true), (&Object::default(), false), (&visible, true)] {
+        let ctx = env.context().with_feature_and_state(&f, state);
+        plan.evaluate_spatial(&ctx, &row, &mut out).unwrap();
+        assert_eq!(out, [hit]);
+        out[0] = !hit;
         filters.evaluate_spatial(&f, Some(state), &row, &mut out).unwrap();
         assert_eq!(out, [hit]);
         let values = props.evaluate_spatial(&f, Some(state), &row).unwrap();
         assert_eq!(values[0].as_f64(), Some(if hit { 8. } else { 1. }));
+    }
+}
+
+#[test]
+fn property_scan_requires_a_host_even_after_a_valid_spatial_row() {
+    use ml_style_vm::{plan::ScanError, style::Paint};
+    let layers = CompiledLayers::compile(&json!({"layers":[
+        {"id":"dots","source":"s","type":"circle","paint":{"circle-radius":meters()}}
+    ]}))
+    .0;
+    let plan = layers[0].property_plan([Paint::CircleRadius]);
+    let env = Environment::at_zoom(4.);
+    let mut scan = plan.scan(&env);
+    let host = Local::default();
+    let f = Feature::default();
+    assert!(matches!(scan.evaluate(None), Err(ScanError::MissingEvaluator)));
+    for index in [4, 5, 4] {
+        assert!(matches!(scan.evaluate(&f), Err(ScanError::MissingEvaluator)));
+        let values = scan.evaluate_spatial(&f, None, &SpatialRow::new(index, &host)).unwrap();
+        assert_eq!(values[0].as_f64(), Some(index as f64));
+        assert!(matches!(
+            scan.evaluate_with_state(&f, &ml_style_vm::Object::default()),
+            Err(ScanError::MissingEvaluator)
+        ));
     }
 }

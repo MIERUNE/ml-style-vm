@@ -18,15 +18,23 @@ use alloc::{sync::Arc, vec::Vec};
 #[derive(Clone, Copy)]
 pub struct SpatialRow<'a> {
     /// Original host index, independent of the feature ID and selection order.
-    pub(crate) index: usize,
+    index: usize,
     /// Borrowed only for this evaluation.
-    pub(crate) host: &'a dyn SpatialEvaluator,
+    host: &'a dyn SpatialEvaluator,
 }
 
 impl<'a> SpatialRow<'a> {
     /// Pair an original host index with the evaluator borrowed for this call.
     pub fn new(index: usize, host: &'a dyn SpatialEvaluator) -> Self {
         Self { index, host }
+    }
+
+    pub(crate) fn within(&self, ctx: &crate::EvalContext, target: &WithinTarget) -> Result<bool, SpatialError> {
+        self.host.within(ctx.spatial_index(self.index), target)
+    }
+
+    pub(crate) fn distance(&self, ctx: &crate::EvalContext, target: &DistanceTarget) -> Result<f64, SpatialError> {
+        self.host.distance(ctx.spatial_index(self.index), target)
     }
 }
 

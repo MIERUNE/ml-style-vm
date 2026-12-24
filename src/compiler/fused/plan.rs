@@ -369,15 +369,17 @@ impl FilterPlan {
     }
 
     /// Evaluate a spatial row at the filter zoom, preserving the supplied feature state.
+    /// State-dependent filters require explicit feature state in the context, even if empty.
     /// The output must hold one boolean per filter.
     pub fn evaluate_spatial(
         &self,
         ctx: &EvalContext,
         row: &crate::spatial::SpatialRow,
         out: &mut [bool],
-    ) -> FilterStats {
+    ) -> Result<FilterStats, ScanError> {
+        ScanError::check_spatial_state(self.inputs, ctx.feature_state())?;
         let ctx = at_filter_zoom(ctx);
-        FilterStats::decided(self.at(ctx.environment.globals.zoom).evaluate_local(&ctx, out, None, Some(row)))
+        Ok(FilterStats::decided(self.at(ctx.environment.globals.zoom).evaluate_local(&ctx, out, None, Some(row))))
     }
 
     /// Evaluate once at the environment's filter zoom ([Environment::with_filter_zoom]),

@@ -669,23 +669,20 @@ impl Expr {
             }
             Node::Within { target } => {
                 let row = ctx.spatial.ok_or_else(|| runtime_error("Missing spatial evaluator for 'within'.", ""))?;
-                row.host
-                    .within(ctx.spatial_index(row.index), target)
+                row.within(ctx, target)
                     .map(Value::Bool)
                     .map_err(|_| runtime_error("Failed to prepare 'within' target.", ""))
             }
             Node::Distance { target, key } => {
                 let row = ctx.spatial.ok_or_else(|| runtime_error("Missing spatial evaluator for 'distance'.", key))?;
-                row.host.distance(ctx.spatial_index(row.index), target).map(Value::Number).map_err(
-                    |error| match error {
-                        crate::spatial::SpatialError::MissingPoint => {
-                            runtime_error("A geometry is missing a point required by 'distance'.", key)
-                        }
-                        crate::spatial::SpatialError::PreparationFailed => {
-                            runtime_error("Failed to prepare 'distance' target.", key)
-                        }
-                    },
-                )
+                row.distance(ctx, target).map(Value::Number).map_err(|error| match error {
+                    crate::spatial::SpatialError::MissingPoint => {
+                        runtime_error("A geometry is missing a point required by 'distance'.", key)
+                    }
+                    crate::spatial::SpatialError::PreparationFailed => {
+                        runtime_error("Failed to prepare 'distance' target.", key)
+                    }
+                })
             }
             Node::Semiliteral(items) => Ok(Value::Array(items.iter().map(|e| e.eval(ctx)).collect::<Result<_, _>>()?)),
         }

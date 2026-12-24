@@ -12,7 +12,7 @@ use ml_style_vm::{
     analysis::PropertyKeys,
     color::Color,
     compile_filter, compile_property_expression,
-    plan::{FilterBatch, FilterPlan, FilterSet},
+    plan::{FilterBatch, FilterPlan, FilterSet, ScanError},
     style::{Style, optimize},
 };
 use serde_json::{Value as Json, json};
@@ -197,9 +197,17 @@ fn check_filter(input: &Json, features: &[Feature]) {
         // Start with opposite values so missing writes show up even on reused buffers.
         many.fill(true);
         scanned.fill(false);
-        timed("evaluate_many", || plan.evaluate_many(&ctx, features, &mut many));
-        scan.evaluate_many(features, &mut scanned);
-        assert_eq!(scanned, many, "scan.evaluate_many z={z}");
+        let planned = timed("evaluate_many", || plan.evaluate_many(&ctx, features, &mut many));
+        let spatial = filter.dependencies().contains(Dependencies::GEOMETRY);
+        let result = scan.evaluate_many(features, &mut scanned);
+        if spatial {
+            assert_eq!(planned, Err(ScanError::MissingEvaluator));
+            assert_eq!(result, Err(ScanError::MissingEvaluator));
+        } else {
+            planned.unwrap();
+            result.unwrap();
+            assert_eq!(scanned, many, "scan.evaluate_many z={z}");
+        }
         for (fi, (feature, row)) in features.iter().zip(many.chunks_exact(filters.len())).enumerate() {
             ctx.set_feature(feature);
             let mut expected = [false; FILTERS];
@@ -209,13 +217,21 @@ fn check_filter(input: &Json, features: &[Feature]) {
             }
             let public = matches!(timed("evaluating a filter", || filter.evaluate(&ctx)), Value::Bool(true));
             assert_eq!(public, expected[0], "evaluate z={z} {feature:?}");
-            assert_eq!(row, &expected[..], "evaluate_many z={z} {feature:?}");
+
             let mut single = [false; FILTERS];
-            plan.evaluate(&ctx, &mut single);
-            assert_eq!(single, expected, "plan.evaluate z={z} {feature:?}");
+            let planned = plan.evaluate(&ctx, &mut single);
             let mut local = [true; FILTERS];
-            scan.evaluate(feature, &mut local);
-            assert_eq!(local, expected, "plan scan z={z} {feature:?}");
+            let result = scan.evaluate(feature, &mut local);
+            if spatial {
+                assert_eq!(planned, Err(ScanError::MissingEvaluator));
+                assert_eq!(result, Err(ScanError::MissingEvaluator));
+            } else {
+                planned.unwrap();
+                result.unwrap();
+                assert_eq!(row, &expected[..], "evaluate_many z={z} {feature:?}");
+                assert_eq!(single, expected, "plan.evaluate z={z} {feature:?}");
+                assert_eq!(local, expected, "plan scan z={z} {feature:?}");
+            }
             assert_eq!(matches!(expression.evaluate(&ctx), Value::Bool(true)), expected[0]);
             for (range, batch) in &batches {
                 let result = batch.evaluate(z, feature.geometry_type.unwrap(), &feature.properties);
@@ -289,11 +305,20 @@ fn check_line(doc: &Style, optimized: Option<&Style>, features: &[Feature]) {
         });
         let mut expected = [const { Outcome::Null }; PAINT.len()];
         let plan = layer.try_property_plan([LineOpacity, LineWidth, LineGapWidth, LineOffset, LineBlur, LineColor]).ok();
+        let spatial = plan.as_ref().is_some_and(|p| p.dependencies().contains(Dependencies::GEOMETRY));
         for z in ZOOMS {
             let mut scan = plan.as_ref().map(|p| p.scan(&ml_style_vm::Environment::at_zoom(z)));
             for feature in features {
                 let ctx = EvalContext::at_zoom(z).with_feature(feature);
-                let row = scan.as_mut().map(|s| s.evaluate(feature));
+                let row = scan.as_mut().and_then(|s| {
+                    let result = s.evaluate(feature);
+                    if spatial {
+                        assert!(matches!(result, Err(ScanError::MissingEvaluator)));
+                        None
+                    } else {
+                        Some(result.unwrap())
+                    }
+                });
                 if let Some(values) = row {
                     assert_eq!(values.len(), PAINT.len());
                 }

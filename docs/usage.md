@@ -531,7 +531,7 @@ let distance = compile_expression(
 assert_eq!(distance.try_evaluate_spatial(&EvalContext::new(&feature), &row).unwrap().as_f64(), Some(0.));
 ```
 
-For a single row, filter, property and layer scans all take `evaluate_spatial(feature, state, &row, …)`. The filter output buffer or layer visitor comes last. Pass `Some(&state)` when the plan reads feature state, including an empty object for a feature with no entries. Omitting required state returns `ScanError::FeatureStateRequired`. Context-based calls take `&ctx, &row` and read the state from the context.
+For a single row, filter, property and layer scans all take `evaluate_spatial(feature, state, &row, …)`. The filter output buffer or layer visitor comes last. Pass `Some(&state)` when the plan reads feature state, including an empty object for a feature with no entries. Omitting required state returns `ScanError::FeatureStateRequired`. Context-based calls take `&ctx, &row` and read the state from the context. For a state-dependent `FilterPlan`, use `ctx.with_feature_and_state(&feature, &state)` before calling `plan.evaluate_spatial(&ctx, &row, &mut results)?`.
 
 Ordinary filter, property and layer scan methods and direct filter plan calls return `ScanError::MissingEvaluator` before writing output or visiting a feature if the plan contains a spatial operator. This includes empty batches and branches that may be skipped. With a provider, target preparation failures surface only if evaluation reaches that target. Host caches can inspect polygon rings without copying via `WithinTarget::polygons()` and `GeometryRef::Polygon(p)` followed by `p.rings()`.
 
