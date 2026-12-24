@@ -417,10 +417,10 @@ Install [Kani](https://model-checking.github.io/kani/install-guide.html) once at
 ```sh
 cargo install --locked kani-verifier --version 0.69.0
 cargo kani setup
-cargo kani --lib -j 2 --output-format terse
+cargo kani --lib --features archive -j 2 --output-format terse
 ```
 
-The `kani` CI job runs on pushes to `main` and pull requests that change the compiler, constraints, expressions, root Cargo manifest or lockfile, or CI workflow. The [proofs](measurements/numeric-cuts.md) cover numeric pruning, range tables with up to four cuts, bytecode operands, filter masks and packed dictionary keys. Use `--harness zoom_bounds` to run just the zoom proof. Keep the boundary tests for complete range tables, storage and evaluation.
+The `kani` CI job runs on pushes to `main` and pull requests that change the archive codec, compiler, constraints, expressions, value helpers, root Cargo manifest or lockfile, or CI workflow. The [proofs](measurements/numeric-cuts.md) cover numeric pruning, range tables with up to four cuts, bytecode operands, filter masks, packed dictionary keys, canonical LEB128 scalar encoding and JavaScript numeric rounding and extrema. Use `--harness zoom_bounds` to run just the zoom proof. Keep the boundary tests for complete range tables, storage and evaluation.
 
 ## Updating the Style Spec
 
