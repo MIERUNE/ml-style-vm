@@ -43,7 +43,7 @@ fn predicate(e: &Expression, ctx: &mut EvalContext) -> bool {
 fn compare<T: PartialEq + std::fmt::Debug, const N: usize>(
     label: &str,
     names: [&str; N],
-    mut run: impl FnMut(usize, &mut Vec<T>) -> usize,
+    mut run: impl FnMut(usize, &mut Vec<T>),
 ) {
     let mut reference = Vec::new();
     run(0, &mut reference);
@@ -52,13 +52,12 @@ fn compare<T: PartialEq + std::fmt::Debug, const N: usize>(
         return;
     }
     let mut output = Vec::with_capacity(reference.len());
-    let mut hits = [0; N];
-    for mode in 1..N {
+    for (mode, name) in names.iter().enumerate().skip(1) {
         output.clear();
-        hits[mode] = run(mode, &mut output);
+        run(mode, &mut output);
         assert_eq!(reference.len(), output.len());
         for (i, (a, b)) in reference.iter().zip(&output).enumerate() {
-            assert_eq!(a, b, "{label} {} at index {i}", names[mode]);
+            assert_eq!(a, b, "{label} {name} at index {i}");
         }
     }
     let repeats = 16384usize.div_ceil(reference.len());
@@ -69,7 +68,7 @@ fn compare<T: PartialEq + std::fmt::Debug, const N: usize>(
             let start = now();
             for _ in 0..repeats {
                 output.clear();
-                black_box(run(mode, &mut output));
+                run(mode, &mut output);
                 black_box(&output);
             }
             times[mode] = now() - start;
@@ -82,11 +81,10 @@ fn compare<T: PartialEq + std::fmt::Debug, const N: usize>(
     });
     for mode in 1..N {
         report(&format!(
-            "  {label}: {:.1} ns single, {:.1} ns {}, {}/{} results via this path",
+            "  {label}: {:.1} ns single, {:.1} ns {} ({} results)",
             ns[0],
             ns[mode],
             names[mode],
-            hits[mode],
             reference.len()
         ));
     }
@@ -104,7 +102,6 @@ fn compare_filters<'a>(
         })
         .collect();
     compare(label, ["single", "planned"], |mode, out| {
-        let mut hits = 0;
         for (inputs, filters, plan) in &groups {
             for &(zoom, feature) in inputs {
                 let mut ctx = EvalContext::default().with_feature(feature);
@@ -114,13 +111,12 @@ fn compare_filters<'a>(
                 if mode == 1 {
                     let start = out.len();
                     out.resize(start + filters.len(), false);
-                    hits += plan.evaluate(&ctx, &mut out[start..]).unwrap().decided_without_evaluation;
+                    plan.evaluate(&ctx, &mut out[start..]).unwrap();
                     continue;
                 }
                 out.extend(filters[..].iter().map(|f| predicate(f, &mut ctx)));
             }
         }
-        hits
     });
 }
 
@@ -186,16 +182,17 @@ fn measure(input: &[u8], tile: Option<&mvt::Input>) {
             compare(&format!("filter plan {name}"), ["single", "many", "reused scan"], |mode, out| {
                 out.resize(features.len() * width, false);
                 if mode == 2 {
-                    return scan.evaluate_many(features, out).unwrap().copied_rows * width;
+                    scan.evaluate_many(features, out).unwrap();
+                    return;
                 }
                 if mode == 1 {
-                    return plan.evaluate_many(&ctx, features, out).unwrap().copied_rows * width;
+                    plan.evaluate_many(&ctx, features, out).unwrap();
+                    return;
                 }
                 for (feature, row) in features.iter().zip(out.chunks_exact_mut(width)) {
                     ctx.set_feature(feature);
                     plan.evaluate(&ctx, row).unwrap();
                 }
-                0
             });
         }
     }
@@ -254,7 +251,6 @@ fn measure(input: &[u8], tile: Option<&mvt::Input>) {
                     out.push(v.as_f64().unwrap().to_bits());
                 }
             }
-            out.len()
         });
     }
     let rgb = |v: &Value| match v {
@@ -286,7 +282,6 @@ fn measure(input: &[u8], tile: Option<&mvt::Input>) {
                 }
             }
         }
-        out.len()
     });
 }
 

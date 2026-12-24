@@ -241,10 +241,11 @@ impl FilterPlan {
         ctx: &EvalContext,
         features: &[Feature],
         out: &mut [bool],
-    ) -> Result<super::FilterStats, super::ScanError> {
+    ) -> Result<(), super::ScanError> {
         super::ScanError::check_non_spatial(self.inputs)?;
         let ctx = super::at_filter_zoom(ctx);
-        Ok(super::FilterStats::copied(self.worker(ctx.environment.globals.zoom).evaluate_many(&ctx, features, out)))
+        self.worker(ctx.environment.globals.zoom).evaluate_many(&ctx, features, out);
+        Ok(())
     }
 }
 
