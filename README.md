@@ -108,7 +108,7 @@ Build a `LayerPlan` once for a group of layers. Layer, property and filter plans
 
 ### Optional features
 
-The optional [`archive` feature](docs/usage.md#cache-compiled-styles-and-expressions) lets you cache compiled styles and expressions across runs. Enable [`intl-collator`](docs/usage.md#locale-sensitive-comparisons) for ICU4X string comparisons with bundled locale data.
+The optional [`archive` feature](docs/usage.md#cache-compiled-styles-and-expressions) lets you cache compiled styles and expressions across runs. Enable [`intl-number`](docs/usage.md#locale-sensitive-numbers) for localized number labels, [`intl-collator`](docs/usage.md#locale-sensitive-comparisons) for locale-sensitive string comparisons, or `intl` for both. These features bundle ICU4X data and work with `no_std`.
 
 ## Compatibility and limits
 

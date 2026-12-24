@@ -661,7 +661,7 @@ impl Expr {
                     max_fraction_digits: eval_precision(max)?,
                 };
                 options.validate(locale.as_deref()).map_err(|message| runtime_error(message, options_path))?;
-                Ok(Value::from(intl::format_number(number.eval_number(ctx)?, &options)))
+                Ok(Value::from(options.format(number.eval_number(ctx)?, locale.as_deref())))
             }
             Node::Image(e) => Ok(ctx.resolve_image(e.eval_text(ctx)?.into_owned())),
             Node::GlobalState(key) => {

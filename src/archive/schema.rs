@@ -25,10 +25,13 @@ macro_rules! schema {
     }};
 }
 // Constant folding can turn a single bit of rounding into a different branch.
-pub(super) const SCHEMA: u64 = for_backend(cfg!(feature = "std"), cfg!(feature = "intl-collator"));
+pub(super) const SCHEMA: u64 =
+    for_backend(cfg!(feature = "std"), cfg!(feature = "intl-collator"), cfg!(feature = "intl-number"));
 
-pub(super) const fn for_backend(std: bool, intl: bool) -> u64 {
-    let source = if intl { hash(SOURCE, b"icu4x-2.4") } else { SOURCE };
+pub(super) const fn for_backend(std: bool, collator: bool, number: bool) -> u64 {
+    let source = if collator { hash(SOURCE, b"icu4x-2.4") } else { SOURCE };
+    // Constant number-format labels can be folded into archived strings.
+    let source = if number { hash(source, b"icu-decimal-2.4/experimental-0.7") } else { source };
     hash(source, if std { b"std" } else { b"libm" })
 }
 
@@ -55,9 +58,11 @@ const SOURCE: u64 = schema!(
     "../function.rs",
     "../geometry/mod.rs",
     "../global_state.rs",
+    "../intl/mod.rs",
     "../intl/collator.rs",
     "../intl/collator/icu.rs",
     "../intl/number.rs",
+    "../intl/number/icu.rs",
     "../lib.rs",
     "../math.rs",
     "../property.rs",

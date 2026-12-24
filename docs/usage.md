@@ -1260,7 +1260,7 @@ across runs. Only load archives from trusted sources. Limit the input size
 before decoding. Combine
 [`archive::format_key()`](../src/archive/mod.rs) with a digest of the input
 and compilation options to identify a cache entry. The key includes the
-format version, schema, math backend and crate release. Keep the original
+format version, schema, math and locale backends, and crate release. Keep the original
 JSON and recompile if the key changes or restoration fails.
 
 ```rust
@@ -1386,6 +1386,20 @@ fall back to `en-US`. This can differ from browser locale negotiation.
 Changing the feature requires rebuilding cached archives. The feature leaves
 `number-format` unchanged.
 
+## Locale-sensitive numbers
+
+Enable `intl-number` to use the locale in a `number-format` expression. Enable `intl` to include both number formatting and [string comparisons](#locale-sensitive-comparisons). Both features work with `no_std` and an allocator. The default build excludes the [ICU4X data](measurements/intl-number.md).
+
+```json
+["number-format", 12345.6, {"locale": "de-DE", "currency": "EUR"}]
+```
+
+With `intl-number` this produces `12.345,60 €`. A locale can also come from a property such as `["get", "locale"]`. Omitting the locale, specifying `en-US`, or selecting an unrecognized language uses the built-in US formatter. No system locale is consulted. Non-finite values retain the built-in formatting.
+
+For finite values the feature localizes digits, grouping, decimal separators, currency placement and common unit names. Style precision options override currency defaults. Units preserve the supplied magnitude, so a percent label for 12 represents 12%. Localized units include `meter`, `liter`, `gram`, `kilogram`, `percent` and durations from `nanosecond` through `year`. For other units, including compound units, the VM appends the built-in US unit suffix to the localized number. Currency symbols, spacing and unit names can [differ from JavaScript](issues/intl.md).
+
+With `std`, each thread retains up to two formatters for repeated locale, currency and unit settings. With `no_std`, the VM prepares the formatter on each call. Changing either locale feature invalidates cached archives because constant expressions can contain formatted strings. Rebuild your cache when updating ICU data independently of the VM.
+
 ## Compatibility and limits
 
 - The built-in property table covers every layer kind in the [bundled v8 reference](../reference/v8.json), including `fill-extrusion`.
@@ -1397,7 +1411,7 @@ Changing the feature requires rebuilding cached archives. The feature leaves
 - Internal hash tables use a fixed seed for reproducibility. They do not resist inputs crafted to cause hash collisions.
 - With `std`, expressions such as `sin` and `cos` use Rust's `f64` methods. With `no_std`, they use [`libm`](../src/math.rs). Results can differ in the last bits between builds and from JavaScript's `Math` functions.
 - With an empty delimiter, `split` returns one string per Unicode scalar value. For example, `["split", "😀", ""]` yields `["😀"]`. JavaScript splits the same input into two UTF-16 surrogate halves, which Rust strings cannot represent separately.
-- Number formatting uses US grouping and decimal separators for all locales. The `number-format` expression checks three-letter currency codes, simple and compound unit identifiers, and the basic structure of locale tags. It does not canonicalize locales or fully validate Unicode extension contents. Invalid constant options fail compilation. Invalid dynamic options produce evaluation errors.
+- Without [`intl-number`](#locale-sensitive-numbers), number formatting uses US grouping and decimal separators for all locales. The `number-format` expression checks three-letter currency codes, simple and compound unit identifiers, and the basic structure of locale tags. It does not canonicalize locales or fully validate Unicode extension contents. Invalid constant options fail compilation. Invalid dynamic options produce evaluation errors.
 
 ### Expression nesting
 

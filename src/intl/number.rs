@@ -1,3 +1,6 @@
+#[cfg(feature = "intl-number")]
+mod icu;
+
 use crate::math;
 use alloc::string::String;
 use alloc::string::ToString;
@@ -125,6 +128,20 @@ fn valid_unit(unit: &str) -> bool {
 }
 
 impl NumberFormatOptions<'_> {
+    pub(crate) fn format(&self, number: f64, locale: Option<&str>) -> String {
+        #[cfg(feature = "intl-number")]
+        if let Some(tag) = locale
+            && number.is_finite()
+            && !tag.eq_ignore_ascii_case("en-US")
+            && let Some(text) = icu::format(tag, number, self)
+        {
+            return text;
+        }
+        #[cfg(not(feature = "intl-number"))]
+        let _ = locale;
+        format_number(number, self)
+    }
+
     pub(crate) fn validate(&self, locale: Option<&str>) -> Result<(), String> {
         if let Some(tag) = locale
             && !valid_locale(tag)
@@ -174,9 +191,7 @@ impl NumberFormatOptions<'_> {
 /// Format a label with US digit grouping and decimal rounding. Units label
 /// the supplied magnitude without scaling it, including percentages.
 ///
-/// Direct calls honor an explicit zero digit limit. The style parser treats
-/// a bare JSON zero as an absent option. Use `["literal", 0]` in a style
-/// to request zero digits. This function clamps precision to 0–100 and
+/// Zero is a valid digit limit. This function clamps precision to 0–100 and
 /// raises a conflicting maximum to the minimum. Expressions report an error
 /// for conflicting or out-of-range limits.
 pub fn format_number(number: f64, options: &NumberFormatOptions) -> String {

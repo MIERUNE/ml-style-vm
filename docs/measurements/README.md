@@ -108,5 +108,6 @@ Start with the [offline checks](../render/integration/worker-tiles.md#offline-ch
 | [Wasm color interpolation](wasm-color-hue.md) | SIMD hue and sRGB conversion, numerical checks and paired color ramp timings |
 | [CSS color names](css-names.md) | Lookup strategies for named colors |
 | [Property and operator names](keyword-lookup.md) | Property lookup and recognition of expression special forms |
+| [Localized numbers](intl-number.md) | Number, currency and unit label compatibility, throughput and size |
 | [ICU4X collation](intl-collator.md) | Wasm size with optional locale data |
 | [Style Spec edge cases](style-edge-cases.md) | Wasm size changes after compatibility fixes |
