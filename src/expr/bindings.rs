@@ -25,11 +25,12 @@ struct Bindings {
 pub(crate) struct TreeContext<'a> {
     input: &'a EvalContext<'a>,
     active: RefCell<Bindings>,
+    pub(crate) spatial: Option<&'a crate::spatial::SpatialRow<'a>>,
 }
 
 impl<'a> TreeContext<'a> {
-    pub(super) fn new(input: &'a EvalContext<'a>) -> Self {
-        Self { input, active: RefCell::default() }
+    pub(crate) fn new(input: &'a EvalContext<'a>) -> Self {
+        Self { input, active: RefCell::default(), spatial: None }
     }
 }
 

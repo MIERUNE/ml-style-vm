@@ -15,7 +15,7 @@ fn feature(props: Json) -> Feature {
 
 fn verify(plan: &FilterPlan, filters: &[Arc<Expression>], ctx: &mut EvalContext) -> usize {
     let mut actual = vec![true; filters.len()];
-    let fast = plan.evaluate(ctx, &mut actual).decided_without_evaluation;
+    let fast = plan.evaluate(ctx, &mut actual).unwrap().decided_without_evaluation;
     let expected = filters.iter().map(|f| matches!(f.evaluate(ctx), Value::Bool(true))).collect::<Vec<_>>();
     assert_eq!(actual, expected, "at zoom {} on {:?}", ctx.globals().zoom, ctx.feature());
     fast
@@ -35,7 +35,7 @@ fn script_support_receives_each_features_text_in_direct_and_planned_filters() {
         let ctx = EvalContext::new(&f).with_supported_script(&ascii);
         assert_eq!(filters[0].evaluate(&ctx).is_truthy(), expected);
         let mut out = [!expected];
-        plan.evaluate(&ctx, &mut out);
+        plan.evaluate(&ctx, &mut out).unwrap();
         assert_eq!(out, [expected]);
     }
     assert_eq!(*asked.lock().unwrap(), ["Tokyo", "Tokyo", "東京", "東京"]);
@@ -215,7 +215,7 @@ fn continuous_zoom_and_large_batches() {
         ctx.set_zoom(z);
         let mut scan = plan.scan(&ml_style_vm::Environment::at_zoom(17.).with_filter_zoom(z));
         let mut hits = vec![false; filters.len()];
-        let n = scan.evaluate(&f, &mut hits).decided_without_evaluation;
+        let n = scan.evaluate(&f, &mut hits).unwrap().decided_without_evaluation;
         assert_eq!(n, verify(&plan, &filters, &mut ctx));
         assert_eq!(
             hits,
@@ -228,7 +228,7 @@ fn continuous_zoom_and_large_batches() {
             assert_eq!(n, 0);
         }
     }
-    assert_eq!(FilterPlan::new(&[]).evaluate(&ctx, &mut []), Default::default());
+    assert_eq!(FilterPlan::new(&[]).evaluate(&ctx, &mut []).unwrap(), Default::default());
 }
 
 #[test]
@@ -260,7 +260,7 @@ fn plan_outlives_its_document_and_releases_filters() {
     let mut out = [true; 2];
     for z in [15., 11., 12.] {
         ctx.set_zoom(z);
-        plan.evaluate(&ctx, &mut out);
+        plan.evaluate(&ctx, &mut out).unwrap();
         assert_eq!(out, [z >= 12., false]);
     }
     drop(plan);
@@ -316,7 +316,7 @@ fn legacy_null_checks_require_a_present_property() {
     assert!(!filters[0].filter_equality().is_some_and(|e| e.exact));
     let plan = FilterPlan::new(&filters);
     let mut results = vec![false; batch.len() * filters.len()];
-    plan.evaluate_many(&EvalContext::default(), &batch, &mut results);
+    plan.evaluate_many(&EvalContext::default(), &batch, &mut results).unwrap();
     for (i, f) in batch.iter().enumerate() {
         for (j, (input, expected)) in cases.iter().enumerate() {
             assert_eq!(filters[j].evaluate(&EvalContext::new(f)).is_truthy(), expected[i], "{input} feature {i}");
@@ -424,7 +424,7 @@ fn mixed_zoom_dispatch_uses_the_whole_step_interval() {
             assert_eq!(scan.dispatch_key(), Some("kind"));
         }
         let mut rows = vec![false; features.len() * filters.len()];
-        scan.evaluate_many(&features, &mut rows);
+        scan.evaluate_many(&features, &mut rows).unwrap();
         for (f, row) in features.iter().zip(rows.chunks(filters.len())) {
             let mut ctx = EvalContext::new(f);
             ctx.set_zoom(z);
@@ -472,15 +472,15 @@ fn shared_key_index_keeps_duplicate_names_and_program_local_slots() {
             })
             .collect();
         let mut rows = vec![false; 3 * features.len()];
-        fs.evaluate_many(&features, &mut rows);
+        fs.evaluate_many(&features, &mut rows).unwrap();
         for (i, f) in features.iter().enumerate() {
             let even = i % 2 == 0;
             let expected = [false, even, even];
             let mut out = [false; 3];
-            fs.evaluate(f, &mut out);
+            fs.evaluate(f, &mut out).unwrap();
             assert_eq!(out, expected);
             assert_eq!(&rows[i * 3..i * 3 + 3], expected);
-            let row = ps.evaluate(f);
+            let row = ps.evaluate(f).unwrap();
             assert_eq!(row[0].as_f64(), Some(if even { 3. } else { 7. }));
             assert_eq!(row[1].as_f64(), Some(if even { 7. } else { 3. }));
         }
@@ -541,12 +541,12 @@ fn one_shot_evaluation_uses_the_filter_zoom_like_a_scan() {
     {
         let env = Environment::at_zoom(display).with_filter_zoom(filter_zoom);
         let mut scanned = [false; 2];
-        plan.scan(&env).evaluate(&f, &mut scanned);
+        plan.scan(&env).evaluate(&f, &mut scanned).unwrap();
         let ctx = EvalContext::from(&env).with_feature(&f);
         let mut once = [false; 2];
-        plan.evaluate(&ctx, &mut once);
+        plan.evaluate(&ctx, &mut once).unwrap();
         let mut many = [false; 2];
-        plan.evaluate_many(&ctx, std::slice::from_ref(&f), &mut many);
+        plan.evaluate_many(&ctx, std::slice::from_ref(&f), &mut many).unwrap();
         assert_eq!((scanned, once, many), (expected, expected, expected), "display {display}, filter {filter_zoom}");
         // A compiled filter evaluated directly keeps the display zoom.
         assert_eq!(filters[0].evaluate(&ctx).is_truthy(), display >= 12.);

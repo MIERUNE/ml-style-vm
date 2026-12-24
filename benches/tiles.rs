@@ -70,7 +70,7 @@ fn replay(name: &str, data: &Tiles, emit: bool) {
         phase(&format!("{name}/paint/{step}"), emit, || {
             for scan in &mut scans {
                 for feature in black_box(rows) {
-                    black_box(scan.evaluate(feature));
+                    black_box(scan.evaluate(feature).unwrap());
                 }
             }
         });

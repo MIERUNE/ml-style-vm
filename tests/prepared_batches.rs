@@ -31,7 +31,7 @@ fn prepared_properties_and_filters_agree_with_fixed_zoom_batches() {
         ctx = ctx.with_global_state(doc.global_state().clone());
 
         let mut rows = vec![false; features.len() * filters.len()];
-        plan.evaluate_many(&ctx, &features, &mut rows);
+        plan.evaluate_many(&ctx, &features, &mut rows).unwrap();
         let keys = [LineOpacity, LineWidth, LineGapWidth, LineOffset, LineBlur];
         let mut numbers = keys.map(|key| layer.paint(key).scan());
         let mut color = layer.paint(LineColor).scan();
@@ -49,7 +49,7 @@ fn prepared_properties_and_filters_agree_with_fixed_zoom_batches() {
             assert_eq!(numbers.each_mut().map(|p| p.evaluate(&ctx).as_f64().unwrap().to_bits()), expected);
             let expected_color = individual(LineColor).to_json();
             assert_eq!(color.evaluate(&ctx).to_json(), expected_color);
-            let v = batch.evaluate(feature);
+            let v = batch.evaluate(feature).unwrap();
             assert_eq!(core::array::from_fn(|i| v[i].as_f64().unwrap().to_bits()), expected);
             assert_eq!(v[5].to_json(), expected_color);
         }

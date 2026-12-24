@@ -94,7 +94,7 @@ fn check_batches(
         ctx.set_zoom(z);
         let mut filter_scan = plan.scan(ctx.environment());
         let mut many = vec![true; features.len() * filters.len()];
-        plan.evaluate_many(&ctx, &features, &mut many);
+        plan.evaluate_many(&ctx, &features, &mut many).unwrap();
         let mut scan = line.scan(ctx.environment());
         for (feature, row) in features.iter().zip(many.chunks_exact(filters.len())) {
             ctx.set_feature(feature);
@@ -102,10 +102,10 @@ fn check_batches(
                 filters.iter().map(|f| matches!(f.evaluate_tree(&ctx), Ok(Value::Bool(true)))).collect::<Vec<_>>();
             prop_assert_eq!(row, &expected);
             let mut single = vec![false; filters.len()];
-            let count = plan.evaluate(&ctx, &mut single);
+            let count = plan.evaluate(&ctx, &mut single).unwrap();
             prop_assert_eq!(&single, &expected);
             single.iter_mut().for_each(|v| *v = !*v);
-            prop_assert_eq!(filter_scan.evaluate(feature, &mut single), count);
+            prop_assert_eq!(filter_scan.evaluate(feature, &mut single).unwrap(), count);
             prop_assert_eq!(&single, &expected);
             for (range, batch) in &batches {
                 let result = batch.evaluate(z, feature.geometry_type.unwrap(), &feature.properties);
@@ -140,7 +140,7 @@ fn check_batches(
                 cached.evaluate(&EvalContext::at_zoom(z).with_feature(feature)).as_f64().map(f64::to_bits),
                 defaulted
             );
-            let values = scan.evaluate(feature);
+            let values = scan.evaluate(feature).unwrap();
             prop_assert_eq!(values[0].as_f64().map(f64::to_bits), defaulted);
             if let Some(opacity) = reference("line-opacity") {
                 prop_assert_eq!(values[1].as_f64().unwrap().to_bits(), opacity);
@@ -212,7 +212,7 @@ fn check_dictionary_width(rows: &[[u8; 8]], offset: usize) -> Result<(), proptes
     let mut ctx = EvalContext::default();
     ctx.set_zoom(0.);
     let mut output = vec![true; features.len() * filters.len()];
-    plan.evaluate_many(&ctx, &features, &mut output);
+    plan.evaluate_many(&ctx, &features, &mut output).unwrap();
     for (i, (f, row)) in features.iter().zip(output.chunks_exact(filters.len())).enumerate() {
         ctx.set_feature(f);
         for (j, filter) in filters.iter().enumerate() {
@@ -256,7 +256,7 @@ proptest! {
                 let ctx = EvalContext::at_zoom(z).with_feature_and_state(&feature, &state);
 let mut properties=plan.scan(ctx.environment());
                 let expected = expr.evaluate_tree(&ctx).unwrap().as_f64().unwrap().to_bits();
-                prop_assert_eq!(properties.evaluate_with_state(&feature,&state)[0].as_f64().unwrap().to_bits(), expected);
+                prop_assert_eq!(properties.evaluate_with_state(&feature,&state).unwrap()[0].as_f64().unwrap().to_bits(), expected);
                 prop_assert_eq!(numbers.evaluate(&ctx).as_f64().unwrap().to_bits(), expected);
             }
         }

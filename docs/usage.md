@@ -497,38 +497,49 @@ It costs 4–6 bytes per indexed key. See the [binding measurements](measurement
 
 ### Supply tile coordinates
 
-For `within` and `distance`, pass the source layer's extent and canonical tile ID to
-`Feature::with_tile_geometry`. Both this method and `with_geojson_geometry` bind the tile ID to the coordinates.
-`EvalContext::with_canonical` only supplies a fallback for raw coordinates from `with_geometry`.
-An extent of zero is invalid. The builder scales each point in place to an
-extent of 8192, preserving fractional values and coordinates outside the tile.
-Use `Feature::with_geometry` for coordinates already in those units.
-Use `GeometryType::from_mvt(code)` for a tile geometry code. Code zero maps to
-`GeometryType::Unknown`. An absent geometry type yields null. GeoJSON input
-maps multi-part geometries to the type of their parts.
+Keep the feature's geometry type on `Feature`. Only `within` and `distance` need a spatial host. The host pairs a caller-defined row index with the coordinates used for rendering. It can borrow tile data, project coordinates on demand or reuse prepared results. Use the original row index after filtering or sorting, even when several rows have the same feature ID or dictionary tags.
 
-If your host already tiles GeoJSON, pass the resulting coordinates to
-`with_tile_geometry` to evaluate the same shapes the renderer draws.
-`with_geojson_geometry` projects the original coordinates directly.
-See [GeoJSON preprocessing](compatibility.md#geojson-geometry) for cases
-where clipping or simplification changes the result.
+The bundled helpers accept paths in canonical tile coordinates at extent 8192. For another extent, scale by `8192.0 / extent` before calling them. Follow the renderer's rounding, clipping and winding rules. See [GeoJSON preprocessing](compatibility.md#geojson-geometry).
 
 ```rust
 use ml_style_vm::{CanonicalTileId, EvalContext, Feature, GeometryType, compile_expression};
+use ml_style_vm::spatial::{DistanceTarget, SpatialRow, SpatialError, SpatialEvaluator, WithinTarget};
 use serde_json::json;
-use std::num::NonZeroU32;
 
-let feature = Feature::default()
-    .with_geometry_type(GeometryType::Point)
-    .with_tile_geometry(vec![vec![[2048., 2048.]]], NonZeroU32::new(4096).unwrap(), CanonicalTileId { z: 0, x: 0, y: 0 });
-let ctx = EvalContext::new(&feature);
+struct Points<'a> {
+    tile: CanonicalTileId,
+    positions: &'a [[f64; 2]],
+}
+
+impl SpatialEvaluator for Points<'_> {
+    fn within(&self, i: usize, target: &WithinTarget) -> Result<bool, SpatialError> {
+        let Some(&p) = self.positions.get(i) else { return Ok(false) };
+        Ok(target.test(Some(GeometryType::Point), self.tile, || [[p].into_iter()].into_iter()))
+    }
+    fn distance(&self, i: usize, target: &DistanceTarget) -> Result<f64, SpatialError> {
+        let Some(&p) = self.positions.get(i) else { return Ok(f64::NAN) };
+        target.measure(Some(GeometryType::Point), self.tile, [[p].into_iter()].into_iter())
+    }
+}
+
+let host = Points { tile: CanonicalTileId { z: 0, x: 0, y: 0 }, positions: &[[4096., 4096.]] };
+let feature = Feature::default().with_geometry_type(GeometryType::Point);
+let row = SpatialRow::new(0, &host);
 let distance = compile_expression(
     &json!(["distance", {"type": "Point", "coordinates": [0, 0]}]),
     &json!({"type": "number"}),
     None,
 ).unwrap();
-assert_eq!(distance.try_evaluate(&ctx).unwrap().as_f64(), Some(0.));
+assert_eq!(distance.try_evaluate_spatial(&EvalContext::new(&feature), &row).unwrap().as_f64(), Some(0.));
 ```
+
+For a single row, filter, property and layer scans all take `evaluate_spatial(feature, state, &row, …)`. The filter output buffer or layer visitor comes last. Pass `Some(&state)` when the plan reads feature state, including an empty object for a feature with no entries. Omitting required state returns `ScanError::FeatureStateRequired`. Context-based calls take `&ctx, &row` and read the state from the context. For a state-dependent `FilterPlan`, use `ctx.with_feature_and_state(&feature, &state)` before calling `plan.evaluate_spatial(&ctx, &row, &mut results)?`.
+
+Ordinary filter, property and layer scan methods and direct filter plan calls return `ScanError::MissingEvaluator` before writing output or visiting a feature if the plan contains a spatial operator. This includes empty batches and branches that may be skipped. With a provider, target preparation failures surface only if evaluation reaches that target. Host caches can inspect polygon rings without copying via `WithinTarget::polygons()` and `GeometryRef::Polygon(p)` followed by `p.rings()`.
+
+A reached spatial operator without a host returns a runtime error in `try_evaluate`. Ordinary `evaluate` can hide this error by applying the property default. Missing coordinates for an individual row are different. Return `Ok(false)` for containment and `Ok(f64::NAN)` for distance. Report preparation failures only for targets the expression actually visits.
+
+Use `LayerScan::evaluate_many_spatial(&host, &[(index, &feature)], visit)` for a batch. The visitor receives the original index. Use `LayerScan::evaluate_spatial` for stateful paint. A scan never retains the host. Its answers must be stable for each row and target during the call.
 
 ## Evaluate multiple filters at a known zoom
 
@@ -553,14 +564,14 @@ let env = Environment::at_zoom(zoom);
 let mut scan = plan.scan(&env);
 let mut results = vec![false; filters.len()];
 for feature in &features {
-    let stats = scan.evaluate(feature, &mut results);
+    let stats = scan.evaluate(feature, &mut results).unwrap();
     assert!(stats.decided_without_evaluation <= filters.len());
     assert_eq!(results.iter().filter(|&&hit| hit).count(), 1);
 }
 
 // Or evaluate all features with the same context, one row per feature.
 let mut rows = vec![false; features.len() * filters.len()];
-let stats = scan.evaluate_many(&features, &mut rows);
+let stats = scan.evaluate_many(&features, &mut rows).unwrap();
 assert_eq!(stats.copied_rows, 0); // These features use object properties.
 assert_eq!(rows, [false, true, true, false]);
 ```
@@ -593,8 +604,8 @@ For chunked input, reuse a `FilterScan` and call `scan.evaluate_many` with
 a buffer of `chunk.len() * plan.filter_count()` booleans. Dictionary bindings
 can be reused across chunks. Each call fills its own rows independently.
 
-Use `scan.evaluate_with_state(feature, state, &mut results)` for changing feature state.
-The batch method evaluates rows individually for object properties, dynamic keys and filters that need feature IDs or coordinates. It also stops indexing when the first rows have little reuse.
+Use `scan.evaluate_with_state(feature, state, &mut results).unwrap()` for changing feature state.
+The batch method evaluates rows individually for object properties, dynamic keys and filters that need feature IDs. It also stops indexing when the first rows have little reuse.
 
 Reuse the plan across zooms while the filter list is unchanged. Each scan binds the filter zoom from its environment. `scan.zoom_range()` reports the interval shared by the underlying program. A plan caches up to four intervals. Direct `step` expressions on zoom select an interval. Other zoom reads use the scan's runtime value, including comparisons and interpolation inside the selected arm. Create a new scan for a changed zoom. Filter results can change even within the same interval. Eviction leaves existing scans usable. A nonfinite zoom or missing feature triggers individual evaluation.
 
@@ -624,7 +635,7 @@ let mut scan = plan.scan(&env);
 let feature = Feature::new(Properties::Object(
     [("size".into(), Value::Number(6.))].into_iter().collect::<ml_style_vm::Object>().into()
 ));
-let row = scan.evaluate(&feature);
+let row = scan.evaluate(&feature).unwrap();
 assert_eq!(row[0].as_f64(), Some(6.));
 assert_eq!(row[1].as_f64(), Some(0.8));
 ```
@@ -637,8 +648,8 @@ the same combination of attributes recurs. Each scan keeps a bounded cache
 and clears it when the tag dictionary changes. Expressions that read
 feature state, geometry, image availability or script support prevent whole-row reuse.
 Create a new scan for a different
-zoom, global state or host callbacks. Use `scan.evaluate_with_state(&feature, &state)`
-for per-feature state and `scan.set_tile(tile)` for unbound geometry. Set sample
+zoom, global state or host callbacks. Use `scan.evaluate_with_state(&feature, &state).unwrap()`
+for per-feature state or `scan.evaluate_spatial(&feature, state, &row)` for spatial expressions. Set sample
 inputs such as `scan.line_progress` or `scan.distance_from_camera` before evaluating.
 
 ## Evaluate a group of layers
@@ -773,7 +784,7 @@ and when evaluating the features.
 | --- | --- | --- |
 | Display zoom | `Environment::at_zoom(12.5)` | `Layer::is_hidden` and paint or layout expressions |
 | Filter zoom | `.with_filter_zoom(12.)` on the environment | Filters in `FilterPlan`, `LayerPlan` and `FilterGroup`. Defaults to display zoom. |
-| Canonical tile ID | [Bind geometry to the feature](#supply-tile-coordinates) or call `scan.set_tile(tile)` | Spatial predicates on tile coordinates. A feature's own tile takes precedence. Clear the fallback with `scan.set_tile(None)`. |
+| Canonical tile ID | Keep it with the [spatial host](#supply-tile-coordinates). | The bundled containment and distance helpers use it to project coordinates. |
 
 The [Style Spec](https://maplibre.org/maplibre-style-spec/layers/#filter)
 uses integer zooms for layer filters. For GL JS vector tiles use the tile's
@@ -791,15 +802,15 @@ state to the existing scan.
 ### Diagnose a plan or scan error
 
 A `LayerPlanError` identifies the first unsupported request by layer index,
-layer ID and property. A `LayerScanError` occurs before any rows reach the
+layer ID and property. A `ScanError` occurs before any rows reach the
 callback. After correcting the inputs, you can retry the whole batch.
 
 | Error | How to handle it |
 | --- | --- |
 | `LayerPlanErrorKind::Unavailable` | Check that every selected layer supports every output. Split line and fill layers before requesting line widths. |
 | `LayerPlanErrorKind::SampleInput` | Evaluate the property separately with an `EvalContext` or [property scan](#evaluate-selected-properties) supplying inputs such as `line_progress`. |
-| `LayerScanError::FeatureStateRequired` | Switch from `evaluate_many` to [one call per feature](#select-updates-by-feature-state-key) with its state. |
-| `LayerScanError::MissingTile` | Supply the canonical tile for each feature with unbound geometry. A scan fallback works for features from the same tile. |
+| `ScanError::FeatureStateRequired` | Switch from `evaluate_many` to [one call per feature](#select-updates-by-feature-state-key) with its state. |
+| `ScanError::MissingEvaluator` | Supply a [spatial host](#supply-tile-coordinates) with the single-row or batch spatial method. |
 
 ### Reuse a layer scan across tiles
 
@@ -891,11 +902,11 @@ assert_eq!(changed, ["width"]);
 assert!(keys.paint.contains(changed[0]));
 
 let wider = env.clone().with_global_state(overrides.clone());
-assert_eq!(original.evaluate(None)[0].as_f64(), Some(3.));
-assert_eq!(plan.scan(&wider).evaluate(None)[0].as_f64(), Some(6.));
+assert_eq!(original.evaluate(None).unwrap()[0].as_f64(), Some(3.));
+assert_eq!(plan.scan(&wider).evaluate(None).unwrap()[0].as_f64(), Some(6.));
 
 let reset = env.clone().with_global_state(overrides.clone().without_key("width"));
-assert_eq!(plan.scan(&reset).evaluate(None)[0].as_f64(), Some(3.));
+assert_eq!(plan.scan(&reset).evaluate(None).unwrap()[0].as_f64(), Some(3.));
 let hidden = env.with_global_state(overrides.with_value("show", "none"));
 assert!(!layer.is_hidden(&wider.context()));
 assert!(layer.is_hidden(&hidden.context()));
@@ -929,7 +940,7 @@ The next call without state returns to 0.5.
 
 ```rust
 use ml_style_vm::{Environment, Feature, Object, Value, analysis::Dependencies};
-use ml_style_vm::plan::{LayerPlan, LayerScanError};
+use ml_style_vm::plan::{LayerPlan, ScanError};
 use ml_style_vm::style::{Paint, Style};
 use serde_json::json;
 
@@ -951,7 +962,7 @@ let road = Feature::from_properties(Object::from_iter([("class".into(), Value::f
 let hover = Object::from_iter([("hover".into(), Value::Bool(true))]);
 let mut scan = opacity.scan(&Environment::at_zoom(12.));
 let batch = scan.evaluate_many(std::slice::from_ref(&road), |_, _, _| unreachable!());
-assert_eq!(batch, Err(LayerScanError::FeatureStateRequired));
+assert_eq!(batch, Err(ScanError::FeatureStateRequired));
 
 let mut values = Vec::new();
 let mut record = |_: usize, row: &[Value]| values.push(row[0].as_f64().unwrap());
@@ -1207,7 +1218,7 @@ assert_eq!(width.try_evaluate(&ctx).unwrap().as_f64(), Some(1.0));
 For features that have already passed a line layer's filter, use
 `layer.try_property_plan([Paint::LineWidth, Paint::LineColor])` to select
 the properties to evaluate. Create a scan with `plan.scan(&env)` and read
-`scan.evaluate(feature)` in the requested order. Consume the returned slice
+`scan.evaluate(feature).unwrap()` in the requested order. Consume the returned slice
 before the next call. Use `evaluate_with_state` for per-feature state.
 For filters and paint across several layers, see
 [Evaluate a group of layers](#evaluate-a-group-of-layers).

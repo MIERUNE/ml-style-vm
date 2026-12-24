@@ -51,7 +51,7 @@ fn borrowed_property_rows_remain_correct_at_the_cache_limit() {
     for i in [0; 4].into_iter().chain(1..=MAX_ROWS).chain([0, MAX_ROWS]) {
         let start = 4 * i as u32;
         let feature = Feature::new(Properties::tags(table.clone(), start..start + 4));
-        let row = scan.evaluate(&feature);
+        let row = scan.evaluate(&feature).unwrap();
         assert_eq!(row[0].as_f64(), Some(i as f64 + 1.));
         assert_eq!(row[1].as_f64(), Some(1.));
     }
@@ -81,12 +81,12 @@ fn line_paint_cache_distinguishes_all_seven_attributes() {
     // single slot must select a different row, including the final slot.
     let missing = Feature::new(Properties::tags(table.clone(), 0..0));
     for _ in 0..4 {
-        scan.evaluate(&missing);
+        scan.evaluate(&missing).unwrap();
     }
     assert!(scan.cache.reused);
     for i in 0..7 {
         let f = Feature::new(Properties::tags(table.clone(), 2 * i..2 * i + 2));
-        let row = scan.evaluate(&f);
+        let row = scan.evaluate(&f).unwrap();
         assert_eq!(row[0].as_f64(), Some(if i < 4 { 1. } else { 0. }));
         assert_eq!(row[1].as_f64(), Some(if i < 4 { 0. } else { 1. }));
     }
@@ -117,17 +117,17 @@ fn property_rows_follow_dictionary_changes_and_skip_feature_state() {
     for (dict, width) in [(first.clone(), 7.), (table(10.), 12.), (first, 7.)] {
         let f = Feature::new(Properties::tags(dict.clone(), 0..4));
         for _ in 0..4 {
-            assert_eq!(scan.evaluate(&f)[0].as_f64(), Some(width));
+            assert_eq!(scan.evaluate(&f).unwrap()[0].as_f64(), Some(width));
         }
         assert!(scan.cache.reused);
         assert_eq!(scan.cache.offsets.len(), 1);
         let missing = Feature::new(Properties::tags(dict.clone(), 0..2));
         let duplicate = Feature::new(Properties::tags(dict, 0..6));
         for _ in 0..2 {
-            assert_eq!(scan.evaluate(&missing)[0].as_f64(), Some(width - 2.));
-            assert_eq!(scan.evaluate(&duplicate)[0].as_f64(), Some(4.));
-            assert_eq!(scan.evaluate(None)[0].as_f64(), Some(0.));
-            assert_eq!(scan.evaluate(&f)[0].as_f64(), Some(width));
+            assert_eq!(scan.evaluate(&missing).unwrap()[0].as_f64(), Some(width - 2.));
+            assert_eq!(scan.evaluate(&duplicate).unwrap()[0].as_f64(), Some(4.));
+            assert_eq!(scan.evaluate(None).unwrap()[0].as_f64(), Some(0.));
+            assert_eq!(scan.evaluate(&f).unwrap()[0].as_f64(), Some(width));
         }
     }
     let plan = layer.try_property_plan([Paint::LineWidth, Paint::LineBlur]).unwrap();
@@ -135,7 +135,7 @@ fn property_rows_follow_dictionary_changes_and_skip_feature_state() {
     let f = Feature::new(Properties::tags(table(5.), 0..4));
     for blur in [1., 2., 1., 3., 2.] {
         let state = crate::Object::from_iter([("blur".into(), Value::Number(blur))]);
-        assert_eq!(scan.evaluate_with_state(&f, &state)[1].as_f64(), Some(blur));
+        assert_eq!(scan.evaluate_with_state(&f, &state).unwrap()[1].as_f64(), Some(blur));
     }
     assert!(scan.cache.values.is_empty());
 }
@@ -161,15 +161,15 @@ fn single_key_global_state_expression_uses_tag_dictionary_memo() {
     let f1 = Feature::new(Properties::tags(table, 2..4));
 
     let mut default_scan = plan.scan(&Environment::at_zoom(12.));
-    assert_eq!(default_scan.evaluate(&f0)[0].as_f64(), Some(6.));
-    assert_eq!(default_scan.evaluate(&f0)[0].as_f64(), Some(6.));
-    assert_eq!(default_scan.evaluate(&f1)[0].as_f64(), Some(10.));
+    assert_eq!(default_scan.evaluate(&f0).unwrap()[0].as_f64(), Some(6.));
+    assert_eq!(default_scan.evaluate(&f0).unwrap()[0].as_f64(), Some(6.));
+    assert_eq!(default_scan.evaluate(&f1).unwrap()[0].as_f64(), Some(10.));
     assert_eq!(default_scan.rows.states[0].dictionary.len(), 2);
 
     let override_state = crate::GlobalState::from_values(&json!({"scale": 4})).unwrap();
     let mut override_scan = plan.scan(&Environment::at_zoom(12.).with_global_state(override_state));
-    assert_eq!(override_scan.evaluate(&f0)[0].as_f64(), Some(12.));
-    assert_eq!(override_scan.evaluate(&f1)[0].as_f64(), Some(20.));
+    assert_eq!(override_scan.evaluate(&f0).unwrap()[0].as_f64(), Some(12.));
+    assert_eq!(override_scan.evaluate(&f1).unwrap()[0].as_f64(), Some(20.));
 }
 
 #[test]
@@ -196,29 +196,29 @@ fn continuous_color_scan_reuses_exclusive_arc_without_aliasing() {
     let mut scan = plan.scan(&Environment::at_zoom(10.));
     // Fill the 64-entry per-tag dictionary cache first.
     for f in &features[..64] {
-        assert!(matches!(scan.evaluate(f), [Value::Color(_)]));
+        assert!(matches!(scan.evaluate(f).unwrap(), [Value::Color(_)]));
     }
     // Uncached continuous features reuse one exclusive Arc<Color> allocation.
-    let Value::Color(first) = &scan.evaluate(&features[64])[0] else { panic!() };
+    let Value::Color(first) = &scan.evaluate(&features[64]).unwrap()[0] else { panic!() };
     let reused_ptr = Arc::as_ptr(first);
     for (offset, f) in features[65..100].iter().enumerate() {
-        let Value::Color(c) = &scan.evaluate(f)[0] else { panic!() };
+        let Value::Color(c) = &scan.evaluate(f).unwrap()[0] else { panic!() };
         assert_eq!(Arc::as_ptr(c), reused_ptr);
         let expected = f64::from(65 + offset as u32) / f64::from(count);
         assert!((c.rgba()[0] - expected).abs() < 1e-12);
     }
 
     // Interleaving a dictionary cache hit preserves the exclusive slot for the next uncached feature.
-    let Value::Color(cached) = &scan.evaluate(&features[0])[0] else { panic!() };
+    let Value::Color(cached) = &scan.evaluate(&features[0]).unwrap()[0] else { panic!() };
     assert_ne!(Arc::as_ptr(cached), reused_ptr);
-    let Value::Color(after_hit) = &scan.evaluate(&features[100])[0] else { panic!() };
+    let Value::Color(after_hit) = &scan.evaluate(&features[100]).unwrap()[0] else { panic!() };
     assert_eq!(Arc::as_ptr(after_hit), reused_ptr);
 
     // Retaining a result prevents in-place mutation and allocates a fresh slot instead.
-    let retained = scan.evaluate(&features[101])[0].clone();
+    let retained = scan.evaluate(&features[101]).unwrap()[0].clone();
     let Value::Color(retained_color) = &retained else { panic!() };
     let retained_rgba = retained_color.rgba();
-    let Value::Color(next) = &scan.evaluate(&features[102])[0] else { panic!() };
+    let Value::Color(next) = &scan.evaluate(&features[102]).unwrap()[0] else { panic!() };
     assert_ne!(Arc::as_ptr(next), Arc::as_ptr(retained_color));
     assert_eq!(retained_color.rgba(), retained_rgba);
 

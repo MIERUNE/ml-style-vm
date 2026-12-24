@@ -19,7 +19,7 @@ fn javascript_filter_results() {
         for (p, props) in data["properties"].as_array().unwrap().iter().enumerate() {
             let feature = feature(props);
             let ctx = EvalContext::at_zoom(zoom.as_f64().unwrap()).with_feature(&feature);
-            plan.evaluate(&ctx, &mut results);
+            plan.evaluate(&ctx, &mut results).unwrap();
             for (i, case) in cases.iter().enumerate() {
                 let expected = case["expected"][z].as_str().unwrap().as_bytes()[p] == b'1';
                 let Value::Bool(scalar) = filters[i].evaluate(&ctx) else { panic!("expected a boolean") };

@@ -9,6 +9,7 @@ Start with the [integration roadmap](renderer-cooperation-and-roadmap.md) for op
 | How much time goes into evaluation and data conversion? | Compare [decoded tiles](renderer.md) with [MVT bytes to JavaScript arrays](boundary.md). |
 | Do typed paint columns save time across a frame? | Compare [zoom endpoints](composite-endpoints.md), [Chicago frame replays](typed-paint-frames/README.md) and [line paint caching](line-paint-cache/README.md). |
 | Do scan changes preserve rendered output? | Check [filter zoom migration](filter-zoom-migration.md) and [symbol order and property scans](symbol-order-and-scans.md). |
+| What changes when the renderer supplies geometry on demand? | Compare [spatial evaluation, preparation and frame time](spatial-host.md). |
 | How does optimizing for size affect rendering speed? | See [linked Wasm size and CPU time](renderer-wasm-size.md). |
 
 ## GL JS workers

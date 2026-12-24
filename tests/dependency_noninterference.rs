@@ -164,19 +164,18 @@ struct ContextData {
     heatmap_density: f64,
     elevation: f64,
     accumulated: Value,
-    canonical: CanonicalTileId,
+    shape: Shape,
 }
 
 impl ContextData {
     fn baseline() -> Self {
         let props = Arc::new(make_object(&baseline_props()));
         // Point inside the test polygon [0,0]-[10,10] at canonical tile 0/0/0 (world extent 8192).
-        let feature = Feature::new(Properties::Object(props))
-            .with_id(Value::Number(1.0))
-            .with_geometry_type(GeometryType::Point)
-            .with_geometry(vec![vec![[4150.0, 4050.0]]]);
+        let feature =
+            Feature::new(Properties::Object(props)).with_id(Value::Number(1.0)).with_geometry_type(GeometryType::Point);
         let gs_map: serde_json::Map<String, J> = baseline_gs().into_iter().map(|(k, v)| (k.to_string(), v)).collect();
         Self {
+            shape: Shape::new(&feature, CanonicalTileId { z: 0, x: 0, y: 0 }, vec![vec![[4150., 4050.]]]),
             feature,
             feature_state: make_object(&baseline_fs()),
             global_state: GlobalState::from_values(&J::Object(gs_map)).unwrap(),
@@ -190,7 +189,6 @@ impl ContextData {
             heatmap_density: 0.3,
             elevation: 100.0,
             accumulated: Value::Number(4.0),
-            canonical: CanonicalTileId { z: 0, x: 0, y: 0 },
         }
     }
 
@@ -280,16 +278,13 @@ impl ContextData {
         };
 
         let (geom, canonical) = if deps.contains(D::GEOMETRY) {
-            (base.feature.geometry().unwrap().to_vec(), base.canonical)
+            (base.shape.paths, base.shape.tile)
         } else {
             // Far outside the test polygon and on a different tile.
             (vec![vec![[500.0, 500.0]]], CanonicalTileId { z: 4, x: 1, y: 1 })
         };
 
-        let feature = Feature::new(Properties::Object(Arc::new(props_obj)))
-            .with_id(id)
-            .with_geometry_type(geom_type)
-            .with_geometry(geom);
+        let feature = Feature::new(Properties::Object(Arc::new(props_obj))).with_id(id).with_geometry_type(geom_type);
 
         Self {
             feature,
@@ -305,11 +300,11 @@ impl ContextData {
             heatmap_density: if deps.contains(D::HEATMAP_DENSITY) { base.heatmap_density } else { 0.92 },
             elevation: if deps.contains(D::ELEVATION) { base.elevation } else { 3776.0 },
             accumulated: if deps.contains(D::ACCUMULATED) { base.accumulated } else { Value::Number(999.0) },
-            canonical,
+            shape: Shape { kind: Some(geom_type), tile: canonical, paths: geom },
         }
     }
 
-    fn eval_with<R>(&self, f: impl FnOnce(&EvalContext<'_>) -> R) -> R {
+    fn eval_with<R>(&self, f: impl FnOnce(&EvalContext<'_>, &ml_style_vm::spatial::SpatialRow<'_>) -> R) -> R {
         let supported = self.script_supported;
         let check = move |_: &str| supported;
         let env = Environment::new(
@@ -327,9 +322,8 @@ impl ContextData {
             .with_line_progress(self.line_progress)
             .with_heatmap_density(self.heatmap_density)
             .with_elevation(self.elevation)
-            .with_accumulated(self.accumulated.clone())
-            .with_canonical(self.canonical);
-        f(&ctx)
+            .with_accumulated(self.accumulated.clone());
+        f(&ctx, &self.shape.row())
     }
 }
 
@@ -493,8 +487,8 @@ proptest! {
             let base = ContextData::baseline();
             let perturbed = ContextData::perturbed_outside(deps, &prop_keys, &fs_keys, &gs_keys);
 
-            let r_base = base.eval_with(|ctx| compiled.try_evaluate(ctx));
-            let r_pert = perturbed.eval_with(|ctx| compiled.try_evaluate(ctx));
+            let r_base = base.eval_with(|ctx,row| compiled.try_evaluate_spatial(ctx,row));
+            let r_pert = perturbed.eval_with(|ctx,row| compiled.try_evaluate_spatial(ctx,row));
             prop_assert!(
                 eval_result_bit_eq(&r_base, &r_pert),
                 "non-interference violated for {expr_json}\ndeps={deps:?}\nprop_keys={prop_keys:?}\nfs_keys={fs_keys:?}\ngs_keys={gs_keys:?}\nbase={r_base:?}\npert={r_pert:?}"
@@ -514,7 +508,7 @@ proptest! {
                 &PropertyKeys::All,
                 &all_gs,
             );
-            let r_scope = scope_pert.eval_with(|ctx| compiled.try_evaluate(ctx));
+            let r_scope = scope_pert.eval_with(|ctx,row| compiled.try_evaluate_spatial(ctx,row));
             prop_assert!(
                 eval_result_bit_eq(&r_base, &r_scope),
                 "scope {:?} violated for {expr_json}\ndeps={deps:?}\nbase={r_base:?}\nscope_pert={r_scope:?}",
@@ -536,8 +530,8 @@ proptest! {
         let base = ContextData::baseline();
         let perturbed = ContextData::perturbed_outside(deps, &prop_keys, &fs_keys, &gs_keys);
 
-        let r_base = base.eval_with(|ctx| compiled.try_evaluate(ctx));
-        let r_pert = perturbed.eval_with(|ctx| compiled.try_evaluate(ctx));
+        let r_base = base.eval_with(|ctx,row| compiled.try_evaluate_spatial(ctx,row));
+        let r_pert = perturbed.eval_with(|ctx,row| compiled.try_evaluate_spatial(ctx,row));
         prop_assert!(
             eval_result_bit_eq(&r_base, &r_pert),
             "filter non-interference violated for {filter_json}\ndeps={deps:?}\nprop_keys={prop_keys:?}\nbase={r_base:?}\npert={r_pert:?}"
@@ -561,7 +555,7 @@ proptest! {
                 &PropertyKeys::Known(BTreeSet::new()),
                 &all_gs,
             );
-            let r_fi = fi_pert.eval_with(|ctx| compiled.try_evaluate(ctx));
+            let r_fi = fi_pert.eval_with(|ctx,row| compiled.try_evaluate_spatial(ctx,row));
             prop_assert!(
                 eval_result_bit_eq(&r_base, &r_fi),
                 "filter_inputs non-interference violated for {filter_json}\nbase={r_base:?}\nfi_pert={r_fi:?}"
@@ -655,13 +649,13 @@ proptest! {
             &all_gs,
         );
         if let Some(f) = layer.filter() {
-            let a = base.eval_with(|c| f.evaluate(c));
-            let b = prop_pert.eval_with(|c| f.evaluate(c));
+            let a = base.eval_with(|c,row| f.evaluate_spatial(c,row));
+            let b = prop_pert.eval_with(|c,row| f.evaluate_spatial(c,row));
             prop_assert!(value_bit_eq(&a, &b), "layer property_keys filter mismatch");
         }
         for (name, _) in layer.layout_properties().declarations() {
-            let a = base.eval_with(|c| layer.layout(name).evaluate(c));
-            let b = prop_pert.eval_with(|c| layer.layout(name).evaluate(c));
+            let a = base.eval_with(|c,row| layer.layout(name).evaluate_spatial(c,row));
+            let b = prop_pert.eval_with(|c,row| layer.layout(name).evaluate_spatial(c,row));
             prop_assert!(value_bit_eq(&a, &b), "layer property_keys layout({name}) mismatch");
             if name == "text-field" && layer.layout_properties().resolves_tokens(Layout::TextField) {
                 let s_a = resolve_tokens(&base.feature.properties, &a.to_js_string());
@@ -670,8 +664,8 @@ proptest! {
             }
         }
         for (name, _) in layer.paint_properties().declarations() {
-            let a = base.eval_with(|c| layer.paint(name).evaluate(c));
-            let b = prop_pert.eval_with(|c| layer.paint(name).evaluate(c));
+            let a = base.eval_with(|c,row| layer.paint(name).evaluate_spatial(c,row));
+            let b = prop_pert.eval_with(|c,row| layer.paint(name).evaluate_spatial(c,row));
             prop_assert!(value_bit_eq(&a, &b), "layer property_keys paint({name}) mismatch");
         }
 
@@ -684,8 +678,8 @@ proptest! {
             &all_gs,
         );
         for (name, _) in layer.paint_properties().declarations() {
-            let a = base.eval_with(|c| layer.paint(name).evaluate(c));
-            let b = fs_pert.eval_with(|c| layer.paint(name).evaluate(c));
+            let a = base.eval_with(|c,row| layer.paint(name).evaluate_spatial(c,row));
+            let b = fs_pert.eval_with(|c,row| layer.paint(name).evaluate_spatial(c,row));
             prop_assert!(value_bit_eq(&a, &b), "layer feature_state_keys paint({name}) mismatch");
         }
 
@@ -701,27 +695,27 @@ proptest! {
             };
             if let Some(f) = layer.filter() {
                 let p = gs_pert(&l_gs.filter);
-                prop_assert!(value_bit_eq(&base.eval_with(|c| f.evaluate(c)), &p.eval_with(|c| f.evaluate(c))));
+                prop_assert!(value_bit_eq(&base.eval_with(|c,row| f.evaluate_spatial(c,row)), &p.eval_with(|c,row| f.evaluate_spatial(c,row))));
             }
             let p_vis = gs_pert(&l_gs.visibility);
             prop_assert!(value_bit_eq(
-                &base.eval_with(|c| layer.layout("visibility").evaluate(c)),
-                &p_vis.eval_with(|c| layer.layout("visibility").evaluate(c)),
+                &base.eval_with(|c,row| layer.layout("visibility").evaluate_spatial(c,row)),
+                &p_vis.eval_with(|c,row| layer.layout("visibility").evaluate_spatial(c,row)),
             ));
             let p_lay = gs_pert(&l_gs.layout);
             for (name, _) in layer.layout_properties().declarations() {
                 if name != "visibility" {
                     prop_assert!(value_bit_eq(
-                        &base.eval_with(|c| layer.layout(name).evaluate(c)),
-                        &p_lay.eval_with(|c| layer.layout(name).evaluate(c)),
+                        &base.eval_with(|c,row| layer.layout(name).evaluate_spatial(c,row)),
+                        &p_lay.eval_with(|c,row| layer.layout(name).evaluate_spatial(c,row)),
                     ));
                 }
             }
             let p_paint = gs_pert(&l_gs.paint);
             for (name, _) in layer.paint_properties().declarations() {
                 prop_assert!(value_bit_eq(
-                    &base.eval_with(|c| layer.paint(name).evaluate(c)),
-                    &p_paint.eval_with(|c| layer.paint(name).evaluate(c)),
+                    &base.eval_with(|c,row| layer.paint(name).evaluate_spatial(c,row)),
+                    &p_paint.eval_with(|c,row| layer.paint(name).evaluate_spatial(c,row)),
                 ));
             }
         }
@@ -801,8 +795,8 @@ fn check_prop_monotonicity(
         after.global_state_keys()
     );
     for ctx_data in contexts {
-        let va = ctx_data.eval_with(|c| before.evaluate(c));
-        let vb = ctx_data.eval_with(|c| after.evaluate(c));
+        let va = ctx_data.eval_with(|c, row| before.evaluate_spatial(c, row));
+        let vb = ctx_data.eval_with(|c, row| after.evaluate_spatial(c, row));
         prop_assert!(value_bit_eq(&va, &vb), "{label}: optimize changed value from {va:?} to {vb:?}");
     }
     Ok(())
@@ -883,8 +877,8 @@ proptest! {
                     prop_assert!(key_set_subset(&fa.feature_state_keys(), &fb.feature_state_keys()));
                     prop_assert!(fa.global_state_keys().is_subset(&fb.global_state_keys()));
                     for ctx_data in &contexts {
-                        let va = ctx_data.eval_with(|c| fb.evaluate(c));
-                        let vb = ctx_data.eval_with(|c| fa.evaluate(c));
+                        let va = ctx_data.eval_with(|c,row| fb.evaluate_spatial(c,row));
+                        let vb = ctx_data.eval_with(|c,row| fa.evaluate_spatial(c,row));
                         prop_assert!(value_bit_eq(&va, &vb), "filter optimize changed value {va:?} -> {vb:?}");
                     }
                 }
@@ -892,7 +886,7 @@ proptest! {
                 (Some(fb), None) => {
                     // Removing a tautological filter is only valid if it always evaluates to true.
                     for ctx_data in &contexts {
-                        prop_assert!(ctx_data.eval_with(|c| fb.evaluate(c)).is_truthy());
+                        prop_assert!(ctx_data.eval_with(|c,row| fb.evaluate_spatial(c,row)).is_truthy());
                     }
                 }
                 (None, Some(_)) => prop_assert!(false, "optimize introduced a filter where none existed"),
@@ -963,14 +957,14 @@ fn all_sixteen_dependency_bits_are_individually_sensitive() {
             &compiled.feature_state_keys(),
             &compiled.global_state_keys(),
         );
-        let r_base = base.eval_with(|c| compiled.try_evaluate(c));
-        let r_kept = kept.eval_with(|c| compiled.try_evaluate(c));
+        let r_base = base.eval_with(|c, row| compiled.try_evaluate_spatial(c, row));
+        let r_kept = kept.eval_with(|c, row| compiled.try_evaluate_spatial(c, row));
         assert!(eval_result_bit_eq(&r_base, &r_kept), "non-interference failed for {bit:?}: {r_base:?} vs {r_kept:?}");
 
         // Perturbing *every* dimension (ignoring `deps`) must actually change the output,
         // proving the perturbation harness is non-vacuous for this bit.
         let dropped = ContextData::perturbed_outside(D::default(), &empty_keys, &empty_keys, &empty_gs);
-        let r_dropped = dropped.eval_with(|c| compiled.try_evaluate(c));
+        let r_dropped = dropped.eval_with(|c, row| compiled.try_evaluate_spatial(c, row));
         assert!(
             !eval_result_bit_eq(&r_base, &r_dropped),
             "perturbation harness was vacuous for {bit:?} ({expr_json}): both evaluated to {r_base:?}"
@@ -979,3 +973,7 @@ fn all_sixteen_dependency_bits_are_individually_sensitive() {
 
     assert_eq!(covered, D::ENVIRONMENT_INPUTS | D::FEATURE_INPUTS | D::SAMPLE_INPUTS);
 }
+
+#[path = "support/spatial.rs"]
+mod spatial;
+use spatial::Shape;

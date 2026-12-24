@@ -49,7 +49,7 @@ fn shared_plans() {
     let f = Feature::new(props);
     let ctx = EvalContext::at_zoom(5.).with_feature(&f);
     let mut mask = [false; 2];
-    out.filter_plans[0].evaluate(&ctx, &mut mask);
+    out.filter_plans[0].evaluate(&ctx, &mut mask).unwrap();
     assert_eq!(mask, [true, false]);
 }
 
@@ -155,13 +155,13 @@ fn filter_plan_archive_is_independent_of_cached_zooms() {
     let cold = save();
     let feature = Feature::default();
     let mut out = [false];
-    plan.scan(&ml_style_vm::Environment::at_zoom(11.)).evaluate(&feature, &mut out);
+    plan.scan(&ml_style_vm::Environment::at_zoom(11.)).evaluate(&feature, &mut out).unwrap();
     assert_eq!(out, [true]);
     assert_eq!(save(), cold);
     let restored = Archive::from_bytes(&cold).unwrap().restore().unwrap();
     for z in [5., 10., 9., 12.] {
         let mut scan = restored.filter_plans[0].scan(&ml_style_vm::Environment::at_zoom(z));
-        scan.evaluate(&feature, &mut out);
+        scan.evaluate(&feature, &mut out).unwrap();
         assert_eq!(out, [z >= 10.]);
         assert!(scan.zoom_range().contains(&z));
     }
@@ -208,8 +208,8 @@ fn string_ordering_filter_plan_round_trips_through_archive() {
         let f = Feature::new(Properties::Object(obj));
         let ctx = EvalContext::new(&f);
         let (mut expected, mut actual) = ([false; 2], [false; 2]);
-        plan.evaluate(&ctx, &mut expected);
-        restored_plan.evaluate(&ctx, &mut actual);
+        plan.evaluate(&ctx, &mut expected).unwrap();
+        restored_plan.evaluate(&ctx, &mut actual).unwrap();
         assert_eq!(actual, expected, "{props}");
     }
 }

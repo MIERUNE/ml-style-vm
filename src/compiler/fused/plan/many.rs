@@ -230,15 +230,21 @@ impl FilterPlan {
     /// let plan = FilterPlan::new(&[Arc::new(points)]);
     /// let features = [GeometryType::Point, GeometryType::LineString].map(|ty| Feature::default().with_geometry_type(ty));
     /// let mut rows = [false; 2];
-    /// plan.evaluate_many(&EvalContext::default(), &features, &mut rows);
+    /// plan.evaluate_many(&EvalContext::default(), &features, &mut rows).unwrap();
     /// assert_eq!(rows, [true, false]);
     /// ```
     ///
     /// # Panics
     /// Panics unless `out.len() == features.len() * number_of_filters`.
-    pub fn evaluate_many(&self, ctx: &EvalContext, features: &[Feature], out: &mut [bool]) -> super::FilterStats {
+    pub fn evaluate_many(
+        &self,
+        ctx: &EvalContext,
+        features: &[Feature],
+        out: &mut [bool],
+    ) -> Result<super::FilterStats, super::ScanError> {
+        super::ScanError::check_non_spatial(self.inputs)?;
         let ctx = super::at_filter_zoom(ctx);
-        super::FilterStats::copied(self.worker(ctx.environment.globals.zoom).evaluate_many(&ctx, features, out))
+        Ok(super::FilterStats::copied(self.worker(ctx.environment.globals.zoom).evaluate_many(&ctx, features, out)))
     }
 }
 
@@ -298,7 +304,7 @@ impl FilterWorker {
                 let mut row = [false; SHORT_ROW];
                 misses += 1;
                 current.set_input(feature);
-                plan.evaluate_local(&current, &mut row[..width], Some(&mut self.cache));
+                plan.evaluate_local(&current, &mut row[..width], Some(&mut self.cache), None);
                 row
             };
             let row = if direct {
@@ -329,12 +335,13 @@ impl FilterWorker {
     /// # Panics
     /// Panics unless the output has one boolean per feature and filter.
     pub fn evaluate_many(&mut self, ctx: &EvalContext, features: &[Feature], out: &mut [bool]) -> usize {
-        self.evaluate_rows(ctx, features.len(), |i| ScanInput::Full(&features[i]), out)
+        self.evaluate_rows(ctx, None, features.len(), |i| ScanInput::Full(&features[i]), out)
     }
 
     pub(crate) fn evaluate_rows<'a>(
         &mut self,
         ctx: &EvalContext<'a>,
+        host: Option<&crate::spatial::SpatialRow>,
         len: usize,
         at: impl Fn(usize) -> ScanInput<'a>,
         out: &mut [bool],
@@ -348,7 +355,7 @@ impl FilterWorker {
         let mut current = ctx.clone();
         let mut evaluate = |cache: &mut super::ScanCache, f, row: &mut [bool]| {
             current.set_input(f);
-            plan.evaluate_local(&current, row, Some(cache));
+            plan.evaluate_local(&current, row, Some(cache), host);
         };
         let mut copied = 0;
         let mut start = 0;
@@ -434,9 +441,16 @@ impl FilterWorker {
                                 row.fill(false);
                                 #[cfg(feature = "internal-filter-profile")]
                                 crate::filter_profile::update(|p| p.before_dispatch += plan.filters.len());
-                                plan.common.run(&plan.filters, &local, f.properties(), row, Some(&mut self.cache));
+                                plan.common.run(
+                                    &plan.filters,
+                                    &local,
+                                    f.properties(),
+                                    row,
+                                    Some(&mut self.cache),
+                                    None,
+                                );
                                 if let Some(g) = group {
-                                    g.run(&plan.filters, &local, f.properties(), row, Some(&mut self.cache));
+                                    g.run(&plan.filters, &local, f.properties(), row, Some(&mut self.cache), None);
                                 }
                             },
                             &mut scratch.packed,

@@ -400,7 +400,9 @@ pub(crate) enum PaintSample {
 fn same_value(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Number(x), Value::Number(y)) => x.to_bits() == y.to_bits(),
-        (Value::Color(x), Value::Color(y)) => x == y,
+        // Invalid interpolation can produce the same NaN channels on both paths.
+        // Retain ordinary color equality and check the full representation for NaNs.
+        (Value::Color(x), Value::Color(y)) => x == y || x.structural_eq(y),
         (Value::ResolvedImage(x), Value::ResolvedImage(y)) => x == y,
         (Value::NumberArray(x), Value::NumberArray(y)) => {
             x.iter().map(|v| v.to_bits()).eq(y.iter().map(|v| v.to_bits()))

@@ -36,7 +36,7 @@ fn check(plan: &FilterPlan, expressions: &[Arc<Expression>], batch: &[Feature], 
     let mut ctx = EvalContext::default();
     ctx.set_zoom(z);
     let mut out = vec![true; batch.len() * expressions.len()];
-    let reused = plan.evaluate_many(&ctx, batch, &mut out).copied_rows;
+    let reused = plan.evaluate_many(&ctx, batch, &mut out).unwrap().copied_rows;
     assert!(ctx.feature().is_none());
     for (row, feature) in out.chunks_exact(expressions.len()).zip(batch) {
         ctx.set_feature(feature);
@@ -109,15 +109,15 @@ fn missing_and_null_are_distinct_for_has() {
     let batch: Vec<_> = (0..80).map(|i| Feature::new(Properties::tags(table.clone(), 0..2 * (i % 2)))).collect();
     let plan = FilterPlan::new(&filters);
     assert_eq!(check(&plan, &filters, &batch, 0.), 78);
-    assert_eq!(plan.evaluate_many(&EvalContext::default(), &[], &mut []).copied_rows, 0);
-    assert_eq!(FilterPlan::new(&[]).evaluate_many(&EvalContext::default(), &batch, &mut []).copied_rows, 0);
+    assert_eq!(plan.evaluate_many(&EvalContext::default(), &[], &mut []).unwrap().copied_rows, 0);
+    assert_eq!(FilterPlan::new(&[]).evaluate_many(&EvalContext::default(), &batch, &mut []).unwrap().copied_rows, 0);
 }
 
 #[test]
 #[should_panic]
 fn output_must_contain_whole_rows() {
     let filters = filters([json!(["has", "kind"])]);
-    FilterPlan::new(&filters).evaluate_many(&EvalContext::default(), &[Feature::default()], &mut []);
+    FilterPlan::new(&filters).evaluate_many(&EvalContext::default(), &[Feature::default()], &mut []).unwrap();
 }
 
 #[test]
@@ -191,7 +191,7 @@ fn image_availability_can_change_between_rows() {
     };
     let ctx = EvalContext::at_zoom(0.).with_image_lookup(&lookup);
     let mut rows = [false; 64];
-    plan.evaluate_many(&ctx, &features, &mut rows);
+    plan.evaluate_many(&ctx, &features, &mut rows).unwrap();
     assert_eq!(rows, std::array::from_fn(|i| i % 2 == 0));
 }
 
@@ -205,17 +205,17 @@ fn replacing_features_never_reuses_the_previous_state() {
     let mut ctx = EvalContext::at_zoom(8.).with_feature_and_state(&first, &state);
     let mut scan = plan.scan(ctx.environment());
     let mut out = [false];
-    scan.evaluate_with_state(&first, &state, &mut out);
+    scan.evaluate_with_state(&first, &state, &mut out).unwrap();
     assert!(out[0]);
-    plan.evaluate_many(&ctx, std::slice::from_ref(&second), &mut out);
+    plan.evaluate_many(&ctx, std::slice::from_ref(&second), &mut out).unwrap();
     assert!(!out[0]);
     assert!(std::ptr::eq(ctx.feature_state().unwrap(), &state));
     ctx.set_feature(&second);
     assert!(ctx.feature_state().is_none());
-    scan.evaluate(&second, &mut out);
+    scan.evaluate(&second, &mut out).unwrap();
     assert!(!out[0]);
     ctx.set_feature_and_state(&first, &state);
-    scan.evaluate_with_state(&first, &state, &mut out);
+    scan.evaluate_with_state(&first, &state, &mut out).unwrap();
     assert!(out[0]);
     let mut ctx = ctx.with_feature(&second);
     assert!(ctx.feature_state().is_none());
@@ -241,7 +241,7 @@ fn image_lookups_before_a_rejection_are_observable_by_later_filters() {
     let f = Feature::default();
     let ctx = EvalContext::new(&f).with_image_lookup(&lookup);
     let mut row = [false; 2];
-    plan.evaluate(&ctx, &mut row);
+    plan.evaluate(&ctx, &mut row).unwrap();
     assert_eq!(row, [false, false]);
     assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 2);
 }
@@ -260,7 +260,7 @@ fn chunked_scan_rebinds_dictionaries_and_never_copies_across_calls() {
         let mut scan = plan.scan(ctx.environment());
         for chunk in [&a, &b, &a].into_iter().flat_map(|batch| batch.chunks(40)) {
             let mut rows = vec![false; chunk.len() * plan.filter_count()];
-            let copied = scan.evaluate_many(chunk, &mut rows).copied_rows;
+            let copied = scan.evaluate_many(chunk, &mut rows).unwrap().copied_rows;
             assert!(copied <= chunk.len() - 2);
             for (feature, row) in chunk.iter().zip(rows.chunks_exact(plan.filter_count())) {
                 ctx.set_feature(feature);
@@ -301,7 +301,7 @@ fn packed_dispatch_rebinds_for_reordered_keys_values_and_zoom_changes() {
             for chunk in batch.chunks(40) {
                 let mut rows = vec![true; chunk.len() * filters.len()];
                 let mut ctx = EvalContext::at_zoom(zoom);
-                assert_eq!(scan.evaluate_many(chunk, &mut rows).copied_rows, chunk.len() - 3);
+                assert_eq!(scan.evaluate_many(chunk, &mut rows).unwrap().copied_rows, chunk.len() - 3);
                 for (row, feature) in rows.chunks_exact(filters.len()).zip(chunk) {
                     ctx.set_feature(feature);
                     for (hit, filter) in row.iter().zip(&filters) {
@@ -330,10 +330,10 @@ fn script_support_is_checked_on_each_matching_path() {
     };
     let ctx = EvalContext::default().with_supported_script(&check);
     let mut rows = [false; 65];
-    plan.evaluate_many(&ctx, &batch, &mut rows);
+    plan.evaluate_many(&ctx, &batch, &mut rows).unwrap();
     assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 64);
     assert_eq!(rows, std::array::from_fn(|i| i < 64 && i % 2 == 0));
-    plan.evaluate_many(&EvalContext::default(), &batch, &mut rows);
+    plan.evaluate_many(&EvalContext::default(), &batch, &mut rows).unwrap();
     assert_eq!(rows, std::array::from_fn(|i| i < 64));
 }
 
@@ -360,7 +360,7 @@ fn interleaved_masks_keep_row_positions_and_image_order() {
     };
     let ctx = EvalContext::new(&batch[0]).with_image_lookup(&lookup);
     let mut row = vec![false; expressions.len()];
-    plan.evaluate(&ctx, &mut row);
+    plan.evaluate(&ctx, &mut row).unwrap();
     assert_eq!(*calls.lock().unwrap(), ["z", "a", "last"]);
     assert!(row[0] && row[45] && row[72]);
     assert!(!row[2]);

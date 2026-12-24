@@ -10,7 +10,7 @@ for reproduction steps.
 | Topic | Remaining work | Related evidence |
 | --- | --- | --- |
 | [Renderer API priorities](../render/integration/renderer-cooperation-and-roadmap.md) | Measure typed paint across several data-driven layers, including internal copies and worker transfer. | [Composite paint](../render/integration/composite-endpoints.md) and [Chicago frame replay](../render/integration/typed-paint-frames/README.md) |
-| [Spatial evaluation](spatial-evaluation.md) | Compare owned coordinates, borrowed coordinates and host evaluation by row and slot for `within` and `distance`. | [Tile coordinates](../usage.md#supply-tile-coordinates) and [linked Wasm size](../render/integration/renderer-wasm-size.md) |
+| [Spatial evaluation](spatial-evaluation.md) | Review the cost of per-row host inputs on styles without spatial operators. | [Spatial input](../usage.md#supply-tile-coordinates) and [frame measurements](../render/integration/spatial-host.md) |
 | [GL JS call sites](../render/integration/gl-js-api.md) | Extend line and fill checks to formatted symbols, scheduling and placement. | [GL JS worker tiles](../render/integration/worker-tiles.md) |
 | [Structural edits](../adr/0004-structural-layer-edits.md#open-questions) | Decide how to expose compiled GeoJSON options and report source replacement. | [Whole-style revisions](../measurements/structural-edits/README.md) |
 | [VM performance and tools](vm-perf-and-tooling.md) | Investigate missed bytecode optimizations and test dictionary reuse and dispatch thresholds. | [VM diagnostics](../measurements/vm-profile/README.md) and [filter profile](../measurements/filter-profile.md) |
@@ -26,7 +26,9 @@ for reproduction steps.
 
 ## Deferred spec extensions
 
-- [GeoJSON preprocessing](geojson-geometry.md) considers optional tiling behavior.
-  Hosts can already [supply tiled coordinates](../usage.md#supply-tile-coordinates).
 - [Locale support](intl.md) tracks localized number formatting.
   [ICU4X collation](../usage.md#locale-sensitive-comparisons) is available with `intl-collator`.
+
+## Resolved
+
+- [GeoJSON preprocessing](geojson-geometry.md) stays with the host that [supplies geometry](../usage.md#supply-tile-coordinates).

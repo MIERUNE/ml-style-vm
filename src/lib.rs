@@ -69,7 +69,7 @@ pub mod plan {
     pub use crate::compiler::fused::{FilterPlan, FilterScan, FilterStats};
     pub use crate::style::batch::matcher::{FilterGroup, Matches};
     pub use crate::style::batch::{
-        LayerPlan, LayerPlanError, LayerPlanErrorKind, LayerScan, LayerScanError, PropertyPlan, PropertyScan,
+        LayerPlan, LayerPlanError, LayerPlanErrorKind, LayerScan, PropertyPlan, PropertyScan, ScanError,
     };
 }
 
@@ -139,6 +139,7 @@ mod filter;
 mod function;
 mod geometry;
 mod global_state;
+pub mod spatial;
 pub use global_state::GlobalState;
 #[doc(hidden)]
 mod hash;
@@ -372,7 +373,7 @@ impl Expression {
         self.dependencies.is_empty()
     }
 
-    /// Whether the feature coordinates and canonical tile ID are needed.
+    /// Whether evaluation can reach a spatial operator that needs a host.
     pub fn needs_geometry(&self) -> bool {
         self.dependencies.contains(Dependencies::GEOMETRY)
     }
@@ -414,7 +415,15 @@ impl Expression {
     }
 
     fn eval_tree(&self, ctx: &EvalContext) -> expr::EvalResult {
-        self.with_bound_state(ctx, |ctx| self.expr.evaluate(ctx))
+        self.eval_tree_with_row(ctx, None)
+    }
+
+    fn eval_tree_with_row(&self, ctx: &EvalContext, row: Option<&spatial::SpatialRow>) -> expr::EvalResult {
+        self.with_bound_state(ctx, |ctx| {
+            let mut tree = crate::expr::TreeContext::new(ctx);
+            tree.spatial = row;
+            self.expr.eval(&tree)
+        })
     }
 
     /// Return the raw evaluation result, including null or NaN, or a runtime error.

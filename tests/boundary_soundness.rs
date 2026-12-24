@@ -107,11 +107,11 @@ fn verify_filter_plan_equivalence(filters: &[Arc<Expression>], zooms: &[f64], va
     for &z in zooms {
         let ctx_base = EvalContext::at_zoom(z);
         let mut many = vec![true; features.len() * n];
-        plan.evaluate_many(&ctx_base, &features, &mut many);
+        plan.evaluate_many(&ctx_base, &features, &mut many).unwrap();
 
         let mut scan = plan.scan(&Environment::at_zoom(z));
         let mut scanned_many = vec![false; features.len() * n];
-        scan.evaluate_many(&features, &mut scanned_many);
+        scan.evaluate_many(&features, &mut scanned_many).unwrap();
         assert_eq!(scanned_many, many, "scan.evaluate_many mismatch at z={z:?}");
 
         for (fi, (feature, row)) in features.iter().zip(many.chunks_exact(n)).enumerate() {
@@ -132,11 +132,11 @@ fn verify_filter_plan_equivalence(filters: &[Arc<Expression>], zooms: &[f64], va
             assert_eq!(row, expected.as_slice(), "plan.evaluate_many mismatch at z={z:?} feature#{fi}");
 
             let mut single = vec![false; n];
-            plan.evaluate(&ctx, &mut single);
+            plan.evaluate(&ctx, &mut single).unwrap();
             assert_eq!(single, expected, "plan.evaluate mismatch at z={z:?} feature#{fi}");
 
             let mut local = vec![true; n];
-            scan.evaluate(feature, &mut local);
+            scan.evaluate(feature, &mut local).unwrap();
             assert_eq!(local, expected, "scan.evaluate mismatch at z={z:?} feature#{fi}");
 
             #[cfg(feature = "internal-testing")]
@@ -512,7 +512,6 @@ impl NonInterferenceHarness {
         } else {
             vec![vec![[4096.0, 4096.0]]]
         };
-        feature = feature.with_geometry(geom);
 
         let globals = Globals::at_zoom(if p(D::ZOOM) { 15.75 } else { 4.25 })
             .with_pitch(if p(D::PITCH) { 55.0 } else { 10.0 })
@@ -527,17 +526,17 @@ impl NonInterferenceHarness {
 
         let mut ctx = EvalContext::from(&env).with_feature(&feature);
         ctx.set_feature_state(Some(if p(D::FEATURE_STATE) { self.state_b.as_ref() } else { self.state_a.as_ref() }));
-        ctx.canonical = Some(if p(D::GEOMETRY) {
-            CanonicalTileId { z: 5, x: 10, y: 12 }
-        } else {
-            CanonicalTileId { z: 3, x: 4, y: 2 }
-        });
+        let shape = Shape::new(
+            &feature,
+            if p(D::GEOMETRY) { CanonicalTileId { z: 5, x: 10, y: 12 } } else { CanonicalTileId { z: 3, x: 4, y: 2 } },
+            geom,
+        );
         ctx.line_progress = Some(if p(D::LINE_PROGRESS) { 0.875 } else { 0.25 });
         ctx.heatmap_density = Some(if p(D::HEATMAP_DENSITY) { 0.9 } else { 0.1 });
         ctx.elevation = Some(if p(D::ELEVATION) { 850.0 } else { 12.5 });
         ctx.accumulated = Some(if p(D::ACCUMULATED) { Value::Number(42.0) } else { Value::Number(3.0) });
 
-        expr.try_evaluate(&ctx)
+        expr.try_evaluate_spatial(&ctx, &shape.row())
     }
 
     fn assert_non_interference(&self, expr: &Expression, label: &str) {
@@ -578,16 +577,24 @@ impl NonInterferenceHarness {
                 }
             }
             stripped.insert(Arc::from("__unlisted_sentinel__"), Value::Number(999.0));
-            let feat_full = Feature::new(Properties::Object(self.props_a.clone()))
-                .with_geometry_type(GeometryType::Point)
-                .with_geometry(vec![vec![[4096.0, 4096.0]]]);
-            let feat_stripped = Feature::new(Properties::Object(Arc::new(stripped)))
-                .with_geometry_type(GeometryType::Point)
-                .with_geometry(vec![vec![[4096.0, 4096.0]]]);
+            let feat_full =
+                Feature::new(Properties::Object(self.props_a.clone())).with_geometry_type(GeometryType::Point);
+            let feat_stripped =
+                Feature::new(Properties::Object(Arc::new(stripped))).with_geometry_type(GeometryType::Point);
             let ctx_a = EvalContext::at_zoom(4.25).with_feature(&feat_full);
             let ctx_b = EvalContext::at_zoom(4.25).with_feature(&feat_stripped);
             assert!(
-                results_bit_equal(&expr.try_evaluate(&ctx_a), &expr.try_evaluate(&ctx_b)),
+                {
+                    let shape = Shape {
+                        kind: Some(GeometryType::Point),
+                        tile: CanonicalTileId { z: 0, x: 0, y: 0 },
+                        paths: vec![vec![[4096., 4096.]]],
+                    };
+                    results_bit_equal(
+                        &expr.try_evaluate_spatial(&ctx_a, &shape.row()),
+                        &expr.try_evaluate_spatial(&ctx_b, &shape.row()),
+                    )
+                },
                 "PropertyKeys non-interference failed on {label}: keys={keys:?}"
             );
         }
@@ -602,15 +609,24 @@ impl NonInterferenceHarness {
                 }
             }
             stripped.insert(Arc::from("__unlisted_state_sentinel__"), Value::Number(999.0));
-            let feature = Feature::new(Properties::Object(self.props_a.clone()))
-                .with_geometry_type(GeometryType::Point)
-                .with_geometry(vec![vec![[4096.0, 4096.0]]]);
+            let feature =
+                Feature::new(Properties::Object(self.props_a.clone())).with_geometry_type(GeometryType::Point);
             let mut ctx_a = EvalContext::at_zoom(4.25).with_feature(&feature);
             ctx_a.set_feature_state(Some(self.state_a.as_ref()));
             let mut ctx_b = EvalContext::at_zoom(4.25).with_feature(&feature);
             ctx_b.set_feature_state(Some(&stripped));
             assert!(
-                results_bit_equal(&expr.try_evaluate(&ctx_a), &expr.try_evaluate(&ctx_b)),
+                {
+                    let shape = Shape {
+                        kind: Some(GeometryType::Point),
+                        tile: CanonicalTileId { z: 0, x: 0, y: 0 },
+                        paths: vec![vec![[4096., 4096.]]],
+                    };
+                    results_bit_equal(
+                        &expr.try_evaluate_spatial(&ctx_a, &shape.row()),
+                        &expr.try_evaluate_spatial(&ctx_b, &shape.row()),
+                    )
+                },
                 "feature_state_keys non-interference failed on {label}: keys={keys:?}"
             );
         }
@@ -732,3 +748,7 @@ mod proptest_non_interference {
         }
     }
 }
+
+#[path = "support/spatial.rs"]
+mod spatial;
+use spatial::Shape;

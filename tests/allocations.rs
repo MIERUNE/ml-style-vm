@@ -72,19 +72,19 @@ fn warmed_feature_evaluation() {
         });
         let batch = measure(&format!("{name} filters"), || {
             for i in 0..10_000 {
-                scan.evaluate(black_box(&rows[i % 2]), &mut out);
+                scan.evaluate(black_box(&rows[i % 2]), &mut out).unwrap();
                 assert_eq!(out, [i % 2 == 0, i % 2 != 0]);
             }
         });
         let features: Vec<_> = rows.iter().cycle().take(10_000).cloned().collect();
         let mut results = vec![false; features.len() * filters.len()];
         let many = measure(&format!("{name} evaluate_many"), || {
-            scan.evaluate_many(black_box(&features), &mut results);
+            scan.evaluate_many(black_box(&features), &mut results).unwrap();
         });
         assert!(results.as_chunks::<4>().0.iter().all(|v| *v == [true, false, false, true]));
         let values = measure(&format!("{name} paint"), || {
             for i in 0..10_000 {
-                let row = properties.evaluate(black_box(&rows[i % 2]));
+                let row = properties.evaluate(black_box(&rows[i % 2])).unwrap();
                 assert_eq!(row[0].as_f64(), Some(if i % 2 == 0 { 1. } else { 3. }));
             }
         });
@@ -166,7 +166,7 @@ fn warmed_text_field_evaluation() {
     let mut single_scan = single_plan.scan(ctx.environment());
     let single_tags = measure("text-field single-key PropertyPlan", || {
         for i in 0..10_000 {
-            let row = single_scan.evaluate(black_box(&named[i % 4]));
+            let row = single_scan.evaluate(black_box(&named[i % 4])).unwrap();
             let expected = match i % 4 {
                 0 | 1 => "大通り",
                 2 => "A;B",
@@ -178,7 +178,7 @@ fn warmed_text_field_evaluation() {
     let mut coalesce_scan = coalesce_plan.scan(ctx.environment());
     let coalesce_tags = measure("text-field coalesce PropertyPlan", || {
         for i in 0..10_000 {
-            let row = coalesce_scan.evaluate(black_box(&named[i % 4]));
+            let row = coalesce_scan.evaluate(black_box(&named[i % 4])).unwrap();
             let expected = match i % 4 {
                 0 => "Main Street",
                 1 => "大通り",
@@ -191,7 +191,7 @@ fn warmed_text_field_evaluation() {
     let mut americana_scan = americana_plan.scan(ctx.environment());
     let americana_tags = measure("text-field americana PropertyPlan", || {
         for i in 0..10_000 {
-            let row = americana_scan.evaluate(black_box(&named[i % 4]));
+            let row = americana_scan.evaluate(black_box(&named[i % 4])).unwrap();
             let expected = match i % 4 {
                 0 => "Main Street",
                 1 => "大通り",
@@ -226,7 +226,6 @@ fn warmed_paint_scan_reuses_storage_across_buckets() {
     let mut offset = [[0.; 2]; 8];
     let mut write = |scan: &mut PaintScan<'_, 2>| {
         scan.write(
-            None,
             std::iter::repeat_n((&feature, None), 8),
             PaintMode::Direct,
             &mut [PaintColumn::Number(&mut width), PaintColumn::Number(&mut offset)],

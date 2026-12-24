@@ -157,7 +157,7 @@ mod wasm {
             let mut fresh = None;
             let slot = if reuse { &mut self.scan } else { &mut fresh };
             let scan = slot.get_or_insert_with(|| PaintScan::new(&self.plan.properties, self.env));
-            scan.write(None, rows, PaintMode::Direct, &mut columns);
+            scan.write(rows, PaintMode::Direct, &mut columns);
 
             let vertices = *bucket.ends.last().unwrap();
             for (key, buffer) in self.plan.keys.iter().zip(buffers) {

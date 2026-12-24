@@ -81,7 +81,7 @@ pub(super) fn unsupported(e: &Expr) -> Fallback {
         NumberFormat { .. } => "number-format",
         Image(_) => "image",
         GlobalState(_) => "global-state",
-        Within(_) => "within",
+        Within { .. } => "within",
         Distance { .. } => "distance",
         Semiliteral(_) => "array",
     })

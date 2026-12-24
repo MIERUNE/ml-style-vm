@@ -45,7 +45,7 @@ fn line_batches_do_not_reuse_values_at_another_zoom() {
     for zoom in [3., 7., 3., 7., 3.] {
         let ctx = EvalContext::at_zoom(zoom).with_feature(&feature);
         let expected = width.evaluate(&ctx).as_f64().unwrap();
-        assert_eq!(program.scan(ctx.environment()).evaluate(&feature)[0].as_f64(), Some(expected));
+        assert_eq!(program.scan(ctx.environment()).evaluate(&feature).unwrap()[0].as_f64(), Some(expected));
         assert_eq!(batch.evaluate(&ctx).as_f64(), Some(expected));
     }
 }
@@ -71,7 +71,7 @@ fn property_and_expression_evaluation_observe_image_changes() {
         let expected = if available { 7. } else { 1. };
         assert_eq!(blur.evaluate(&ctx).as_f64(), Some(expected));
         assert_eq!(numbers.evaluate(&ctx).as_f64(), Some(expected));
-        assert_eq!(plan.scan(ctx.environment()).evaluate(&feature)[0].as_f64(), Some(expected));
+        assert_eq!(plan.scan(ctx.environment()).evaluate(&feature).unwrap()[0].as_f64(), Some(expected));
     }
 }
 

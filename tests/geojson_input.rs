@@ -2,19 +2,63 @@ use ml_style_vm::GeometryType;
 use ml_style_vm::{CanonicalTileId, EvalContext, Feature, Value, compile_expression};
 use serde_json::json;
 
+#[path = "support/project.rs"]
+mod project;
+
+// Test host for fixtures that have not already been clipped or simplified.
+fn project(g: &serde_json::Value) -> Option<Shape> {
+    use serde_json::Value as Json;
+    let point = |p: &Json| {
+        let coords = p.as_array()?;
+        if !coords.iter().all(Json::is_number) {
+            return None;
+        }
+        let lat = coords.get(1)?.as_f64()?;
+        if lat.abs() >= 90. {
+            return None;
+        }
+        let xy = project::tile_point(TILE, coords[0].as_f64()?, lat);
+        xy.iter().all(|v| v.is_finite()).then_some(xy)
+    };
+    let line = |v: &Json| v.as_array()?.iter().map(point).collect::<Option<Vec<_>>>();
+    let lines = |v: &Json| v.as_array()?.iter().map(line).collect::<Option<Vec<_>>>();
+    let c = &g["coordinates"];
+    let (kind, paths) = match g["type"].as_str()? {
+        "Point" => (GeometryType::Point, vec![vec![point(c)?]]),
+        "MultiPoint" => (GeometryType::Point, line(c)?.into_iter().map(|p| vec![p]).collect()),
+        "LineString" => (GeometryType::LineString, vec![line(c)?]),
+        "MultiLineString" => (GeometryType::LineString, lines(c)?),
+        "Polygon" => (GeometryType::Polygon, lines(c)?),
+        "MultiPolygon" => {
+            let mut paths = Vec::new();
+            for polygon in c.as_array()? {
+                let rings = lines(polygon)?;
+                if rings.is_empty() {
+                    return None;
+                }
+                paths.extend(rings);
+            }
+            (GeometryType::Polygon, paths)
+        }
+        _ => return None,
+    };
+    if paths.is_empty() || paths.iter().any(Vec::is_empty) {
+        return None;
+    }
+    Some(Shape { kind: Some(kind), tile: TILE, paths })
+}
+
 const TILE: CanonicalTileId = CanonicalTileId { z: 1, x: 1, y: 1 };
 
 #[test]
 fn geographic_and_tile_features_match_for_spatial_predicates() {
     let point = json!({"type":"Point","coordinates":[90.,0.,75.]});
-    let from_geojson = Feature::default().with_id(Value::Number(7.)).with_geojson_geometry(&point, TILE).unwrap();
-    let from_tile = Feature::default().with_geometry_type(GeometryType::Point).with_tile_geometry(
-        vec![vec![[2048., 0.]]],
-        4096u32.try_into().unwrap(),
-        TILE,
-    );
-    assert_eq!(from_geojson.geometry(), from_tile.geometry());
-    assert_eq!(from_geojson.id.as_ref().and_then(Value::as_f64), Some(7.));
+    let from_geojson = project(&point).unwrap();
+    let feature = Feature::default().with_id(Value::Number(7.)).with_geometry_type(GeometryType::Point);
+    let from_tile = Shape::new(&feature, TILE, vec![vec![[4096., 0.]]]);
+    assert_eq!(from_geojson.paths, from_tile.paths);
+    let ctx = EvalContext::new(&feature);
+    assert_eq!(feature.id.as_ref().and_then(Value::as_f64), Some(7.));
     let within = compile_expression(
         &json!(["within",{"type":"Polygon","coordinates":[[[88,-2],[92,-2],[92,2],[88,2],[88,-2]]]}]),
         &json!({"type":"boolean"}),
@@ -23,17 +67,11 @@ fn geographic_and_tile_features_match_for_spatial_predicates() {
     .unwrap();
     let distance = compile_expression(&json!(["distance", point]), &json!({"type":"number"}), None).unwrap();
     for f in [&from_geojson, &from_tile] {
-        assert_eq!(f.geometry_tile(), Some(TILE));
-        let ctx = EvalContext::new(f);
-        assert!(within.try_evaluate(&ctx).unwrap().is_truthy());
-        assert_eq!(distance.try_evaluate(&ctx).unwrap().as_f64(), Some(0.));
-        let other = CanonicalTileId { z: 1, x: 0, y: 1 };
-        let ctx = ctx.with_canonical(other);
-        assert!(within.evaluate(&ctx).is_truthy());
-        assert_eq!(distance.evaluate(&ctx).as_f64(), Some(0.));
-        let raw = f.clone().with_geometry(f.geometry().unwrap().to_vec());
-        assert_eq!(raw.geometry_tile(), None);
-        assert!(!within.evaluate(&ctx.with_feature(&raw)).is_truthy());
+        assert!(within.try_evaluate_spatial(&ctx, &f.row()).unwrap().is_truthy());
+        assert_eq!(distance.try_evaluate_spatial(&ctx, &f.row()).unwrap().as_f64(), Some(0.));
+        let other = Shape::new(&feature, CanonicalTileId { z: 1, x: 0, y: 1 }, f.paths.clone());
+        assert!(!within.evaluate_spatial(&ctx, &other.row()).is_truthy());
+        assert!(within.evaluate_spatial(&ctx, &f.row()).is_truthy());
     }
 }
 
@@ -49,9 +87,9 @@ fn projection_preserves_tile_parts_and_buffered_vertices() {
         ("Polygon", json!([ring]), GeometryType::Polygon, 1),
         ("MultiPolygon", json!([[ring, ring], [ring]]), GeometryType::Polygon, 3),
     ] {
-        let f = Feature::default().with_geojson_geometry(&json!({"type":kind,"coordinates":coords}), TILE).unwrap();
-        assert_eq!(f.geometry_type, Some(base));
-        let g = f.geometry().unwrap();
+        let f = project(&json!({"type":kind,"coordinates":coords})).unwrap();
+        assert_eq!(f.kind, Some(base));
+        let g = &f.paths;
         assert_eq!(g.len(), parts);
         if base == GeometryType::Polygon {
             assert_eq!(g[0][2], [4096., -2298.]);
@@ -71,7 +109,7 @@ fn invalid_input_never_becomes_an_empty_match() {
         json!({"type":"GeometryCollection","geometries":[]}),
         json!(null),
     ] {
-        assert!(Feature::default().with_geojson_geometry(&g, TILE).is_none());
+        assert!(project(&g).is_none());
     }
 }
 
@@ -80,12 +118,17 @@ fn distance_flattens_multipart_feature_lines_like_maplibre() {
     // MapLibre flattens the feature's lines before measuring distance. The
     // point lies on the connecting segment, outside both original lines.
     let lines = json!({"type":"MultiLineString","coordinates":[[[45,0],[67.5,0]],[[112.5,0],[135,0]]]});
-    let feature = Feature::default().with_geojson_geometry(&lines, TILE).unwrap();
+    let shape = project(&lines).unwrap();
+    let feature = Feature::default().with_geometry_type(shape.kind.unwrap());
     let distance = compile_expression(
         &json!(["distance", {"type":"Point","coordinates":[90,0]}]),
         &json!({"type":"number"}),
         None,
     )
     .unwrap();
-    assert_eq!(distance.try_evaluate(&EvalContext::new(&feature)).unwrap().as_f64(), Some(0.));
+    assert_eq!(distance.try_evaluate_spatial(&EvalContext::new(&feature), &shape.row()).unwrap().as_f64(), Some(0.));
 }
+
+#[path = "support/spatial.rs"]
+mod spatial;
+use spatial::Shape;

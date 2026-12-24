@@ -535,7 +535,10 @@ impl ParseCtx<'_> {
             );
         }
         match geometry::Within::parse(&args[1]) {
-            Some(p) => Some(Expr { ty: Type::Boolean, node: Node::Within(Arc::new(p)) }),
+            Some(p) => Some(Expr {
+                ty: Type::Boolean,
+                node: Node::Within { target: crate::spatial::WithinTarget(Arc::new(p)) },
+            }),
             None => {
                 self.fail("'within' expression requires valid geojson object that contains polygon geometry type.", &[])
             }
@@ -550,9 +553,10 @@ impl ParseCtx<'_> {
             );
         }
         match geometry::distance_geometries(&args[1]) {
-            Some(g) => {
-                Some(Expr { ty: Type::Number, node: Node::Distance { geometries: g, key: self.argument_path() } })
-            }
+            Some(g) => Some(Expr {
+                ty: Type::Number,
+                node: Node::Distance { target: crate::spatial::DistanceTarget(Arc::new(g)), key: self.argument_path() },
+            }),
             None => self
                 .fail("'distance' expression requires valid geojson object that contains polygon geometry type.", &[]),
         }

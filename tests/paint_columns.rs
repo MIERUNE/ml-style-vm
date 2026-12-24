@@ -60,7 +60,7 @@ fn both_endpoints_match_scans_across_dictionaries_and_state_changes() {
     for end in 0..2 {
         let mut scan = plan.scan(&Environment::at_zoom(14. + end as f64));
         for (row, &id) in indices.iter().enumerate() {
-            let values = scan.evaluate_with_state(&features[id], lookup(id));
+            let values = scan.evaluate_with_state(&features[id], lookup(id)).unwrap();
             assert_eq!(width[row][end], values[0].as_f64().unwrap() as f32);
             assert_eq!(color[row][end], values[1].as_color().unwrap().premultiplied_rgba().map(|v| v as f32));
             assert_eq!(opacity[row][end], values[3].as_f64().unwrap() as f32);
@@ -77,16 +77,14 @@ fn bucket_rows_borrow_geometry_at_the_supplied_tile() {
     }]}));
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     let plan = layers[0].property_plan([Paint::LineWidth]);
-    let feature = Feature::default()
-        .with_geometry_type(GeometryType::LineString)
-        .with_geometry(vec![vec![[4096., 4096.], [5000., 4096.]]]);
+    let feature = Feature::default().with_geometry_type(GeometryType::LineString);
     let mut width = [[0.]; 1];
     let env = Environment::at_zoom(1.5);
     let mut scan = PaintScan::new(&plan, &env);
     for (tile, expected) in [(CanonicalTileId { z: 0, x: 0, y: 0 }, 7.), (CanonicalTileId { z: 1, x: 1, y: 0 }, 2.)] {
-        scan.write(
-            Some(tile),
-            std::iter::once((&feature, None)),
+        let shape = Shape::new(&feature, tile, vec![vec![[4096., 4096.], [5000., 4096.]]]);
+        scan.write_spatial(
+            std::iter::once((&feature, None, Some(shape.row()))),
             PaintMode::Direct,
             &mut [PaintColumn::Number(&mut width)],
         );
@@ -112,7 +110,6 @@ fn preserve_line_precision_until_the_renderer_applies_opacity() {
     write_paint_rows(
         &plan,
         &Environment::at_zoom(14.25),
-        None,
         features.iter().map(|f| (f, None)),
         PaintMode::Direct,
         &mut [PaintColumn::Number(&mut width), PaintColumn::Number(&mut opacity), PaintColumn::Color(&mut color)],
@@ -120,7 +117,7 @@ fn preserve_line_precision_until_the_renderer_applies_opacity() {
     for end in 0..2 {
         let mut scan = plan.scan(&Environment::at_zoom(14.25 + end as f64));
         for (i, f) in features.iter().enumerate() {
-            let expected = scan.evaluate(f);
+            let expected = scan.evaluate(f).unwrap();
             assert_eq!(width[i][end].to_bits(), expected[0].as_f64().unwrap().to_bits());
             assert_eq!(opacity[i][end].to_bits(), expected[1].as_f64().unwrap().to_bits());
             assert_eq!(
@@ -156,7 +153,6 @@ fn direct_vm_respects_failed_guards_defaults_and_prepared_colors() {
         write_paint_rows(
             &plan,
             &Environment::at_zoom(14.25),
-            None,
             features.iter().map(|f| (f, None)),
             mode,
             &mut [PaintColumn::Number(&mut width), PaintColumn::Color(&mut color)],
@@ -168,7 +164,7 @@ fn direct_vm_respects_failed_guards_defaults_and_prepared_colors() {
         for end in 0..2 {
             let mut scan = plan.scan(&Environment::at_zoom(14.25 + end as f64));
             for (i, feature) in features.iter().enumerate() {
-                let expected = scan.evaluate(feature);
+                let expected = scan.evaluate(feature).unwrap();
                 assert_eq!(width[i][end].to_bits(), expected[0].as_f64().unwrap().to_bits());
                 assert_eq!(
                     color[i][end].map(f64::to_bits),
@@ -212,7 +208,7 @@ fn cached_pairs_do_not_cross_tag_tables() {
     for end in 0..2 {
         let mut scan = plan.scan(&Environment::at_zoom(14. + end as f64));
         for (row, &id) in ids.iter().enumerate() {
-            let expected = scan.evaluate(&features[id]);
+            let expected = scan.evaluate(&features[id]).unwrap();
             assert_eq!(widths[row][end], expected[0].as_f64().unwrap() as f32);
             assert_eq!(colors[row][end], expected[1].as_color().unwrap().premultiplied_rgba().map(|v| v as f32));
         }
@@ -244,14 +240,13 @@ fn reused_scan_rebinds_dictionaries_and_never_reads_a_previous_buffer() {
         let mut widths = vec![[f64::NAN; 2]; n];
         let mut colors = vec![[[f64::NAN; 4]; 2]; n];
         scan.write(
-            None,
             std::iter::repeat_n((feature, None), n),
             mode,
             &mut [PaintColumn::Number(&mut widths), PaintColumn::Color(&mut colors)],
         );
         for end in 0..2 {
             let mut reference = plan.scan(&Environment::at_zoom(14. + end as f64));
-            let row = reference.evaluate(feature);
+            let row = reference.evaluate(feature).unwrap();
             for i in 0..n {
                 assert_eq!(widths[i][end], row[0].as_f64().unwrap());
                 assert_eq!(colors[i][end], row[1].as_color().unwrap().premultiplied_rgba());
@@ -277,7 +272,6 @@ fn reused_scan_applies_each_buckets_state_to_shared_outputs() {
         let mut first = [[f64::NAN]; 1];
         let mut second = first;
         scan.write(
-            None,
             std::iter::once((&feature, state.as_ref())),
             PaintMode::Direct,
             &mut [PaintColumn::Number(&mut first), PaintColumn::Number(&mut second)],
@@ -327,3 +321,7 @@ fn rejects_mismatched_output_types() {
         &mut [PaintColumn::Color(&mut [[[0.; 4]; 1]; 1])],
     );
 }
+
+#[path = "support/spatial.rs"]
+mod spatial;
+use spatial::Shape;

@@ -1,8 +1,9 @@
 //! Prepare property programs and reuse per-feature, dictionary and camera results.
+use super::ScanError;
 use crate::style::{Layer, Layout, Paint};
 use crate::{
-    CanonicalTileId, Dependencies as D, Environment, EvalContext, Feature, PreparedBindings, PreparedExpression,
-    Properties, PropertyKeys, PropertyValue, TagTable, Type, Value, expr::ScanInput, hash::HashMap,
+    Dependencies as D, Environment, EvalContext, Feature, PreparedBindings, PreparedExpression, Properties,
+    PropertyKeys, PropertyValue, TagTable, Type, Value, expr::ScanInput, hash::HashMap,
 };
 use alloc::{
     string::String,
@@ -304,7 +305,7 @@ impl PropertyPlan {
             environment: env.clone(),
             cache: RowCache::default(),
             rows: self.scan_with_width(env.globals.zoom, self.outputs.len()),
-            tile: None,
+
             heatmap_density: None,
             elevation: None,
             line_progress: None,
@@ -389,7 +390,7 @@ pub struct PropertyScan<'a> {
     environment: Environment<'a>,
     rows: PropertyRows<'a>,
     cache: RowCache,
-    tile: Option<CanonicalTileId>,
+
     /// Current heatmap sample.
     pub heatmap_density: Option<f64>,
     /// Current elevation sample.
@@ -404,13 +405,9 @@ pub struct PropertyScan<'a> {
 }
 
 impl PropertyScan<'_> {
-    /// Set or clear the fallback tile for features with unbound geometry.
-    pub fn set_tile(&mut self, tile: impl Into<Option<CanonicalTileId>>) {
-        self.tile = tile.into();
-    }
-
     /// Return values in request order. Pass None for a featureless evaluation.
-    pub fn evaluate<'f>(&mut self, feature: impl Into<Option<&'f Feature>>) -> &[Value] {
+    /// Spatial plans return [ScanError::MissingEvaluator] before reading the row.
+    pub fn evaluate<'f>(&mut self, feature: impl Into<Option<&'f Feature>>) -> Result<&[Value], ScanError> {
         self.evaluate_with_state(feature, None)
     }
 
@@ -419,11 +416,29 @@ impl PropertyScan<'_> {
         &mut self,
         feature: impl Into<Option<&'f Feature>>,
         state: impl Into<Option<&'f crate::Object>>,
-    ) -> &[Value] {
-        self.evaluate_row(feature.into().map(ScanInput::Full), state.into())
+    ) -> Result<&[Value], ScanError> {
+        ScanError::check_non_spatial(self.rows.plan.inputs)?;
+        Ok(self.evaluate_row(feature.into().map(ScanInput::Full), state.into(), None))
     }
 
-    fn evaluate_row(&mut self, input: Option<ScanInput<'_>>, state: Option<&crate::Object>) -> &[Value] {
+    /// Evaluate one host row without copying geometry.
+    /// Pass an explicit state, possibly empty, when this plan reads feature state.
+    /// Otherwise the call fails with [ScanError::FeatureStateRequired] before evaluation.
+    pub fn evaluate_spatial(
+        &mut self,
+        feature: &Feature,
+        state: Option<&crate::Object>,
+        row: &crate::spatial::SpatialRow,
+    ) -> Result<&[Value], ScanError> {
+        ScanError::check_spatial_state(self.rows.plan.inputs, state)?;
+        Ok(self.evaluate_row(Some(ScanInput::Full(feature)), state, Some(row)))
+    }
+    fn evaluate_row(
+        &mut self,
+        input: Option<ScanInput<'_>>,
+        state: Option<&crate::Object>,
+        spatial: Option<&crate::spatial::SpatialRow>,
+    ) -> &[Value] {
         let rows = &mut self.rows;
         #[cfg(feature = "internal-filter-profile")]
         crate::filter_profile::update(|p| p.property_rows += 1);
@@ -451,12 +466,12 @@ impl PropertyScan<'_> {
         }
         ctx.set_input(input);
         ctx.set_feature_state(state);
-        ctx.canonical = self.tile;
+
         ctx.heatmap_density = self.heatmap_density;
         ctx.elevation = self.elevation;
         ctx.line_progress = self.line_progress;
         ctx.accumulated = self.accumulated.clone();
-        rows.row(&ctx, bound, 0..rows.plan.outputs.len());
+        rows.row(&ctx, bound, 0..rows.plan.outputs.len(), spatial);
         if let Some(key) = insert {
             cache.offsets.insert(key, cache.values.len());
             cache.values.extend_from_slice(&rows.output);
@@ -521,16 +536,33 @@ impl PropertyRows<'_> {
     }
 
     // Non-finite zooms cannot use a prepared program or reuse a cached row.
-    pub(super) fn unprepared(&mut self, ctx: &EvalContext, range: core::ops::Range<usize>) -> &[Value] {
+    pub(super) fn unprepared(
+        &mut self,
+        ctx: &EvalContext,
+        range: core::ops::Range<usize>,
+        host: Option<&crate::spatial::SpatialRow>,
+    ) -> &[Value] {
         self.output.clear();
         self.output.extend(self.plan.outputs[range].iter().map(|&output| match output {
             Output::Direct(id) => self.plan.direct[id].evaluate(ctx),
-            Output::Expression(id) => self.plan.programs[id].expr.evaluate(ctx),
+            Output::Expression(id) => {
+                let e = &self.plan.programs[id].expr;
+                match host {
+                    Some(h) => e.evaluate_spatial(ctx, h),
+                    None => e.evaluate(ctx),
+                }
+            }
         }));
         &self.output
     }
 
-    pub(super) fn row(&mut self, ctx: &EvalContext, bound: bool, range: core::ops::Range<usize>) -> &[Value] {
+    pub(super) fn row(
+        &mut self,
+        ctx: &EvalContext,
+        bound: bool,
+        range: core::ops::Range<usize>,
+        host: Option<&crate::spatial::SpatialRow>,
+    ) -> &[Value] {
         self.output.resize_with(range.len(), || Value::Null);
         for (dst, &output) in self.output.iter_mut().zip(&self.plan.outputs[range]) {
             let i = match output {
@@ -564,7 +596,13 @@ impl PropertyRows<'_> {
             {
                 state.color = Some(old);
             }
-            let value = program.value(&self.programs[i], state, ctx, bound, &self.tags);
+            let value = if let Some(h) = host
+                && program.expr.needs_geometry()
+            {
+                program.expr.evaluate_spatial(ctx, h)
+            } else {
+                program.value(&self.programs[i], state, ctx, bound, &self.tags)
+            };
             if let Some(slot) = program.shared {
                 self.touched.push(slot);
                 self.shared[slot] = Some(value.clone());

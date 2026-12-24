@@ -123,7 +123,7 @@ impl<'a, const N: usize> Job<'a, N> {
         for (end, env) in endpoints.iter().enumerate() {
             let mut scan = self.plan.scan(env);
             for (row, &id) in self.ids.iter().enumerate() {
-                let values = scan.evaluate(&self.features[id]);
+                let values = scan.evaluate(&self.features[id]).unwrap();
                 if PACK {
                     for (column, value) in self.columns.iter_mut().zip(values) {
                         match (column, value) {
@@ -143,7 +143,7 @@ impl<'a, const N: usize> Job<'a, N> {
 
     fn typed(&mut self, env: &Environment<'_>, mode: PaintMode) {
         let rows = self.ids.iter().map(|&id| (&self.features[id], None));
-        write_paint_rows(self.plan, env, None, rows, mode, &mut self.columns);
+        write_paint_rows(self.plan, env, rows, mode, &mut self.columns);
     }
 
     fn verify(&mut self, endpoints: &[Environment<'_>; N]) -> usize {

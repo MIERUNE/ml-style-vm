@@ -60,8 +60,7 @@ fn pass(scans: &[Scan], mut sink: impl FnMut(&[Value])) {
     for group in scans {
         let env = Environment::at_zoom(group.zoom);
         let mut scan = group.plan.scan(&env);
-        for (id, rows) in &group.tiles {
-            scan.set_tile(*id);
+        for (_, rows) in &group.tiles {
             for f in rows {
                 sink(scan.evaluate(f));
             }

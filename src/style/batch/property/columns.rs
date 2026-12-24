@@ -1,7 +1,7 @@
 //! Experiment for matched paint rows. Only built with internal-testing.
 use super::{Environment, EvalContext, Feature, MAX_ROWS, Memo, Output, PropertyPlan, PropertyRows, RowCache, Value};
+use crate::Object;
 use crate::compiler::PaintSample;
-use crate::{CanonicalTileId, Object};
 use alloc::sync::Arc;
 
 /// How the benchmark obtains each scalar before writing its destination column.
@@ -78,16 +78,16 @@ pub fn write_paint_columns<'a, const N: usize>(
     columns: &mut [PaintColumn<'_, N>],
 ) {
     let rows = indices.iter().map(|&id| (&features[id], state(id)));
-    write_paint_rows(plan, env, None, rows, PaintMode::Direct, columns);
+    write_paint_rows(plan, env, rows, PaintMode::Direct, columns);
 }
 
 /// Evaluate already selected features held in a renderer bucket. Each row
-/// borrows the feature and any state, and geometry uses the supplied fallback tile.
+/// borrows the feature and any state, and spatial inputs are absent.
 /// As in [`write_paint_columns`], the output buffers must match the plan and row count.
 pub fn write_paint_rows<'a, const N: usize, T: PaintComponent>(
     plan: &PropertyPlan,
     env: &Environment<'_>,
-    tile: Option<CanonicalTileId>,
+
     rows: impl ExactSizeIterator<Item = (&'a Feature, Option<&'a Object>)>,
     mode: PaintMode,
     columns: &mut [PaintColumn<'_, N, T>],
@@ -97,7 +97,7 @@ pub fn write_paint_rows<'a, const N: usize, T: PaintComponent>(
         validate(plan, rows.len(), columns);
         return;
     }
-    PaintScan::new(plan, env).write(tile, rows, mode, columns);
+    PaintScan::new(plan, env).write(rows, mode, columns);
 }
 
 fn validate<const N: usize, T: PaintComponent>(plan: &PropertyPlan, len: usize, columns: &[PaintColumn<'_, N, T>]) {
@@ -125,12 +125,22 @@ impl<'a, const N: usize> PaintScan<'a, N> {
         Self { env, endpoints, cache: RowCache::default() }
     }
 
-    /// Write a bucket in selection order with its own fallback tile for spatial expressions.
+    /// Write a bucket in selection order without a spatial provider.
     /// Every output column must have as many rows as the iterator.
     pub fn write<'f, T: PaintComponent>(
         &mut self,
-        tile: Option<CanonicalTileId>,
+
         rows: impl ExactSizeIterator<Item = (&'f Feature, Option<&'f Object>)>,
+        mode: PaintMode,
+        columns: &mut [PaintColumn<'_, N, T>],
+    ) {
+        self.write_spatial(rows.map(|(f, s)| (f, s, None)), mode, columns);
+    }
+
+    /// Keep the caller's spatial row paired with each selected feature.
+    pub fn write_spatial<'f, T: PaintComponent>(
+        &mut self,
+        rows: impl ExactSizeIterator<Item = (&'f Feature, Option<&'f Object>, Option<crate::spatial::SpatialRow<'f>>)>,
         mode: PaintMode,
         columns: &mut [PaintColumn<'_, N, T>],
     ) {
@@ -141,13 +151,13 @@ impl<'a, const N: usize> PaintScan<'a, N> {
         }
         let z = self.env.globals.zoom;
         let mut ctx = self.env.context();
-        ctx.canonical = tile;
+
         let endpoints = &mut self.endpoints;
         let cache = &mut self.cache;
         // Offsets refer to the current caller's buffers, even when two writes
         // happen to share the same tag table. Keep only the allocated storage.
         cache.clear();
-        for (row, (feature, state)) in rows.enumerate() {
+        for (row, (feature, state, spatial)) in rows.enumerate() {
             ctx.set_feature(feature);
             ctx.set_feature_state(state);
 
@@ -189,7 +199,7 @@ impl<'a, const N: usize> PaintScan<'a, N> {
             }
             for (end, rows) in endpoints.iter_mut().enumerate() {
                 ctx.set_zoom(z + end as f64);
-                rows.write_columns(&ctx, bound, row, end, mode, columns);
+                rows.write_columns((&ctx, spatial.as_ref()), bound, row, end, mode, columns);
             }
         }
     }
@@ -199,13 +209,14 @@ impl PropertyRows<'_> {
     // Consume each result immediately, without staging a row of Values.
     fn write_columns<const N: usize, T: PaintComponent>(
         &mut self,
-        ctx: &EvalContext<'_>,
+        input: (&EvalContext<'_>, Option<&crate::spatial::SpatialRow>),
         bound: bool,
         row: usize,
         end: usize,
         mode: PaintMode,
         columns: &mut [PaintColumn<'_, N, T>],
     ) {
+        let (ctx, host) = input;
         for (column, &output) in columns.iter_mut().zip(&self.plan.outputs) {
             let i = match output {
                 Output::Direct(i) => {
@@ -219,6 +230,17 @@ impl PropertyRows<'_> {
                 && let Some(value) = &self.shared[slot]
             {
                 column.write(row, end, value);
+                continue;
+            }
+            if let Some(host) = host
+                && program.expr.needs_geometry()
+            {
+                let value = program.expr.evaluate_spatial(ctx, host);
+                column.write(row, end, &value);
+                if let Some(slot) = program.shared {
+                    self.touched.push(slot);
+                    self.shared[slot] = Some(value);
+                }
                 continue;
             }
             let state = &mut self.states[i];

@@ -24,7 +24,6 @@ pub(crate) use interpolation::{lerp_number, lerp_padding};
 pub use lookup::Cases;
 pub(crate) use lookup::{LiteralIndex, MAX_INLINE_ITEMS, number_case};
 
-use super::geometry;
 use super::intl::{self, Collator};
 use super::types::{Type, is_subtype};
 use super::value::*;
@@ -282,9 +281,12 @@ pub enum Node {
     },
     Image(Box<Expr>),
     GlobalState(String),
-    Within(Arc<geometry::Within>),
+    Within {
+        target: crate::spatial::WithinTarget,
+    },
     Distance {
-        geometries: Vec<geometry::SimpleGeometry>,
+        target: crate::spatial::DistanceTarget,
+
         key: String,
     },
     Semiliteral(Vec<Expr>),
@@ -378,7 +380,11 @@ impl Expr {
         // Keep the children of Let and Coalesce in sync with find_zoom_curve,
         // which visits them directly to preserve diagnostic priority.
         match &self.node {
-            Node::Literal(_) | Node::Var { .. } | Node::GlobalState(_) | Node::Within(_) | Node::Distance { .. } => {}
+            Node::Literal(_)
+            | Node::Var { .. }
+            | Node::GlobalState(_)
+            | Node::Within { .. }
+            | Node::Distance { .. } => {}
             Node::Compound { args, .. } => {
                 for e in args {
                     visit(e)?;
@@ -661,15 +667,23 @@ impl Expr {
             Node::GlobalState(key) => {
                 Ok(ctx.environment.globals.lookup_state(key, ctx.environment.globals.state_defaults.as_deref()).clone())
             }
-            Node::Within(polygons) => Ok(Value::Bool(match ctx.spatial_input() {
-                Some((g, c)) => polygons.contains(ctx.geometry_type(), g, c),
-                _ => false,
-            })),
-            Node::Distance { geometries, key } => Ok(Value::Number(match ctx.spatial_input() {
-                Some((g, c)) => geometry::distance(ctx.geometry_type(), g, c, geometries)
-                    .ok_or_else(|| runtime_error("A geometry is missing a point required by 'distance'.", key))?,
-                _ => f64::NAN,
-            })),
+            Node::Within { target } => {
+                let row = ctx.spatial.ok_or_else(|| runtime_error("Missing spatial evaluator for 'within'.", ""))?;
+                row.within(ctx, target)
+                    .map(Value::Bool)
+                    .map_err(|_| runtime_error("Failed to prepare 'within' target.", ""))
+            }
+            Node::Distance { target, key } => {
+                let row = ctx.spatial.ok_or_else(|| runtime_error("Missing spatial evaluator for 'distance'.", key))?;
+                row.distance(ctx, target).map(Value::Number).map_err(|error| match error {
+                    crate::spatial::SpatialError::MissingPoint => {
+                        runtime_error("A geometry is missing a point required by 'distance'.", key)
+                    }
+                    crate::spatial::SpatialError::PreparationFailed => {
+                        runtime_error("Failed to prepare 'distance' target.", key)
+                    }
+                })
+            }
             Node::Semiliteral(items) => Ok(Value::Array(items.iter().map(|e| e.eval(ctx)).collect::<Result<_, _>>()?)),
         }
     }
@@ -942,13 +956,13 @@ mod wire_schema {
                     w.put(&22u8)?;
                     w.put(a)?;
                 }
-                Self::Within(a) => {
+                Self::Within { target, .. } => {
                     w.put(&23u8)?;
-                    w.put(a)?;
+                    w.put(&target.0)?;
                 }
-                Self::Distance { geometries, key } => {
+                Self::Distance { target, key, .. } => {
                     w.put(&24u8)?;
-                    w.put(geometries)?;
+                    w.put(target.0.as_ref())?;
                     w.put(key)?;
                 }
                 Self::Semiliteral(a) => {
@@ -1020,8 +1034,12 @@ mod wire_schema {
                 },
                 21 => Self::Image(r.get()?),
                 22 => Self::GlobalState(r.get()?),
-                23 => Self::Within(r.get()?),
-                24 => Self::Distance { geometries: r.get()?, key: r.get()? },
+                23 => Self::Within { target: crate::spatial::WithinTarget(r.get()?) },
+                24 => Self::Distance {
+                    target: crate::spatial::DistanceTarget(alloc::sync::Arc::new(r.get()?)),
+
+                    key: r.get()?,
+                },
                 25 => Self::Semiliteral(r.get()?),
                 _ => return Err(Corrupt),
             };

@@ -20,8 +20,9 @@ const SLOW: Duration = Duration::from_secs(1);
 const ZOOMS: [f64; 3] = [0.0, 8.0, 14.5];
 const TAG_COUNT: u8 = 11;
 
-fn features() -> &'static [Feature] {
-    static FEATURES: OnceLock<Vec<Feature>> = OnceLock::new();
+const TILE: CanonicalTileId = CanonicalTileId { z: 3, x: 4, y: 2 };
+fn features() -> &'static [(Feature, Shape)] {
+    static FEATURES: OnceLock<Vec<(Feature, Shape)>> = OnceLock::new();
     FEATURES.get_or_init(|| {
         let Value::Object(props) =
             Value::from_json(&json!({"x": 2, "y": -0.0, "class": "road", "name": "ab", "b": true, "n": null}))
@@ -33,15 +34,19 @@ fn features() -> &'static [Feature] {
             (GeometryType::LineString, vec![vec![[0.0, 0.0], [8192.0, 8192.0]]]),
             (GeometryType::Polygon, vec![vec![[0.0, 0.0], [8192.0, 0.0], [8192.0, 8192.0], [0.0, 0.0]]]),
         ];
-        let mut out: Vec<Feature> = shapes
+        let mut out: Vec<(Feature, Shape)> = shapes
             .into_iter()
             .map(|(ty, geometry)| {
                 let mut f = Feature::new(Properties::Object(props.clone()));
                 f.geometry_type = Some(ty);
-                f.with_geometry(geometry)
+                {
+                    let shape = Shape::new(&f, TILE, geometry);
+                    (f, shape)
+                }
             })
             .collect();
-        out.push(Feature::default());
+        let empty = Feature::default();
+        out.push((empty.clone(), Shape::new(&empty, TILE, Vec::new())));
         out
     })
 }
@@ -350,43 +355,41 @@ fn repair_archive(bytes: &[u8], header: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn eval_expression(expr: &Expression, features: &[Feature], canonical: Option<CanonicalTileId>) {
+fn eval_expression(expr: &Expression, features: &[(Feature, Shape)]) {
     let mut scan = expr.scan();
-    for feature in features {
+    for (feature, shape) in features {
         for &z in &ZOOMS {
-            let mut ctx = EvalContext::at_zoom(z).with_feature(feature);
-            ctx.canonical = canonical;
+            let ctx = EvalContext::at_zoom(z).with_feature(feature);
             timed("evaluating restored expression", || {
-                let _ = expr.evaluate(&ctx);
-                let _ = expr.try_evaluate(&ctx);
-                let _ = scan.evaluate(&ctx);
+                let _ = expr.evaluate_spatial(&ctx, &shape.row());
+                let _ = expr.try_evaluate_spatial(&ctx, &shape.row());
+                let _ = scan.evaluate_spatial(&ctx, &shape.row());
             });
         }
     }
 }
 
-fn eval_style(doc: &Style, features: &[Feature], canonical: Option<CanonicalTileId>) {
+fn eval_style(doc: &Style, features: &[(Feature, Shape)]) {
     for layer in doc.layers().iter().take(16) {
         if let Some(filter) = layer.filter() {
-            eval_expression(filter, features, canonical);
+            eval_expression(filter, features);
         }
-        for feature in features {
-            let mut ctx = EvalContext::at_zoom(8.0).with_feature(feature);
-            ctx.canonical = canonical;
+        for (feature, shape) in features {
+            let ctx = EvalContext::at_zoom(8.0).with_feature(feature);
             timed("evaluating restored layer properties", || {
                 let _ = layer.is_hidden(&ctx);
                 for prop in layer.paint_properties().values().take(16) {
-                    let _ = prop.evaluate(&ctx);
+                    let _ = prop.evaluate_spatial(&ctx, &shape.row());
                 }
                 for prop in layer.layout_properties().values().take(16) {
-                    let _ = prop.evaluate(&ctx);
+                    let _ = prop.evaluate_spatial(&ctx, &shape.row());
                 }
             });
         }
     }
 }
 
-fn exercise(bytes: &[u8], features: &[Feature], canonical: Option<CanonicalTileId>) {
+fn exercise(bytes: &[u8], features: &[(Feature, Shape)]) {
     let Ok(archive) = timed("decoding archive bytes", || Archive::from_bytes(bytes)) else {
         return;
     };
@@ -399,29 +402,29 @@ fn exercise(bytes: &[u8], features: &[Feature], canonical: Option<CanonicalTileI
             Style::from_archive(Archive::from_bytes(bytes).expect("re-decode valid bytes"))
                 .expect("document already restored")
         });
-        eval_style(&doc, features, canonical);
+        eval_style(&doc, features);
     } else if restored.expressions.len() == 1 {
         let expr = timed("Expression::from_archive", || {
             Expression::from_archive(Archive::from_bytes(bytes).expect("re-decode valid bytes"))
                 .expect("expression already restored")
         });
-        eval_expression(&expr, features, canonical);
+        eval_expression(&expr, features);
     }
 
     for expr in restored.expressions.iter().take(16) {
-        eval_expression(expr, features, canonical);
+        eval_expression(expr, features);
     }
 
+    let empty = ml_style_vm::Object::default();
     for plan in restored.filter_plans.iter().take(8) {
         let mut mask = vec![false; plan.filter_count()];
         for &z in &ZOOMS {
             let mut scan = plan.scan(&Environment::at_zoom(z));
-            for feature in features {
-                let mut ctx = EvalContext::at_zoom(z).with_feature(feature);
-                ctx.canonical = canonical;
+            for (feature, shape) in features {
+                let ctx = EvalContext::at_zoom(z).with_feature_and_state(feature, &empty);
                 timed("evaluating restored filter plan", || {
-                    plan.evaluate(&ctx, &mut mask);
-                    scan.evaluate(feature, &mut mask);
+                    plan.evaluate_spatial(&ctx, &shape.row(), &mut mask).unwrap();
+                    scan.evaluate_spatial(feature, Some(&empty), &shape.row(), &mut mask).unwrap();
                 });
             }
         }
@@ -437,14 +440,17 @@ pub unsafe extern "C" fn LLVMFuzzerTestOneInput(data: *const u8, size: usize) ->
     }
     let bytes = unsafe { std::slice::from_raw_parts(data, size) };
     let features = features();
-    let canonical = Some(CanonicalTileId { z: 3, x: 4, y: 2 });
 
     // 1. Raw arbitrary bytes (exercises magic/version/schema/varint/checksum rejection).
-    exercise(bytes, features, canonical);
+    exercise(bytes, features);
 
     // 2. Header- and CRC32-repaired bytes (reaches the inner record decoder and bytecode verifier).
     if let Some(repaired) = repair_archive(bytes, header_prefix()) {
-        exercise(&repaired, features, canonical);
+        exercise(&repaired, features);
     }
     0
 }
+
+#[path = "../tests/support/spatial.rs"]
+mod spatial;
+use spatial::Shape;

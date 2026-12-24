@@ -134,6 +134,33 @@ impl<'a> ExpressionScan<'a> {
         Self { target, bindings: Default::default(), colors: Default::default() }
     }
 
+    fn spatial_expression(&self) -> Option<&Expression> {
+        match self.target {
+            ScanTarget::Expression(expr, _) | ScanTarget::Sections(expr, _) if expr.needs_geometry() => Some(expr),
+            _ => None,
+        }
+    }
+
+    /// Evaluate a single row using a borrowed spatial host, with property defaults.
+    pub fn evaluate_spatial(&mut self, ctx: &EvalContext, row: &crate::spatial::SpatialRow) -> Value {
+        match self.spatial_expression() {
+            Some(expr) => expr.evaluate_spatial(ctx, row),
+            None => self.evaluate(ctx),
+        }
+    }
+
+    /// Evaluate a single spatial row without applying property defaults.
+    pub fn try_evaluate_spatial(
+        &mut self,
+        ctx: &EvalContext,
+        row: &crate::spatial::SpatialRow,
+    ) -> Result<Value, RuntimeError> {
+        match self.spatial_expression() {
+            Some(expr) => expr.try_evaluate_spatial(ctx, row),
+            None => self.try_evaluate(ctx),
+        }
+    }
+
     /// Return the raw value or runtime error for this context.
     pub fn try_evaluate(&mut self, ctx: &EvalContext) -> Result<Value, RuntimeError> {
         let result = self.evaluate_raw(ctx);

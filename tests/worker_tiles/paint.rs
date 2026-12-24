@@ -48,7 +48,6 @@ fn write<const N: usize>(
     write_paint_rows(
         &plan.properties,
         &Environment::at_zoom(zoom),
-        None,
         hits.iter().map(|&i| (&features[i], states.get(i).and_then(Value::as_object))),
         PaintMode::Direct,
         &mut columns,

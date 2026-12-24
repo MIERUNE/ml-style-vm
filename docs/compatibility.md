@@ -118,12 +118,7 @@ that return null can still produce empty sections.
 
 ## GeoJSON geometry
 
-`Feature::with_geojson_geometry` projects coordinates into the tile without
-clipping, simplifying, wrapping longitude or changing ring winding.
-GL JS tiles GeoJSON before evaluating `within` and `distance`. A line that
-crosses a tile edge, for example, can have a different nearest point after
-clipping. To reproduce a renderer's geometry, pass its tiled coordinates,
-extent and canonical tile ID to [`Feature::with_tile_geometry`](usage.md#supply-tile-coordinates).
+GL JS tiles GeoJSON before evaluating `within` and `distance`. Clipping a line at a tile edge can change its nearest point. To match the renderer, give the [spatial host](usage.md#supply-tile-coordinates) the same tiled geometry, including simplification, wrapping, scaling and ring winding. The VM parses the target in the expression. The host supplies the feature being tested.
 
 ## GeoJSON source filters
 

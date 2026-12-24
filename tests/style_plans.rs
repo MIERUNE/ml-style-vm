@@ -113,7 +113,8 @@ fn batch_agrees_with_individual_values_across_tiles_and_zooms() {
                 ctx.set_feature_state(&state);
                 ctx.set_globals(Globals::at_zoom(z));
                 let expected = keys.map(|k| l.paint(k).evaluate(&ctx).to_json());
-                let actual = scan.evaluate_with_state(&f, &state).iter().map(Value::to_json).collect::<Vec<_>>();
+                let actual =
+                    scan.evaluate_with_state(&f, &state).unwrap().iter().map(Value::to_json).collect::<Vec<_>>();
                 assert_eq!(expected.as_slice(), actual);
             }
         }
@@ -169,7 +170,7 @@ fn mixed_outputs_follow_image_changes() {
         ctx = ctx.with_image_lookup(&lookup);
 
         let mut scan = plan.scan(ctx.environment());
-        let row = scan.evaluate(None);
+        let row = scan.evaluate(None).unwrap();
         assert!(matches!(&row[0],Value::ResolvedImage(image) if image.available && image.name==name));
         assert_eq!(row[1].as_f64(), Some(1.));
     }
@@ -357,7 +358,7 @@ fn owned_plans_preserve_selection_after_dropping_layers() {
         for zoom in [10., f64::NAN] {
             let ctx = EvalContext::at_zoom(zoom).with_feature(&f);
             let mut values = properties.scan(&ml_style_vm::Environment::at_zoom(zoom));
-            let expected = values.evaluate(&f);
+            let expected = values.evaluate(&f).unwrap();
             assert_eq!(expected.iter().map(|v| v.as_f64().unwrap()).collect::<Vec<_>>(), [0.5, 7., 0.5]);
             let mut matched = Vec::new();
             layers

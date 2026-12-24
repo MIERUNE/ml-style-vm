@@ -335,7 +335,9 @@ fn dynamic_overrides_match_static_recompilation() {
                     }
                 }
                 let mut many = vec![false; filters.len() * feats.len()];
-                filter_plan.evaluate_many(&EvalContext::at_zoom(z).with_global_state(state.clone()), &feats, &mut many);
+                filter_plan
+                    .evaluate_many(&EvalContext::at_zoom(z).with_global_state(state.clone()), &feats, &mut many)
+                    .unwrap();
                 for (fi, f) in feats.iter().enumerate() {
                     let ctx = EvalContext::at_zoom(z).with_feature(f).with_global_state(state.clone());
                     let octx = EvalContext::at_zoom(z).with_feature(f);
@@ -343,14 +345,14 @@ fn dynamic_overrides_match_static_recompilation() {
                         oracle.iter().filter_map(|l| l.filter()).map(|e| e.evaluate(&octx).is_truthy()).collect();
                     let direct: Vec<bool> = filters.iter().map(|e| e.evaluate(&ctx).is_truthy()).collect();
                     let mut scanned = vec![false; filters.len()];
-                    filter_scan.evaluate(f, &mut scanned);
+                    filter_scan.evaluate(f, &mut scanned).unwrap();
                     let msg = format!("seed {seed} z{z} feature {fi} {st:?}");
                     assert_eq!(direct, want, "filter {msg}");
                     assert_eq!(scanned, want, "filter scan {msg}");
                     assert_eq!(&many[fi * filters.len()..(fi + 1) * filters.len()], &want[..], "filter many {msg}");
 
                     for (li, (l, o)) in layers.iter().zip(&oracle).enumerate() {
-                        let props = prop_scans[li].evaluate(f).to_vec();
+                        let props = prop_scans[li].evaluate(f).unwrap().to_vec();
                         for (ki, k) in pkeys[li].iter().enumerate() {
                             let want = key(&o.paint(*k).evaluate(&octx));
                             let msg = format!("{} {k:?} {msg}", l.id());
@@ -413,7 +415,7 @@ fn override_scans_match_recompiled_defaults() {
                 let want: Vec<bool> =
                     oracle.iter().filter_map(|l| l.filter()).map(|e| e.evaluate(&plain).is_truthy()).collect();
                 let mut got = vec![false; filters.len()];
-                scan.evaluate(f, &mut got);
+                scan.evaluate(f, &mut got).unwrap();
                 assert_eq!(got, want, "filter scan seed {seed} {st:?}");
                 let direct: Vec<bool> = filters.iter().map(|e| e.evaluate(&ctx).is_truthy()).collect();
                 assert_eq!(direct, want, "filter seed {seed} {st:?}");

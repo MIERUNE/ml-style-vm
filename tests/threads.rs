@@ -47,14 +47,14 @@ fn run(exprs: &[Expression], tables: &[Arc<TagTable>], order: &[usize]) -> Vec<S
         for f in 0..40u32 {
             let mut feature = Feature::new(Properties::tags(table.clone(), f * 4..f * 4 + 4));
             feature.geometry_type = Some(GeometryType::Point);
-            feature = feature.with_geometry(vec![vec![[(f * 200) as f64, (t * 1000) as f64]]]);
+            let paths = vec![vec![[(f * 200) as f64, (t * 1000) as f64]]];
 
+            let shape = Shape::new(&feature, CanonicalTileId { z: (t % 3) as u8, x: 0, y: 0 }, paths);
             for (i, e) in exprs.iter().enumerate() {
-                let mut ctx = EvalContext::at_zoom((t % 3) as f64).with_feature(&feature);
-                ctx.canonical = Some(CanonicalTileId { z: (t % 3) as u8, x: 0, y: 0 });
+                let ctx = EvalContext::at_zoom((t % 3) as f64).with_feature(&feature);
 
-                let result = e.evaluate(&ctx);
-                assert_eq!(scans[i].evaluate(&ctx).as_f64(), result.as_f64());
+                let result = e.evaluate_spatial(&ctx, &shape.row());
+                assert_eq!(scans[i].evaluate_spatial(&ctx, &shape.row()).as_f64(), result.as_f64());
                 out.push(format!("{t}/{f}/{i}={}", result.to_json()));
             }
         }
@@ -165,3 +165,7 @@ fn workers_scan_shared_prepared_widths_across_tiles_and_zooms() {
         }
     });
 }
+
+#[path = "support/spatial.rs"]
+mod spatial;
+use spatial::Shape;

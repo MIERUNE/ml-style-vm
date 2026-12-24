@@ -39,7 +39,7 @@ fn scans_handle_interleaved_dictionaries_missing_null_type_errors_and_duplicate_
             let f = tagged(t, start, end);
             for (scan, z) in [(&mut first, 1.5), (&mut second, 2.5)] {
                 let ctx = EvalContext::at_zoom(z).with_feature(&f);
-                for (value, key) in scan.evaluate(&f).iter().zip(keys) {
+                for (value, key) in scan.evaluate(&f).unwrap().iter().zip(keys) {
                     assert_eq!(value.to_json(), doc.layers()[0].paint(key).evaluate(&ctx).to_json());
                 }
             }
@@ -54,11 +54,11 @@ fn geometry_type_and_object_inputs_are_not_identified_by_tags() {
     let table = Arc::new(TagTable::default());
     let mut f = tagged(&table, 0, 0);
     let mut batch = plan.scan(&Environment::at_zoom(4.));
-    assert_eq!(batch.evaluate(&f)[0].as_f64().unwrap(), 2.);
+    assert_eq!(batch.evaluate(&f).unwrap()[0].as_f64().unwrap(), 2.);
     f.geometry_type = Some(GeometryType::Polygon);
-    assert_eq!(batch.evaluate(&f)[0].as_f64().unwrap(), 5.);
+    assert_eq!(batch.evaluate(&f).unwrap()[0].as_f64().unwrap(), 5.);
     f.properties = Properties::default();
-    assert_eq!(batch.evaluate(&f)[0].as_f64().unwrap(), 5.);
+    assert_eq!(batch.evaluate(&f).unwrap()[0].as_f64().unwrap(), 5.);
 }
 
 #[test]
@@ -78,7 +78,7 @@ fn specialized_lines_keep_stops_remainders_and_zoom_guards() {
         let mut batch = p.scan(&Environment::at_zoom(z));
         for start in [0, 4, 0] {
             let f = tagged(&table, start, start + 4);
-            let actual = batch.evaluate(&f);
+            let actual = batch.evaluate(&f).unwrap();
             let reference =
                 |k| layer.paint(k).evaluate(&ml_style_vm::EvalContext::at_zoom(z).with_feature(&f)).as_f64().unwrap();
             assert_eq!(actual[0].as_f64().unwrap().to_bits(), reference(Paint::LineWidth).to_bits());
@@ -249,13 +249,13 @@ fn feature_rows_preserve_id_type_and_state_across_identical_tags() {
     let mut scan = plan.scan(&Environment::at_zoom(8.));
     let numeric = Feature::new(props.clone()).with_geometry_type(GeometryType::LineString).with_id(Value::Number(42.));
     let numbers = |row: &[Value]| row.iter().map(|v| v.as_f64().unwrap()).collect::<Vec<_>>();
-    assert_eq!(numbers(scan.evaluate_with_state(&numeric, state.as_ref())), [2., 7., 0.8]);
+    assert_eq!(numbers(scan.evaluate_with_state(&numeric, state.as_ref()).unwrap()), [2., 7., 0.8]);
     let text = Feature::new(props.clone()).with_id(Value::from("42"));
-    assert_eq!(numbers(scan.evaluate(&text)), [1., 0., 0.1]);
-    assert_eq!(numbers(scan.evaluate(None)), [3., 0., 0.1]);
+    assert_eq!(numbers(scan.evaluate(&text).unwrap()), [1., 0., 0.1]);
+    assert_eq!(numbers(scan.evaluate(None).unwrap()), [3., 0., 0.1]);
     let without_id = Feature::new(props).with_geometry_type(GeometryType::LineString);
-    assert_eq!(numbers(scan.evaluate(&without_id)), [3., 7., 0.1]);
-    assert_eq!(numbers(scan.evaluate(&numeric)), [2., 7., 0.1]);
+    assert_eq!(numbers(scan.evaluate(&without_id).unwrap()), [3., 7., 0.1]);
+    assert_eq!(numbers(scan.evaluate(&numeric).unwrap()), [2., 7., 0.1]);
 }
 
 #[test]
@@ -266,7 +266,7 @@ fn property_plan_substitutes_null_for_unavailable_keys() {
     let plan = layer.property_plan([Paint::LineWidth, Paint::CircleRadius]);
     assert_eq!(plan.output_count(), 2);
     let mut scan = plan.scan(&Environment::at_zoom(5.));
-    let row = scan.evaluate(None);
+    let row = scan.evaluate(None).unwrap();
     assert_eq!(row[0].as_f64(), Some(4.));
     assert!(row[1].is_null());
 }
@@ -279,11 +279,11 @@ fn property_scan_and_environment_forward_distance_from_camera() {
     assert!(plan.dependencies().contains(ml_style_vm::analysis::Dependencies::DISTANCE_FROM_CAMERA));
     let env = Environment::at_zoom(10.).with_distance_from_camera(1.5);
     let mut scan = plan.scan(&env);
-    assert!(scan.evaluate(None)[0].is_truthy());
+    assert!(scan.evaluate(None).unwrap()[0].is_truthy());
     scan.distance_from_camera = Some(2.5);
-    assert!(!scan.evaluate(None)[0].is_truthy());
+    assert!(!scan.evaluate(None).unwrap()[0].is_truthy());
     scan.distance_from_camera = None;
-    assert!(scan.evaluate(None)[0].is_truthy());
+    assert!(scan.evaluate(None).unwrap()[0].is_truthy());
 }
 
 #[test]
