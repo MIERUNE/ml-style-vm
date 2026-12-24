@@ -75,13 +75,15 @@ To repeat the earlier source edit check, use the earlier candidate and substitut
 
 ## Package contents
 
-The example and benchmark targets share `tests/support/allocations.rs`. The paint column example also loads modules under `examples/paint_columns/`. The earlier source edit candidate passed the following checks with those files included. Run from a clean checkout.
+The example and benchmark targets share `tests/support/allocations.rs`. The paint column example loads modules under `examples/paint_columns/` and the spatial benchmark imports `tests/support/spatial.rs`. A library-only build of the package can succeed even if a benchmark helper is missing.
+
+The 0.2.0 release candidate ([#45](https://github.com/MIERUNE/ml-style-vm/pull/45) at `e761955`) was checked locally with the [package fix](https://github.com/MIERUNE/ml-style-vm/pull/203) at `ed5eef4`. The unpacked crate passed the all-targets check with all features, 28 consumer tests across two configurations and 60 doctests. The default-feature comparison against `bcfa615` with `--release-type minor` still reported 203 passing and five failing checks.
+
+To reproduce from a clean checkout of the combined candidate with Node 26, use a fresh target directory. The [package script](../../scripts/test-package.ts) checks all targets in the unpacked crate and runs the consumer tests.
 
 ```sh
-out=$(mktemp -d)
-cargo package -p ml-style-vm --locked --no-verify --target-dir "$out"
-tar -xzf "$out"/package/ml-style-vm-*.crate -C "$out"
-cd "$out"/ml-style-vm-*
-cargo check --locked --all-targets --features internal-testing
-cargo test --locked --doc
+export CARGO_TARGET_DIR=$(mktemp -d)
+cargo package -p ml-style-vm --locked
+node scripts/test-package.ts
+cargo test --locked --doc --manifest-path "$CARGO_TARGET_DIR/package/ml-style-vm-0.2.0/Cargo.toml"
 ```
