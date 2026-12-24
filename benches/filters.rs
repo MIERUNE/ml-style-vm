@@ -180,7 +180,7 @@ fn pair(bytes: &[u8], tiles: &[mvt::Input; 2], profile_poi: bool) {
                 let expected = fs.iter().enumerate().filter_map(|(j, f)| {
                     matches!(filter.evaluate(&ctx.clone().with_feature(f)), Value::Bool(true)).then_some(j)
                 });
-                assert!(matches.features(b.slot()).iter().copied().eq(expected), "{}", l.id());
+                assert!(matches.features_for(b).iter().copied().eq(expected), "{}", l.id());
             }
         }
         if profile_poi && name == "poi" {

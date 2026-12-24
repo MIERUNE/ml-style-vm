@@ -66,7 +66,7 @@ impl Worker {
                 let batch = batches.entry(group.index()).or_insert_with(|| {
                     group.evaluate_many(&env, features, |f| (&f.properties, f.geometry_type.unwrap()))
                 });
-                assert_eq!(batch.features(group.slot()), hits, "batch {name}/{}", layer.id());
+                assert_eq!(batch.features_for(group), hits, "batch {name}/{}", layer.id());
             }
             if hidden {
                 continue;

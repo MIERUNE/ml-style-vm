@@ -36,7 +36,6 @@ pub extern "C" fn run(count: usize) {
 struct Rule<'a> {
     filter: &'a Expression,
     gate: Option<(usize, &'a str, bool)>,
-    slot: usize,
 }
 
 struct Trial<'a> {
@@ -45,13 +44,13 @@ struct Trial<'a> {
 }
 
 impl<'a> Trial<'a> {
-    fn new(filters: Vec<(usize, &'a Expression)>) -> Option<Self> {
+    fn new(filters: Vec<&'a Expression>) -> Option<Self> {
         if !(2..=4).contains(&filters.len()) {
             return None;
         }
         let mut keys = Vec::new();
         let mut rules = Vec::new();
-        for (slot, filter) in filters {
+        for filter in filters {
             if !(Dependencies::FEATURE_PROPERTIES | Dependencies::ZOOM).contains(filter.dependencies()) {
                 return None;
             }
@@ -63,7 +62,7 @@ impl<'a> Trial<'a> {
             let gate = filter
                 .filter_equality()
                 .and_then(|eq| Some((keys.iter().position(|k| k.as_ref() == eq.key)?, eq.value.as_str()?, eq.exact)));
-            rules.push(Rule { filter, gate, slot });
+            rules.push(Rule { filter, gate });
         }
         if !(1..=2).contains(&keys.len()) || !rules.iter().any(|r| r.gate.is_some()) {
             return None;
@@ -149,24 +148,24 @@ fn measure(mut files: impl Iterator<Item = Vec<u8>>) {
         active.push((name, g));
     }
     for &(name, g) in &active {
-        let mut slots = std::collections::HashSet::new();
-        let filters = layers
+        let mut layouts = std::collections::HashSet::new();
+        let (members, filters): (Vec<_>, Vec<_>) = layers
             .iter()
             .zip(&groups)
             .filter_map(|(l, b)| {
                 let b = b.as_ref()?;
-                if b.index() != g.index() || l.is_hidden(&ctx) || !slots.insert(b.slot()) {
+                if b.index() != g.index() || l.is_hidden(&ctx) || !layouts.insert(l.layout_zoom_group_index()) {
                     return None;
                 }
-                Some((b.slot(), l.filter()?.as_ref()))
+                Some((b, l.filter()?.as_ref()))
             })
-            .collect();
+            .unzip();
         let Some(trial) = Trial::new(filters) else { continue };
         let input: Vec<_> = tiles.iter().filter_map(|t| t.layers.get(name).map(Vec::as_slice)).collect();
         if input.is_empty() {
             continue;
         }
-        compare(name, &trial, g, &input);
+        compare(name, &trial, &members, &input);
         if name == "poi" {
             bench("all", tiles.len(), |mode| {
                 for tile in &tiles {
@@ -182,7 +181,7 @@ fn measure(mut files: impl Iterator<Item = Vec<u8>>) {
             });
             for cardinality in [4, 64, 1024, 4096] {
                 let fs = synthetic(&trial, cardinality);
-                compare(&format!("synthetic-{cardinality}"), &trial, g, &[&fs]);
+                compare(&format!("synthetic-{cardinality}"), &trial, &members, &[&fs]);
             }
         }
     }
@@ -203,7 +202,8 @@ fn synthetic(t: &Trial, n: usize) -> Vec<Feature> {
         .collect()
 }
 
-fn compare(name: &str, t: &Trial, g: &FilterGroup, input: &[&[Feature]]) {
+fn compare(name: &str, t: &Trial, members: &[&FilterGroup], input: &[&[Feature]]) {
+    let g = members[0];
     let ctx = EvalContext::at_zoom(14.);
     let mut fallback = 0;
     let mut hits = 0;
@@ -221,7 +221,7 @@ fn compare(name: &str, t: &Trial, g: &FilterGroup, input: &[&[Feature]]) {
                 })
                 .collect();
             hits += expected.len();
-            assert_eq!(base.features(r.slot), expected);
+            assert_eq!(base.features_for(members[i]), expected);
             for rows in [&raw, &sampled].into_iter().flatten() {
                 assert_eq!(rows[i], expected)
             }
@@ -278,7 +278,7 @@ fn check_edges() {
     let eq = compile_filter(&json!(["==", ["get", "a"], "hit"]), None).unwrap();
     let both = compile_filter(&json!(["all", ["==", ["get", "b"], "hit"], [">=", ["zoom"], 14]]), None).unwrap();
     let has = compile_filter(&json!(["has", "a"]), None).unwrap();
-    let t = Trial::new(vec![(0, &eq), (1, &both), (2, &has)]).unwrap();
+    let t = Trial::new(vec![&eq, &both, &has]).unwrap();
     let make = |flip: bool| {
         let mut values = vec![Value::from("hit"), Value::Null];
         if flip {

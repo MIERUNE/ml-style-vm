@@ -30,7 +30,7 @@ fn reused_scans_match_scalar_through_dictionary_and_zoom_round_trips() {
                         })
                         .collect();
                     assert_eq!(
-                        matches.features(member.slot()),
+                        matches.features_for(member),
                         expected,
                         "distinct={distinct}, step={step}, layer={i}, zooms={display}/{filter}"
                     );

@@ -12,7 +12,8 @@ use core::ops::Range;
 /// A layer's position in a shared filter plan. See [`CompiledLayers::filter_groups`].
 pub struct FilterGroup {
     group: Arc<Group>,
-    slot: usize,
+    // Stable across zoom changes. Members with identical layouts and zoom bounds share a slot.
+    pub(super) slot: usize,
 }
 
 struct Group {
@@ -111,12 +112,6 @@ impl FilterGroup {
         self.group.index
     }
 
-    /// Stable result index across zoom changes. Identical layouts and zoom
-    /// bounds share a slot. Hidden members return an empty list.
-    pub fn slot(&self) -> usize {
-        self.slot
-    }
-
     /// Match all visible members in input order. Display zoom selects layers
     /// and the environment's filter zoom evaluates their predicates.
     /// The accessor may run more than once per record and must return the same inputs each time.
@@ -191,6 +186,19 @@ impl Group {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_layouts_reuse_a_slot_only_for_identical_zoom_bounds() {
+        let (layers, _) = CompiledLayers::compile(&serde_json::json!({"layers":[
+            {"id":"low","type":"line","source":"s","filter":["has","k"],"maxzoom":10},
+            {"id":"copy","ref":"low","paint":{"line-width":2}},
+            {"id":"high","type":"line","source":"s","filter":["has","k"],"minzoom":10}
+        ]}));
+        let groups = layers.filter_groups();
+        let slot = |i: usize| groups[i].as_ref().unwrap().slot;
+        assert_eq!(slot(0), slot(1));
+        assert_ne!(slot(0), slot(2));
+    }
 
     #[test]
     fn selection_survives_replacement_and_uses_half_open_display_intervals() {

@@ -746,7 +746,7 @@ Create handles once before transferring the layers to a renderer. For each
 tile, evaluate one handle per distinct `group.index()` using only features
 of that source and source layer. The input slice can contain your own records.
 The accessor can run more than once per record. The result owns its lists.
-Slots remain stable across zooms and hidden members have empty results.
+Use `features_for` with a handle from the same group and compilation. Reuse the handles across zoom changes. Hidden layers have empty results.
 
 Display zoom selects visible layers. Set `env.with_filter_zoom(tile_zoom)` for
 predicates that use tile zoom. The group reuses its last selection within the

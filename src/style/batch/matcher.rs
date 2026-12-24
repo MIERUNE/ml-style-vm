@@ -59,20 +59,24 @@ pub struct Matches {
     len: usize,
 }
 impl Matches {
-    /// Feature indices at [`FilterGroup::slot`]. Prefer [`Self::features_for`].
-    ///
-    /// # Panics
-    /// Panics if the layer index is out of bounds.
+    // Direct Matcher tests and benchmarks have no FilterGroup handles.
+    #[cfg(any(test, feature = "internal-testing"))]
+    #[doc(hidden)]
     pub fn features(&self, layer: usize) -> &[usize] {
-        &self.indices[self.rows[layer]]
+        self.at_slot(layer)
     }
 
-    /// Feature indices for a group, the same as `self.features(group.slot())`.
+    fn at_slot(&self, slot: usize) -> &[usize] {
+        &self.indices[self.rows[slot]]
+    }
+
+    /// Feature indices for one layer, in input order. Hidden layers return an empty slice.
+    /// Use a handle from the same group and compilation that produced these matches.
     ///
     /// # Panics
-    /// Panics if the group belongs to a different compilation with more slots.
+    /// A handle from a different group or compilation may select another layer or panic.
     pub fn features_for(&self, group: &FilterGroup) -> &[usize] {
-        self.features(group.slot())
+        self.at_slot(group.slot)
     }
 
     /// Indices matching at least one layer, in input order without duplicates.
