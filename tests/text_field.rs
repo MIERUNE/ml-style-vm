@@ -169,7 +169,9 @@ fn multi_section_scan_preserves_empty_runs_across_dictionary_changes() {
     ] {
         let feature = tag_feature(&data);
         for _ in 0..2 {
-            let Value::Formatted(label) = &scan.evaluate(&feature)[0] else { panic!("expected formatted text") };
+            let Value::Formatted(label) = &scan.evaluate(&feature).unwrap()[0] else {
+                panic!("expected formatted text")
+            };
             let [first, separator, last] = label.sections.as_slice() else { panic!("expected three sections") };
             assert_eq!((first.text.as_str(), first.scale), ("山", Some(1.5)));
             assert_eq!((separator.text.as_str(), separator.scale), ("\n", None));
@@ -229,17 +231,17 @@ fn property_plan_caches_formatted_text_fields_and_invalidates_on_dictionary_chan
         let local_only = Feature::new(Properties::tags(dict.clone(), 4..6));
         let empty = Feature::new(Properties::tags(dict, 0..0));
         for _ in 0..4 {
-            assert_eq!(formatted_text(&road_scan.evaluate(&both)[0]), en);
-            assert_eq!(formatted_text(&road_scan.evaluate(&local_only)[0]), local);
-            assert_eq!(formatted_text(&road_scan.evaluate(&empty)[0]), "");
-            assert_eq!(formatted_text(&poi_scan.evaluate(&both)[0]), local);
-            assert_eq!(formatted_text(&poi_scan.evaluate(&empty)[0]), "");
-            assert_eq!(formatted_text(&camera_scan.evaluate(&both)[0]), "high");
+            assert_eq!(formatted_text(&road_scan.evaluate(&both).unwrap()[0]), en);
+            assert_eq!(formatted_text(&road_scan.evaluate(&local_only).unwrap()[0]), local);
+            assert_eq!(formatted_text(&road_scan.evaluate(&empty).unwrap()[0]), "");
+            assert_eq!(formatted_text(&poi_scan.evaluate(&both).unwrap()[0]), local);
+            assert_eq!(formatted_text(&poi_scan.evaluate(&empty).unwrap()[0]), "");
+            assert_eq!(formatted_text(&camera_scan.evaluate(&both).unwrap()[0]), "high");
         }
     }
     let low_env = Environment::at_zoom(8.);
     let mut low_camera = camera_plan.scan(&low_env);
-    assert_eq!(formatted_text(&low_camera.evaluate(None)[0]), "low");
+    assert_eq!(formatted_text(&low_camera.evaluate(None).unwrap()[0]), "low");
 }
 
 #[test]
@@ -268,7 +270,7 @@ fn property_plan_does_not_cache_host_callback_text_fields() {
     let table = Arc::new(TagTable::new(vec!["name".into()], vec!["Tokyo".into()], vec![0, 0]));
     let f = Feature::new(Properties::tags(table, 0..2));
     for _ in 0..3 {
-        let row = scan.evaluate(&f);
+        let row = scan.evaluate(&f).unwrap();
         assert_eq!(formatted_text(&row[0]), "Tokyo");
         assert_eq!(formatted_text(&row[1]), "Tokyo");
     }
@@ -307,7 +309,7 @@ fn section_scans_preserve_retained_labels_and_recover_after_fallback() {
             let ctx = EvalContext::at_zoom(14.).with_feature(&feature);
             let expected = expr.evaluate(&ctx);
             let actual = scan.evaluate(&ctx);
-            let row = &rows.evaluate(&feature)[0];
+            let row = &rows.evaluate(&feature).unwrap()[0];
             assert!(actual.structural_eq(&expected));
             assert!(row.structural_eq(&expected));
             if i == 0 {

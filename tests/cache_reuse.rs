@@ -99,15 +99,15 @@ fn filter_plans_do_not_reuse_results_across_non_property_inputs() {
                 .collect();
 
             let mut many = vec![false; n * features.len()];
-            plan.evaluate_many(&ctx0, &features, &mut many);
+            plan.evaluate_many(&ctx0, &features, &mut many).unwrap();
             assert_eq!(many, expected, "evaluate_many at {plan_zoom} {state}");
 
             for (i, f) in features.iter().enumerate() {
                 let ctx = ctx(plan_zoom, &state, f);
                 let mut one = vec![false; n];
-                plan.evaluate(&ctx, &mut one);
+                plan.evaluate(&ctx, &mut one).unwrap();
                 assert_eq!(one, expected[i * n..][..n], "evaluate at {plan_zoom} {state} {f:?}");
-                scan.evaluate(f, &mut one);
+                scan.evaluate(f, &mut one).unwrap();
                 assert_eq!(one, expected[i * n..][..n], "scan at {plan_zoom} {state} {f:?}");
             }
         }
@@ -168,7 +168,7 @@ fn layer_scans_do_not_reuse_results_across_non_property_inputs() {
                     let fresh = compile();
                     let want: Vec<J> = keys.iter().map(|&k| fresh[0].paint(k).evaluate(&ctx).to_json()).collect();
                     let at = format!("{variant} dynamic={dynamic} at {zoom} {state} {f:?}");
-                    let got: Vec<J> = scan.evaluate(f).iter().map(Value::to_json).collect();
+                    let got: Vec<J> = scan.evaluate(f).unwrap().iter().map(Value::to_json).collect();
                     assert_eq!(got, want, "property scan {at}");
                 }
             }

@@ -214,6 +214,6 @@ fn a_true_error_default_cannot_use_reject_on_error_shortcuts() {
     assert!(predicate.filter_equality().is_none());
     let plan = FilterPlan::new(&[predicate.clone(), predicate]);
     let mut matches = [false; 2];
-    plan.evaluate(&ctx, &mut matches);
+    plan.evaluate(&ctx, &mut matches).unwrap();
     assert_eq!(matches, [true, true]);
 }

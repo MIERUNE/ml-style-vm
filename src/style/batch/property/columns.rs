@@ -140,7 +140,7 @@ impl<'a, const N: usize> PaintScan<'a, N> {
     /// Keep the caller's spatial row paired with each selected feature.
     pub fn write_spatial<'f, T: PaintComponent>(
         &mut self,
-        rows: impl ExactSizeIterator<Item = (&'f Feature, Option<&'f Object>, Option<crate::spatial::Row<'f>>)>,
+        rows: impl ExactSizeIterator<Item = (&'f Feature, Option<&'f Object>, Option<crate::spatial::SpatialRow<'f>>)>,
         mode: PaintMode,
         columns: &mut [PaintColumn<'_, N, T>],
     ) {
@@ -209,7 +209,7 @@ impl PropertyRows<'_> {
     // Consume each result immediately, without staging a row of Values.
     fn write_columns<const N: usize, T: PaintComponent>(
         &mut self,
-        input: (&EvalContext<'_>, Option<&crate::spatial::Row>),
+        input: (&EvalContext<'_>, Option<&crate::spatial::SpatialRow>),
         bound: bool,
         row: usize,
         end: usize,

@@ -191,15 +191,21 @@ impl FilterPlan {
     /// let plan = FilterPlan::new(&[Arc::new(points)]);
     /// let features = [GeometryType::Point, GeometryType::LineString].map(|ty| Feature::default().with_geometry_type(ty));
     /// let mut rows = [false; 2];
-    /// plan.evaluate_many(&EvalContext::default(), &features, &mut rows);
+    /// plan.evaluate_many(&EvalContext::default(), &features, &mut rows).unwrap();
     /// assert_eq!(rows, [true, false]);
     /// ```
     ///
     /// # Panics
     /// Panics unless `out.len() == features.len() * number_of_filters`.
-    pub fn evaluate_many(&self, ctx: &EvalContext, features: &[Feature], out: &mut [bool]) -> super::FilterStats {
+    pub fn evaluate_many(
+        &self,
+        ctx: &EvalContext,
+        features: &[Feature],
+        out: &mut [bool],
+    ) -> Result<super::FilterStats, super::ScanError> {
+        super::ScanError::check_non_spatial(self.inputs)?;
         let ctx = super::at_filter_zoom(ctx);
-        super::FilterStats::copied(self.worker(ctx.environment.globals.zoom).evaluate_many(&ctx, features, out))
+        Ok(super::FilterStats::copied(self.worker(ctx.environment.globals.zoom).evaluate_many(&ctx, features, out)))
     }
 }
 
@@ -296,7 +302,7 @@ impl FilterWorker {
     pub(crate) fn evaluate_rows<'a>(
         &mut self,
         ctx: &EvalContext<'a>,
-        host: Option<&crate::spatial::Row>,
+        host: Option<&crate::spatial::SpatialRow>,
         len: usize,
         at: impl Fn(usize) -> ScanInput<'a>,
         out: &mut [bool],

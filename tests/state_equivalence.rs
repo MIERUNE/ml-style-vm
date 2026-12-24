@@ -3,7 +3,7 @@
 use ml_style_vm::{
     Environment, EvalContext, Feature, Object, Properties, TagTable, Value,
     analysis::{Dependencies, ExecutionPath},
-    plan::{LayerPlan, LayerScanError},
+    plan::{LayerPlan, ScanError},
     style::{Paint, Style, optimize},
 };
 use proptest::prelude::*;
@@ -126,7 +126,7 @@ fn check(input: Json, stop: f64, n: i8, x: i8) -> Result<(), TestCaseError> {
             let mut bulk = Vec::new();
             let result = rows.evaluate_many(&features, |i, l, v| bulk.push((i, l, bits(&v[0]))));
             if paint.dependencies().contains(Dependencies::FEATURE_STATE) {
-                prop_assert_eq!(result, Err(LayerScanError::FeatureStateRequired));
+                prop_assert_eq!(result, Err(ScanError::FeatureStateRequired));
                 prop_assert!(bulk.is_empty());
             } else {
                 result.unwrap();
@@ -149,7 +149,12 @@ fn check(input: Json, stop: f64, n: i8, x: i8) -> Result<(), TestCaseError> {
                     let info = || format!("{path} {input} z={z} state={state:?} props={:?}", f.properties);
                     prop_assert_eq!(paint.try_evaluate(&ctx).map(|v| bits(&v)), expected.clone(), "direct {}", info());
                     prop_assert_eq!(scan.try_evaluate(&ctx).map(|v| bits(&v)), expected, "scan {}", info());
-                    prop_assert_eq!(bits(&properties.evaluate_with_state(f, state)[0]), value, "properties {}", info());
+                    prop_assert_eq!(
+                        bits(&properties.evaluate_with_state(f, state).unwrap()[0]),
+                        value,
+                        "properties {}",
+                        info()
+                    );
                     let mut hits = Vec::new();
                     rows.evaluate_with_state(f, state, |i, v| hits.push((i, bits(&v[0])))).unwrap();
                     prop_assert_eq!(hits, [(0, value)], "layer {}", info());

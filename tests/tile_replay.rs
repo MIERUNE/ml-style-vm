@@ -37,7 +37,7 @@ fn reused_scans_match_scalar_through_dictionary_and_zoom_round_trips() {
                 }
                 for (j, f) in rows.iter().enumerate() {
                     let ctx = EvalContext::at_zoom(display).with_feature(f);
-                    let row = scan.evaluate(f);
+                    let row = scan.evaluate(f).unwrap();
                     assert_eq!(row.len(), PAINT.len());
                     for (value, key) in row.iter().zip(PAINT) {
                         let expected = layers[0].paint(key).evaluate(&ctx);
@@ -66,7 +66,7 @@ fn warm_scan_avoids_rebuilding_the_plan_and_owning_rows() {
         take();
         let _ = group.evaluate_many(&env, rows, parts);
         for f in rows {
-            scan.evaluate(f);
+            scan.evaluate(f).unwrap();
         }
         take()
     };

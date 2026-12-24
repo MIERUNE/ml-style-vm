@@ -354,7 +354,14 @@ fn fixture_programs_agree_when_inputs_change() {
                         batch.elevation = ctx.elevation;
                         batch.accumulated = ctx.accumulated.clone();
                         assert_eq!(
-                            batch.evaluate_spatial(ctx.feature().unwrap(), ctx.feature_state(), &row)[0].to_json(),
+                            batch
+                                .evaluate_spatial(
+                                    ctx.feature().unwrap(),
+                                    Some(ctx.feature_state().unwrap_or(&ex::Object::default())),
+                                    &row
+                                )
+                                .unwrap()[0]
+                                .to_json(),
                             expected,
                             "{id}"
                         );
@@ -373,9 +380,17 @@ fn fixture_programs_agree_when_inputs_change() {
                     batch.line_progress = ctx.line_progress;
                     batch.elevation = ctx.elevation;
                     batch.accumulated = ctx.accumulated.clone();
+                    if expr.needs_geometry() {
+                        assert!(matches!(
+                            batch.evaluate_with_state(ctx.feature(), ctx.feature_state()),
+                            Err(ex::plan::ScanError::MissingEvaluator)
+                        ));
+                        assert_eq!(fixed_scan.evaluate(ctx).to_json(), expected.to_json(), "{id}");
+                        continue;
+                    }
                     for value in [
                         fixed_scan.evaluate(ctx),
-                        batch.evaluate_with_state(ctx.feature(), ctx.feature_state())[0].clone(),
+                        batch.evaluate_with_state(ctx.feature(), ctx.feature_state()).unwrap()[0].clone(),
                     ] {
                         assert_eq!(value.to_json(), expected.to_json(), "{id}");
                     }

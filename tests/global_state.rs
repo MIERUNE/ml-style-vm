@@ -116,7 +116,7 @@ fn property_scan_tracks_state_snapshots_and_zoom_without_feature_tags() {
         ctx.set_globals(globals_input);
         let mut scan = plan.scan(ctx.environment());
         for _ in 0..2 {
-            let row = scan.evaluate(None);
+            let row = scan.evaluate(None).unwrap();
             assert_eq!(row[0].as_f64(), Some(width));
             assert_eq!(row[1].as_f64(), Some(offset));
             assert_eq!(row[2].as_f64(), Some(width));
@@ -162,13 +162,13 @@ fn null_overrides_read_the_declared_default_across_scans() {
         let mut filters = plan.scan(ctx.environment());
         assert_eq!(width.evaluate(&ctx).as_f64(), Some(expected));
         assert_eq!(scan.evaluate(&ctx).as_f64(), Some(expected));
-        assert_eq!(props_scan.evaluate(&feature)[0].as_f64(), Some(expected));
+        assert_eq!(props_scan.evaluate(&feature).unwrap()[0].as_f64(), Some(expected));
         assert!(matches!(filter.evaluate(&ctx), Value::Bool(b) if b == matches));
         let mut out = [!matches];
-        filters.evaluate(&feature, &mut out);
+        filters.evaluate(&feature, &mut out).unwrap();
         assert_eq!(out, [matches]);
         out[0] = !matches;
-        plan.evaluate_many(&ctx, std::slice::from_ref(&feature), &mut out);
+        plan.evaluate_many(&ctx, std::slice::from_ref(&feature), &mut out).unwrap();
         assert_eq!(out, [matches]);
     }
 }
@@ -222,11 +222,11 @@ fn shared_tag_rows_keep_each_filters_defaults_across_state_changes() {
         let state = GlobalState::from_values(&overrides).unwrap();
         let ctx = EvalContext::at_zoom(5.).with_global_state(state.clone());
         let mut scan = plan.scan(ctx.environment());
-        plan.evaluate_many(&ctx, &features, rows.as_flattened_mut());
+        plan.evaluate_many(&ctx, &features, rows.as_flattened_mut()).unwrap();
         for (i, (feature, row)) in features.iter().zip(&rows).enumerate() {
             let input = EvalContext::at_zoom(5.).with_global_state(state.clone()).with_feature(feature);
             let mut single = [false; 2];
-            scan.evaluate(feature, &mut single);
+            scan.evaluate(feature, &mut single).unwrap();
             assert_eq!(*row, expected[i % 3]);
             assert_eq!(single, expected[i % 3]);
             for (filter, result) in filters.iter().zip(single) {
@@ -303,12 +303,12 @@ fn filter_and_property_scans_keep_independent_environment_snapshots() {
     for _ in 0..3 {
         for ((f, p), hit, width) in [(&mut a, true, 1.), (&mut b, false, 0.5), (&mut c, false, 2.)] {
             let mut out = [!hit];
-            f.evaluate(&feature, &mut out);
+            f.evaluate(&feature, &mut out).unwrap();
             assert_eq!(out, [hit]);
             out[0] = !hit;
-            f.evaluate_many(std::slice::from_ref(&feature), &mut out);
+            f.evaluate_many(std::slice::from_ref(&feature), &mut out).unwrap();
             assert_eq!(out, [hit]);
-            assert_eq!(p.evaluate(&feature)[0].as_f64(), Some(width));
+            assert_eq!(p.evaluate(&feature).unwrap()[0].as_f64(), Some(width));
         }
     }
 }

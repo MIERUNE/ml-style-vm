@@ -1,7 +1,7 @@
 use ml_style_vm::{
     Environment, EvalContext, Feature, compile_expression,
-    plan::{LayerPlan, LayerScanError},
-    spatial::{DistanceTarget, Row, SpatialError, SpatialEvaluator, WithinTarget},
+    plan::{LayerPlan, ScanError},
+    spatial::{DistanceTarget, SpatialError, SpatialEvaluator, SpatialRow, WithinTarget},
     style::CompiledLayers,
 };
 use serde_json::json;
@@ -37,7 +37,7 @@ fn guards_and_missing_inputs() {
     let f = Feature::default();
     let c = EvalContext::new(&f);
     let host = Local::default();
-    let row = |index| Row { index, host: &host };
+    let row = |index| SpatialRow::new(index, &host);
     assert!(!guard.try_evaluate_spatial(&c, &row(98)).unwrap().is_truthy());
     assert_eq!(host.0.get(), 0);
     assert!(expr.try_evaluate(&c).is_err());
@@ -69,7 +69,7 @@ fn row_order_and_reuse() {
     let f = Feature::default();
     assert!(matches!(
         scan.evaluate_many(std::slice::from_ref(&f), |_, _, _| panic!()),
-        Err(LayerScanError::MissingEvaluator)
+        Err(ScanError::MissingEvaluator)
     ));
     let mut hits = vec![];
     scan.evaluate_many_spatial(&host, &[(5, &f), (4, &f), (7, &f), (4, &f)], |i, l, _| hits.push((i, l))).unwrap();
@@ -82,7 +82,7 @@ fn short_circuiting_can_hide_an_error_even_when_the_moved_term_cannot_fail() {
     let f = Feature::default();
     let c = EvalContext::new(&f);
     let host = Local::default();
-    let row = Row { index: 98, host: &host };
+    let row = SpatialRow::new(98, &host);
     for (left, right) in [
         (json!(["any", poly(), true]), json!(["any", true, poly()])),
         (json!(["!", ["all", poly(), false]]), json!(["!", ["all", false, poly()]])),
@@ -149,14 +149,14 @@ fn decision_paths_use_the_same_row_and_bound_state() {
     let ctx = env.context().with_feature(&f);
     let mut scan = plan.scan(&env);
     for index in [4, 5, 4] {
-        let row = Row { host: &host, index };
+        let row = SpatialRow::new(index, &host);
         let expected = index < 5;
         assert_eq!(expr.try_evaluate_spatial(&ctx, &row).unwrap().is_truthy(), expected);
         let mut out = [!expected];
         plan.evaluate_spatial(&ctx, &row, &mut out);
         assert_eq!(out, [expected]);
         out[0] = !expected;
-        scan.evaluate_spatial(&f, &row, &mut out);
+        scan.evaluate_spatial(&f, None, &row, &mut out).unwrap();
         assert_eq!(out, [expected]);
     }
 }
@@ -174,7 +174,10 @@ fn host_can_cache_targets_and_inspect_their_geometry() {
 
     impl SpatialEvaluator for Cache {
         fn within(&self, _: usize, t: &WithinTarget) -> Result<bool, SpatialError> {
-            assert_eq!(t.polygons()[0][0][0], [-2., -2.]);
+            let mut polygons = t.polygons();
+            assert_eq!(polygons.len(), 1);
+            let Some(GeometryRef::Polygon(p)) = polygons.next() else { panic!() };
+            assert_eq!(p.rings().next().unwrap()[0], [-2., -2.]);
             self.within.borrow_mut().insert(t.clone());
             Ok(true)
         }
@@ -183,7 +186,9 @@ fn host_can_cache_targets_and_inspect_their_geometry() {
             assert_eq!(parts.len(), 3);
             assert!(matches!(parts.next(), Some(GeometryRef::Point([1., 2.]))));
             assert!(matches!(parts.next(),Some(GeometryRef::LineString(l)) if l==[[3.,4.],[5.,6.]]));
-            assert!(matches!(parts.next(),Some(GeometryRef::Polygon(p)) if p.len()==1 && p[0][1]==[2.,0.]));
+            assert!(
+                matches!(parts.next(),Some(GeometryRef::Polygon(p)) if p.rings().len()==1 && p.rings().next().unwrap()[1]==[2.,0.])
+            );
             self.distance.borrow_mut().insert(t.clone());
             Ok(42.)
         }
@@ -199,7 +204,7 @@ fn host_can_cache_targets_and_inspect_their_geometry() {
     let a = compile_expression(&poly(), &json!({"type":"boolean"}), None).unwrap();
     let b = compile_expression(&input, &json!({"type":"number"}), None).unwrap();
     for index in [0, 1] {
-        let row = Row { index, host: &host };
+        let row = SpatialRow::new(index, &host);
         assert!(a.try_evaluate_spatial(&ctx, &row).unwrap().is_truthy());
         assert_eq!(b.try_evaluate_spatial(&ctx, &row).unwrap().as_f64(), Some(42.));
     }
@@ -221,18 +226,90 @@ fn spatial_paint_can_read_state_without_leaking_it_to_other_rows() {
     let mut scan = plan.scan(&env);
     let f = Feature::default();
     let host = Local::default();
-    let row = Row { index: 4, host: &host };
-    assert_eq!(
-        scan.evaluate_many_spatial(&host, &[(4, &f)], |_, _, _| panic!()),
-        Err(LayerScanError::FeatureStateRequired)
-    );
-    assert_eq!(scan.evaluate_spatial(&f, None, &row, |_, _| panic!()), Err(LayerScanError::FeatureStateRequired));
+    let row = SpatialRow::new(4, &host);
+    assert_eq!(scan.evaluate_many_spatial(&host, &[(4, &f)], |_, _, _| panic!()), Err(ScanError::FeatureStateRequired));
+    assert_eq!(scan.evaluate_spatial(&f, None, &row, |_, _| panic!()), Err(ScanError::FeatureStateRequired));
     let mut state = Object::default();
     state.insert("radius".into(), Value::Number(9.));
     let mut values = Vec::new();
     for (index, s) in [(4, &state), (4, &Object::default()), (5, &state)] {
-        scan.evaluate_spatial(&f, Some(s), &Row { index, host: &host }, |_, v| values.push(v[0].as_f64().unwrap()))
+        scan.evaluate_spatial(&f, Some(s), &SpatialRow::new(index, &host), |_, v| values.push(v[0].as_f64().unwrap()))
             .unwrap();
     }
     assert_eq!(values, [9., 3., 1.]);
+}
+
+#[test]
+fn missing_host_precedes_dispatch_and_leaves_outputs_untouched() {
+    use ml_style_vm::{Object, plan::FilterPlan, style::Paint};
+    use std::sync::Arc;
+
+    let env = Environment::at_zoom(9.);
+    let f = Feature::default();
+    let state = Object::default();
+    let ctx = env.context().with_feature(&f);
+    let guarded = json!(["all", ["has", "never"], poly()]);
+    let filters = [json!(false), guarded]
+        .map(|input| Arc::new(compile_expression(&input, &json!({"type":"boolean"}), None).unwrap()));
+    let plan = FilterPlan::new(&filters);
+    let mut scan = plan.scan(&env);
+    let mut out = [true; 2];
+    let rows = std::slice::from_ref(&f);
+    let missing = Err(ScanError::MissingEvaluator);
+    assert_eq!(plan.evaluate(&ctx, &mut out), missing);
+    assert_eq!(plan.evaluate_many(&ctx, rows, &mut out), missing);
+    assert_eq!(scan.evaluate(&f, &mut out), missing);
+    assert_eq!(scan.evaluate_with_state(&f, &state, &mut out), missing);
+    assert_eq!(scan.evaluate_many(rows, &mut out), missing);
+    assert_eq!(scan.evaluate_many(&[], &mut []), missing);
+    assert_eq!(out, [true; 2]);
+
+    let host = Local::default();
+    let row = SpatialRow::new(98, &host);
+    scan.evaluate_spatial(&f, None, &row, &mut out).unwrap();
+    assert_eq!(out, [false; 2]);
+    assert_eq!(host.0.get(), 0);
+
+    let (layers, diagnostics) = CompiledLayers::compile(&json!({"layers":[{
+        "id":"points","type":"circle","source":"s","paint":{"circle-radius":meters()}
+    }]}));
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let props = layers[0].try_property_plan([Paint::CircleRadius]).unwrap();
+    let mut scan = props.scan(&env);
+    assert!(matches!(scan.evaluate(None), Err(ScanError::MissingEvaluator)));
+    assert!(matches!(scan.evaluate(&f), Err(ScanError::MissingEvaluator)));
+    assert!(matches!(scan.evaluate_with_state(&f, &state), Err(ScanError::MissingEvaluator)));
+    let values = scan.evaluate_spatial(&f, None, &SpatialRow::new(7, &host)).unwrap();
+    assert_eq!(values[0].as_f64(), Some(7.));
+}
+
+#[test]
+fn spatial_scans_require_state_only_when_read_and_do_not_reuse_it() {
+    use ml_style_vm::{Object, Value, plan::FilterPlan, style::Paint};
+    use std::sync::Arc;
+    let env = Environment::at_zoom(3.);
+    let host = Local::default();
+    let row = SpatialRow::new(4, &host);
+    let f = Feature::default();
+    let filter = json!(["all", poly(), ["==", ["feature-state", "visible"], true]]);
+    let plan = FilterPlan::new(&[Arc::new(compile_expression(&filter, &json!({"type":"boolean"}), None).unwrap())]);
+    let mut filters = plan.scan(&env);
+    let (layers, diagnostics) = CompiledLayers::compile(&json!({"layers":[{
+        "id":"points","type":"circle","source":"s","paint":{"circle-radius":["case",filter,8,1]}
+    }]}));
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let props = layers[0].try_property_plan([Paint::CircleRadius]).unwrap();
+    let mut props = props.scan(&env);
+    let mut out = [true];
+    assert_eq!(filters.evaluate_spatial(&f, None, &row, &mut out), Err(ScanError::FeatureStateRequired));
+    assert!(matches!(props.evaluate_spatial(&f, None, &row), Err(ScanError::FeatureStateRequired)));
+    assert_eq!(host.0.get(), 0);
+    assert!(out[0]);
+    let visible = Object::from_iter([("visible".into(), Value::Bool(true))]);
+    for (state, hit) in [(&visible, true), (&Object::default(), false), (&visible, true)] {
+        filters.evaluate_spatial(&f, Some(state), &row, &mut out).unwrap();
+        assert_eq!(out, [hit]);
+        let values = props.evaluate_spatial(&f, Some(state), &row).unwrap();
+        assert_eq!(values[0].as_f64(), Some(if hit { 8. } else { 1. }));
+    }
 }

@@ -107,11 +107,11 @@ fn verify_filter_plan_equivalence(filters: &[Arc<Expression>], zooms: &[f64], va
     for &z in zooms {
         let ctx_base = EvalContext::at_zoom(z);
         let mut many = vec![true; features.len() * n];
-        plan.evaluate_many(&ctx_base, &features, &mut many);
+        plan.evaluate_many(&ctx_base, &features, &mut many).unwrap();
 
         let mut scan = plan.scan(&Environment::at_zoom(z));
         let mut scanned_many = vec![false; features.len() * n];
-        scan.evaluate_many(&features, &mut scanned_many);
+        scan.evaluate_many(&features, &mut scanned_many).unwrap();
         assert_eq!(scanned_many, many, "scan.evaluate_many mismatch at z={z:?}");
 
         for (fi, (feature, row)) in features.iter().zip(many.chunks_exact(n)).enumerate() {
@@ -132,11 +132,11 @@ fn verify_filter_plan_equivalence(filters: &[Arc<Expression>], zooms: &[f64], va
             assert_eq!(row, expected.as_slice(), "plan.evaluate_many mismatch at z={z:?} feature#{fi}");
 
             let mut single = vec![false; n];
-            plan.evaluate(&ctx, &mut single);
+            plan.evaluate(&ctx, &mut single).unwrap();
             assert_eq!(single, expected, "plan.evaluate mismatch at z={z:?} feature#{fi}");
 
             let mut local = vec![true; n];
-            scan.evaluate(feature, &mut local);
+            scan.evaluate(feature, &mut local).unwrap();
             assert_eq!(local, expected, "scan.evaluate mismatch at z={z:?} feature#{fi}");
 
             #[cfg(feature = "internal-testing")]

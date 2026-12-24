@@ -304,7 +304,7 @@ impl ContextData {
         }
     }
 
-    fn eval_with<R>(&self, f: impl FnOnce(&EvalContext<'_>, &ml_style_vm::spatial::Row<'_>) -> R) -> R {
+    fn eval_with<R>(&self, f: impl FnOnce(&EvalContext<'_>, &ml_style_vm::spatial::SpatialRow<'_>) -> R) -> R {
         let supported = self.script_supported;
         let check = move |_: &str| supported;
         let env = Environment::new(

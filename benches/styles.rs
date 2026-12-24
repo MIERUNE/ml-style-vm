@@ -114,7 +114,7 @@ fn compare_filters<'a>(
                 if mode == 1 {
                     let start = out.len();
                     out.resize(start + filters.len(), false);
-                    hits += plan.evaluate(&ctx, &mut out[start..]).decided_without_evaluation;
+                    hits += plan.evaluate(&ctx, &mut out[start..]).unwrap().decided_without_evaluation;
                     continue;
                 }
                 out.extend(filters[..].iter().map(|f| predicate(f, &mut ctx)));
@@ -186,14 +186,14 @@ fn measure(input: &[u8], tile: Option<&mvt::Input>) {
             compare(&format!("filter plan {name}"), ["single", "many", "reused scan"], |mode, out| {
                 out.resize(features.len() * width, false);
                 if mode == 2 {
-                    return scan.evaluate_many(features, out).copied_rows * width;
+                    return scan.evaluate_many(features, out).unwrap().copied_rows * width;
                 }
                 if mode == 1 {
-                    return plan.evaluate_many(&ctx, features, out).copied_rows * width;
+                    return plan.evaluate_many(&ctx, features, out).unwrap().copied_rows * width;
                 }
                 for (feature, row) in features.iter().zip(out.chunks_exact_mut(width)) {
                     ctx.set_feature(feature);
-                    plan.evaluate(&ctx, row);
+                    plan.evaluate(&ctx, row).unwrap();
                 }
                 0
             });
@@ -280,7 +280,7 @@ fn measure(input: &[u8], tile: Option<&mvt::Input>) {
                                 &ml_style_vm::Environment::at_zoom(z).with_global_state(doc.global_state().clone()),
                             ));
                         }
-                        let row = scan.as_mut().unwrap().evaluate(f);
+                        let row = scan.as_mut().unwrap().evaluate(f).unwrap();
                         out.push((std::array::from_fn(|i| row[i].as_f64().unwrap().to_bits()), rgb(&row[5])));
                     }
                 }

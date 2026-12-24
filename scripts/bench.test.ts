@@ -22,7 +22,7 @@ test('older plan APIs use the same workloads without changing the head benchmark
         assert.doesNotMatch(old, /\.(try_property_plan|copied_rows|decided_without_evaluation)\b/);
         assert.match(current, /\.try_property_plan\(/);
         assert.equal(old.replaceAll('.prepare_properties(', '.try_property_plan('),
-            current.replace(/\.(copied_rows|decided_without_evaluation)\b/g, ''));
+            current.replace(/\.(copied_rows|decided_without_evaluation)\b/g, '').replace(/(\.evaluate(?:_many)?\([^()\n]*\))\.unwrap\(\)/g, '$1'));
     }
 });
 
@@ -38,6 +38,8 @@ test('spatial comparisons keep the coordinate-owning driver on older revisions',
     prepare(root, base);
     prepare(resolve(import.meta.dirname, '..'), head);
     assert.equal(readFileSync(join(base, 'benches/spatial.rs'), 'utf8'), 'owned');
+    assert.match(readFileSync(join(base, 'benches/styles.rs'), 'utf8'), /scan\.evaluate_many\(features, out\)\.copied_rows/);
+    assert.match(readFileSync(join(head, 'benches/styles.rs'), 'utf8'), /scan\.evaluate_many\(features, out\)\.unwrap\(\)\.copied_rows/);
     assert.match(readFileSync(join(head, 'benches/spatial.rs'), 'utf8'), /try_evaluate_spatial/);
 });
 

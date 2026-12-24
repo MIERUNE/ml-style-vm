@@ -523,7 +523,7 @@ fn depth_two_dispatch_matches_scalar_evaluation() {
                 }
                 let feature = Feature::new(ml_style_vm::Properties::Object(Arc::new(props)))
                     .with_geometry_type(GeometryType::LineString);
-                scan.evaluate(&feature, &mut actual);
+                scan.evaluate(&feature, &mut actual).unwrap();
                 let ctx = EvalContext::at_zoom(14.).with_feature(&feature);
                 for (i, filter) in filters.iter().enumerate() {
                     let expected = matches!(filter.evaluate(&ctx), Value::Bool(true));

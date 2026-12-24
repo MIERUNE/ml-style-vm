@@ -6,7 +6,8 @@
 //! while recompiling or restoring a target may give it a new identity.
 //! A cached handle retains the target, so limit the lifetime of host caches.
 //!
-//! Ordinary evaluation without a provider raises a runtime error if it reaches
+//! Filter, property and layer scans reject a missing provider before evaluation.
+//! Single-expression evaluation without a provider raises a runtime error if it reaches
 //! a spatial operator. Defaulting entry points may mask that error. To represent
 //! a feature without coordinates, return `Ok(false)` or `Ok(f64::NAN)` instead.
 
@@ -15,11 +16,18 @@ use alloc::{sync::Arc, vec::Vec};
 
 /// A single call into a host with caller-defined row numbering.
 #[derive(Clone, Copy)]
-pub struct Row<'a> {
+pub struct SpatialRow<'a> {
     /// Original host index, independent of the feature ID and selection order.
-    pub index: usize,
+    pub(crate) index: usize,
     /// Borrowed only for this evaluation.
-    pub host: &'a dyn SpatialEvaluator,
+    pub(crate) host: &'a dyn SpatialEvaluator,
+}
+
+impl<'a> SpatialRow<'a> {
+    /// Pair an original host index with the evaluator borrowed for this call.
+    pub fn new(index: usize, host: &'a dyn SpatialEvaluator) -> Self {
+        Self { index, host }
+    }
 }
 
 /// Report a failure only when the expression reaches the affected operand.
@@ -49,7 +57,18 @@ pub enum GeometryRef<'a> {
     /// An ordered sequence of positions.
     LineString(&'a [[f64; 2]]),
     /// Exterior ring followed by any holes.
-    Polygon(&'a [Vec<[f64; 2]>]),
+    Polygon(PolygonRef<'a>),
+}
+
+/// Borrowed polygon coordinates in longitude/latitude degrees.
+#[derive(Clone, Copy, Debug)]
+pub struct PolygonRef<'a>(&'a [Vec<[f64; 2]>]);
+
+impl<'a> PolygonRef<'a> {
+    /// Exterior ring followed by any holes, without copying coordinates.
+    pub fn rings(&self) -> impl ExactSizeIterator<Item = &'a [[f64; 2]]> {
+        self.0.iter().map(Vec::as_slice)
+    }
 }
 
 /// Callbacks must return consistent answers for each row and target in the batch.
@@ -63,8 +82,8 @@ pub trait SpatialEvaluator {
 
 impl WithinTarget {
     /// Polygon rings in longitude/latitude degrees.
-    pub fn polygons(&self) -> &[Vec<Vec<[f64; 2]>>] {
-        &self.0.polygons
+    pub fn polygons(&self) -> impl ExactSizeIterator<Item = GeometryRef<'_>> {
+        self.0.polygons.iter().map(|p| GeometryRef::Polygon(PolygonRef(p)))
     }
 
     /// The path factory must repeat the same coordinates at extent 8192 on each call.
@@ -83,7 +102,7 @@ impl DistanceTarget {
         self.0.iter().map(|g| match g {
             Point(p) => GeometryRef::Point(*p),
             LineString(l) => GeometryRef::LineString(l),
-            Polygon(p) => GeometryRef::Polygon(p),
+            Polygon(p) => GeometryRef::Polygon(PolygonRef(p)),
         })
     }
     /// Measure metres using ordered paths in tile coordinates at extent 8192.
@@ -124,21 +143,21 @@ impl core::hash::Hash for DistanceTarget {
 }
 
 impl crate::Expression {
-    fn spatial_raw(&self, ctx: &crate::EvalContext, row: &Row) -> crate::expr::EvalResult {
+    fn spatial_raw(&self, ctx: &crate::EvalContext, row: &SpatialRow) -> crate::expr::EvalResult {
         if !self.needs_geometry() {
             return self.evaluate_raw(ctx);
         }
         self.eval_tree_with_row(ctx, Some(row))
     }
     /// Evaluate against a worker-local provider for this call only.
-    pub fn evaluate_spatial(&self, ctx: &crate::EvalContext, row: &Row) -> crate::Value {
+    pub fn evaluate_spatial(&self, ctx: &crate::EvalContext, row: &SpatialRow) -> crate::Value {
         self.with_default(self.spatial_raw(ctx, row))
     }
     /// Preserve errors and short-circuit evaluation order.
     pub fn try_evaluate_spatial(
         &self,
         ctx: &crate::EvalContext,
-        row: &Row,
+        row: &SpatialRow,
     ) -> Result<crate::Value, crate::RuntimeError> {
         self.check_enum(self.spatial_raw(ctx, row))
     }
@@ -148,7 +167,7 @@ impl crate::PropertyValue {
     pub fn try_evaluate_spatial(
         &self,
         ctx: &crate::EvalContext,
-        row: &Row,
+        row: &SpatialRow,
     ) -> Result<crate::Value, crate::RuntimeError> {
         match self.as_expression() {
             Some(e) => e.try_evaluate_spatial(ctx, row),
@@ -157,7 +176,7 @@ impl crate::PropertyValue {
     }
 
     /// Use the host only for spatial expressions.
-    pub fn evaluate_spatial(&self, ctx: &crate::EvalContext, row: &Row) -> crate::Value {
+    pub fn evaluate_spatial(&self, ctx: &crate::EvalContext, row: &SpatialRow) -> crate::Value {
         match self.as_expression() {
             Some(e) => e.evaluate_spatial(ctx, row),
             None => self.evaluate(ctx),

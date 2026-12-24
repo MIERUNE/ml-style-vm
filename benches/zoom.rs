@@ -35,7 +35,7 @@ fn filter_intervals(features: &[Feature]) {
             assert!(scan.zoom_range().contains(&zoom));
             for feature in features {
                 let ctx = EvalContext::at_zoom(zoom).with_feature(feature);
-                scan.evaluate(feature, &mut out);
+                scan.evaluate(feature, &mut out).unwrap();
                 for (filter, actual) in filters.iter().zip(out) {
                     assert_eq!(actual, matches!(filter.evaluate(&ctx), Value::Bool(true)));
                 }
@@ -52,7 +52,7 @@ fn filter_intervals(features: &[Feature]) {
                     let mut scan = plan.scan(env);
                     if mode == 1 {
                         for feature in features {
-                            scan.evaluate(feature, &mut out);
+                            scan.evaluate(feature, &mut out).unwrap();
                             black_box(&out);
                         }
                     }

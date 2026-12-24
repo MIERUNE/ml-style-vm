@@ -23,7 +23,7 @@ fn compare(doc: &Style, features: &[Feature]) {
         for f in features {
             let ctx = EvalContext::at_zoom(zoom).with_feature(f);
             let mut scan = plan.scan(ctx.environment());
-            let values = scan.evaluate(f);
+            let values = scan.evaluate(f).unwrap();
             let reference = |key: Paint| layer.paint(key).evaluate(&ctx);
             let expected = [LineOpacity, LineWidth, LineGapWidth, LineOffset, LineBlur]
                 .map(|k| reference(k).as_f64().unwrap().to_bits());
@@ -48,10 +48,10 @@ fn property_plan_owns_inputs_and_keeps_scan_colors_independent() {
     let mut a = plan.scan(&Environment::at_zoom(0.));
     let mut b = plan.scan(&Environment::at_zoom(8.));
     let f = feature(json!({"w":3}));
-    let red = a.evaluate(&f)[0].to_json();
-    let blue = b.evaluate(&f)[0].to_json();
+    let red = a.evaluate(&f).unwrap()[0].to_json();
+    let blue = b.evaluate(&f).unwrap()[0].to_json();
     assert_ne!(red, blue);
-    assert_eq!(a.evaluate(&f)[0].to_json(), red);
+    assert_eq!(a.evaluate(&f).unwrap()[0].to_json(), red);
 }
 
 #[test]
@@ -69,7 +69,7 @@ fn property_scan_passes_tile_to_individual_properties() {
     for (z, expected) in [(0, 2.), (1, 0.), (0, 2.)] {
         let tile = CanonicalTileId { z, x: 0, y: 0 };
         let shape = Shape::new(&f, tile, paths.clone());
-        assert_eq!(scan.evaluate_spatial(&f, None, &shape.row())[0].as_f64(), Some(expected));
+        assert_eq!(scan.evaluate_spatial(&f, None, &shape.row()).unwrap()[0].as_f64(), Some(expected));
     }
 }
 
@@ -149,12 +149,12 @@ fn numeric_and_property_scans_follow_the_current_feature_state() {
         let mut ctx = EvalContext::at_zoom(5.).with_feature(&f);
         ctx.set_feature_state(state);
         assert_eq!(prop.evaluate(&ctx).as_f64(), Some(expected));
-        assert_eq!(scan.evaluate_with_state(&f, state)[0].as_f64(), Some(expected));
+        assert_eq!(scan.evaluate_with_state(&f, state).unwrap()[0].as_f64(), Some(expected));
         assert_eq!(numeric.evaluate(&ctx).as_f64(), Some(expected));
     }
     let empty = EvalContext::at_zoom(5.);
     assert_eq!(numeric.evaluate(&empty).as_f64(), prop.evaluate(&empty).as_f64());
-    assert_eq!(scan.evaluate(None)[0].as_f64(), prop.evaluate(&empty).as_f64());
+    assert_eq!(scan.evaluate(None).unwrap()[0].as_f64(), prop.evaluate(&empty).as_f64());
 }
 
 #[path = "support/spatial.rs"]

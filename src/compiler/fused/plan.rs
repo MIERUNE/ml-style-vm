@@ -8,6 +8,7 @@ mod many;
 use super::{BoundDictionary, FILTERS, FilterBatch, enabled};
 use crate::analysis::EqualityKey;
 use crate::hash::HashMap;
+use crate::plan::ScanError;
 use crate::{Dependencies, EvalContext, Expr, Expression, FilterConstraints, Value};
 use crate::{Environment, Feature, GeometryType, Properties};
 use alloc::{collections::BTreeMap, sync::Arc};
@@ -48,6 +49,9 @@ fn at_filter_zoom<'c, 'a>(ctx: &'c EvalContext<'a>) -> alloc::borrow::Cow<'c, Ev
 /// A reusable set of filters in input order. Build once per source layer. The plan shares ownership of the expressions and
 /// can outlive the document.
 /// The caller selects layers by display zoom separately.
+/// For plans containing spatial operators, use [Self::evaluate_spatial] or
+/// [FilterScan::evaluate_spatial]. Ordinary evaluation returns [ScanError::MissingEvaluator]
+/// before changing the output, even if a guard would skip the operator.
 ///
 /// ```
 /// use ml_style_vm::{EvalContext, Feature, plan::FilterPlan, compile_filter};
@@ -59,12 +63,13 @@ fn at_filter_zoom<'c, 'a>(ctx: &'c EvalContext<'a>) -> alloc::borrow::Cow<'c, Ev
 /// let mut ctx = EvalContext::new(&feature);
 /// ctx.set_zoom(16.);
 /// let mut results = [true];
-/// plan.evaluate(&ctx, &mut results);
+/// plan.evaluate(&ctx, &mut results).unwrap();
 /// assert_eq!(results, [false]);
 /// ```
 #[derive(Debug)]
 pub struct FilterPlan {
     pub(crate) filters: Vec<Arc<Expression>>,
+    inputs: Dependencies,
     intervals: crate::sync::Mutex<Vec<Arc<Interval>>>,
     static_bounds: crate::sync::OnceLock<Vec<Option<FilterConstraints>>>,
 }
@@ -170,7 +175,10 @@ fn dispatch_subset(
 }
 
 /// Worker-local dictionary bindings for one plan. Reuse across features and tiles.
+/// A spatial plan requires [Self::evaluate_spatial]. Other methods return
+/// [ScanError::MissingEvaluator] before changing the output.
 pub struct FilterScan<'a> {
+    inputs: Dependencies,
     worker: FilterWorker,
     environment: Environment<'a>,
 }
@@ -181,9 +189,19 @@ impl<'a> FilterScan<'a> {
     }
 
     /// Evaluate one host row. The output must hold one boolean per filter.
-    pub fn evaluate_spatial(&mut self, feature: &Feature, row: &crate::spatial::Row, out: &mut [bool]) -> FilterStats {
-        let ctx = self.context().with_feature(feature);
-        FilterStats::decided(self.worker.with_host(&ctx, out, Some(row)))
+    /// Pass an explicit state, possibly empty, when this plan reads feature state.
+    /// Otherwise the call fails with [ScanError::FeatureStateRequired] before evaluation.
+    pub fn evaluate_spatial(
+        &mut self,
+        feature: &Feature,
+        state: Option<&crate::Object>,
+        row: &crate::spatial::SpatialRow,
+        out: &mut [bool],
+    ) -> Result<FilterStats, ScanError> {
+        ScanError::check_spatial_state(self.inputs, state)?;
+        let mut ctx = self.context().with_feature(feature);
+        ctx.set_feature_state(state);
+        Ok(FilterStats::decided(self.worker.with_host(&ctx, out, Some(row))))
     }
 
     /// Filter zooms covered by the current specialization.
@@ -197,7 +215,7 @@ impl<'a> FilterScan<'a> {
     }
 
     /// Evaluate one feature in filter order, as in [FilterPlan::evaluate].
-    pub fn evaluate(&mut self, feature: &Feature, out: &mut [bool]) -> FilterStats {
+    pub fn evaluate(&mut self, feature: &Feature, out: &mut [bool]) -> Result<FilterStats, ScanError> {
         self.evaluate_with_state(feature, None, out)
     }
 
@@ -207,19 +225,21 @@ impl<'a> FilterScan<'a> {
         feature: &'f Feature,
         state: impl Into<Option<&'f crate::Object>>,
         out: &mut [bool],
-    ) -> FilterStats {
+    ) -> Result<FilterStats, ScanError> {
+        ScanError::check_non_spatial(self.inputs)?;
         let mut ctx = self.context().with_feature(feature);
         ctx.set_feature_state(state.into());
-        FilterStats::decided(self.worker.evaluate(&ctx, out))
+        Ok(FilterStats::decided(self.worker.evaluate(&ctx, out)))
     }
 
     /// Evaluate features without feature state, as in [FilterPlan::evaluate_many].
     ///
     /// # Panics
     /// Panics unless the output has one boolean per feature and filter.
-    pub fn evaluate_many(&mut self, features: &[Feature], out: &mut [bool]) -> FilterStats {
+    pub fn evaluate_many(&mut self, features: &[Feature], out: &mut [bool]) -> Result<FilterStats, ScanError> {
+        ScanError::check_non_spatial(self.inputs)?;
         let ctx = self.context();
-        FilterStats::copied(self.worker.evaluate_many(&ctx, features, out))
+        Ok(FilterStats::copied(self.worker.evaluate_many(&ctx, features, out)))
     }
 }
 
@@ -262,7 +282,7 @@ impl FilterWorker {
         &mut self,
         ctx: &EvalContext,
         out: &mut [bool],
-        host: Option<&crate::spatial::Row>,
+        host: Option<&crate::spatial::SpatialRow>,
     ) -> usize {
         self.plan.evaluate_local(ctx, out, Some(&mut self.cache), host)
     }
@@ -275,7 +295,8 @@ impl FilterPlan {
     }
 
     pub(crate) fn from_vec(filters: Vec<Arc<Expression>>) -> Self {
-        Self { filters, intervals: Default::default(), static_bounds: crate::sync::OnceLock::new() }
+        let inputs = filters.iter().fold(Dependencies::default(), |d, e| d | e.dependencies());
+        Self { filters, inputs, intervals: Default::default(), static_bounds: crate::sync::OnceLock::new() }
     }
 
     #[cfg(test)]
@@ -340,7 +361,7 @@ impl FilterPlan {
     pub fn scan<'a>(&'a self, env: &Environment<'a>) -> FilterScan<'a> {
         let mut environment = env.clone();
         environment.globals.zoom = env.filter_zoom.unwrap_or(env.globals.zoom);
-        FilterScan { worker: self.worker(environment.globals.zoom), environment }
+        FilterScan { inputs: self.inputs, worker: self.worker(environment.globals.zoom), environment }
     }
 
     pub(crate) fn worker(&self, zoom: f64) -> FilterWorker {
@@ -349,7 +370,12 @@ impl FilterPlan {
 
     /// Evaluate a spatial row at the filter zoom, preserving the supplied feature state.
     /// The output must hold one boolean per filter.
-    pub fn evaluate_spatial(&self, ctx: &EvalContext, row: &crate::spatial::Row, out: &mut [bool]) -> FilterStats {
+    pub fn evaluate_spatial(
+        &self,
+        ctx: &EvalContext,
+        row: &crate::spatial::SpatialRow,
+        out: &mut [bool],
+    ) -> FilterStats {
         let ctx = at_filter_zoom(ctx);
         FilterStats::decided(self.at(ctx.environment.globals.zoom).evaluate_local(&ctx, out, None, Some(row)))
     }
@@ -359,9 +385,10 @@ impl FilterPlan {
     ///
     /// # Panics
     /// Panics unless the output has one entry per filter.
-    pub fn evaluate(&self, ctx: &EvalContext, out: &mut [bool]) -> FilterStats {
+    pub fn evaluate(&self, ctx: &EvalContext, out: &mut [bool]) -> Result<FilterStats, ScanError> {
+        ScanError::check_non_spatial(self.inputs)?;
         let ctx = at_filter_zoom(ctx);
-        FilterStats::decided(self.at(ctx.environment.globals.zoom).evaluate_local(&ctx, out, None, None))
+        Ok(FilterStats::decided(self.at(ctx.environment.globals.zoom).evaluate_local(&ctx, out, None, None)))
     }
 }
 
@@ -455,7 +482,7 @@ impl Interval {
         ctx: &EvalContext,
         out: &mut [bool],
         mut cache: Option<&mut ScanCache>,
-        host: Option<&crate::spatial::Row>,
+        host: Option<&crate::spatial::SpatialRow>,
     ) -> usize {
         assert_eq!(out.len(), self.filters.len());
         let z = ctx.environment.globals.zoom;
@@ -487,7 +514,7 @@ impl Interval {
 fn eval_filter(
     expr: &Expression,
     ctx: &EvalContext,
-    host: Option<&crate::spatial::Row>,
+    host: Option<&crate::spatial::SpatialRow>,
     dict: Option<&mut BoundDictionary>,
 ) -> Value {
     if let Some(h) = host
@@ -537,7 +564,7 @@ impl Group {
         properties: &Properties,
         out: &mut [bool],
         mut cache: Option<&mut ScanCache>,
-        host: Option<&crate::spatial::Row>,
+        host: Option<&crate::spatial::SpatialRow>,
     ) -> usize {
         #[cfg(feature = "internal-filter-profile")]
         crate::filter_profile::update(|p| p.candidates += self.indices.len());
@@ -683,7 +710,7 @@ mod tests {
             let feature = Feature::new(Properties::Object(values));
             let ctx = EvalContext::at_zoom(14.0).with_feature(&feature);
             let mut got = vec![false; filters.len()];
-            plan.evaluate(&ctx, &mut got);
+            plan.evaluate(&ctx, &mut got).unwrap();
             let expected: Vec<bool> = filters.iter().map(|f| matches!(f.evaluate(&ctx), Value::Bool(true))).collect();
             assert_eq!(got, expected, "mismatch for probe {raw}");
         }

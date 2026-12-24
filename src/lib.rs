@@ -69,7 +69,7 @@ pub mod plan {
     pub use crate::compiler::fused::{FilterPlan, FilterScan, FilterStats};
     pub use crate::style::batch::matcher::{FilterGroup, Matches};
     pub use crate::style::batch::{
-        LayerPlan, LayerPlanError, LayerPlanErrorKind, LayerScan, LayerScanError, PropertyPlan, PropertyScan,
+        LayerPlan, LayerPlanError, LayerPlanErrorKind, LayerScan, PropertyPlan, PropertyScan, ScanError,
     };
 }
 
@@ -418,7 +418,7 @@ impl Expression {
         self.eval_tree_with_row(ctx, None)
     }
 
-    fn eval_tree_with_row(&self, ctx: &EvalContext, row: Option<&spatial::Row>) -> expr::EvalResult {
+    fn eval_tree_with_row(&self, ctx: &EvalContext, row: Option<&spatial::SpatialRow>) -> expr::EvalResult {
         self.with_bound_state(ctx, |ctx| {
             let mut tree = crate::expr::TreeContext::new(ctx);
             tree.spatial = row;

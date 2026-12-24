@@ -142,7 +142,7 @@ impl<'a> ExpressionScan<'a> {
     }
 
     /// Evaluate a single row using a borrowed spatial host, with property defaults.
-    pub fn evaluate_spatial(&mut self, ctx: &EvalContext, row: &crate::spatial::Row) -> Value {
+    pub fn evaluate_spatial(&mut self, ctx: &EvalContext, row: &crate::spatial::SpatialRow) -> Value {
         match self.spatial_expression() {
             Some(expr) => expr.evaluate_spatial(ctx, row),
             None => self.evaluate(ctx),
@@ -153,7 +153,7 @@ impl<'a> ExpressionScan<'a> {
     pub fn try_evaluate_spatial(
         &mut self,
         ctx: &EvalContext,
-        row: &crate::spatial::Row,
+        row: &crate::spatial::SpatialRow,
     ) -> Result<Value, RuntimeError> {
         match self.spatial_expression() {
             Some(expr) => expr.try_evaluate_spatial(ctx, row),

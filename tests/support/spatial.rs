@@ -1,7 +1,7 @@
 //! A single-row host for fixtures, fuzz inputs and the spatial benchmark.
 use ml_style_vm::{
     CanonicalTileId, Feature, GeometryType,
-    spatial::{DistanceTarget, Row, SpatialError, SpatialEvaluator, WithinTarget},
+    spatial::{DistanceTarget, SpatialError, SpatialEvaluator, SpatialRow, WithinTarget},
 };
 
 pub struct Shape {
@@ -15,8 +15,8 @@ impl Shape {
         Self { kind: feature.geometry_type, tile, paths }
     }
 
-    pub fn row(&self) -> Row<'_> {
-        Row { index: 0, host: self }
+    pub fn row(&self) -> SpatialRow<'_> {
+        SpatialRow::new(0, self)
     }
 }
 

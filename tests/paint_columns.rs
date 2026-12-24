@@ -60,7 +60,7 @@ fn both_endpoints_match_scans_across_dictionaries_and_state_changes() {
     for end in 0..2 {
         let mut scan = plan.scan(&Environment::at_zoom(14. + end as f64));
         for (row, &id) in indices.iter().enumerate() {
-            let values = scan.evaluate_with_state(&features[id], lookup(id));
+            let values = scan.evaluate_with_state(&features[id], lookup(id)).unwrap();
             assert_eq!(width[row][end], values[0].as_f64().unwrap() as f32);
             assert_eq!(color[row][end], values[1].as_color().unwrap().premultiplied_rgba().map(|v| v as f32));
             assert_eq!(opacity[row][end], values[3].as_f64().unwrap() as f32);
@@ -117,7 +117,7 @@ fn preserve_line_precision_until_the_renderer_applies_opacity() {
     for end in 0..2 {
         let mut scan = plan.scan(&Environment::at_zoom(14.25 + end as f64));
         for (i, f) in features.iter().enumerate() {
-            let expected = scan.evaluate(f);
+            let expected = scan.evaluate(f).unwrap();
             assert_eq!(width[i][end].to_bits(), expected[0].as_f64().unwrap().to_bits());
             assert_eq!(opacity[i][end].to_bits(), expected[1].as_f64().unwrap().to_bits());
             assert_eq!(
@@ -164,7 +164,7 @@ fn direct_vm_respects_failed_guards_defaults_and_prepared_colors() {
         for end in 0..2 {
             let mut scan = plan.scan(&Environment::at_zoom(14.25 + end as f64));
             for (i, feature) in features.iter().enumerate() {
-                let expected = scan.evaluate(feature);
+                let expected = scan.evaluate(feature).unwrap();
                 assert_eq!(width[i][end].to_bits(), expected[0].as_f64().unwrap().to_bits());
                 assert_eq!(
                     color[i][end].map(f64::to_bits),
@@ -208,7 +208,7 @@ fn cached_pairs_do_not_cross_tag_tables() {
     for end in 0..2 {
         let mut scan = plan.scan(&Environment::at_zoom(14. + end as f64));
         for (row, &id) in ids.iter().enumerate() {
-            let expected = scan.evaluate(&features[id]);
+            let expected = scan.evaluate(&features[id]).unwrap();
             assert_eq!(widths[row][end], expected[0].as_f64().unwrap() as f32);
             assert_eq!(colors[row][end], expected[1].as_color().unwrap().premultiplied_rgba().map(|v| v as f32));
         }
@@ -246,7 +246,7 @@ fn reused_scan_rebinds_dictionaries_and_never_reads_a_previous_buffer() {
         );
         for end in 0..2 {
             let mut reference = plan.scan(&Environment::at_zoom(14. + end as f64));
-            let row = reference.evaluate(feature);
+            let row = reference.evaluate(feature).unwrap();
             for i in 0..n {
                 assert_eq!(widths[i][end], row[0].as_f64().unwrap());
                 assert_eq!(colors[i][end], row[1].as_color().unwrap().premultiplied_rgba());

@@ -27,12 +27,19 @@ export function prepare(root: string, dir: string) {
     const oldPlan = root !== headRoot && !legacy && existsSync(property) && /\bfn prepare_properties\b/.test(readFileSync(property, 'utf8'));
     const spatial = join(root, 'benches/spatial.rs');
     const oldSpatial = root !== headRoot && !legacy && !existsSync(join(root, 'src/spatial.rs')) && existsSync(spatial);
-    if (oldPlan || oldSpatial) {
+    const infallible = root !== headRoot && !legacy && !/\bScanError\b/.test(readFileSync(join(root, 'src/lib.rs'), 'utf8'));
+    if (oldPlan || oldSpatial || infallible) {
         // Before try_property_plan and FilterStats the same calls returned Option and usize.
         // Adapt only the API spellings in a private copy of the head workloads.
         cpSync(join(headRoot, 'benches'), benches, {recursive: true});
         // The coordinate-owning benchmark measures the same fixtures with the old API.
         if (oldSpatial) copyFileSync(spatial, join(benches, 'spatial.rs'));
+        // Filter and property evaluations returned bare values before spatial preflight.
+        if (infallible) for (const name of ['styles', 'tiles', 'line_paint', 'boundary', 'renderer', 'zoom']) {
+            const file = join(benches, name + '.rs');
+            const source = readFileSync(file, 'utf8').replace(/(\.evaluate(?:_many)?\([^()\n]*\))\.unwrap\(\)/g, '$1');
+            writeFileSync(file, source);
+        }
         if (oldPlan) for (const name of ['styles.rs', 'tiles.rs', 'line_paint.rs']) {
             const file = join(benches, name);
             const source = readFileSync(file, 'utf8')

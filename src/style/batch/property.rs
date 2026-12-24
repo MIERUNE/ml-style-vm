@@ -1,4 +1,5 @@
 //! Prepare property programs and reuse per-feature, dictionary and camera results.
+use super::ScanError;
 use crate::style::{Layer, Layout, Paint};
 use crate::{
     Dependencies as D, Environment, EvalContext, Feature, PreparedBindings, PreparedExpression, Properties,
@@ -405,7 +406,8 @@ pub struct PropertyScan<'a> {
 
 impl PropertyScan<'_> {
     /// Return values in request order. Pass None for a featureless evaluation.
-    pub fn evaluate<'f>(&mut self, feature: impl Into<Option<&'f Feature>>) -> &[Value] {
+    /// Spatial plans return [ScanError::MissingEvaluator] before reading the row.
+    pub fn evaluate<'f>(&mut self, feature: impl Into<Option<&'f Feature>>) -> Result<&[Value], ScanError> {
         self.evaluate_with_state(feature, None)
     }
 
@@ -414,24 +416,28 @@ impl PropertyScan<'_> {
         &mut self,
         feature: impl Into<Option<&'f Feature>>,
         state: impl Into<Option<&'f crate::Object>>,
-    ) -> &[Value] {
-        self.evaluate_row(feature.into().map(ScanInput::Full), state.into(), None)
+    ) -> Result<&[Value], ScanError> {
+        ScanError::check_non_spatial(self.rows.plan.inputs)?;
+        Ok(self.evaluate_row(feature.into().map(ScanInput::Full), state.into(), None))
     }
 
     /// Evaluate one host row without copying geometry.
+    /// Pass an explicit state, possibly empty, when this plan reads feature state.
+    /// Otherwise the call fails with [ScanError::FeatureStateRequired] before evaluation.
     pub fn evaluate_spatial(
         &mut self,
         feature: &Feature,
         state: Option<&crate::Object>,
-        row: &crate::spatial::Row,
-    ) -> &[Value] {
-        self.evaluate_row(Some(ScanInput::Full(feature)), state, Some(row))
+        row: &crate::spatial::SpatialRow,
+    ) -> Result<&[Value], ScanError> {
+        ScanError::check_spatial_state(self.rows.plan.inputs, state)?;
+        Ok(self.evaluate_row(Some(ScanInput::Full(feature)), state, Some(row)))
     }
     fn evaluate_row(
         &mut self,
         input: Option<ScanInput<'_>>,
         state: Option<&crate::Object>,
-        spatial: Option<&crate::spatial::Row>,
+        spatial: Option<&crate::spatial::SpatialRow>,
     ) -> &[Value] {
         let rows = &mut self.rows;
         #[cfg(feature = "internal-filter-profile")]
@@ -534,7 +540,7 @@ impl PropertyRows<'_> {
         &mut self,
         ctx: &EvalContext,
         range: core::ops::Range<usize>,
-        host: Option<&crate::spatial::Row>,
+        host: Option<&crate::spatial::SpatialRow>,
     ) -> &[Value] {
         self.output.clear();
         self.output.extend(self.plan.outputs[range].iter().map(|&output| match output {
@@ -555,7 +561,7 @@ impl PropertyRows<'_> {
         ctx: &EvalContext,
         bound: bool,
         range: core::ops::Range<usize>,
-        host: Option<&crate::spatial::Row>,
+        host: Option<&crate::spatial::SpatialRow>,
     ) -> &[Value] {
         self.output.resize_with(range.len(), || Value::Null);
         for (dst, &output) in self.output.iter_mut().zip(&self.plan.outputs[range]) {

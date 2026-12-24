@@ -1,6 +1,6 @@
 //! Bind filter and property plans to one stream of features.
 use super::{
-    Property, PropertyPlan, grouped,
+    Property, PropertyPlan, ScanError, grouped,
     property::PropertyRows,
     selection::{LayerSelection, visit_hits},
     tiles,
@@ -57,27 +57,6 @@ impl core::fmt::Display for LayerPlanError {
 }
 
 impl core::error::Error for LayerPlanError {}
-
-/// Missing inputs detected before a layer scan invokes the visitor.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum LayerScanError {
-    /// Bulk evaluation cannot supply state for individual features.
-    FeatureStateRequired,
-    /// The caller did not supply a spatial evaluator.
-    MissingEvaluator,
-}
-
-impl core::fmt::Display for LayerScanError {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str(match self {
-            Self::FeatureStateRequired => "feature state required, use evaluate_with_state",
-            Self::MissingEvaluator => "spatial evaluation requires a host",
-        })
-    }
-}
-
-impl core::error::Error for LayerScanError {}
 
 /// A group of layers for the same feature stream. The caller selects source,
 /// source-layer and display visibility. A group evaluates filters before paint.
@@ -258,12 +237,12 @@ impl LayerScan<'_> {
         host: &dyn crate::spatial::SpatialEvaluator,
         rows: &[(usize, &Feature)],
         mut visit: impl FnMut(usize, usize, &[Value]),
-    ) -> Result<(), LayerScanError> {
+    ) -> Result<(), ScanError> {
         if self.plan.inputs.contains(D::FEATURE_STATE) {
-            return Err(LayerScanError::FeatureStateRequired);
+            return Err(ScanError::FeatureStateRequired);
         }
         let env = EvalContext::from(&self.environment);
-        let row = crate::spatial::Row { host, index: 0 };
+        let row = crate::spatial::SpatialRow::new(0, host);
         if self.plan.inputs.contains(D::GEOMETRY) {
             self.batch_with_host(
                 env,
@@ -279,7 +258,7 @@ impl LayerScan<'_> {
     }
     /// Visit accepted layers in input order with no feature state.
     /// Each row contains values in the requested order.
-    pub fn evaluate(&mut self, feature: &Feature, visit: impl FnMut(usize, &[Value])) -> Result<(), LayerScanError> {
+    pub fn evaluate(&mut self, feature: &Feature, visit: impl FnMut(usize, &[Value])) -> Result<(), ScanError> {
         self.run(feature, None, visit)
     }
 
@@ -288,12 +267,10 @@ impl LayerScan<'_> {
         &mut self,
         feature: &Feature,
         state: Option<&crate::Object>,
-        row: &crate::spatial::Row,
+        row: &crate::spatial::SpatialRow,
         visit: impl FnMut(usize, &[Value]),
-    ) -> Result<(), LayerScanError> {
-        if self.plan.inputs.contains(D::FEATURE_STATE) && state.is_none() {
-            return Err(LayerScanError::FeatureStateRequired);
-        }
+    ) -> Result<(), ScanError> {
+        ScanError::check_spatial_state(self.plan.inputs, state)?;
         let mut ctx = EvalContext::from(&self.environment).with_feature(feature);
         ctx.feature_state = state;
         self.context_with_host(&ctx, Some(row), visit);
@@ -306,7 +283,7 @@ impl LayerScan<'_> {
         feature: &Feature,
         state: &crate::Object,
         visit: impl FnMut(usize, &[Value]),
-    ) -> Result<(), LayerScanError> {
+    ) -> Result<(), ScanError> {
         self.run(feature, Some(state), visit)
     }
 
@@ -315,10 +292,8 @@ impl LayerScan<'_> {
         feature: &Feature,
         state: Option<&crate::Object>,
         visit: impl FnMut(usize, &[Value]),
-    ) -> Result<(), LayerScanError> {
-        if self.plan.inputs.contains(D::GEOMETRY) {
-            return Err(LayerScanError::MissingEvaluator);
-        }
+    ) -> Result<(), ScanError> {
+        ScanError::check_non_spatial(self.plan.inputs)?;
         let mut ctx = EvalContext::from(&self.environment).with_feature(feature);
         ctx.feature_state = state;
 
@@ -332,7 +307,7 @@ impl LayerScan<'_> {
     fn context_with_host(
         &mut self,
         ctx: &EvalContext,
-        host: Option<&crate::spatial::Row>,
+        host: Option<&crate::spatial::SpatialRow>,
         visit: impl FnMut(usize, &[Value]),
     ) {
         let filter_zoom = self.filter_zoom;
@@ -359,13 +334,11 @@ impl LayerScan<'_> {
         &mut self,
         features: &[Feature],
         visit: impl FnMut(usize, usize, &[Value]),
-    ) -> Result<(), LayerScanError> {
+    ) -> Result<(), ScanError> {
         if self.plan.inputs.contains(D::FEATURE_STATE) {
-            return Err(LayerScanError::FeatureStateRequired);
+            return Err(ScanError::FeatureStateRequired);
         }
-        if self.plan.inputs.contains(D::GEOMETRY) {
-            return Err(LayerScanError::MissingEvaluator);
-        }
+        ScanError::check_non_spatial(self.plan.inputs)?;
         let ctx = EvalContext::from(&self.environment);
         self.evaluate_batch(ctx, features.len(), |i| ScanInput::Full(&features[i]), visit);
         Ok(())
@@ -383,7 +356,7 @@ impl LayerScan<'_> {
     fn batch_with_host<'a>(
         &mut self,
         mut local: EvalContext<'a>,
-        host: Option<&crate::spatial::Row>,
+        host: Option<&crate::spatial::SpatialRow>,
         len: usize,
         at: impl Fn(usize) -> ScanInput<'a>,
         mut visit: impl FnMut(usize, usize, &[Value]),
@@ -452,7 +425,7 @@ impl LayerPlan {
         properties: &mut PropertyRows<'_>,
         accepted: &mut Vec<u64>,
         matches: &[bool],
-        (ctx, host): (&EvalContext, Option<&crate::spatial::Row>),
+        (ctx, host): (&EvalContext, Option<&crate::spatial::SpatialRow>),
         filter_zoom: f64,
         mut visit: impl FnMut(usize, &[Value]),
     ) {

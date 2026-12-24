@@ -423,7 +423,7 @@ fn exercise(bytes: &[u8], features: &[(Feature, Shape)]) {
                 let ctx = EvalContext::at_zoom(z).with_feature(feature);
                 timed("evaluating restored filter plan", || {
                     plan.evaluate_spatial(&ctx, &shape.row(), &mut mask);
-                    scan.evaluate_spatial(feature, &shape.row(), &mut mask);
+                    scan.evaluate_spatial(feature, None, &shape.row(), &mut mask).unwrap();
                 });
             }
         }

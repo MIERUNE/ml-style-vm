@@ -25,7 +25,7 @@ struct Bindings {
 pub(crate) struct TreeContext<'a> {
     input: &'a EvalContext<'a>,
     active: RefCell<Bindings>,
-    pub(crate) spatial: Option<&'a crate::spatial::Row<'a>>,
+    pub(crate) spatial: Option<&'a crate::spatial::SpatialRow<'a>>,
 }
 
 impl<'a> TreeContext<'a> {

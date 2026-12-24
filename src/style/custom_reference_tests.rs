@@ -85,7 +85,7 @@ fn property_scan_uses_custom_defaults_for_null_declarations() {
         ])
         .unwrap();
     let mut scan = plan.scan(&crate::Environment::at_zoom(5.));
-    let values = scan.evaluate(&feature(json!({"w":7})));
+    let values = scan.evaluate(&feature(json!({"w":7}))).unwrap();
     assert_eq!(core::array::from_fn(|i| values[i].as_f64().unwrap()), [0.75, 7., 2., -1., 0.5]);
     assert_eq!(values[5].to_js_string(), "rgba(255,0,0,1)");
 }

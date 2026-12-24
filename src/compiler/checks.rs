@@ -458,7 +458,7 @@ fn style_globals_work_in_property_scans_and_without_a_feature() {
     let plan = layer.try_property_plan([Paint::LineWidth, Paint::LineOffset, Paint::LineColor]).unwrap();
     let input = feature(json!({"rank":3}));
     let mut scan = plan.scan(&crate::Environment::default());
-    let values = scan.evaluate(&input);
+    let values = scan.evaluate(&input).unwrap();
     assert_eq!((values[0].as_f64(), values[1].as_f64()), (Some(7.5), Some(4.)));
     let color = layer.paint(Paint::LineColor).as_expression().unwrap();
     let ctx = EvalContext::default();
@@ -959,7 +959,7 @@ fn changing_ids_never_reuse_a_dictionary_only_result() {
             let expected = expr.eval_tree(&ctx).unwrap();
             assert!(same_value(&expected, &scan.evaluate(&ctx)), "{input}");
             let mut result = [false];
-            plan.evaluate(&ctx, &mut result);
+            plan.evaluate(&ctx, &mut result).unwrap();
             assert_eq!(result[0], expected.is_truthy(), "{input}");
         }
     }

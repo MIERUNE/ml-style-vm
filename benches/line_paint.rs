@@ -137,7 +137,7 @@ fn run<'a>(method: usize, fresh: bool, s: &Setup<'a>, kept: &mut Scans<'a>, sink
                     ctx.set_feature(&s.features[i]);
                     individual(layer, &ctx, i, sink);
                 } else {
-                    let (numbers, color) = row(scan.evaluate(&s.features[i]));
+                    let (numbers, color) = row(scan.evaluate(&s.features[i]).unwrap());
                     sink(i, numbers, color);
                 }
             }

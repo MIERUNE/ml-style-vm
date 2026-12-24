@@ -123,7 +123,7 @@ impl<'a, const N: usize> Job<'a, N> {
         for (end, env) in endpoints.iter().enumerate() {
             let mut scan = self.plan.scan(env);
             for (row, &id) in self.ids.iter().enumerate() {
-                let values = scan.evaluate(&self.features[id]);
+                let values = scan.evaluate(&self.features[id]).unwrap();
                 if PACK {
                     for (column, value) in self.columns.iter_mut().zip(values) {
                         match (column, value) {

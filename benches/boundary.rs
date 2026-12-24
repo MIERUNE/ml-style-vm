@@ -160,7 +160,7 @@ mod wasm {
                         }
                         let mut scan = plan.scan(env);
                         for &id in ids {
-                            values.extend_from_slice(scan.evaluate(&features[id]));
+                            values.extend_from_slice(scan.evaluate(&features[id]).unwrap());
                         }
                     }
                 }

@@ -597,8 +597,8 @@ fn large_filter_plan_and_batch_compile_and_evaluate_within_budget() {
     let expected: Vec<bool> = filters.iter().map(|e| e.evaluate(&ctx).is_truthy()).collect();
     let mut out_plan = vec![false; filters.len()];
     let mut out_scan = vec![false; filters.len()];
-    plan.evaluate(&ctx, &mut out_plan);
-    scan.evaluate(&f, &mut out_scan);
+    plan.evaluate(&ctx, &mut out_plan).unwrap();
+    scan.evaluate(&f, &mut out_scan).unwrap();
     assert_eq!(out_plan, expected);
     assert_eq!(out_scan, expected);
 

@@ -447,7 +447,7 @@ impl OracleInputs {
 
             for (fi, feature) in self.features.iter().enumerate() {
                 let idx = zi * self.features.len() + fi;
-                let row = scan.evaluate_with_state(feature, self.state.as_ref());
+                let row = scan.evaluate_with_state(feature, self.state.as_ref()).unwrap();
                 assert_eq!(row.len(), columns.len(), "{label} {} scan width", layer.id());
                 for (value, c) in row.iter().zip(columns) {
                     let actual = serialize_value(value, c.name, &self.images);
