@@ -12,6 +12,7 @@ include = [
     "/src/**", "/reference/*.json", "/README.md", "/CHANGELOG.md", "/LICENSE",
     "/docs/*.md", "/docs/examples/**", "/examples/*.rs", "/benches/**/*.rs",
     "/examples/paint_columns/*.rs", "/tests/compatibility/filter-syntax.json", "/tests/support/allocations.rs",
+    "/tests/support/spatial.rs",
 ]
 
 # Keep the CLI's path dependency in the same lockfile when release-plz bumps the library.
