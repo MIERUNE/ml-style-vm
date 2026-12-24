@@ -6,6 +6,8 @@ The library is already [published on crates.io](https://crates.io/crates/ml-styl
 
 Ordinary pushes to `main` update the release PR. Reserve the `release-plz-` branch prefix for these PRs. With [`release_always = false`](../release-plz.toml), merging a release PR triggers publication.
 
+Write release notes by hand under `## [Unreleased]` in [`CHANGELOG.md`](../CHANGELOG.md), in the PR that makes the change. Describe what users of the previous release will notice, and mark breaking changes. release-plz adds only the version header, and that section becomes the GitHub release notes. It does not list commits.
+
 1. Wait for the intended changes to reach `main` and for the release PR to refresh. Check the version in `Cargo.toml` and `Cargo.lock`, the changelog and the migration notes for breaking changes.
 2. Review CI for the current release commit. A PR opened by GitHub Actions may require manual approval to run CI.
 3. Check the packaged crate and run the same verification commands as the workflow from a clean checkout of the release PR.
