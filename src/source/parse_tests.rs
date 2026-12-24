@@ -105,3 +105,81 @@ fn editor_uses_only_the_parsed_metadata_and_validates_the_final_batch() {
         editor.apply_edits([edit]).unwrap();
     }
 }
+
+#[test]
+fn diff_options_classifies_tiled_geojson_image_and_unsupported_changes() {
+    use super::SourceChanges as C;
+    let parse = |j: J| Source::parse("s", j).unwrap();
+
+    // Tiled sources: exact per-category classification.
+    let v0 = parse(json!({"type":"vector","url":"a","minzoom":0,"maxzoom":14,"attribution":"old","promoteId":"id"}));
+    assert_eq!(v0.diff_options(&v0), C::NONE);
+    assert_eq!(
+        v0.diff_options(&parse(
+            json!({"type":"vector","url":"a","minzoom":0,"maxzoom":14,"attribution":"new","promoteId":"id"})
+        )),
+        C::ATTRIBUTION
+    );
+    assert_eq!(
+        v0.diff_options(&parse(
+            json!({"type":"vector","url":"a","minzoom":2,"maxzoom":14,"attribution":"old","promoteId":"other"})
+        )),
+        C::ZOOM_BOUNDS | C::IDENTITY
+    );
+    assert_eq!(
+        v0.diff_options(&parse(json!({"type":"vector","url":"b","minzoom":0,"maxzoom":14,"attribution":"old","promoteId":"id","sparse":true,"encoding":"mlt"}))),
+        C::RESOURCE | C::TILING | C::ENCODING
+    );
+
+    // DEM factors.
+    let dem0 = parse(json!({"type":"raster-dem","url":"d","encoding":"custom","redFactor":1.0}));
+    let dem1 = parse(json!({"type":"raster-dem","url":"d","encoding":"custom","redFactor":2.0}));
+    assert_eq!(dem0.diff_options(&dem1), C::ENCODING);
+
+    // GeoJSON: ignores `data`, detects option changes, conservative on compiled expressions.
+    let g0 = parse(json!({"type":"geojson","data":"a.json","cluster":true,"clusterRadius":50}));
+    let g1 = parse(
+        json!({"type":"geojson","data":{"type":"FeatureCollection","features":[]},"cluster":true,"clusterRadius":50}),
+    );
+    assert_eq!(g0.diff_options(&g1), C::NONE);
+    assert_eq!(
+        g0.diff_options(&parse(json!({"type":"geojson","data":"a.json","cluster":true,"clusterRadius":80,"lineMetrics":true,"generateId":true}))),
+        C::CLUSTERING | C::LINE_METRICS | C::IDENTITY
+    );
+    // Changing `maxzoom` without an explicit `clusterMaxZoom` also updates the derived cluster max zoom.
+    assert_eq!(
+        g0.diff_options(&parse(
+            json!({"type":"geojson","data":"a.json","cluster":true,"clusterRadius":50,"buffer":64,"maxzoom":12})
+        )),
+        C::TILING | C::ZOOM_BOUNDS | C::CLUSTERING
+    );
+    let g_fixed = parse(json!({"type":"geojson","data":"a.json","cluster":true,"clusterMaxZoom":10,"maxzoom":18}));
+    assert_eq!(
+        g_fixed.diff_options(&parse(
+            json!({"type":"geojson","data":"a.json","cluster":true,"clusterMaxZoom":10,"maxzoom":14,"buffer":64})
+        )),
+        C::TILING | C::ZOOM_BOUNDS
+    );
+    let gf0 = parse(json!({"type":"geojson","data":"a.json","filter":["==",["get","a"],1]}));
+    let gf1 = parse(json!({"type":"geojson","data":"a.json","filter":["==",["get","a"],1]}));
+    assert_eq!(gf0.diff_options(&gf0), C::NONE);
+    assert_eq!(gf0.diff_options(&gf1), C::FILTER);
+    let gc0 = parse(json!({"type":"geojson","data":"a.json","cluster":true,"clusterProperties":{"n":["+",1]}}));
+    let gc1 = parse(json!({"type":"geojson","data":"a.json","cluster":true,"clusterProperties":{"n":["+",1]}}));
+    assert_eq!(gc0.diff_options(&gc0), C::NONE);
+    assert_eq!(gc0.diff_options(&gc1), C::CLUSTERING);
+
+    // Image source.
+    let img0 = parse(json!({"type":"image","url":"a.png","coordinates":[[0,1],[1,1],[1,0],[0,0]]}));
+    let img1 = parse(json!({"type":"image","url":"b.png","coordinates":[[0,2],[1,1],[1,0],[0,0]]}));
+    assert_eq!(img0.diff_options(&img0), C::NONE);
+    assert_eq!(img0.diff_options(&img1), C::RESOURCE | C::COORDINATES);
+
+    // Cross-type and Unsupported.
+    assert_eq!(v0.diff_options(&g0), C::TYPE);
+    let u0 = parse(json!({"type":"custom"}));
+    let u1 = parse(json!({"type":"other"}));
+    assert_eq!(u0.diff_options(&u0), C::UNSUPPORTED);
+    assert_eq!(u0.diff_options(&u1), C::TYPE | C::UNSUPPORTED);
+    assert_eq!(v0.diff_options(&u0), C::TYPE | C::UNSUPPORTED);
+}

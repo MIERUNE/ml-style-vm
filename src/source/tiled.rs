@@ -174,6 +174,32 @@ impl TiledSource {
             encoding: field("encoding").and_then(Json::as_str).and_then(TileEncoding::parse),
         }
     }
+
+    /// Classify option-level differences against another tiled source before TileJSON resolution.
+    pub fn diff_options(&self, other: &Self) -> super::SourceChanges {
+        use super::SourceChanges as C;
+        let mut out = C::NONE;
+        let differs = |key: &str| self.overrides.get(key) != other.overrides.get(key);
+        if self.url != other.url || differs("tiles") {
+            out |= C::RESOURCE;
+        }
+        if self.promote_id != other.promote_id {
+            out |= C::IDENTITY;
+        }
+        if differs("attribution") {
+            out |= C::ATTRIBUTION;
+        }
+        if differs("minzoom") || differs("maxzoom") {
+            out |= C::ZOOM_BOUNDS;
+        }
+        if differs("scheme") || differs("bounds") || differs("tileSize") || differs("sparse") {
+            out |= C::TILING;
+        }
+        if differs("encoding") || !self.dem_factors.iter().zip(other.dem_factors).all(|(&a, b)| super::same_f64(a, b)) {
+            out |= C::ENCODING;
+        }
+        out
+    }
 }
 
 fn parse_bounds(value: &Json) -> Option<[f64; 4]> {
