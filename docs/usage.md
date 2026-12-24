@@ -1104,7 +1104,7 @@ assert_eq!(unmounted.removed(), [0]);
 # Ok::<(), ml_style_vm::Errors<ml_style_vm::style::Diagnostic>>(())
 ```
 
-When migrating from a development snapshot, replace `AddGeoJsonSource` with `LayerEdit::add_source(id, &source)`. The edit stores `source::SourceMetadata`, with `line_metrics` only on GeoJSON. Replace `RemoveGeoJsonSource` with `LayerEdit::remove_source(id)`. Removal accepts any source type. If an operation must target GeoJSON, check its type in the host before staging removal.
+`LayerEdit::remove_source` accepts any source type. If an operation must target GeoJSON, check the source type in the host before staging removal.
 
 `removed()` uses previous positions and `inserted()` uses final positions. A removed and re-added name appears in both lists and has no predecessor. The corresponding source lists are `removed_sources()` and `added_sources()`. Release retired resources even when the final layer list is empty.
 
