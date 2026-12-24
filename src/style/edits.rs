@@ -303,6 +303,23 @@ impl Touched {
 const STORED_FIELDS: [&str; 9] =
     ["id", "type", "source", "source-layer", "filter", "layout", "paint", "minzoom", "maxzoom"];
 
+// Serialize in the same order for parsed and edited layers. Definition equality
+// compares these bytes, including the order of nested object keys.
+struct StoredFields<'a>(&'a J);
+
+impl serde_core::Serialize for StoredFields<'_> {
+    fn serialize<S: serde_core::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde_core::ser::SerializeMap;
+        let mut map = serializer.serialize_map(None)?;
+        for key in STORED_FIELDS {
+            if let Some(value) = self.0.get(key) {
+                map.serialize_entry(key, value)?;
+            }
+        }
+        map.end()
+    }
+}
+
 impl Definition {
     fn new(i: usize, raw: &J) -> Result<Self, Errors<Diagnostic>> {
         // Bound the whole declaration before recursive serialization, including extensions.
@@ -311,15 +328,8 @@ impl Definition {
         }
         let fingerprint = LayoutGroups::fingerprint(LayerInput::new(raw, None));
         // Metadata and extensions are immutable across layer edits; omit them from stored JSON.
-        let mut compact = serde_json::Map::new();
-        if let Some(fields) = raw.as_object() {
-            for key in STORED_FIELDS {
-                if let Some(value) = fields.get(key) {
-                    compact.insert(key.into(), value.clone());
-                }
-            }
-        }
-        Ok(Self { json: J::Object(compact).to_string().into(), fingerprint })
+        let json = serde_json::to_string(&StoredFields(raw)).expect("layer fields are JSON values");
+        Ok(Self { json: json.into(), fingerprint })
     }
 
     fn decode(&self, i: usize) -> Result<J, Errors<Diagnostic>> {
