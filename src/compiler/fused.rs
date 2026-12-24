@@ -50,7 +50,7 @@ impl FilterSlot {
 
 /// Active filters from the same batch.
 #[derive(Default)]
-#[cfg(any(test, feature = "internal-testing"))]
+#[cfg(any(kani, test, feature = "internal-testing"))]
 pub struct FilterSet(u32);
 #[cfg(any(test, feature = "internal-testing"))]
 impl FilterSet {
@@ -63,7 +63,7 @@ impl FilterSet {
 /// Decisions for one feature. A failed guard requires individual evaluation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FilterResult(u32);
-#[cfg(any(test, feature = "internal-testing"))]
+#[cfg(any(kani, test, feature = "internal-testing"))]
 impl FilterResult {
     /// Query a slot from the batch that produced this result. `None` means the
     /// original expression must be evaluated before accepting or rejecting the feature.
@@ -92,6 +92,31 @@ impl FilterResult {
     pub fn may_match(self, active: &FilterSet) -> bool {
         self.0 & (active.0 | FALLBACK) != 0
     }
+}
+
+#[cfg(kani)]
+#[kani::proof]
+#[kani::unwind(32)]
+fn filter_mask_sound() {
+    let bits: u32 = kani::any();
+    let active = FilterSet(kani::any());
+    kani::assume(bits < 1 << MAX_FILTERS && active.0 < 1 << MAX_FILTERS);
+    let result = FilterResult(bits);
+    let fallback = FilterResult(FALLBACK);
+    assert!(fallback.may_match(&active));
+    assert!(fallback.matching_indices().is_none());
+    assert_eq!(result.may_match(&active), bits & active.0 != 0);
+    let mut indices = result.matching_indices().unwrap();
+    for i in 0..MAX_FILTERS {
+        let slot = FilterSlot(1 << i);
+        let matched = (bits >> i) & 1 == 1;
+        assert_eq!(fallback.get(slot), None);
+        assert_eq!(result.get(slot), Some(matched));
+        if matched {
+            assert_eq!(indices.next(), Some(i));
+        }
+    }
+    assert_eq!(indices.next(), None);
 }
 
 // Cheap non-recursive tag for filtering out obvious mismatches before `same`.

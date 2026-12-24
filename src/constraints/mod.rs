@@ -27,6 +27,20 @@ enum Zooms {
     Many(Vec<Range<f64>>),
 }
 
+// A comparison gives one half-open interval, or two for !=. Clip to the
+// caller's domain before discarding empty intervals.
+fn zoom_ranges(op: CmpOp, n: f64, domain: &Range<f64>) -> (Range<f64>, Option<Range<f64>>) {
+    let (lo, hi) = (n.max(domain.start), n.next_up().min(domain.end));
+    match op {
+        CmpOp::Eq => (lo..hi, None),
+        CmpOp::Ne => (domain.start..n.min(domain.end), Some(n.next_up().max(domain.start)..domain.end)),
+        CmpOp::Lt => (domain.start..n.min(domain.end), None),
+        CmpOp::Le => (domain.start..hi, None),
+        CmpOp::Gt => (n.next_up().max(domain.start)..domain.end, None),
+        CmpOp::Ge => (lo..domain.end, None),
+    }
+}
+
 impl Zooms {
     fn from_range(r: &Range<f64>) -> Self {
         if r.start < r.end { Self::Single(r.clone()) } else { Self::Empty }
@@ -452,14 +466,10 @@ fn analyze(e: &Expr, domain: &Range<f64>, negated: bool, ctx: &mut Analyzer<'_>)
             if let (Some("zoom"), Value::Number(n)) = (input.compound_name(), value)
                 && n.is_finite()
             {
-                let (lo, hi) = (n.max(domain.start), n.next_up().min(domain.end));
-                result.zooms = match op {
-                    Eq => Zooms::from_range(&(lo..hi)),
-                    Ne => Zooms::from_pair(domain.start..n.min(domain.end), n.next_up().max(domain.start)..domain.end),
-                    Lt => Zooms::from_range(&(domain.start..n.min(domain.end))),
-                    Le => Zooms::from_range(&(domain.start..hi)),
-                    Gt => Zooms::from_range(&(n.next_up().max(domain.start)..domain.end)),
-                    Ge => Zooms::from_range(&(lo..domain.end)),
+                let (first, second) = zoom_ranges(op, *n, domain);
+                result.zooms = match second {
+                    Some(second) => Zooms::from_pair(first, second),
+                    None => Zooms::from_range(&first),
                 };
             }
         }
@@ -516,6 +526,36 @@ fn analyze(e: &Expr, domain: &Range<f64>, negated: bool, ctx: &mut Analyzer<'_>)
         _ => {}
     }
     result
+}
+
+#[cfg(kani)]
+#[kani::proof]
+fn zoom_bounds() {
+    let n: f64 = kani::any();
+    kani::assume(n.is_finite());
+    let domain = kani::any::<f64>()..kani::any::<f64>();
+    kani::assume(domain.start < domain.end);
+    let x: f64 = kani::any();
+    // Before clipping, +infinity is a possible input too.
+    if !x.is_nan() {
+        let up = n.next_up();
+        assert_eq!(x <= n, x < up);
+        assert_eq!(x > n, x >= up);
+        assert_eq!(x == n, x >= n && x < up);
+        assert_eq!(x != n, x < n || x >= up);
+    }
+    let op: CmpOp = kani::any();
+    let expected = match op {
+        CmpOp::Eq => x == n,
+        CmpOp::Ne => x != n,
+        CmpOp::Lt => x < n,
+        CmpOp::Le => x <= n,
+        CmpOp::Gt => x > n,
+        CmpOp::Ge => x >= n,
+    };
+    let (first, second) = zoom_ranges(op, n, &domain);
+    let actual = first.contains(&x) || second.is_some_and(|r| r.contains(&x));
+    assert_eq!(actual, domain.contains(&x) && expected);
 }
 
 #[cfg(test)]
