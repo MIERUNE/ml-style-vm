@@ -3,15 +3,19 @@
 [![CI](https://github.com/MIERUNE/ml-style-vm/actions/workflows/ci.yml/badge.svg)](https://github.com/MIERUNE/ml-style-vm/actions/workflows/ci.yml)
 [![codecov](https://codecov.io/gh/MIERUNE/ml-style-vm/graph/badge.svg)](https://codecov.io/gh/MIERUNE/ml-style-vm)
 
-**ml-style-vm** is a Rust library for fast evaluation of [MapLibre style expressions](https://maplibre.org/maplibre-style-spec/). It provides a bytecode virtual machine (VM) and runs both natively and in WebAssembly.
+**ml-style-vm** is a Rust library for fast evaluation of [MapLibre Style Spec expressions](https://maplibre.org/maplibre-style-spec/). It provides a bytecode virtual machine (VM) and runs both natively and in WebAssembly.
 
 A map renderer may evaluate the same expression for thousands of features across many tiles. With ml-style-vm, you can compile a style once and reuse it as users pan and zoom. The VM can also evaluate layer filters together to rule out non-matching features early.
-
-You can also use the library to build style editors, validators and optimizers. The included [`ml-style` CLI](docs/style-tools.md) lets you validate, inspect, migrate and optimize style JSON offline.
 
 [![The style hides two paths and assigns an orange line of width 6, 4 or 1 to each remaining road. The renderer draws the result.](docs/images/how-it-works/what-it-does.svg)](docs/how-it-works.md)
 
 See [How it works](docs/how-it-works.md) for an illustrated walkthrough of how the VM calculates each road's line width and avoids repeating work.
+
+You can also use the library to build style editors, validators and optimizers. The included [`ml-style` CLI](docs/style-tools.md) lets you validate, inspect, migrate and optimize style JSON offline.
+
+## Known users
+
+- [ml2drender](https://github.com/MIERUNE/ml2drender) - A 2D software (CPU) renderer for the MapLibre Style Spec.
 
 ## Performance
 
@@ -31,7 +35,7 @@ Median times cover all 129 tiles in Node.js (macOS arm64), excluding decoding an
 cargo add ml-style-vm
 ```
 
-The examples on this branch target 0.2. For embedded targets, see [Using no_std with alloc](docs/usage.md#using-no_std-with-alloc).
+For embedded targets, see [Using no_std with alloc](docs/usage.md#using-no_std-with-alloc).
 
 ## Example
 
@@ -131,6 +135,6 @@ The [internal testing and profiling features](docs/development.md#bytecode-verif
 
 ## License and acknowledgments
 
-ml-style-vm is an experimental project inspired by [ml2drender](https://github.com/Kanahiro/ml2drender). Many parts of the implementation are based on or ported from [MapLibre GL JS](https://github.com/maplibre/maplibre-gl-js) and the [MapLibre Style Spec](https://github.com/maplibre/maplibre-style-spec).
+ml-style-vm is an experimental project inspired by [ml2drender](https://github.com/Kanahiro/ml2drender). Many parts of the implementation are based on or ported from the [MapLibre Style Spec](https://github.com/maplibre/maplibre-style-spec) and [MapLibre GL JS](https://github.com/maplibre/maplibre-gl-js).
 
 See [LICENSE](LICENSE) for the BSD-3-Clause terms and third-party notices.
