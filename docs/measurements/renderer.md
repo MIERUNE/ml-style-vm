@@ -156,6 +156,32 @@ most of the difference. For Positron, Wasm evaluated properties faster
 in two of the three processes. The README reports the [original runs](#results)
 separately from this check.
 
+### Reusing property scans across tiles
+
+On 2026-12-25 we compared creating property scans per tile with creating each scan once per layer per traversal, using `0e5e05a` on macOS arm64, Rust 1.100.1, Node 26.13.0 and Wasm SIMD. The library is unchanged. The retained variant differs only in how the host schedules scans, and its matches and property outputs passed the comparison with the JS evaluator. These runs predate the [shared split change](let-split-text-field.md#shared-splits-in-multilingual-labels).
+
+| Style | GL JS property (ms) | Scan per tile (ms) | Retained scans (ms) | Processes |
+| --- | ---: | ---: | ---: | ---: |
+| Liberty | 3.641 | 5.171 | 3.633 | 3 |
+| Positron | 1.867 | 2.730 | 2.097 | 3 |
+| Americana | 96.748 | 35.011 | 29.590 | 1 |
+
+Times are property evaluation over all 129 tiles, as medians of process medians with 15 measured rounds after five warmups. Creating and dropping retained scans counts towards property time. With retained scans Liberty matches GL JS and Positron remains about 12% slower. A separate three-process probe of property evaluation alone measured 36.065 → 30.669 ms for Americana.
+
+Counters from a separate `internal-filter-profile` build show the repeated work. Fixed scans read only environment inputs, and their camera expressions run on the tree.
+
+| Style | Scans per tile → retained | Tree evaluations per tile → retained | Dynamic tree evaluations |
+| --- | ---: | ---: | ---: |
+| Liberty | 12,208 → 105 | 9,818 → 79 | 0 |
+| Positron | 3,681 → 34 | 2,758 → 24 | 0 |
+| Americana | 42,534 → 460 | 46,236 → 18,498 | 18,279 |
+
+The row cache was disabled on four of 15 dynamic Liberty plans and one of five on Positron. In each case every expression already had its own cache.
+
+**We are not pursuing further property evaluation work in the VM for these styles.** Retained scans account for most of the Liberty and Positron gap, and hosts can already retain a `PropertyScan` while its environment stays the same. The savings are about 0.04 ms per tile on Americana and 0.01 ms on Liberty, so measure frame time before changing a host. Reconsider if a workload shows property evaluation taking a substantial share of its frame.
+
+To repeat the comparison, use the [traversal inputs](#reproduce-the-traversal). Only five tile bodies matched the older manifest. The SHA-256 of the updated manifest in the same format was `5fc8ef16d3a728e88375f2bd15266a48cdcd8a392f1451250aba1f30c91304b4`. In a local variant of the [Wasm driver](../../benches/renderer.rs), hold one optional fixed and one optional dynamic scan per layer outside the tile loop and create each on first use. Evaluate fixed outputs for each tile in both variants. Alternate the variants within each process and verify the retained one before timing. For counts, enable `internal-filter-profile` and read `property_scans`, `tree_evals` and `row_cache_disabled` from the [profile](../../src/filter_profile.rs).
+
 ### How the style affects the result
 
 We also ran MapTiler Basic and OSM Bright on the same 129 tiles with the

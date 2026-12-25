@@ -100,3 +100,39 @@ fn main() {
     }
 }
 ```
+
+## Shared splits in multilingual labels
+
+On 2026-12-25 we compared `0e5e05a` with the [label compiler](../../src/compiler/label.rs) change on macOS arm64, Rust 1.100.1, Node 26.13.0 and Wasm SIMD. The compiler follows a literal `match` through lazy bindings to find a chain of `join(split(...))` calls. When the selected string contains none of the split delimiters, every join returns that string. The existing guard sends separators, failed string assertions and oversized output back to the tree.
+
+### Americana at z14
+
+The [decoded tile traversal](renderer.md#reproduce-the-traversal) verified ordered matches and 429,420 property outputs against the MapLibre style specification evaluator 27.6.0. A separate counter build recorded 17,162 → 5,090 tree evaluations of `text-field`, including 8,295 → 114 for `road_label` and 2,480 → 977 for `park_label`. These counts exclude cache hits.
+
+| Property work over 129 tiles | Baseline (ms) | Changed (ms) | Change |
+| --- | ---: | ---: | ---: |
+| Fixed and dynamic | 34.835 | 31.851 | −8.6% |
+| Dynamic | 29.540 | 26.731 | −9.5% |
+| Dynamic `text-field` alone | 10.355 | 7.728 | −25.4% |
+| Other dynamic properties alone | 18.980 | 19.048 | +0.4% |
+
+To repeat the comparison, use the Americana snapshot and tile order from the traversal above. Only five tile bodies matched the older manifest. The SHA-256 of the updated manifest in the same format was `5fc8ef16d3a728e88375f2bd15266a48cdcd8a392f1451250aba1f30c91304b4`. Keep the input files identical across builds.
+
+In a local variant of [the benchmark](../../benches/renderer.rs), keep the verification pass and save the matched feature indices per tile and layer before timing. For each pass create fresh scans per tile and layer, evaluate fixed properties once and dynamic properties per match, and pass the returned slices to `black_box`. For the last two rows build separate plans by including or excluding `text-field`. Splitting plans can change cache eligibility, so the times need not add up. Rotate the four passes for six warmups and 15 measured rounds. Alternate the starting revision across four pairs of Node processes and take the median of the process medians. For counts only, record calls to `eval_tree` in [the scan](../../src/scan.rs) per dynamic output of the original plans.
+
+### Names that need splitting
+
+Names containing a delimiter now pay for the guard before the tree evaluates them. On 2026-12-25 we compared `1baca00` with `f3a6f9e` on native macOS arm64, using the nested `let` expression from `normalized_names(-1)` in the [label compiler tests](../../src/compiler/label.rs) with the `formatted` property type. Both sets have 4,096 features with object properties and distinct names. Each process takes the fastest of 15 rounds with eight passes over the features. The table gives the median of six alternating process pairs.
+
+| Names | Baseline (ns) | Changed (ns) | Change |
+| --- | ---: | ---: | ---: |
+| Without a delimiter | 232.3 | 125.7 | −45.9% |
+| All with `;` or `;;` | 382.1 | 435.5 | +14.0% |
+
+The change pays off once about a third of the evaluated names have no delimiter. In the Americana traversal above, 70% of the `text-field` evaluations no longer reached the tree.
+
+### Effect on rendering
+
+With [ml2drender at 22950cd](https://github.com/MIERUNE/ml2drender/tree/22950cdb7b9b2a0781d1c011716072f93af09ef9/docs/measurements/integration/vm-replays) we found **no consistent frame time improvement**. Across Americana and Liberty in Tokyo and Berlin the changes in median thread CPU time ranged from −1.85% to +1.38% on first frames and −0.27% to +0.80% on subsequent frames. All 1,760 pairs of RGBA buffers matched, including warmups. Both builds used the same offline snapshot with 283 of 284 resources available. The linked Wasm grew from 4,996,256 to 4,997,712 bytes raw and from 1,767,962 to 1,768,551 bytes with `gzip -9 -n`.
+
+For this check use the [12-tile inputs](columnar-filters.md) and the linked renderer's Wasm profile with SIMD. At each of z14 and z16 render five 512 × 512 frames alternating offsets +0.125 and +0.25, starting with a fresh renderer and retaining its cache through the other four frames. Include initialization in the first frame. Alternate build order per frame and round, discard two warmup rounds and measure nine rounds. Reverse the starting order across four Node processes and compare medians as above.

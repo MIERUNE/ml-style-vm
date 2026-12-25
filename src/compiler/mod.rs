@@ -439,7 +439,7 @@ pub(crate) fn refill_label(expression: &super::Expression, ctx: &EvalContext, pr
     #[cfg(feature = "internal-filter-profile")]
     crate::filter_profile::update(|p| p.label_calls += 1);
     #[cfg(feature = "internal-verify-vm")]
-    label::verify(arc, expression.eval_tree(ctx).unwrap());
+    label::verify(arc, expression.eval_tree_reference(ctx).unwrap());
     true
 }
 
@@ -517,7 +517,7 @@ fn with_reference_result<T>(
     let script = ctx.environment.supported_script.filter(|_| deps.contains(crate::Dependencies::SUPPORTED_SCRIPT));
     let image = ctx.environment.image_lookup.filter(|_| deps.contains(crate::Dependencies::AVAILABLE_IMAGES));
     if script.is_none() && image.is_none() {
-        return Some((run(ctx)?, expression.eval_tree(ctx)));
+        return Some((run(ctx)?, expression.eval_tree_reference(ctx)));
     }
     let observed = std::sync::Mutex::new(std::collections::VecDeque::new());
     let record = |kind, text: &str, ok| {
@@ -551,7 +551,7 @@ fn with_reference_result<T>(
     if image.is_some() {
         tree_ctx.environment.image_lookup = Some(&replay_image);
     }
-    let orig = expression.eval_tree(&tree_ctx);
+    let orig = expression.eval_tree_reference(&tree_ctx);
     assert!(observed.lock().unwrap().is_empty(), "extra VM host query");
     Some((v, orig))
 }

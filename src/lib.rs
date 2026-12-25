@@ -419,6 +419,17 @@ impl Expression {
     }
 
     fn eval_tree_with_row(&self, ctx: &EvalContext, row: Option<&spatial::SpatialRow>) -> expr::EvalResult {
+        #[cfg(feature = "internal-filter-profile")]
+        crate::filter_profile::update(|p| p.tree_evals += 1);
+        self.eval_tree_inner(ctx, row)
+    }
+
+    #[cfg(feature = "internal-verify-vm")]
+    pub(crate) fn eval_tree_reference(&self, ctx: &EvalContext) -> expr::EvalResult {
+        self.eval_tree_inner(ctx, None)
+    }
+
+    fn eval_tree_inner(&self, ctx: &EvalContext, row: Option<&spatial::SpatialRow>) -> expr::EvalResult {
         self.with_bound_state(ctx, |ctx| {
             let mut tree = crate::expr::TreeContext::new(ctx);
             tree.spatial = row;
@@ -484,7 +495,7 @@ impl Expression {
             && let Some(color) = program.evaluate_color(ctx, self.dynamic_defaults.as_deref())
         {
             #[cfg(feature = "internal-verify-vm")]
-            assert_eq!(Some(color), self.eval_tree(ctx).unwrap().copied_color());
+            assert_eq!(Some(color), self.eval_tree_reference(ctx).unwrap().copied_color());
             return Some(color);
         }
         if let Some(ramp) = self.color_ramp() {
