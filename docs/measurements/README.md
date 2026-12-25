@@ -104,6 +104,7 @@ Start with the [offline checks](worker-tiles.md#offline-checks). For a live comp
 | [VM diagnostics and filter experiments](vm-profile/README.md) | Fallback causes, executed instructions, cache hits and the effect of two-key scans on rendering time |
 | [Value layout](value-size.md) | Native and Wasm value sizes and renderer heap use |
 | [Label expressions](let-split-text-field.md) | Evaluation of `let`, `split`, `join` and `at` in labels |
+| [Compiling wide let expressions](let-bindings.md) | Name lookup costs for dense and sparse variable references |
 | [Dynamic image names](dynamic-image-names.md) | Evaluation time for names built from feature properties and the change in compressed Wasm size |
 | [Multi-section labels](multi-section-labels/README.md) | Four text sections with fixed scales, binding fallbacks, compressed Wasm size and [`match` compilation by key order](multi-section-labels/README.md#match-compilation) |
 | [Scalar color evaluation](direct-color.md) | Cost of returning colors directly |
@@ -111,5 +112,5 @@ Start with the [offline checks](worker-tiles.md#offline-checks). For a live comp
 | [CSS color names](css-names.md) | Lookup strategies for named colors |
 | [Property and operator names](keyword-lookup.md) | Property lookup and recognition of expression special forms |
 | [Localized numbers](intl-number.md) | Number, currency and unit label compatibility, throughput and size |
-| [ICU4X collation](intl-collator.md) | Wasm size with optional locale data |
+| [Collation](intl-collator.md) | Built-in Unicode comparison speed, Wasm size and optional ICU4X data |
 | [Style Spec edge cases](style-edge-cases.md) | Wasm size changes after compatibility fixes |
