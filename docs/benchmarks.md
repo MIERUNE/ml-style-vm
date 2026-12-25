@@ -138,6 +138,8 @@ Run the policy and benchmark tests with
 
 `compile` measures `Style::parse_lenient` and `CompiledLayers::compile` separately. It reports the median of 11 runs for 64, 256 and 1,024 layers with distinct filters or 16 shared filters. Optional JSON files run first. Pass absolute paths because Cargo starts the benchmark in the crate directory. The existing `cargo run --release --example compile -- style.json` also accepts paths relative to the calling directory.
 
+The same benchmark measures [`let` compilation](measurements/let-bindings.md) for 4, 64, 256 and 1,024 bindings. The `all` body reads each binding once and the `first` body reads only the first. After one warmup, each case reports the median of 11 samples in nanoseconds per call to `compile_expression`. Each sample averages `max(1, floor(128 / bindings))` calls.
+
 Timing starts with parsed JSON and excludes file access, input preparation and destruction of the compiled output.
 
 ### Allocation regression checks
