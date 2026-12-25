@@ -14,6 +14,31 @@ use std::{hint::black_box, sync::Arc};
 mod allocations;
 use allocations::measure;
 
+#[cfg(not(feature = "intl-collator"))]
+#[test]
+fn common_collation_inputs_stay_inline() {
+    for (locale, left, right) in [
+        ("en", "road", "Road"),
+        ("en", "café", "cafe\u{301}"),
+        ("de", "Ärger", "Aerger"),
+        ("sv", "Åmål", "A\u{30a}ma\u{30a}l"),
+        ("ja", "東京都", "東京駅"),
+        ("ja", "ガ", "カ\u{3099}"),
+        ("ko", "한", "한"),
+        ("en", "\u{1f82}", "α\u{313}\u{300}\u{345}"),
+        ("en", "é\u{327}\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}", "e"),
+    ] {
+        let mut collator = ml_style_vm::Collator::default();
+        collator.locale = Some(locale.into());
+        collator.case_sensitive = true;
+        collator.diacritic_sensitive = true;
+        let counts = measure(left, || {
+            black_box(collator.compare(black_box(left), black_box(right)));
+        });
+        assert_eq!(counts, (0, 0), "{left:?}");
+    }
+}
+
 #[test]
 fn constructing_a_feature_with_shared_properties_does_not_allocate() {
     let properties = Properties::default();

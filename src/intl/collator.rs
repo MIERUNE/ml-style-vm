@@ -1,6 +1,6 @@
+use super::nfd::{self, decomposed, is_mark};
 use alloc::string::String;
 use core::cmp::Ordering;
-use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 #[cfg(feature = "intl-collator")]
 mod icu;
@@ -132,14 +132,14 @@ impl Collator {
 }
 
 /// German search compares umlauts as digraphs. Swedish places Å, Ä and Ö
-/// after Z as separate letters. Work on decomposed input so each rule also
-/// applies to canonically equivalent spellings.
+/// after Z as separate letters. Only the presence of a ring or diaeresis
+/// matters, so reordering marks within a run cannot change either flag.
 fn tailored_letters(text: &str, tailoring: Tailoring) -> impl Iterator<Item = ((char, u8), bool)> + '_ {
-    let mut chars = text.nfd().peekable();
+    let mut chars = nfd::scalars(text).peekable();
     core::iter::from_fn(move || {
-        let letter = chars.find(|c| !is_combining_mark(*c))?;
+        let letter = chars.find(|c| !is_mark(*c))?;
         let (mut diaeresis, mut ring) = (false, false);
-        while let Some(mark) = chars.next_if(|c| is_combining_mark(*c)) {
+        while let Some(mark) = chars.next_if(|c| is_mark(*c)) {
             diaeresis |= mark == '\u{308}';
             ring |= mark == '\u{30a}';
         }
@@ -158,10 +158,6 @@ fn tailored_letters(text: &str, tailoring: Tailoring) -> impl Iterator<Item = ((
             core::iter::once((weight, upper)).chain(next)
         })
     })
-}
-
-fn decomposed(text: &str, accents: bool) -> impl Iterator<Item = char> + '_ {
-    text.nfd().filter(move |c| accents || !is_combining_mark(*c))
 }
 
 fn compare_lowercase(a: &str, b: &str, accents: bool) -> Ordering {
@@ -214,8 +210,10 @@ mod tests {
         let german = collator("de-DE");
         assert_eq!(german.resolved_locale(), "de");
         assert_eq!(german.compare("a\u{308}", "ae"), Ordering::Equal);
+        assert_eq!(german.compare("ä\u{327}", "a\u{327}\u{308}"), Ordering::Equal);
         assert_eq!(german.compare("Günter", "Gunter"), Ordering::Less);
         let swedish = collator("sv-FI");
+        assert_eq!(swedish.compare("å\u{327}", "a\u{327}\u{30a}"), Ordering::Equal);
         assert_eq!(swedish.resolved_locale(), "sv-FI");
         for (left, right) in [("z", "å"), ("å", "ä"), ("ä", "ö")] {
             assert_eq!(swedish.compare(left, right), Ordering::Less);
