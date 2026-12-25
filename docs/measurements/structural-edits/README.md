@@ -6,8 +6,7 @@ status: stable
 
 # Structural revisions through a retained StyleCompiler
 
-Measured on 2026-12-22 at `93979e8` on macOS arm64, Rust 1.100.1, release
-mode, for [ADR 0004](../../decisions/0004-layer-edits.md).
+Measured on 2026-12-22 at `93979e8` on macOS arm64, Rust 1.100.1, release mode, for [ADR 0003](../../decisions/0003-incremental-updates.md#atomic-layer-edits).
 
 [structural_probe.rs](structural_probe.rs) reports the median of 60 runs in
 thread CPU microseconds after 10 warm-ups. The machine's load average was
