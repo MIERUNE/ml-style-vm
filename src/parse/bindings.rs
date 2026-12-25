@@ -7,6 +7,9 @@ use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
+// See docs/measurements/let-bindings.md for the cost of dense and sparse reads.
+const MIN_INDEXED_BINDINGS: usize = 64;
+
 pub(super) struct Scope<'a> {
     parent: Option<&'a Scope<'a>>,
     bindings: &'a [(&'a str, Arc<Expr>)],
@@ -49,7 +52,7 @@ impl ParseCtx<'_> {
         // Avoid an extra allocation for small scopes. In wide scopes, looking up each
         // binding once by reverse scan would compare names quadratically.
         // Borrow the Arcs so the index does not count as a runtime reference.
-        let index = (bindings.len() >= 64).then(|| {
+        let index = (bindings.len() >= MIN_INDEXED_BINDINGS).then(|| {
             let mut index = HashMap::with_capacity_and_hasher(bindings.len(), Default::default());
             for (name, expr) in &bindings {
                 index.insert(*name, expr); // Last definition wins, as in rfind.

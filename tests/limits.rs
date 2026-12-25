@@ -66,9 +66,18 @@ fn inner_bindings_shadow_outer_ones() {
     assert_eq!(eval(&expr, "number", json!({"x": 1})), Ok(json!(12.0)));
 }
 
+// Cross the indexing threshold without adding any work during evaluation.
+fn padded_let(mut bindings: Vec<Json>, width: usize, body: Json) -> Json {
+    for i in bindings.len() / 2..width {
+        bindings.extend([json!(format!("unused{i}")), json!(["error", "unused"])]);
+    }
+    bindings.push(body);
+    Json::Array(bindings)
+}
+
 #[test]
 fn wide_and_small_scopes_resolve_names_and_report_errors_identically() {
-    for count in [63, 64, 128] {
+    for (parent_count, count) in [(2, 63), (2, 64), (64, 63), (64, 64), (128, 128)] {
         let mut inner = vec![json!("let"), json!("x"), json!(["error", "shadowed"])];
         for i in 0..count - 2 {
             inner.extend([json!(format!("v{i}")), json!(i)]);
@@ -77,12 +86,14 @@ fn wide_and_small_scopes_resolve_names_and_report_errors_identically() {
         inner.extend([json!("x"), json!(["+", ["var", "x"], 1])]);
         let body = inner.len();
         inner.push(json!(["+", ["var", "x"], ["var", "x"], ["var", "outer"], ["var", "v1"]]));
-        let mut expr = json!(["let", "x", ["number", ["get", "x"]], "outer", 3, inner]);
+        let outer = vec![json!("let"), json!("x"), json!(["number", ["get", "x"]]), json!("outer"), json!(3)];
+        let parent_body = 1 + 2 * parent_count;
+        let mut expr = padded_let(outer, parent_count, Json::Array(inner));
         assert_eq!(eval(&expr, "number", json!({"x": 5})), Ok(json!(16.0)));
 
-        expr[5][body][4] = json!(["var", "missing"]);
+        expr[parent_body][body][4] = json!(["var", "missing"]);
         let errors = compile_expression(&expr, &json!({"type":"number"}), None).unwrap_err();
-        assert_eq!(errors[0].path, format!("[5][{body}][4][1]"));
+        assert_eq!(errors[0].path, format!("[{parent_body}][{body}][4][1]"));
         assert!(errors[0].message.contains("Unknown variable \"missing\""));
     }
 }
@@ -164,16 +175,19 @@ fn bound_values_held_at_once_are_limited() {
     }
     let lengths: Vec<Json> =
         names.iter().map(|n| json!(["+", ["length", ["var", n]], ["length", ["var", n]]])).collect();
-    expr.push(json!(["+"].into_iter().map(Json::from).chain(lengths).collect::<Vec<_>>()));
-    let compiled = compile_expression(&Json::Array(expr), &json!({"type": "number"}), None).unwrap();
+    let body = Json::Array([json!("+")].into_iter().chain(lengths).collect());
     let input = feature(json!({"s": text}));
     let ctx = EvalContext::default().with_feature(&input);
-    let error = compiled.try_evaluate(&ctx).unwrap_err();
     // The first array past the budget fails. The path leads to its first reference.
     let limit = format!("{} MiB", MAX_BOUND_BYTES >> 20);
     let expected_name = format!("evaluating \"a{failing}\"");
-    assert!(error.message.contains(&limit) && error.message.contains(&expected_name), "{}", error.message);
-    assert_eq!(error.path, format!("[{}][{}][1][1]", 1 + 2 * count, failing + 1));
+    for width in [count, 64] {
+        let padded = padded_let(expr.clone(), width, body.clone());
+        let compiled = compile_expression(&padded, &json!({"type": "number"}), None).unwrap();
+        let error = compiled.try_evaluate(&ctx).unwrap_err();
+        assert!(error.message.contains(&limit) && error.message.contains(&expected_name), "{}", error.message);
+        assert_eq!(error.path, format!("[{}][{}][1][1]", 1 + 2 * width, failing + 1));
+    }
 }
 
 #[test]
@@ -216,11 +230,14 @@ fn bindings_read_once_are_not_held() {
         expr.push(json!(["split", ["get", "s"], ""]));
     }
     let lengths = names.iter().map(|n| json!(["length", ["var", n]]));
-    expr.push(json!(["+"].into_iter().map(Json::from).chain(lengths).collect::<Vec<_>>()));
-    let compiled = compile_expression(&Json::Array(expr), &json!({"type": "number"}), None).unwrap();
+    let body = Json::Array([json!("+")].into_iter().chain(lengths).collect());
     let input = feature(json!({"s": "x".repeat(MAX_SPLIT_PARTS)}));
     let ctx = EvalContext::default().with_feature(&input);
-    assert_eq!(compiled.try_evaluate(&ctx).unwrap().as_f64(), Some(8.0 * MAX_SPLIT_PARTS as f64));
+    for width in [names.len(), 64] {
+        let padded = padded_let(expr.clone(), width, body.clone());
+        let compiled = compile_expression(&padded, &json!({"type": "number"}), None).unwrap();
+        assert_eq!(compiled.try_evaluate(&ctx).unwrap().as_f64(), Some(8.0 * MAX_SPLIT_PARTS as f64));
+    }
 }
 
 #[test]

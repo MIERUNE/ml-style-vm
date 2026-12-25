@@ -49,6 +49,42 @@ fn measure(name: &str, style: &Value) {
     }
 }
 
+fn measure_let(count: usize) {
+    let mut bindings = vec![json!("let")];
+    let mut sum = vec![json!("+")];
+    for i in 0..count {
+        let name = format!("v{i}");
+        bindings.extend([json!(name), json!(["+", ["number", ["get", "x"], 0], i])]);
+        sum.push(json!(["var", name]));
+    }
+    let spec = json!({"type": "number"});
+    for (case, body) in [("all", Value::Array(sum)), ("first", json!(["var", "v0"]))] {
+        let mut input = bindings.clone();
+        input.push(body);
+        let input = Value::Array(input);
+        let compile = || ml_style_vm::compile_expression(black_box(&input), &spec, None).unwrap();
+        black_box(compile());
+        // Average several short compilations per sample. Exclude expression destruction.
+        let calls = (128 / count).max(1);
+        let mut times = [0.0; 11];
+        for time in &mut times {
+            for _ in 0..calls {
+                let start = Instant::now();
+                let expr = black_box(compile());
+                *time += start.elapsed().as_secs_f64() * 1e9;
+                drop(expr);
+            }
+            *time /= calls as f64;
+        }
+        times.sort_unstable_by(f64::total_cmp);
+        if ci::SAMPLING {
+            ci::record(&format!("let/{count}/{case}"), times[5]);
+        } else {
+            println!("let ({count} bindings, {case}) {:.0} ns/compile", times[5]);
+        }
+    }
+}
+
 pub fn run(paths: impl Iterator<Item = String>) -> Result<(), Box<dyn std::error::Error>> {
     for path in paths {
         measure(&path, &serde_json::from_slice(&std::fs::read(&path)?)?);
@@ -69,6 +105,9 @@ pub fn run(paths: impl Iterator<Item = String>) -> Result<(), Box<dyn std::error
             layer["filter"][2] = json!(i % 16);
         }
         measure("16 shared filters", &style);
+    }
+    for count in [4, 64, 256, 1024] {
+        measure_let(count);
     }
     Ok(())
 }
