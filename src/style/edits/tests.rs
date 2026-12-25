@@ -2,6 +2,9 @@ use super::*;
 use crate::EvalContext;
 use serde_json::json;
 
+#[cfg(not(target_arch = "wasm32"))]
+mod sequences;
+
 fn sample() -> J {
     json!({"version":8,"state":{"show":{"default":"none"}},"layers":[
         {"id":"background","type":"background"},
@@ -34,6 +37,15 @@ fn compare(editor: &LayerEditor, doc: &J) {
                     pa.evaluate(&ctx).to_json(),
                     pb.evaluate(&ctx).to_json(),
                     "paint {name} of {} at z{zoom}",
+                    a.id()
+                );
+            }
+            for (name, la) in a.layout_properties().named_values() {
+                let lb = b.layout_properties().get(name).unwrap();
+                assert_eq!(
+                    la.evaluate(&ctx).to_json(),
+                    lb.evaluate(&ctx).to_json(),
+                    "layout {name} of {} at z{zoom}",
                     a.id()
                 );
             }

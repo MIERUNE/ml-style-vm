@@ -192,6 +192,14 @@ All three internal features and their APIs are outside the crate’s SemVer guar
 
 ### Property tests
 
+The [layer editor tests](../src/style/edits/tests/sequences.rs) compare each generated batch (layer moves, additions, removals, source and state edits, paint, layout, filter and zoom edits, plus rollback after rejected batches) with a fresh compile. Run the synthetic case with `PROPTEST_CASES=2048 cargo test --locked --lib batches_match_fresh_compilation`. To run the optional replay, set `ML_STYLE_FIXTURES` to a directory containing the public Liberty and Americana snapshots listed in [the benchmark checksums](../benches/styles.sha256). From the VM root, run
+
+```sh
+export ML_STYLE_FIXTURES=/path/to/styles
+grep -E '  (liberty|americana)\.json$' benches/styles.sha256 | (cd "$ML_STYLE_FIXTURES" && shasum -a 256 -c -)
+cargo test --locked --lib batches_on_public_styles -- --ignored
+```
+
 Native tests use `proptest` to compare the tree evaluator, intermediate representation and VM on generated numeric and boolean expressions with both object and tag-backed properties. A separate check requires the compiled evaluators to return the expected arithmetic result for each feature in a shared tag table and verifies that the VM produced bytecode. Parser tests check for panics on generated JSON and verify the exact error path after duplicating a stop in a valid nested curve.
 
 Generated color curves check both prepared and lazy palettes against the tree evaluator while revisiting selector arms and zooms. Nested legacy and expression filters check that property and zoom constraints never prune a successful tree evaluation, for both object and tag-backed inputs. The revision tests also exercise the public `Style::to_archive` and `Style::from_archive` round trip with the `archive` feature.

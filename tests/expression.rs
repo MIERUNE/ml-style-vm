@@ -99,13 +99,13 @@ fn worst_case_depth_expressions_compile_evaluate_and_drop() {
     std::thread::Builder::new()
         .stack_size(if cfg!(debug_assertions) { 8 << 20 } else { 1 << 20 })
         .spawn(|| {
-            assert_eq!(check_stack_headroom(), 5);
+            assert_eq!(check_stack_headroom(), 6);
         })
         .unwrap()
         .join()
         .unwrap();
     #[cfg(target_arch = "wasm32")]
-    assert_eq!(check_stack_headroom(), 5);
+    assert_eq!(check_stack_headroom(), 6);
 }
 
 fn check_stack_headroom() -> usize {
@@ -171,6 +171,30 @@ fn check_stack_headroom() -> usize {
         drop(input);
         checked += 1;
     }
+
+    // Exercise full JSON text parsing, style compilation, evaluation and drop at the 127-container limit.
+    let style_with_expr = |levels: usize| {
+        let mut expr = String::new();
+        for _ in 0..levels {
+            expr.push_str(r#"["+",1,"#);
+        }
+        expr.push_str(r#"["number",["get","x"],0]"#);
+        for _ in 0..levels {
+            expr.push(']');
+        }
+        format!(
+            r#"{{"version":8,"sources":{{"s":{{"type":"geojson","data":{{"type":"FeatureCollection","features":[]}}}}}},"layers":[{{"id":"a","type":"line","source":"s","paint":{{"line-width":{expr}}}}}]}}"#
+        )
+    };
+    // Enclosing root(1) -> layers(2) -> layer(3) -> paint(4) plus 121 `+` arrays and 2-level `["number",["get","x"],0]` = 127 containers.
+    let style_127 = style_with_expr(121);
+    let doc = ex::style::Style::parse_str(&style_127).expect("depth-127 style text should parse on 1 MiB stack");
+    let width = doc.layers()[0].paint("line-width").evaluate(&ctx);
+    assert_eq!(width.as_f64(), Some(122.0));
+    drop(width);
+    drop(doc);
+    assert!(ex::style::Style::parse_str(&style_with_expr(122)).is_err());
+    checked += 1;
     checked
 }
 

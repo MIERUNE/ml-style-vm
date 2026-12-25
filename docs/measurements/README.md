@@ -29,6 +29,7 @@ numbers across runs. The [open issues](../issues/README.md) track follow-up work
 | [Fuzz seeds and typed mutations](fuzz-seeds.md) | Coverage, successful compilation and [generated style revisions](fuzz-seeds.md#generated-style-revisions) |
 | [Seeded mutations](mutation-check.md) | Which test layer detects 12 single-line bugs, and the fuzz runs needed for the rest |
 | [Archive and value limits](archive-dag-dos.md) | Expansion of shared subtrees and the cost of comparing deeply nested values |
+| [Compilation scaling](compile-scaling.md) | Doubling-size scaling across compiler, planner and optimizer passes, plus 1 MiB Wasm stack checks |
 
 ## Tiles and renderer integration
 
