@@ -14,6 +14,21 @@ behavior you want to verify.
 | Update a guide or design record | [Documentation checks](#documentation-checks) and [architecture decisions](#architecture-decisions) |
 | Prepare a release | [Public API compatibility](#public-api-compatibility) and [releasing](releasing.md) |
 
+## Local checks
+
+Run [the check script](../scripts/check.sh) from the VM checkout. Use Node 26, Python 3 and the Rust toolchain in CI. For a full run, install PyYAML and set up Rust once with `rustup toolchain install 1.100 --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown,thumbv7em-none-eabihf`. Set `RUSTUP_TOOLCHAIN=1.100` in the shell so local checks use those targets.
+
+| Command | Coverage |
+| --- | --- |
+| `./scripts/check.sh quick` | Workspace formatting, local documentation links, benchmark and automation tests in Node, default library tests |
+| `./scripts/check.sh full` | Formatting, CLI, Clippy including VM collection rules and Wasm, rustdoc, documentation and OKF, Node checks, default and all-feature tests, embedded builds and tests without default features |
+| `./scripts/check.sh kani` | Library proofs with archive support after installing Kani 0.69.0 and running `cargo kani setup` |
+| `./scripts/check.sh downstream ../ml2drender` | Test the renderer core against the local VM, including uncommitted source changes |
+
+The full run fetches the pinned OKF validator. CI also runs platform-specific jobs such as Linux libFuzzer smoke tests, packaging and the feature matrix. To repeat an individual step use `docs`, `bench`, `lint`, `rustdoc`, `no-std` or `test` with an optional quoted feature list, for example `./scripts/check.sh test "internal-testing archive"`.
+
+For downstream checks, use a trusted ml2drender checkout with its fixtures. The [runner](../scripts/check-downstream.py) copies only the root manifest and lockfile into a temporary workspace and links the live crates and fixtures. It checks that Cargo selected the local VM before running the core library tests with the temporary lockfile frozen. Build artifacts persist under the VM's `target/downstream` by default. Set `CARGO_TARGET_DIR` to choose a different cache.
+
 ## Documentation checks
 
 Run `cargo test --locked --doc --all-features` to check the Rust examples
@@ -174,6 +189,14 @@ Collect counts separately from timings.
 All three internal features and their APIs are outside the crate’s SemVer guarantees. Style diagnostics (`Diagnostic`, `Compilation::diagnostics` and `CompiledLayers::compile`) are available without them.
 
 ### Property tests
+
+The [layer editor tests](../src/style/edits/tests/sequences.rs) compare each generated batch with a fresh compile and check rollback after a rejected edit. Run the synthetic case with `PROPTEST_CASES=2048 cargo test --locked --lib batches_match_fresh_compilation`. To run the optional replay, set `ML_STYLE_FIXTURES` to a directory containing the public Liberty and Americana snapshots listed in [the benchmark checksums](../benches/styles.sha256). From the VM root, run
+
+```sh
+export ML_STYLE_FIXTURES=/path/to/styles
+grep -E '  (liberty|americana)\.json$' benches/styles.sha256 | (cd "$ML_STYLE_FIXTURES" && shasum -a 256 -c -)
+cargo test --locked --lib batches_on_public_styles -- --ignored
+```
 
 Native tests use `proptest` to compare the tree evaluator, intermediate representation and VM on generated numeric and boolean expressions with both object and tag-backed properties. A separate check requires the compiled evaluators to return the expected arithmetic result for each feature in a shared tag table and verifies that the VM produced bytecode. Parser tests check for panics on generated JSON and verify the exact error path after duplicating a stop in a valid nested curve.
 

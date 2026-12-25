@@ -40,12 +40,7 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target thumbv7em-none-eabihf
-      # Build separately from tests so dev-dependencies cannot enable std.
-      - run: cargo build --locked --lib --no-default-features --target thumbv7em-none-eabihf
-      - run: cargo build --locked --lib --no-default-features --features archive --target thumbv7em-none-eabihf
-      - run: cargo build --locked --lib --no-default-features --features intl,archive --target thumbv7em-none-eabihf
-      - run: cargo test --locked --no-default-features
-      - run: cargo test --locked --no-default-features --features intl-number,archive --test fixed_number
+      - run: ./scripts/check.sh no-std
 
   coverage:
     runs-on: ubuntu-24.04
@@ -142,7 +137,7 @@ jobs:
       - name: Verify VM and filter invariants
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ] && git rev-parse --verify HEAD^1 >/dev/null 2>&1; then
-            if git diff --quiet HEAD^1 HEAD -- src/archive src/constraints src/compiler src/expr src/value Cargo.toml Cargo.lock .github/workflows/ci.yml; then
+            if git diff --quiet HEAD^1 HEAD -- src/archive src/constraints src/compiler src/expr src/value Cargo.toml Cargo.lock scripts/check.sh .github/workflows/ci.yml; then
               echo "No changes to verified paths or their dependencies."
               exit 0
             fi
@@ -150,7 +145,7 @@ jobs:
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
           cargo install --locked kani-verifier --version 0.69.0
           cargo kani setup
-          cargo kani --lib --features archive -j 2 --output-format terse
+          ./scripts/check.sh kani
 
   # Formatting, lints, docs and checked-in generated code. Ubuntu only: none of them depend on the host.
   check:
@@ -164,15 +159,13 @@ jobs:
         with:
           node-version: 26
           package-manager-cache: false
-      - name: Check documentation links and indexes
-        run: node --test scripts/docs.test.mjs
-      - name: Check OKF conformance
+      - name: Check documentation and OKF conformance
         run: |
           if ! python3 -c 'import yaml' 2>/dev/null; then
             sudo apt-get update
             sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y --no-install-recommends python3-yaml
           fi
-          python3 scripts/check-okf.py
+          ./scripts/check.sh docs
       - name: Install the pinned toolchain
         run: rustup toolchain install "${{ env.RUSTUP_TOOLCHAIN }}" --profile minimal --component clippy,rustfmt --target wasm32-unknown-unknown
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -182,24 +175,8 @@ jobs:
             ~/.cargo/registry/cache
             target
           key: check-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}
-      - run: cargo fmt --check
-      - name: Check the style CLI
-        run: |
-          cargo fmt --manifest-path cli/Cargo.toml --check
-          cargo clippy --manifest-path cli/Cargo.toml --locked --all-targets -- -D warnings
-          cargo test --manifest-path cli/Cargo.toml --locked
-      - name: Clippy without optional features
-        run: cargo clippy --locked --all-targets -- -D warnings
-      - name: Clippy with every feature
-        run: cargo clippy --locked --all-targets --all-features -- -D warnings -D unnameable_types -D private_interfaces -D private_bounds
-      - name: Check VM collection types
-        env:
-          CLIPPY_CONF_DIR: ${{ github.workspace }}/scripts/vm-lints
-        run: |
-          cargo clippy --locked --lib --all-features -- -D warnings -D clippy::disallowed_types
-          cargo clippy --locked --lib --no-default-features -- -D warnings -D clippy::disallowed_types
-      - name: Clippy for wasm32
-        run: cargo clippy --locked --lib --all-features --target wasm32-unknown-unknown -- -D warnings
+      - name: Formatting, CLI tests and Clippy
+        run: ./scripts/check.sh lint
       - name: Run expression fixtures on wasm32-unknown-unknown
         run: node scripts/test-wasm.ts
       - name: Verify the publishable crate
@@ -207,9 +184,7 @@ jobs:
       - name: Test the packaged crate with serde_json arbitrary_precision
         run: node scripts/test-package.ts
       - name: Rustdoc
-        run: cargo doc --locked --no-deps --all-features
-        env:
-          RUSTDOCFLAGS: -D warnings -D missing-docs
+        run: ./scripts/check.sh rustdoc
       # tests/expressions.json needs an upstream checkout; the generated tables only need reference/v8.json.
       - name: Check layer coverage, root properties and generated tables against reference/v8.json
         run: |
@@ -326,7 +301,7 @@ jobs:
           if [[ -n "$MATRIX_ORACLE" ]]; then
             export ML_STYLE_SPEC="$HOME/.cache/ml-style-vm/style-spec-oracle/node_modules/@maplibre/maplibre-gl-style-spec"
           fi
-          cargo test --locked ${MATRIX_FEATURES:+--features "$MATRIX_FEATURES"}
+          ./scripts/check.sh test "$MATRIX_FEATURES"
         env:
           MATRIX_FEATURES: ${{ matrix.features }}
           MATRIX_PROPTEST_CASES: ${{ matrix.proptest_cases }}
