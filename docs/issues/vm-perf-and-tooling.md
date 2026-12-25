@@ -65,6 +65,7 @@ frequently sees the same inputs. For Liberty, investigate transportation.
 | Change | Evidence |
 | --- | --- |
 | Skip redundant label normalization through lazy bindings and constant matches | [Multilingual labels](../measurements/let-split-text-field.md#shared-splits-in-multilingual-labels) reduced Americana property time by 8.6% with no consistent frame time improvement. |
+| Count property scans, tree evaluations and row cache rejections | [Scan reuse](../measurements/renderer.md#reusing-property-scans-across-tiles) attributes most of the Liberty and Positron property gap to per-tile scans. No further property work is planned. |
 | Report initial and zoom-specific backends and the first recorded reason for tree evaluation | [VM diagnostics](../measurements/vm-profile/README.md) |
 | Compile migrated `typeof` membership tests and share multi-label `match` arms | [Fallback census](../measurements/vm-fallback-census.md) identified the cases. Compiled Bright filters rose from 52 to 92 of 92 and compiled Americana paint sites from 651 to 715. |
 | Allow a larger budget before factoring shared tests | [Batch budget](../measurements/filter-batch-factor-budget.md) records the reduction from 1,398 to 594 VM calls on Americana transportation. |
