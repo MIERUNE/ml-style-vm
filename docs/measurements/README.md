@@ -104,6 +104,7 @@ Start with the [offline checks](worker-tiles.md#offline-checks). For a live comp
 | [VM diagnostics and filter experiments](vm-profile/README.md) | Fallback causes, executed instructions, cache hits and the effect of two-key scans on rendering time |
 | [Value layout](value-size.md) | Native and Wasm value sizes and renderer heap use |
 | [Label expressions](let-split-text-field.md) | Evaluation of `let`, `split`, `join` and `at` in labels |
+| [Compiling wide let expressions](let-bindings.md) | Name lookup costs for dense and sparse variable references |
 | [Dynamic image names](dynamic-image-names.md) | Evaluation time for names built from feature properties and the change in compressed Wasm size |
 | [Multi-section labels](multi-section-labels/README.md) | Four text sections with fixed scales, binding fallbacks, compressed Wasm size and [`match` compilation by key order](multi-section-labels/README.md#match-compilation) |
 | [Scalar color evaluation](direct-color.md) | Cost of returning colors directly |

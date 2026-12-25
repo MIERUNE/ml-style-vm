@@ -39,6 +39,10 @@ allocations across the comparison. Scratch space grows with nesting depth
 and the number of distinct pairs. Cache comparisons still use reference
 identity for containers of values. See the [regression checks](../measurements/archive-dag-dos.md#structural-comparison-of-runtime-values).
 
+## Variable lookup during parsing
+
+The parser indexes names in scopes with at least 64 bindings. This removes the repeated reverse scans measured in [wide let expressions](../measurements/let-bindings.md). Evaluation budgets and the other compilation passes below remain open.
+
 ## Open work
 
 - **Evaluation budgets.** Consider optional limits on evaluation steps,

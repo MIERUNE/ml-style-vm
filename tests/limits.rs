@@ -67,6 +67,27 @@ fn inner_bindings_shadow_outer_ones() {
 }
 
 #[test]
+fn wide_and_small_scopes_resolve_names_and_report_errors_identically() {
+    for count in [63, 64, 128] {
+        let mut inner = vec![json!("let"), json!("x"), json!(["error", "shadowed"])];
+        for i in 0..count - 2 {
+            inner.extend([json!(format!("v{i}")), json!(i)]);
+        }
+        // Initializers see the parent. Only the body sees the last local x.
+        inner.extend([json!("x"), json!(["+", ["var", "x"], 1])]);
+        let body = inner.len();
+        inner.push(json!(["+", ["var", "x"], ["var", "x"], ["var", "outer"], ["var", "v1"]]));
+        let mut expr = json!(["let", "x", ["number", ["get", "x"]], "outer", 3, inner]);
+        assert_eq!(eval(&expr, "number", json!({"x": 5})), Ok(json!(16.0)));
+
+        expr[5][body][4] = json!(["var", "missing"]);
+        let errors = compile_expression(&expr, &json!({"type":"number"}), None).unwrap_err();
+        assert_eq!(errors[0].path, format!("[5][{body}][4][1]"));
+        assert!(errors[0].message.contains("Unknown variable \"missing\""));
+    }
+}
+
+#[test]
 fn strings_built_from_strings_have_a_maximum_length() {
     with_large_stack(|| {
         // Each level doubles the string.
