@@ -475,6 +475,7 @@ impl Interval {
 
         let mut common: Vec<_> = bounds.iter().map(|c| !c.is_impossible()).collect();
         if let Some((key, mut groups)) = dispatch(&bounds, filters) {
+            let mut moved = Vec::new();
             for g in groups.values_mut() {
                 for &i in &g.indices {
                     common[i] = false;
@@ -484,7 +485,9 @@ impl Interval {
                 if g.indices.len() >= 16
                     && let Some((sub_key, mut sub_groups)) = dispatch_subset(&g.indices, &bounds, filters, Some(&key))
                 {
-                    let mut moved = vec![false; filters.len()];
+                    if moved.is_empty() {
+                        moved.resize(filters.len(), false);
+                    }
                     for sg in sub_groups.values_mut() {
                         for &i in &sg.indices {
                             moved[i] = true;
@@ -495,6 +498,11 @@ impl Interval {
                         });
                     }
                     g.indices.retain(|&i| !moved[i]);
+                    for sg in sub_groups.values() {
+                        for &i in &sg.indices {
+                            moved[i] = false;
+                        }
+                    }
                     g.sub =
                         Some(Box::new((sub_key, sub_groups.into_iter().map(|(k, sg)| (k, Arc::new(sg))).collect())));
                 }

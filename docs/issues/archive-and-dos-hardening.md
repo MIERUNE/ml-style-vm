@@ -39,32 +39,16 @@ allocations across the comparison. Scratch space grows with nesting depth
 and the number of distinct pairs. Cache comparisons still use reference
 identity for containers of values. See the [regression checks](../measurements/archive-dag-dos.md#structural-comparison-of-runtime-values).
 
-## Variable lookup during parsing
+## Variable lookup and compilation scaling
 
-The parser indexes names in scopes with at least 64 bindings. This removes the repeated reverse scans measured in [wide let expressions](../measurements/let-bindings.md). Evaluation budgets and the other compilation passes below remain open.
+The parser indexes names in scopes with at least 64 bindings, removing the quadratic reverse scans measured in [wide let expressions](../measurements/let-bindings.md). A follow-up [scaling audit](../measurements/compile-scaling.md) across `match`, `step`, `interpolate`/CSE, `case`, `in`, `Ranges::build`, `Style::parse`, `validate`/`lint`, `style::optimize`, `style::migrate`, `LayerEditor`, `PropertyPlan` and `let`-DAG constraint analysis found linear scaling across all checked passes once second-level `FilterPlan` dispatch reused its scratch mask across groups. Worst-case depth-127 `Style::parse_str` compilation, evaluation and drop now also run in CI on 1 MiB native and Wasm stacks.
 
 ## Open work
 
-- **Evaluation budgets.** Consider optional limits on evaluation steps,
-  membership list lengths and the number of vertices in `within` and
-  `distance` inputs. Check their impact on real styles and geometry.
-- **Panic checks.** Review indexing, slicing and unchecked assumptions in
-  parsers, geometry, color conversion, locale handling and archive decoding.
-  Use longer fuzz runs to check paths missed by the smoke tests.
-- **Compile-time resource budgets**: Guard compilation passes (CSE, `match` /
-  `step` table construction, `Ranges::build`, `FilterBatch` grouping, and
-  `style::optimize`) against quadratic or exponential blowup on adversarial
-  styles, with explicit limits tested alongside `tests/limits.rs`.
-- **Adversarial hash-collision strategy**: `src/hash.rs` uses
-  `foldhash::fast::FixedState` for reproducible iteration (`docs/usage.md`
-  notes this does not resist crafted collision inputs). Evaluate an opt-in
-  hardened hasher feature (or fallback cap) for server/multi-tenant
-  environments that compile untrusted styles while keeping deterministic seeds
-  for default builds.
-- **Miri and sanitizer checks in CI**: Although the crate itself uses
-  `#![forbid(unsafe_code)]`, run `src/sync.rs` (especially `no_std` `spin`
-  locks), `src/archive/`, and `hashbrown`/`foldhash` integrations under Miri /
-  ASan / UBSan on a scheduled or PR CI job.
+- **Evaluation budgets.** Consider optional limits on evaluation steps, membership list lengths and the number of vertices in `within` and `distance` inputs. Check their impact on real styles and geometry.
+- **Panic checks.** Review indexing, slicing and unchecked assumptions in parsers, geometry, color conversion, locale handling and archive decoding. Use longer fuzz runs to check paths missed by the smoke tests.
+- **Adversarial hash-collision strategy**: `src/hash.rs` uses `foldhash::fast::FixedState` for reproducible iteration (`docs/usage.md` notes this does not resist crafted collision inputs). Evaluate an opt-in hardened hasher feature (or fallback cap) for server/multi-tenant environments that compile untrusted styles while keeping deterministic seeds for default builds.
+- **Miri and sanitizer checks in CI**: Although the crate itself uses `#![forbid(unsafe_code)]`, run `src/sync.rs` (especially `no_std` `spin` locks), `src/archive/`, and `hashbrown`/`foldhash` integrations under Miri / ASan / UBSan on a scheduled or PR CI job.
 
 ## Checks before adoption
 

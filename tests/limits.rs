@@ -802,6 +802,47 @@ fn single_image_success_queries_the_host_once() {
     }
 }
 
+#[test]
+fn second_level_filter_dispatch_reuses_moved_scratch_across_groups() {
+    use ml_style_vm::{compile_filter, plan::FilterPlan};
+    use std::sync::Arc;
+
+    // Four top-level `class` groups, each with 16 `sub`-partitioned filters plus 2 fallback filters
+    // that must remain in the parent group after second-level dispatch runs.
+    let mut filters = Vec::new();
+    for g in 0..4 {
+        let class = format!("c{g}");
+        for s in 0..16 {
+            let sub = format!("s{s}");
+            filters.push(Arc::new(
+                compile_filter(&json!(["all", ["==", ["get", "class"], class], ["==", ["get", "sub"], sub]]), None)
+                    .unwrap(),
+            ));
+        }
+        filters.push(Arc::new(
+            compile_filter(&json!(["all", ["==", ["get", "class"], class], [">", ["get", "rank"], 5]]), None).unwrap(),
+        ));
+        filters.push(Arc::new(
+            compile_filter(&json!(["all", ["==", ["get", "class"], class], ["has", "extra"]]), None).unwrap(),
+        ));
+    }
+    let plan = FilterPlan::new(&filters);
+    let mut out = vec![false; filters.len()];
+    for g in 0..4 {
+        for (sub, rank, extra) in [("s0", 1, false), ("s15", 10, true), ("other", 10, false), ("other", 0, true)] {
+            let f = feature(if extra {
+                json!({"class": format!("c{g}"), "sub": sub, "rank": rank, "extra": 1})
+            } else {
+                json!({"class": format!("c{g}"), "sub": sub, "rank": rank})
+            });
+            let ctx = EvalContext::at_zoom(14.0).with_feature(&f);
+            plan.evaluate(&ctx, &mut out).unwrap();
+            let expected: Vec<bool> = filters.iter().map(|e| e.evaluate(&ctx).is_truthy()).collect();
+            assert_eq!(out, expected, "mismatch for class=c{g} sub={sub} rank={rank} extra={extra}");
+        }
+    }
+}
+
 #[path = "support/spatial.rs"]
 mod spatial;
 use spatial::Shape;
