@@ -69,7 +69,7 @@ Start with the [offline checks](worker-tiles.md#offline-checks). For a live comp
 | Record | What it measures |
 | --- | --- |
 | [Feature state](state-update.md) | Cost of updating paint after a state change |
-| [Editable style startup](layer-edits/startup.md) | Initial parsing, retained memory and first edit |
+| [Editable style startup](layer-edits/startup.md) | Initial parsing, retained memory and the [first-edit cost of deferred work](layer-edits/startup.md#what-deferring-work-cost) |
 | [Layer edits](layer-edits/README.md) | Recompilation and layout sharing after a batch of edits |
 | [Structural edits](structural-edits/README.md) | Retained compilation and incremental moves, default updates and overlay insertion or removal |
 | [Session updates](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/measurements/structural-edits/session.md) | TypeScript backend calls, JSON bytes and retained layer references when overlays, sources and layer order change |
@@ -80,7 +80,7 @@ Start with the [offline checks](worker-tiles.md#offline-checks). For a live comp
 
 | Record | What it measures |
 | --- | --- |
-| [Dictionary-coded filter groups](columnar-filters.md) | Repeated groups, numeric ranges, allocation bounds and Wasm size |
+| [Dictionary-coded filter groups](columnar-filters.md) | Repeated groups, numeric ranges, allocation bounds, Wasm size and [changing display zoom](columnar-filters.md#changing-display-zoom) |
 | [Real-tile filter profile](filter-profile.md) | Initial binding, repeated scans, dispatch and VM work by source layer |
 | [Dictionary pruning after dispatch](filter-dictionary.md) | Candidates, whole batches and executed instructions ruled out on 12 OpenMapTiles tiles |
 | [String specialization after dispatch](filter-specialization/README.md) | First bind and repeated Matcher scans on Wasm and native across the same 12 tiles |

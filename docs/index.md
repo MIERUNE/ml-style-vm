@@ -7,11 +7,9 @@ license: BSD-3-Clause
 
 # Architecture decisions
 
-* [ADR 0001](decisions/0001-bytecode-vm.md) - Keep the bytecode VM and remove the Cranelift JIT
-* [ADR 0002](decisions/0002-reactive-state-and-control-api.md) - Preserve evaluation across declarative map updates
-* [ADR 0003](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/0003-gl-js-compatible-defaults-and-quality-options.md) - Keep GL JS-compatible rendering by default and add opt-in quality options
-* [ADR 0004](decisions/0004-structural-layer-edits.md) - Apply structural style changes from a map snapshot
-* [ADR 0006](decisions/0006-backend-independent-evaluation.md) - Keep style evaluation independent of the host and rendering backend
+* [ADR 0001](decisions/0001-host-independence.md) - Host-independent style evaluation
+* [ADR 0002](decisions/0002-bytecode-vm.md) - Bytecode-based expression evaluation
+* [ADR 0003](decisions/0003-incremental-updates.md) - Incremental updates and atomic style edits
 
 # Open design issues
 
