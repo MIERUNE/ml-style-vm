@@ -18,6 +18,20 @@ pub struct Profile {
     pub property_binds: usize,
     pub property_rows: usize,
     pub property_hits: usize,
+    /// Property scans constructed via `PropertyPlan::scan` or internal plan scans.
+    pub property_scans: usize,
+    /// Property scans whose plan reads no feature or sample inputs.
+    pub property_fixed_scans: usize,
+    /// Expressions prepared for a zoom during property scan construction.
+    pub property_zoom_prepares: usize,
+    /// Runtime evaluations executed by the tree interpreter.
+    pub tree_evals: usize,
+    /// `PropertyPlan` instances with row-cache reuse enabled.
+    pub row_cache_enabled: usize,
+    /// Reasons why `PropertyPlan::new` left row-cache reuse disabled.
+    pub row_cache_disabled: std::collections::BTreeMap<&'static str, usize>,
+    /// Output memoization modes recorded by `PropertyPlan::build`.
+    pub property_memo: std::collections::BTreeMap<&'static str, usize>,
     pub before_dispatch: usize,
     pub candidates: usize,
     pub fused: usize,
