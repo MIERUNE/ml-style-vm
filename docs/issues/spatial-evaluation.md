@@ -32,7 +32,7 @@ The [renderer measurements](https://github.com/MIERUNE/ml-style-vm/blob/833b0280
 
 The [12-pair comparison](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/spatial-host.md#recheck-after-source-option-comparisons) found median paired frame changes from −2.92% to +1.08% on four non-spatial workloads. The earlier slowdown of 1.8–2.7% across all four did not recur. The [dispatch controls](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/spatial-host.md#isolating-dispatch-and-feature-preparation) found a small cost at the evaluation entry point, but skipping host setup did not consistently improve complete frames.
 
-Keep one path in 0.2. Reconsider a separate path if measurements on a target device show a repeatable frame improvement with identical images and queries, following [ADR 0006](../decisions/0006-backend-independent-evaluation.md).
+Version 0.2 uses one path for styles with and without spatial operators. Reconsider a separate path if measurements on a target device show a repeatable frame improvement with identical images and queries, following [ADR 0001](../decisions/0001-host-independence.md).
 
 ## Should filters evaluate spatial operands last?
 

@@ -25,27 +25,13 @@ fill data. End-to-end scheduling and formatted symbols remain open.
 
 ## Layer and state edits, 2026-12-22
 
-`LayerEditor::apply_edits` accepts layout, paint, filter and zoom changes for multiple
-layers in a single revision. It reports the layers it recompiled and peers in
-their old and new layout groups (paint-only edits leave layout groups unchanged).
-The four single-edit setters use the same validation and change reporting.
-Hosts can update one override with `GlobalState::with_value` or `without_key`
-and replace the snapshot with `EvalContext::set_global_state`. Pair each feature
-with its state using `with_feature_and_state` or `set_feature_and_state`.
-The renderer still owns resource requests, bucket invalidation, transition timing
-and frame boundaries. The [ADR 0004](../decisions/0004-structural-layer-edits.md)
-prototype supports insertion, removal and reordering, and reports previous
-positions for every surviving layer. The renderer can replace existing inline GeoJSON
-[without recompiling layers](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/measurements/structural-edits/session.md#inline-geojson-prototype-2026-12-23).
-Simple state defaults and their removal now share the editor's atomic batch.
-Projection, sky and light programs can be rebound independently of the layer list. The [membership probe](../measurements/structural-edits/README.md#overlay-membership-2026-12-23) covers a new layer and inline GeoJSON source. [ml2drender #335](https://github.com/MIERUNE/ml2drender/pull/335) added remote and clustered sources to session edits. Use `LayerEdit::add_source` and `LayerEdit::remove_source` for every supported type. Existing source option changes, inherited layers and richer state declarations remain open. See the [native measurements](../measurements/layer-edits/README.md).
+`LayerEditor::apply_edits` accepts layout, paint, filter and zoom changes for multiple layers in a single revision. It reports the layers it recompiled and peers in their old and new layout groups. Paint-only edits leave layout groups unchanged. The four single-edit setters use the same validation and change reporting.
 
-The [Wasm replay check](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/measurements/reactive-map/README.md#bounded-replay)
-found that reapplying the entire edit history made cache expiry depend on
-the number of prior updates. [ml2drender #271](https://github.com/MIERUNE/ml2drender/pull/271)
-(`541cbe9`) bounds restoration to at most one batch (zero batches when edits
-restore the base declaration), preserves clearing inherited `ref` fields, and
-leaves the previous revision intact on rejected edits. No VM change was needed.
+Hosts can update one override with `GlobalState::with_value` or `without_key` and replace the snapshot with `EvalContext::set_global_state`. Pair each feature with its state using `with_feature_and_state` or `set_feature_and_state`.
+
+[ADR 0003](../decisions/0003-incremental-updates.md#atomic-layer-edits) covers insertion, removal, reordering and the predecessor mapping for surviving layers. Simple state defaults and their removal share the editor's atomic batch. Projection, sky and light programs can be rebound independently of the layer list. Use `LayerEdit::add_source` and `LayerEdit::remove_source` for supported source types. Changes to existing source options, inherited layers and richer state declarations can require full compilation. See the [membership probe](../measurements/structural-edits/README.md#overlay-membership-2026-12-23) and [native measurements](../measurements/layer-edits/README.md).
+
+The host owns resource requests, bucket invalidation, transition timing and frame boundaries. See ml2drender's [session design](https://github.com/MIERUNE/ml2drender/blob/main/docs/issues/session-reconciliation.md) and [replay measurements](https://github.com/MIERUNE/ml2drender/blob/main/docs/measurements/reactive-map/README.md#bounded-replay).
 
 ## Differential checks, 2026-12-22
 

@@ -65,11 +65,7 @@ and exhausted visit budgets. The following questions remain open.
   with a bounded model checker or SMT solver. Include signed zero, NaN,
   tag mismatches and fallback, and check common subexpression elimination,
   range splitting and membership tests.
-- **Stateful testing.** [Generated revisions](../measurements/fuzz-seeds.md#generated-style-revisions)
-  already exercise line layers and references through a retained compiler.
-  Combine edits, zoom sweeps, state overrides, dictionary changes, image
-  and script callbacks and archive round trips. Compare each step with
-  fresh evaluation, including the [last valid revision after rejection](../decisions/0002-reactive-state-and-control-api.md).
+- **Stateful testing.** [Generated revisions](../measurements/fuzz-seeds.md#generated-style-revisions) already exercise line layers and references through a retained compiler. Combine edits, zoom sweeps, state overrides, dictionary changes, image and script callbacks and archive round trips. Compare each step with fresh evaluation, including the [last valid revision after rejection](../decisions/0003-incremental-updates.md#verification).
 - **Specification checks.** Extend the [Style Spec refresh](../development.md#updating-the-style-spec)
   to check operator signatures, valid expression contexts and legacy
   function eligibility against [v8](../../reference/v8.json) and the

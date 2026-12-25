@@ -12,7 +12,7 @@ tracks the remaining work between evaluating a tile and displaying a frame.
 
 ## Renderer API priorities
 
-The [GL JS call-site audit](gl-js-api.md) checks the VM API against a second host, as described in [ADR 0006](../decisions/0006-backend-independent-evaluation.md). Bucket construction, vertex packing and drawing remain renderer responsibilities.
+The [GL JS call-site audit](gl-js-api.md) checks the VM API against a hypothetical second host, as described in [ADR 0001](../decisions/0001-host-independence.md). Bucket construction, vertex packing and drawing remain renderer responsibilities.
 
 | Priority | Current status | Remaining check |
 | --- | --- | --- |

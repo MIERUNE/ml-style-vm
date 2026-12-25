@@ -24,10 +24,7 @@ runs that. Here is the width rule from the example in both forms.
 
 ![The width rule as a tree of nine boxes, and as a list of five instructions.](images/how-it-works/tree-vs-bytecode.svg)
 
-A tile can hold thousands of features, and each rule may run for every one of
-them. The bytecode steps sit side by side in memory, and names such as `class`
-have already been replaced by numbered positions. [ADR 0001](decisions/0001-bytecode-vm.md)
-explains why the project stops at bytecode and doesn't generate machine code.
+A tile can hold thousands of features, and each rule may run for every one of them. The bytecode steps sit side by side in memory, and names such as `class` have already been replaced by numbered positions. [ADR 0002](decisions/0002-bytecode-vm.md) explains why the project stops at bytecode and doesn't generate machine code.
 
 ### Watch it run
 

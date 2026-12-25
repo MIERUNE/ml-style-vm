@@ -1,22 +1,22 @@
 ---
 type: ADR
-title: Keep style evaluation independent of the host and rendering backend
+title: "ADR 0001. Host-independent style evaluation"
 status: stable
 ---
 
-# ADR 0006. Keep style evaluation independent of the host and rendering backend
+# ADR 0001. Host-independent style evaluation
 
 Accepted on 2026-12-24
 
 ## Decision
 
-The public API exposes MapLibre Style semantics, dependencies, diagnostics and evaluation results. It contains no backend formats, spatial I/O or rendering policy. ml2drender is the primary integration and performance test, but its needs alone do not define the API.
+A host is an application or library that embeds ml-style-vm, such as a renderer, a query engine or a GIS editor. The VM exposes MapLibre Style semantics, dependencies, diagnostics and evaluation results. The host chooses storage formats, handles spatial I/O and sets rendering policy. We use ml2drender as the primary integration and performance test and check API decisions against other potential hosts.
 
 A caller should be able to consume results in its own order and storage where the style semantics allow it. Look for unnecessary copies, conversions and repeat scans at that boundary before adding an API.
 
 ## GL JS as a design check
 
-Replacing the style evaluator in MapLibre GL JS with ml-style-vm is a thought experiment. We do not intend to ship or maintain a backend for GL JS. The exercise asks where the VM API assumes too much about ml2drender. For example, would a worker have to copy feature data twice or repeat a scan to evaluate paint at two zoom endpoints?
+Replacing the style evaluator in MapLibre GL JS with ml-style-vm is a thought experiment. We do not intend to ship or maintain a GL JS integration. The exercise asks where the VM API assumes too much about ml2drender. For example, would a worker have to copy feature data twice or repeat a scan to evaluate paint at two zoom endpoints?
 
 Use [GL JS call sites](../issues/gl-js-api.md) to find these assumptions and GL JS results to check compatibility. A gap in this hypothetical integration alone does not justify a public API change. Identify a concrete cost or limitation for a use case in the table below.
 
@@ -50,14 +50,14 @@ Keep [streaming and retained results](../usage.md#choose-a-plan) available for c
 
 ### Keep editing and resource lifetimes separate
 
-The VM compiles and validates declarations and reports dependencies. Hosts own source data, spatial indexes, caches, editing history and scheduling. Follow [ADR 0002](0002-reactive-state-and-control-api.md) and [ADR 0004](0004-structural-layer-edits.md) when comparing an incremental edit with a fresh compile. A host can use the same dependency information to refresh a map or update an inspector.
+The VM compiles and validates declarations and reports dependencies. Hosts own source data, spatial indexes, caches, editing history and scheduling. Follow [ADR 0003](0003-incremental-updates.md) when comparing an incremental edit with a fresh compile. A host can use the same dependency information to refresh a map or update an inspector.
 
 ## Review criteria for a public API
 
 Apply these criteria to new APIs and to existing ones when they come up for review.
 
 1. Identify the caller, either a supported host or a candidate with a working example, and the specific conversion, allocation, second scan or repeated analysis that the existing plans require.
-2. Explain which facts the VM knows that the caller cannot obtain cheaply. Keep backend formats, spatial I/O and rendering policy in the host.
+2. Explain which facts the VM knows that the caller cannot obtain cheaply. Leave storage formats, spatial I/O and rendering policy to the host.
 3. Compare equivalent outputs and measure the complete operation, including the cost of preparing inputs and consuming results. Check that the addition preserves `no_std` support and does not add avoidable WebAssembly code size for callers that do not use it. For a diagnostic feature, check the result on a known example and measure the cost when disabled.
 4. Check on paper that a second use case, which may be a candidate, can keep its natural access pattern. It does not need an implementation. A faster bulk path should leave a streaming caller free to consume one row at a time.
 
@@ -65,9 +65,9 @@ For example, [paired paint output](https://github.com/MIERUNE/ml-style-vm/blob/8
 
 ## Consequences
 
-- GPU buffer layouts, shader conventions, tile I/O, spatial indexes, host wire formats and a production GL JS backend remain out of scope for `ml-style-vm`.
+- GPU buffer layouts, shader conventions, tile I/O, spatial indexes, host wire formats and a production GL JS integration remain out of scope for `ml-style-vm`.
 - New public APIs are added only when a supported host or a working example of a candidate demonstrates a measurable boundary cost or missing semantic fact under the criteria above.
-- Future backends (GPU, SVG, tileset query engines and GIS editors) can reuse the same compiled expressions, dependency analysis and incremental edit contracts without breaking streaming CPU callers or inflating WebAssembly builds.
-- Move an existing public API that fails these criteria behind `internal-testing` or remove it. Prefer doing so before the 0.2 release, while breaking changes are already planned.
+- Future hosts (GPU renderers, SVG exporters, tileset query engines and GIS editors) can reuse the same compiled expressions, dependency analysis and incremental edit contracts without breaking streaming CPU callers or inflating WebAssembly builds.
+- If an existing public API fails these criteria, plan its removal or move it behind `internal-testing` in a release that allows breaking changes.
 - Typed paint columns stay behind `internal-testing` until a supported host or a working example of a candidate shows a gain over its complete operation.
 - Some conversions stay in host adapters even when the VM could perform them. Moving one into the VM needs a measurement.

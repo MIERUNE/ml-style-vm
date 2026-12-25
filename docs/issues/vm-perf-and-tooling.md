@@ -43,6 +43,8 @@ and keep diagnostic work out of ordinary builds.
 
 The [12-tile comparison](../measurements/columnar-filters.md) covers small multi-key groups and numeric ranges in the Matcher. Check first visits to new tiles, size-sensitive builds and high-cardinality datasets before extending this strategy to other scans. The paint grouping threshold remains independent.
 
+The [alternating-zoom experiment](../measurements/columnar-filters.md#changing-display-zoom) reduced scan time on Americana when the same layers remained visible and filter zoom stayed fixed. Frame times varied in both directions. Revisit the cache key if a host spends substantial frame time repeating those scans. Buffer reuse alone showed no consistent timing benefit.
+
 ### Two-key scan and normalized cache
 
 The [real-tile profile](../measurements/filter-profile.md) identified POI
