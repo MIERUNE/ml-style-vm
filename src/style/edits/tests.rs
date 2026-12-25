@@ -2,6 +2,9 @@ use super::*;
 use crate::EvalContext;
 use serde_json::json;
 
+#[cfg(not(target_arch = "wasm32"))]
+mod sequences;
+
 fn sample() -> J {
     json!({"version":8,"state":{"show":{"default":"none"}},"layers":[
         {"id":"background","type":"background"},

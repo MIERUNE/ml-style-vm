@@ -30,7 +30,7 @@ The VM evaluates one style document. The host composes overlays, translates scop
 | Equal declarations | Keep the compiled style without calling the VM |
 | View, state or image availability | Select consumers using [evaluation inputs](../usage.md#inspect-evaluation-inputs) and [state keys](../usage.md#select-updates-by-feature-state-key) |
 | Paint, layout, filter or zoom bounds on fixed layers | Submit one [`LayerEditor::apply_edits` batch](../usage.md#apply-a-batch-of-layer-edits) when equivalent to a fresh compile |
-| Reorder existing layers | `LayerEdit::MoveLayer` in the [ADR 0004 prototype](0004-structural-layer-edits.md) |
+| Reorder existing layers | `LayerEdit::MoveLayer` in [ADR 0004](0004-structural-layer-edits.md) |
 | Replace inline GeoJSON data with unchanged source options | The host can reuse the compiled source options. See [ADR 0004](0004-structural-layer-edits.md#source-data-and-validation) |
 | Added or removed non-ref layers and basic inline GeoJSON sources | Batch the [structural edits](0004-structural-layer-edits.md) and validate each new payload on the host |
 | Simple state defaults | Apply `LayerEdit::set_state_default` or `LayerEdit::remove_state_declaration` and refresh the root sections that read those keys |
