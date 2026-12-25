@@ -493,6 +493,16 @@ fn crc32_repaired_archive_mutations_do_not_panic() {
 #[test]
 fn text_field_label_variants_survive_archive_restore() {
     let inputs = [
+        json!([
+            "let",
+            "parts",
+            ["split", ["coalesce", ["get", "name_en"], "Unknown"], ";"],
+            [
+                "join",
+                ["split", ["match", -1, -1, ["join", ["var", "parts"], " • "], ["at", 0, ["var", "parts"]]], "§"],
+                ";"
+            ]
+        ]),
         json!(["let", "v", ["get", "name"], ["format",
             ["var", "v"], {"font-scale":1.0}, "\n", "",
             ["case", ["==", ["var", "v"], ["get", "name_en"]], "", ["coalesce", ["get", "name_en"], ""]],
@@ -529,6 +539,7 @@ fn text_field_label_variants_survive_archive_restore() {
     for data in [
         json!({}),
         json!({"name": "Main St"}),
+        json!({"name_en":"A;B§C"}),
         json!({"name": "A;B - C/D"}),
         json!({"name_en": null, "name": 42}),
         json!({"name":"A","name_en":"A"}),
