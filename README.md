@@ -120,6 +120,8 @@ The [compatibility target](docs/compatibility.md) is MapLibre Style Spec v8. The
 
 Validation covers a subset of v8. See [input and evaluation limits](docs/usage.md#compatibility-and-limits) for nesting, generated strings and locale support.
 
+For externally supplied styles, see [style input limits](docs/usage.md#limit-style-input) and the [security policy](https://github.com/MIERUNE/ml-style-vm/blob/main/SECURITY.md). Native services can opt into `randomized-hash` to use the standard library's hash keys.
+
 Compiled documents, expressions, layers and plans implement `Send + Sync`. Each worker owns its evaluation context and scans.
 
 The [internal testing and profiling features](docs/development.md#bytecode-verification-and-testing-features) and their APIs are outside SemVer guarantees.

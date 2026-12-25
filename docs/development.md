@@ -308,6 +308,10 @@ pushes to main, the `internal-testing internal-verify-vm archive` test job
 also sets `ML_STYLE_SPEC`. It runs `expression_properties` and
 `matcher_properties` against Style Spec JS with the default case counts.
 
+## Miri
+
+The [weekly Miri workflow](../.github/workflows/miri.yml) exercises archive scalar decoding, cross-thread hash consistency, cache eviction and input counting. It runs a small subset of tests with and without `std`. To reproduce locally, install the nightly toolchain with the `miri` and `rust-src` components and run the workflow's Cargo commands with `RUSTUP_TOOLCHAIN=nightly`.
+
 ## Fuzzing
 
 On pull requests and pushes to main, CI runs all four libFuzzer targets on

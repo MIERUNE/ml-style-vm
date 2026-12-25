@@ -13,6 +13,7 @@ mod edits;
 #[cfg(test)]
 mod filtered;
 mod incremental;
+mod limits;
 mod migrate;
 mod optimize;
 #[cfg(test)]
@@ -34,6 +35,7 @@ pub use edits::{LayerChanges, LayerEdit, LayerEditor};
 #[cfg(test)]
 use filtered::FilteredLayer;
 pub use incremental::{Compilation, StyleCompiler};
+pub use limits::StyleLimits;
 pub use migrate::{MigrationReport, migrate};
 pub use optimize::{OptimizationOptions, OptimizationReport, optimize, optimize_with_options};
 pub use properties::{Declared, Key, PropertyMap, PropertyName};
@@ -438,7 +440,7 @@ impl Style {
     /// compile leniently like [`Self::parse_lenient`]. Returns an error only if the input is
     /// malformed JSON or exceeds the nesting limit.
     pub fn parse_lenient_str(json: &str) -> Result<Style, crate::Errors<Diagnostic>> {
-        let value = Self::parse_json_document(json)?;
+        let value = StyleLimits::default().parse_json(json)?;
         Ok(Self::parse_lenient(value))
     }
 
@@ -448,7 +450,7 @@ impl Style {
     pub fn parse_lenient_with_editor_str(
         json: &str,
     ) -> Result<(Style, Option<LayerEditor>), crate::Errors<Diagnostic>> {
-        let value = Self::parse_json_document(json)?;
+        let value = StyleLimits::default().parse_json(json)?;
         Ok(Self::parse_lenient_with_editor(value))
     }
 
@@ -458,20 +460,14 @@ impl Style {
     /// Prefer this over `serde_json::from_str` followed by [`Self::parse`] when ingesting
     /// untrusted style JSON in low-stack environments such as `wasm32`.
     pub fn parse_str(json: &str) -> Result<Style, crate::Errors<Diagnostic>> {
-        let value = Self::parse_json_document(json)?;
-        Self::parse(value)
+        Self::parse_str_with_limits(json, StyleLimits::default())
     }
 
-    fn parse_json_document(json: &str) -> Result<J, crate::Errors<Diagnostic>> {
-        crate::compile::parse_json_str(json).map_err(|message| {
-            vec![Diagnostic {
-                severity: Severity::Error,
-                code: DiagnosticCode::Structure,
-                path: String::new(),
-                message,
-            }]
-            .into()
-        })
+    /// Apply input limits before validating and compiling as in [`Self::parse_str`].
+    /// Limit the incoming stream separately, before allocating the input string.
+    /// These checks do not enforce a time limit or a total memory budget.
+    pub fn parse_str_with_limits(json: &str, limits: StyleLimits) -> Result<Style, crate::Errors<Diagnostic>> {
+        Self::parse(limits.parse_json(json)?)
     }
 
     /// Validate and compile a complete style using the same checks as [`validate`].

@@ -1,0 +1,31 @@
+name: Miri
+
+on:
+  schedule:
+    - cron: '47 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      RUSTUP_TOOLCHAIN: nightly
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Miri
+        run: |
+          rustup toolchain install nightly --profile minimal --component miri --component rust-src
+          cargo miri setup
+      - name: Check archive decoding and shared hash keys
+        run: |
+          cargo miri test --locked -p ml-style-vm --lib --features archive,randomized-hash -- hash::tests:: archive::codec::tests::strict_scalars
+      - name: Check default hashing, cache eviction and JSON limits without std
+        run: |
+          cargo miri test --locked -p ml-style-vm --lib --no-default-features -- hash::tests:: step_intervals_are_bounded_and_eviction_preserves_live_scans
+          cargo miri test --locked -p ml-style-vm --no-default-features --test limits -- style_input_counts_entries_before_deserialization

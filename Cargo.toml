@@ -55,6 +55,8 @@ proptest = { version = "1", default-features = false, features = ["std"] }
 
 [features]
 default = ["std"]
+# Per-process std hash keys for native services handling external data.
+randomized-hash = ["std"]
 std = [
     "serde_json/std", "indexmap/std", "unicode-normalization/std", "foldhash/std",
     "crc32fast?/std",
