@@ -6,7 +6,7 @@ Keep these records current and organized as you work. Mark superseded decisions 
 
 In Markdown files under `docs/`, keep each paragraph on a single line instead of hard-wrapping it.
 
-Keep style semantics, evaluation APIs and VM-only measurements here. Document renderer setup, sessions, cache policy and frame replays in ml2drender. Link across repositories when a host result informs a VM decision (ADR 0006).
+Keep style semantics, evaluation APIs and VM-only measurements here. Document renderer setup, sessions, cache policy and frame replays in ml2drender. Link across repositories when a host result informs a VM decision (ADR 0001).
 
 Use a separate Git worktree for concurrent changes. Track the worktrees you create and clean up only your own temporary worktrees once the work is saved and the trees are clean. Preserve other contributors' changes and worktrees.
 

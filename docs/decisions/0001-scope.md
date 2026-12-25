@@ -1,10 +1,10 @@
 ---
 type: ADR
-title: Keep style evaluation independent of the host and rendering backend
+title: "ADR 0001. Backend-independent style evaluation"
 status: stable
 ---
 
-# ADR 0006. Keep style evaluation independent of the host and rendering backend
+# ADR 0001. Backend-independent style evaluation
 
 Accepted on 2026-12-24
 
@@ -50,7 +50,7 @@ Keep [streaming and retained results](../usage.md#choose-a-plan) available for c
 
 ### Keep editing and resource lifetimes separate
 
-The VM compiles and validates declarations and reports dependencies. Hosts own source data, spatial indexes, caches, editing history and scheduling. Follow [ADR 0002](0002-reactive-state-and-control-api.md) and [ADR 0004](0004-structural-layer-edits.md) when comparing an incremental edit with a fresh compile. A host can use the same dependency information to refresh a map or update an inspector.
+The VM compiles and validates declarations and reports dependencies. Hosts own source data, spatial indexes, caches, editing history and scheduling. Follow [ADR 0003](0003-incremental-evaluation.md) and [ADR 0004](0004-layer-edits.md) when comparing an incremental edit with a fresh compile. A host can use the same dependency information to refresh a map or update an inspector.
 
 ## Review criteria for a public API
 

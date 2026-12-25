@@ -17,7 +17,7 @@ The [#197 candidate](https://github.com/MIERUNE/ml-style-vm/pull/197) at `c5d785
 
 Each run checked 208 rules, skipped 71 and exited with status 100. The five failures against 0.1.0 cover a removed enum, removed methods, newly non-exhaustive structs, removed structs and removed public fields. Against `343c150`, the three failing rules cover removed methods, structs and fields. A rule can cover multiple items. These checks missed some return type changes.
 
-The public API comparison excludes `SourceChanges` and `diff_options`, which are gated by `internal-testing`. The [source option experiment](https://github.com/MIERUNE/ml-style-vm/pull/196) compares compiled expressions by identity, so separately compiled copies of the same GeoJSON filter or cluster properties can report changes. See the [public API criteria](../decisions/0006-backend-independent-evaluation.md#review-criteria-for-a-public-api).
+The public API comparison excludes `SourceChanges` and `diff_options`, which are gated by `internal-testing`. The [source option experiment](https://github.com/MIERUNE/ml-style-vm/pull/196) compares compiled expressions by identity, so separately compiled copies of the same GeoJSON filter or cluster properties can report changes. See the [public API criteria](../decisions/0001-scope.md#review-criteria-for-a-public-api).
 
 ## Renderer checks
 
