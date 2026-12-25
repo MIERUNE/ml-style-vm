@@ -35,6 +35,19 @@ pub(super) fn number(out: &mut Report, value: &J, path: impl FnOnce() -> String)
 }
 
 pub(super) fn fields(out: &mut Report, object: &J, section: &str, path: &str) {
+    if out.lint
+        && let Some(known) = RULES["$known"][section].as_array()
+    {
+        for key in object.as_object().into_iter().flatten().map(|(k, _)| k) {
+            if section == "$root" && key == "constants" {
+                continue;
+            }
+            if !known.iter().any(|allowed| allowed.as_str() == Some(key.as_str())) {
+                let loc = if path.is_empty() { key.clone() } else { format!("{path}.{key}") };
+                out.warn(Structure, loc, format!("Unknown property {key:?}."));
+            }
+        }
+    }
     let Some(rules) = RULES[section].as_object() else { return };
     for (name, v) in object.as_object().into_iter().flatten() {
         let Some(rule) = rules.get(name) else { continue };
