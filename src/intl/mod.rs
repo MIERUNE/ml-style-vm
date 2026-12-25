@@ -5,6 +5,7 @@
 //! formatting of numbers. The default formatter uses US conventions.
 
 mod collator;
+mod nfd;
 mod number;
 
 pub use collator::Collator;

@@ -112,5 +112,5 @@ Start with the [offline checks](worker-tiles.md#offline-checks). For a live comp
 | [CSS color names](css-names.md) | Lookup strategies for named colors |
 | [Property and operator names](keyword-lookup.md) | Property lookup and recognition of expression special forms |
 | [Localized numbers](intl-number.md) | Number, currency and unit label compatibility, throughput and size |
-| [ICU4X collation](intl-collator.md) | Wasm size with optional locale data |
+| [Collation](intl-collator.md) | Built-in Unicode comparison speed, Wasm size and optional ICU4X data |
 | [Style Spec edge cases](style-edge-cases.md) | Wasm size changes after compatibility fixes |
