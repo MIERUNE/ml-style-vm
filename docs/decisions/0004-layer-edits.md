@@ -18,7 +18,7 @@ The editor batches membership and order changes for non-ref layers with property
 
 ## Context
 
-[ADR 0003](0003-incremental-evaluation.md#choosing-an-incremental-path) describes when to choose each path. The compiler already reuses the compiled data of unchanged layers. It still has to prove that each of them is unchanged. On Americana (384 layers), adding one overlay layer and source costs about 5.3 ms of thread CPU. The same revision without the overlay costs about the same. A `serde_json` equality pass over all layers alone takes 2.2–2.6 ms. In a `sample` profile of repeated add and remove, JSON equality and its key lookups took about 66% of the samples. Hashing JSON for program keys took 10% and nesting checks took 8%. Changing one paint property on an existing overlay through `LayerEditor` took 7 µs in that run. See the [measurement](../measurements/structural-edits/README.md).
+[ADR 0003](0003-incremental-eval.md#choosing-an-incremental-path) describes when to choose each path. The compiler already reuses the compiled data of unchanged layers. It still has to prove that each of them is unchanged. On Americana (384 layers), adding one overlay layer and source costs about 5.3 ms of thread CPU. The same revision without the overlay costs about the same. A `serde_json` equality pass over all layers alone takes 2.2–2.6 ms. In a `sample` profile of repeated add and remove, JSON equality and its key lookups took about 66% of the samples. Hashing JSON for program keys took 10% and nesting checks took 8%. Changing one paint property on an existing overlay through `LayerEditor` took 7 µs in that run. See the [measurement](../measurements/structural-edits/README.md).
 
 ## Operations
 

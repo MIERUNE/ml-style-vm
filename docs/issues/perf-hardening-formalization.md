@@ -69,7 +69,7 @@ and exhausted visit budgets. The following questions remain open.
   already exercise line layers and references through a retained compiler.
   Combine edits, zoom sweeps, state overrides, dictionary changes, image
   and script callbacks and archive round trips. Compare each step with
-  fresh evaluation, including the [last valid revision after rejection](../decisions/0003-incremental-evaluation.md).
+  fresh evaluation, including the [last valid revision after rejection](../decisions/0003-incremental-eval.md).
 - **Specification checks.** Extend the [Style Spec refresh](../development.md#updating-the-style-spec)
   to check operator signatures, valid expression contexts and legacy
   function eligibility against [v8](../../reference/v8.json) and the

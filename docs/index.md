@@ -9,7 +9,7 @@ license: BSD-3-Clause
 
 * [ADR 0001](decisions/0001-scope.md) - Backend-independent style evaluation
 * [ADR 0002](decisions/0002-bytecode.md) - Bytecode-based expression evaluation
-* [ADR 0003](decisions/0003-incremental-evaluation.md) - Incremental evaluation and semantic equivalence
+* [ADR 0003](decisions/0003-incremental-eval.md) - Incremental evaluation and semantic equivalence
 * [ADR 0004](decisions/0004-layer-edits.md) - Atomic structural style edits
 
 # Open design issues

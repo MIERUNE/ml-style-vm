@@ -50,7 +50,7 @@ Keep [streaming and retained results](../usage.md#choose-a-plan) available for c
 
 ### Keep editing and resource lifetimes separate
 
-The VM compiles and validates declarations and reports dependencies. Hosts own source data, spatial indexes, caches, editing history and scheduling. Follow [ADR 0003](0003-incremental-evaluation.md) and [ADR 0004](0004-layer-edits.md) when comparing an incremental edit with a fresh compile. A host can use the same dependency information to refresh a map or update an inspector.
+The VM compiles and validates declarations and reports dependencies. Hosts own source data, spatial indexes, caches, editing history and scheduling. Follow [ADR 0003](0003-incremental-eval.md) and [ADR 0004](0004-layer-edits.md) when comparing an incremental edit with a fresh compile. A host can use the same dependency information to refresh a map or update an inspector.
 
 ## Review criteria for a public API
 
