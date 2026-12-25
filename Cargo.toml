@@ -20,7 +20,7 @@ include = [
 members = ["cli"]
 
 [package.metadata.docs.rs]
-features = ["archive"]
+features = ["archive", "intl"]
 
 # Keep lint settings local when this crate is a path dependency of a workspace.
 [lints.rust]

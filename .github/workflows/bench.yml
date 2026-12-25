@@ -62,7 +62,7 @@ jobs:
       - name: Test benchmark reporting
         working-directory: head
         run: |
-          node --test scripts/bench.test.ts scripts/auto-merge.test.mjs
+          ./scripts/check.sh bench
           python3 scripts/verify-bot.test.py
       - name: Compare native and WASM benchmarks
         id: compare
