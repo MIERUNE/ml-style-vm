@@ -83,3 +83,63 @@ fn counts_actual_instructions_guards_and_string_cache_hits() {
     assert_eq!(p.opcodes["Return"], 1);
     assert!(take().opcodes.is_empty());
 }
+
+#[test]
+fn counts_property_scans_tree_evals_and_row_cache_reasons() {
+    use ml_style_vm::{Environment, PropertyValue, plan::PropertyPlan};
+
+    let num = |expr: Json| PropertyValue::from(compile_expression(&expr, &json!({"type": "number"}), None).unwrap());
+    let fmt = |expr: Json| PropertyValue::from(compile_expression(&expr, &json!({"type": "formatted"}), None).unwrap());
+
+    let fixed_cam = num(json!(["+", ["zoom"], 1]));
+    let single_key = num(json!(["number", ["get", "a"], 0]));
+    let two_keys = num(json!(["+", ["number", ["get", "a"], 0], ["number", ["get", "b"], 0]]));
+    let tree_expr = num(json!(["+", 1, ["length", ["concat", ["get", "name"], ["get", "b"]]]]));
+    let label = fmt(json!(["concat", ["get", "a"], " ", ["get", "b"]]));
+    let lit = PropertyValue::from(Value::from(2.0));
+
+    take();
+    let fixed_plan = PropertyPlan::new([&lit, &fixed_cam]);
+    let all_memo_plan = PropertyPlan::new([&single_key, &fixed_cam]);
+    let single_prog_plan = PropertyPlan::new([&two_keys]);
+    let enabled_plan = PropertyPlan::new([&single_key, &two_keys]);
+    let label_plan = PropertyPlan::new([&label]);
+    let tree_plan = PropertyPlan::new([&tree_expr, &single_key]);
+    let plan_profile = take();
+
+    assert_eq!(plan_profile.row_cache_enabled, 3);
+    assert_eq!(plan_profile.row_cache_disabled.get("single_program"), Some(&2));
+    assert_eq!(plan_profile.row_cache_disabled.get("all_memoized"), Some(&1));
+    assert_eq!(plan_profile.property_memo.get("direct"), Some(&1));
+    assert_eq!(plan_profile.property_memo.get("camera"), Some(&2));
+    assert_eq!(plan_profile.property_memo.get("tag"), Some(&3));
+    assert_eq!(plan_profile.property_memo.get("none"), Some(&4));
+
+    let env = Environment::at_zoom(14.);
+    let mut fixed_scan = fixed_plan.scan(&env);
+    let _ = fixed_scan.evaluate(None).unwrap();
+    let mut tree_scan = tree_plan.scan(&env);
+    let table = TagTable::new(
+        vec!["name".into(), "a".into(), "b".into()],
+        vec![Value::from("road"), Value::from(3.0), Value::from("!")],
+        vec![0, 0, 1, 1, 2, 2],
+    );
+    let feature = Feature::new(Properties::tags(Arc::new(table), 0..6));
+    let values = tree_scan.evaluate(&feature).unwrap();
+    assert_eq!(values[0].as_f64(), Some(6.0));
+    assert_eq!(values[1].as_f64(), Some(3.0));
+    let _ = all_memo_plan.scan(&env);
+    let _ = single_prog_plan.scan(&env);
+    let _ = enabled_plan.scan(&env);
+    let _ = label_plan.scan(&env);
+    // An empty plan (such as a filter-only layer plan) does not count as a property scan.
+    let empty_plan = PropertyPlan::new(core::iter::empty::<&PropertyValue>());
+    let _ = empty_plan.scan(&env);
+
+    let run_profile = take();
+    assert_eq!(run_profile.property_scans, 6);
+    assert_eq!(run_profile.property_fixed_scans, 1);
+    assert_eq!(run_profile.property_zoom_prepares, 9);
+    // fixed_cam (CameraOnly -> tree) + tree_expr (Unsupported("length") -> tree)
+    assert_eq!(run_profile.tree_evals, 2);
+}

@@ -91,6 +91,7 @@ fn warm_scan_avoids_rebuilding_the_plan_and_owning_rows() {
     assert_eq!(warm.grouped_hits, first.grouped_hits);
     assert_eq!(warm.grouped_hits + warm.tile_hits, a.len());
     assert_eq!(warm.property_hits, a.len());
+    assert_eq!((warm.property_scans, warm.tree_evals), (0, 0));
     assert_eq!((warm.tag_lookups, warm.vm_calls), (0, 0));
     assert_eq!(run(&b).property_binds, 1);
     assert_eq!(run(&a).property_binds, 1);

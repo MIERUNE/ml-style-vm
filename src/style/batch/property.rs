@@ -213,6 +213,8 @@ impl PropertyPlan {
         for p in properties {
             inputs = inputs | p.dependencies();
             let crate::property::PropertyRepr::Expr(expr) = &p.0 else {
+                #[cfg(feature = "internal-filter-profile")]
+                crate::filter_profile::update(|prof| *prof.property_memo.entry("direct").or_default() += 1);
                 outputs.push(Output::Direct(direct.len()));
                 direct.push(p.clone());
                 continue;
@@ -230,6 +232,8 @@ impl PropertyPlan {
                         programs[index].shared = Some(shared_count);
                         shared_count += 1;
                     }
+                    #[cfg(feature = "internal-filter-profile")]
+                    crate::filter_profile::update(|prof| *prof.property_memo.entry("shared").or_default() += 1);
                     outputs.push(Output::Expression(index));
                     continue;
                 }
@@ -244,6 +248,15 @@ impl PropertyPlan {
                     memo = Memo::Tag(*keys.entry(names.into_iter().next().unwrap()).or_insert(slot));
                 }
             }
+            #[cfg(feature = "internal-filter-profile")]
+            crate::filter_profile::update(|prof| {
+                let kind = match memo {
+                    Memo::None => "none",
+                    Memo::Camera => "camera",
+                    Memo::Tag(_) => "tag",
+                };
+                *prof.property_memo.entry(kind).or_default() += 1;
+            });
             outputs.push(Output::Expression(programs.len()));
             programs.push(Program { expr: expr.clone(), memo, shared: None });
         }
@@ -253,30 +266,45 @@ impl PropertyPlan {
     // Only cache complete scalar rows with a small, statically known input set.
     // Single-key expressions already have a per-expression dictionary cache.
     fn enable_row_reuse(&mut self) -> bool {
-        if self.keys.len() > ROW_KEYS
-            || self.outputs.len() > 8
-            || (self.programs.len() < 2 && !self.programs.iter().any(|p| p.expr.expr.ty == Type::Formatted))
-            || !self.programs.iter().any(|p| matches!(p.memo, Memo::None))
-            || self.direct.iter().any(|p| p.as_literal().is_none())
-        {
-            return false;
+        let reject = |_reason: &'static str| {
+            #[cfg(feature = "internal-filter-profile")]
+            crate::filter_profile::update(|prof| *prof.row_cache_disabled.entry(_reason).or_default() += 1);
+            false
+        };
+        if self.keys.len() > ROW_KEYS {
+            return reject("too_many_keys");
+        }
+        if self.outputs.len() > 8 {
+            return reject("too_many_outputs");
+        }
+        if self.programs.len() < 2 && !self.programs.iter().any(|p| p.expr.expr.ty == Type::Formatted) {
+            return reject("single_program");
+        }
+        if !self.programs.iter().any(|p| matches!(p.memo, Memo::None)) {
+            return reject("all_memoized");
+        }
+        if self.direct.iter().any(|p| p.as_literal().is_none()) {
+            return reject("non_literal_direct");
         }
         let mut extra = Vec::new();
         for p in &self.programs {
-            if !matches!(p.expr.expr.ty, Type::Number | Type::Boolean | Type::String | Type::Color | Type::Formatted)
-                || !(D::FEATURE_PROPERTIES | D::ZOOM | D::GLOBAL_STATE).contains(p.expr.dependencies())
-            {
-                return false;
+            if !matches!(p.expr.expr.ty, Type::Number | Type::Boolean | Type::String | Type::Color | Type::Formatted) {
+                return reject("unsupported_type");
+            }
+            if !(D::FEATURE_PROPERTIES | D::ZOOM | D::GLOBAL_STATE).contains(p.expr.dependencies()) {
+                return reject("unsupported_dependency");
             }
             if !matches!(p.memo, Memo::None) {
                 continue;
             }
-            let PropertyKeys::Known(names) = p.expr.property_keys() else { return false };
+            let PropertyKeys::Known(names) = p.expr.property_keys() else {
+                return reject("unknown_keys");
+            };
             for name in names {
                 if !self.keys.contains_key(&name) && !extra.contains(&name) {
                     extra.push(name);
                     if self.keys.len() + extra.len() > ROW_KEYS {
-                        return false;
+                        return reject("too_many_keys");
                     }
                 }
             }
@@ -284,7 +312,12 @@ impl PropertyPlan {
         for name in extra {
             self.keys.insert(name, self.keys.len());
         }
-        !self.keys.is_empty()
+        if self.keys.is_empty() {
+            return reject("no_keys");
+        }
+        #[cfg(feature = "internal-filter-profile")]
+        crate::filter_profile::update(|prof| prof.row_cache_enabled += 1);
+        true
     }
 
     /// Number of values returned per feature, including repeated selections.
@@ -315,6 +348,16 @@ impl PropertyPlan {
     }
 
     pub(super) fn scan_with_width(&self, zoom: f64, width: usize) -> PropertyRows<'_> {
+        #[cfg(feature = "internal-filter-profile")]
+        if !self.outputs.is_empty() {
+            crate::filter_profile::update(|p| {
+                p.property_scans += 1;
+                if D::ENVIRONMENT_INPUTS.contains(self.inputs) {
+                    p.property_fixed_scans += 1;
+                }
+                p.property_zoom_prepares += self.programs.len();
+            });
+        }
         let programs = self.programs.iter().map(|p| p.expr.prepare_zoom(zoom)).collect();
         PropertyRows {
             plan: self,
