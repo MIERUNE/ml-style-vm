@@ -29,4 +29,12 @@ for (const section of Object.keys(reference).sort()) {
     }
     rules[section] = fields;
 }
+// Record closed key sets for lint warnings on unknown root, transition and non-tiled source fields.
+const known: Record<string, string[]> = {};
+for (const section of Object.keys(reference).sort()) {
+    if (!['$root', 'transition'].includes(section) && !section.startsWith('source_')) continue;
+    const keys = Object.keys(reference[section] as Record<string, unknown>);
+    if (!keys.includes('*')) known[section] = keys.sort();
+}
+rules.$known = known;
 console.log(JSON.stringify(rules));

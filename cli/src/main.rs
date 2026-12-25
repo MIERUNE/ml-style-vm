@@ -1,5 +1,5 @@
 use ml_style_vm::{
-    Expression, PropertyValue, Value,
+    EvalContext, Expression, Feature, GeometryType, GlobalState, Object, PropertyValue, Value,
     analysis::Dependencies as D,
     analysis::ExecutionPath,
     analysis::PropertyKeys,
@@ -13,7 +13,8 @@ use std::{
 };
 
 const USAGE: &str = "ml-style validate|lint|inspect FILE
-ml-style explain FILE [--layer ID]
+ml-style explain FILE [--layer ID] [--summary]
+ml-style eval FILE --zoom Z [--filter-zoom Z] [--layer ID] [--feature JSON|@FILE] [--feature-state JSON|@FILE] [--global-state JSON|@FILE]
 ml-style requirements FILE [--zoom Z] [--filter-zoom Z]
 ml-style migrate FILE [-o NEW_FILE]
 ml-style optimize FILE [--reorder-labels] [--simplify-cases] [--prune-by-filter] [-o NEW_FILE]
@@ -69,6 +70,206 @@ fn property(p: &PropertyValue) -> J {
     }
 }
 
+#[derive(Default)]
+struct PathCounts {
+    constant: usize,
+    compiled: usize,
+    interpreted: usize,
+}
+
+impl PathCounts {
+    fn record(&mut self, execution: ExecutionPath, site: impl FnOnce() -> String, interpreted: &mut Vec<String>) {
+        match execution {
+            ExecutionPath::Constant => self.constant += 1,
+            ExecutionPath::Compiled => self.compiled += 1,
+            _ => {
+                self.interpreted += 1;
+                interpreted.push(site());
+            }
+        }
+    }
+
+    fn record_property(&mut self, p: &PropertyValue, site: impl FnOnce() -> String, interpreted: &mut Vec<String>) {
+        if let Some(expr) = p.as_expression() {
+            self.record(expr.explain().execution, site, interpreted);
+        } else if p.as_literal().is_some() {
+            self.constant += 1;
+        } else {
+            self.interpreted += 1;
+            interpreted.push(site());
+        }
+    }
+
+    fn to_json(&self) -> J {
+        json!({"constant": self.constant, "compiled": self.compiled, "interpreted": self.interpreted})
+    }
+}
+
+fn summarize(doc: Style, id: Option<String>) -> Result<J, String> {
+    let mut layers = 0usize;
+    let mut incomplete_layers = 0usize;
+    let mut filters = PathCounts::default();
+    let mut paint = PathCounts::default();
+    let mut layout = PathCounts::default();
+    let mut interpreted_sites = Vec::new();
+    for l in doc.layers() {
+        if id.as_ref().is_some_and(|id| *id != l.id()) {
+            continue;
+        }
+        layers += 1;
+        if l.has_uncompiled_inputs() {
+            incomplete_layers += 1;
+        }
+        if let Some(f) = l.filter() {
+            filters.record(f.explain().execution, || format!("{}/filter", l.id()), &mut interpreted_sites);
+        }
+        for (k, _) in l.paint_properties().declarations() {
+            paint.record_property(l.paint(k), || format!("{}/paint/{k}", l.id()), &mut interpreted_sites);
+        }
+        for (k, _) in l.layout_properties().declarations() {
+            layout.record_property(l.layout(k), || format!("{}/layout/{k}", l.id()), &mut interpreted_sites);
+        }
+    }
+    if layers == 0
+        && let Some(id) = id
+    {
+        return Err(format!("No layer named {id:?}."));
+    }
+    Ok(json!({
+        "layers": layers,
+        "incomplete_layers": incomplete_layers,
+        "filters": filters.to_json(),
+        "paint": paint.to_json(),
+        "layout": layout.to_json(),
+        "interpreted_sites": interpreted_sites,
+    }))
+}
+
+fn parse_json_arg(arg: &str, flag: &str) -> Result<J, String> {
+    if let Some(path) = arg.strip_prefix('@') {
+        serde_json::from_reader(io::BufReader::new(fs::File::open(path).map_err(|e| format!("{path}: {e}"))?))
+            .map_err(|e| format!("{path}: {e}"))
+    } else {
+        serde_json::from_str(arg).map_err(|e| format!("{flag}: {e}"))
+    }
+}
+
+fn json_to_object(value: &J, flag: &str) -> Result<Object, String> {
+    let Some(map) = value.as_object() else {
+        return Err(format!("{flag} expects a JSON object."));
+    };
+    let mut obj = Object::with_capacity(map.len());
+    for (k, v) in map {
+        obj.insert(k.as_str().into(), Value::from_json(v));
+    }
+    Ok(obj)
+}
+
+fn parse_feature(value: &J) -> Result<Feature, String> {
+    let Some(map) = value.as_object() else {
+        return Err("--feature expects a GeoJSON Feature or property object.".into());
+    };
+    if map.get("type").and_then(J::as_str) == Some("Feature") {
+        let props = match map.get("properties") {
+            None | Some(J::Null) => Object::new(),
+            Some(v) => json_to_object(v, "--feature properties")?,
+        };
+        let mut feature = Feature::from_properties(props);
+        if let Some(id) = map.get("id")
+            && !id.is_null()
+        {
+            feature = feature.with_id(Value::from_json(id));
+        }
+        if let Some(geom) = map.get("geometry")
+            && !geom.is_null()
+        {
+            let kind = geom
+                .as_object()
+                .and_then(|g| g.get("type"))
+                .and_then(J::as_str)
+                .ok_or("--feature geometry must be an object with a string \"type\".")?;
+            let gt = match kind {
+                "Point" | "MultiPoint" => GeometryType::Point,
+                "LineString" | "MultiLineString" => GeometryType::LineString,
+                "Polygon" | "MultiPolygon" => GeometryType::Polygon,
+                _ => return Err(format!("Unsupported GeoJSON geometry type {kind:?}.")),
+            };
+            feature = feature.with_geometry_type(gt);
+        }
+        Ok(feature)
+    } else {
+        Ok(Feature::from_properties(json_to_object(value, "--feature")?))
+    }
+}
+
+struct EvalArgs {
+    zoom: Option<f64>,
+    filter_zoom: Option<f64>,
+    layer: Option<String>,
+    feature: Option<Feature>,
+    feature_state: Option<Object>,
+    global_state: Option<GlobalState>,
+}
+
+fn evaluate_style(doc: Style, args: EvalArgs) -> Result<J, String> {
+    let zoom = args.zoom.ok_or("eval requires --zoom Z.")?;
+    let filter_zoom = args.filter_zoom.unwrap_or(zoom);
+    let mut display_ctx = EvalContext::at_zoom(zoom);
+    let mut filter_ctx = EvalContext::at_zoom(filter_zoom);
+    if let Some(ref gs) = args.global_state {
+        display_ctx = display_ctx.with_global_state(gs.clone());
+        filter_ctx = filter_ctx.with_global_state(gs.clone());
+    }
+    match (&args.feature, &args.feature_state) {
+        (Some(f), Some(state)) => {
+            display_ctx = display_ctx.with_feature_and_state(f, state);
+            filter_ctx = filter_ctx.with_feature(f);
+        }
+        (Some(f), None) => {
+            display_ctx = display_ctx.with_feature(f);
+            filter_ctx = filter_ctx.with_feature(f);
+        }
+        (None, Some(_)) => return Err("--feature-state requires --feature.".into()),
+        (None, None) => {}
+    }
+    let mut found_layer = false;
+    let mut result = Vec::new();
+    for l in doc.layers() {
+        if args.layer.as_ref().is_some_and(|id| *id != l.id()) {
+            continue;
+        }
+        found_layer = true;
+        let visible = !l.is_hidden(&display_ctx);
+        let matched = l.filter().is_none_or(|f| f.evaluate(&filter_ctx).is_truthy());
+        if args.layer.is_none() && (!visible || (args.feature.is_some() && !matched)) {
+            continue;
+        }
+        let paint: J = l
+            .paint_properties()
+            .declarations()
+            .map(|(k, _)| (k, l.paint(k).evaluate(&display_ctx).to_json()))
+            .collect();
+        let layout: J = l
+            .layout_properties()
+            .declarations()
+            .map(|(k, _)| (k, l.layout(k).evaluate(&display_ctx).to_json()))
+            .collect();
+        result.push(json!({
+            "id": l.id(),
+            "type": l.layer_type().name(),
+            "visible": visible,
+            "matched": matched,
+            "needs_geometry": l.needs_geometry(),
+            "paint": paint,
+            "layout": layout,
+        }));
+    }
+    if !found_layer && let Some(id) = args.layer {
+        return Err(format!("No layer named {id:?}."));
+    }
+    Ok(J::Array(result))
+}
+
 fn describe(doc: Style, id: Option<String>) -> Result<J, String> {
     let mut result = Vec::new();
     for l in doc.layers() {
@@ -99,13 +300,47 @@ fn run() -> Result<bool, String> {
     }
     let file = args.next().ok_or(USAGE)?;
     let mut layer = None;
+    let mut explain_summary = false;
+    let mut eval_zoom = None;
+    let mut eval_filter_zoom = None;
+    let mut eval_feature = None;
+    let mut eval_feature_state = None;
+    let mut eval_global_state = None;
     let mut filter_zooms = None;
     let mut zooms = f64::NEG_INFINITY..f64::INFINITY;
     let mut options = style::OptimizationOptions::default();
     let mut output = None;
     while let Some(arg) = args.next() {
         match (cmd.as_str(), arg.as_str()) {
-            ("explain", "--layer") => layer = Some(args.next().ok_or(USAGE)?),
+            ("explain" | "eval", "--layer") => layer = Some(args.next().ok_or(USAGE)?),
+            ("explain", "--summary") => explain_summary = true,
+            ("eval", "--zoom" | "--filter-zoom") => {
+                let z: f64 = args
+                    .next()
+                    .and_then(|s| s.parse().ok())
+                    .filter(|z: &f64| z.is_finite())
+                    .ok_or("Expected a finite zoom.")?;
+                if arg == "--filter-zoom" {
+                    eval_filter_zoom = Some(z);
+                } else {
+                    eval_zoom = Some(z);
+                }
+            }
+            ("eval", "--feature") => {
+                let raw = args.next().ok_or(USAGE)?;
+                eval_feature = Some(parse_feature(&parse_json_arg(&raw, "--feature")?)?);
+            }
+            ("eval", "--feature-state") => {
+                let raw = args.next().ok_or(USAGE)?;
+                eval_feature_state =
+                    Some(json_to_object(&parse_json_arg(&raw, "--feature-state")?, "--feature-state")?);
+            }
+            ("eval", "--global-state") => {
+                let raw = args.next().ok_or(USAGE)?;
+                let value = parse_json_arg(&raw, "--global-state")?;
+                let gs = GlobalState::from_values(&value).map_err(|errs| format!("--global-state: {errs:?}"))?;
+                eval_global_state = Some(gs);
+            }
             ("requirements", "--zoom" | "--filter-zoom") => {
                 let z: f64 = args
                     .next()
@@ -184,7 +419,21 @@ fn run() -> Result<bool, String> {
                 .collect();
             json!({"sources":sources,"layers":layers})
         }
-        "explain" => describe(Style::parse_lenient(style), layer)?,
+        "explain" => {
+            let doc = Style::parse_lenient(style);
+            if explain_summary { summarize(doc, layer)? } else { describe(doc, layer)? }
+        }
+        "eval" => evaluate_style(
+            Style::parse_lenient(style),
+            EvalArgs {
+                zoom: eval_zoom,
+                filter_zoom: eval_filter_zoom,
+                layer,
+                feature: eval_feature,
+                feature_state: eval_feature_state,
+                global_state: eval_global_state,
+            },
+        )?,
         "requirements" => {
             let style_count = style["layers"].as_array().ok_or("Expected a layers array.")?.len();
             let doc = Style::parse_lenient(style);
