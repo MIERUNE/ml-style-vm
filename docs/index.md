@@ -7,8 +7,8 @@ license: BSD-3-Clause
 
 # Architecture decisions
 
-* [ADR 0001](decisions/0001-scope.md) - Backend-independent style evaluation
-* [ADR 0002](decisions/0002-bytecode.md) - Bytecode-based expression evaluation
+* [ADR 0001](decisions/0001-host-independence.md) - Host-independent style evaluation
+* [ADR 0002](decisions/0002-bytecode-vm.md) - Bytecode-based expression evaluation
 * [ADR 0003](decisions/0003-incremental-updates.md) - Incremental updates and atomic style edits
 
 # Open design issues

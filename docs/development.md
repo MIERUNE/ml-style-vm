@@ -46,7 +46,7 @@ Knowledge records under `docs/decisions/`, `docs/issues/` and `docs/measurements
 
 ## Architecture decisions
 
-Give each new decision the next four-digit number and a short topic name such as `0002-bytecode.md`. Keep the number stable so references remain valid. Use the same numbered title in the frontmatter and the first heading.
+Give each new decision the next four-digit number and a short topic name such as `0002-bytecode-vm.md`. Keep the number stable so references remain valid. Use the same numbered title in the frontmatter and the first heading.
 
 Find architecture decisions in the [record index](index.md#architecture-decisions). The `status` of each record is `stable` once accepted and `draft` while proposed. Track remaining questions in the [issue index](issues/README.md) and link to [measurements](measurements/README.md) for the revision, workload, results and reproduction steps.
 
