@@ -21,6 +21,27 @@ pub struct StyleLimits {
 }
 
 impl StyleLimits {
+    /// Set the inclusive limit on UTF-8 bytes, including whitespace.
+    #[must_use]
+    pub fn with_max_bytes(mut self, limit: usize) -> Self {
+        self.max_bytes = Some(limit);
+        self
+    }
+
+    /// Set the inclusive limit on JSON values, including the root and containers.
+    #[must_use]
+    pub fn with_max_values(mut self, limit: usize) -> Self {
+        self.max_values = Some(limit);
+        self
+    }
+
+    /// Set the inclusive limit on entries in the root `layers` array.
+    #[must_use]
+    pub fn with_max_layers(mut self, limit: usize) -> Self {
+        self.max_layers = Some(limit);
+        self
+    }
+
     /// Decode JSON and check the input limits without compiling or validating
     /// the style. The value count is checked before building the JSON tree.
     pub fn parse_json(self, text: &str) -> Result<J, Errors<Diagnostic>> {

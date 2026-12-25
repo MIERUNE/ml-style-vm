@@ -95,10 +95,10 @@ For style text from an external source, first bound the bytes read and decompres
 ```rust
 use ml_style_vm::style::{Style, StyleLimits};
 
-let mut limits = StyleLimits::default();
-limits.max_bytes = Some(2 * 1024 * 1024);
-limits.max_values = Some(250_000);
-limits.max_layers = Some(512);
+let limits = StyleLimits::default()
+    .with_max_bytes(2 * 1024 * 1024)
+    .with_max_values(250_000)
+    .with_max_layers(512);
 let json = r#"{"version":8,"sources":{},"layers":[]}"#;
 let style = Style::parse_str_with_limits(json, limits).unwrap();
 assert!(style.layers().is_empty());

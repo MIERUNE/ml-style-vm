@@ -690,24 +690,20 @@ fn bounded_style_compilation_preserves_validation_and_nesting_checks() {
     use ml_style_vm::style::{DiagnosticCode, Severity, Style, StyleLimits};
 
     let text = r#"{"version":8,"sources":{},"layers":[{"id":"海","type":"background"}]} "#;
-    let mut limits = StyleLimits::default();
-    limits.max_bytes = Some(text.len());
-    limits.max_values = Some(7);
-    limits.max_layers = Some(1);
+    let limits = StyleLimits::default().with_max_bytes(text.len()).with_max_values(7).with_max_layers(1);
     let style = Style::parse_str_with_limits(text, limits).unwrap();
     assert_eq!(style.layers()[0].id(), "海");
-    limits.max_bytes = Some(text.len() - 1);
-    let error = &Style::parse_str_with_limits(text, limits).unwrap_err()[0];
+    let error = &Style::parse_str_with_limits(text, limits.with_max_bytes(text.len() - 1)).unwrap_err()[0];
     assert_eq!(error.severity, Severity::Error);
     assert_eq!(error.code, DiagnosticCode::Structure);
     assert!(error.message.contains("bytes"));
-    limits.max_bytes = None;
-    limits.max_layers = Some(0);
+    assert!(limits.with_max_values(6).parse_json(text).unwrap_err()[0].message.contains("values"));
+    let limits = limits.with_max_layers(0);
     assert_eq!(Style::parse_str_with_limits(text, limits).unwrap_err()[0].path, "layers");
     let invalid = r#"{"version":7,"sources":{},"layers":[]}"#;
     assert_eq!(Style::parse_str_with_limits(invalid, limits).unwrap_err(), Style::parse_str(invalid).unwrap_err());
-    limits.max_values = Some(1_000);
-    assert!(limits.parse_json(&"[".repeat(128)).unwrap_err()[0].message.contains("127"));
+    let depth_check = StyleLimits::default().with_max_values(1_000);
+    assert!(depth_check.parse_json(&"[".repeat(128)).unwrap_err()[0].message.contains("127"));
     assert!(Style::parse_str(text).is_ok());
 }
 
