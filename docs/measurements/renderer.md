@@ -191,6 +191,36 @@ prepare=(basic positron bright)
 runs=(bright basic positron positron basic bright basic bright positron)
 ```
 
+### Reusing property scans at one zoom
+
+On 2026-12-25 we investigated the property timings above on `0e5e05a`, before the [multilingual label change](let-split-text-field.md#shared-splits-in-multilingual-labels). We used the same styles, tile coordinates and toolchain as the [OpenMapTiles traversal](#reproduce-the-traversal). Only five tile bodies still matched the original manifest. All comparisons below use the same refreshed inputs.
+
+**Paired traversal.** The regular Wasm path constructs fixed and dynamic scans per tile and layer. The second path creates each scan on first use and retains it across tiles for one traversal. Both evaluate fixed outputs on each relevant tile. Both include setup and teardown, and the retained path passed the JS checks for ordered matches and property values.
+
+| Style | GL JS (ms) | Wasm per tile (ms) | Wasm retained (ms) | Processes |
+| --- | ---: | ---: | ---: | ---: |
+| Liberty | 3.641 | 5.171 | 3.633 | 3 |
+| Positron | 1.867 | 2.730 | 2.097 | 3 |
+| Americana | 96.748 | 35.011 | 29.590 | 1 |
+
+Each time covers the property phase across all 129 tiles. To repeat the local experiment, adapt [the traversal](../../benches/renderer.rs) to keep one optional pair of scans per layer outside the tile loop. Alternate the order of the two Wasm paths within the paired JS runs. Discard five warmups and take the median of 15 rounds, then the median across processes. The single Americana run is exploratory.
+
+**Isolated Wasm passes.** Save the matched feature indices before timing. Rotate the following passes for six warmups and 15 measured rounds in each of three processes. Verify retained outputs against the per-tile path after JSON conversion. The last pass also stores fixed results once per layer, which requires stable environment inputs and callback results. These runs have no paired JS timing.
+
+| Style | Fixed (ms) | Dynamic (ms) | Prepare and drop fixed / dynamic (ms) | Per tile (ms) | Retain both (ms) | Fixed once, retain dynamic (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Liberty | 1.525 | 3.625 | 0.569 / 0.075 | 5.169 | 3.647 | 3.238 |
+| Positron | 0.494 | 1.973 | 0.175 / 0.020 | 2.517 | 1.968 | 1.828 |
+| Americana | 5.033 | 30.829 | 1.882 / 0.794 | 36.065 | 30.669 | 28.979 |
+
+Setup-only passes include iteration, scan construction and destruction. The first evaluation binds the dictionary separately. Reuse also affects cached values and output storage. Independent medians need not add up.
+
+**Where to stop.** Retaining scans brought Liberty within 0.01 ms of JS. Positron still took 0.230 ms longer across 129 tiles in the paired comparison. Its 12,670 dynamic outputs were all labels, with 10,548 compiled evaluations and 2,122 cache hits. Neither Positron nor Liberty used the tree for dynamic outputs. These results support reusing existing scans when the environment permits it. We stopped short of adding a new VM cache or changing the published benchmark. A host that already retains scans may see little benefit.
+
+Americana had 18,279 tree evaluations among 348,362 dynamic outputs. Of those tree evaluations, 17,162 came from `text-field`. This led to the [label experiment and frame check](let-split-text-field.md#shared-splits-in-multilingual-labels). Counts came from a separate instrumented build. For follow-up work, `internal-filter-profile` records nonempty scan construction, fixed scans, zoom preparation, tree calls, memoization modes and row-cache eligibility. Keep profiling disabled for timings.
+
+We also compared `PaintMode::Values` and `PaintMode::Direct` for dynamic plans without `text-field` containing only numbers and colors. Write preallocated f64 columns at one zoom and compare each scalar and premultiplied channel bit for bit with `PropertyScan`. With retained scans the medians over three processes, eight warmups and 15 measured rounds went from 0.530 to 0.527 ms on Liberty (18,658 outputs) and 15.189 to 13.358 ms on Americana (272,644 outputs). The difference includes evaluation and output conversion together. A public typed output API still needs a host workload that demonstrates an end-to-end benefit.
+
 ## Single-tile measurements
 
 The following runs took place on 2026-12-20.
