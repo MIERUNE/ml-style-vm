@@ -41,6 +41,8 @@ ml-style validate style.json
 ml-style lint style.json
 ml-style inspect style.json
 ml-style explain style.json --layer roads
+ml-style explain style.json --summary
+ml-style eval style.json --zoom 14 --feature '{"class":"primary","width":4}'
 ml-style requirements style.json --zoom 14
 ml-style requirements style.json --zoom 16 --filter-zoom 14
 ml-style migrate style.json -o modern.json
@@ -123,6 +125,7 @@ them as warnings.
 | A string `source-layer` on a non-vector source | The named layer has no meaning for this source. |
 | A raster layer using GeoJSON | The source cannot supply raster tiles. |
 | A non-object entry inside `state` | Its default is `null`. Other entries keep their defaults. |
+| Unknown fields at the document root, inside `transition`, or on `geojson`, `image` and `video` sources | Ignored during parsing. Tiled sources (`vector`, `raster`, `raster-dem`) allow TileJSON extensions and unknown source types stay host-defined. |
 
 The top-level `state` must be an object. Direct calls to
 `GlobalState::from_declarations` also require each entry to be an object.
@@ -156,12 +159,9 @@ and global state later.
 
 ## Evaluation plans and tile inputs
 
-`Expression::explain()` reports the result type, conservative dependencies,
-attribute keys, zoom stops and static execution plan. The CLI's `execution`
-field identifies a literal or folded result (`"constant"`), a specialized
-program (`"compiled"`) or tree evaluation (`"interpreted"`). The plan
-precedes zoom specialization and batching. A compiled expression can still
-fall back to the interpreter for individual inputs.
+`Expression::explain()` reports the result type, conservative dependencies, attribute keys, zoom stops and static execution plan. The CLI's `execution` field identifies a literal or folded result (`"constant"`), a specialized program (`"compiled"`) or tree evaluation (`"interpreted"`). The plan precedes zoom specialization and batching. A compiled expression can still fall back to the interpreter for individual inputs. Pass `--summary` to `ml-style explain` to count execution paths by section and list every `"interpreted"` site across the style or a single `--layer`.
+
+To inspect evaluated outputs for one feature or camera zoom without writing Rust, run `ml-style eval FILE --zoom Z`. Pass `--feature JSON` (or `@PATH`) as either a GeoJSON `Feature` or a plain property object, and optionally `--filter-zoom Z`, `--layer ID`, `--feature-state JSON` and `--global-state JSON`. Without `--layer`, the command prints only visible layers that match the feature; with `--layer ID`, it always reports `"visible"`, `"matched"`, `"needs_geometry"`, `"paint"` and `"layout"` for that layer.
 
 ### Choose which tile inputs to keep
 

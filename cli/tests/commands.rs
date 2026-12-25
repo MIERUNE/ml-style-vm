@@ -108,3 +108,117 @@ fn requirements_separate_tile_and_display_zoom() {
     assert_eq!(out[0]["zoom_ranges"], json!([[14., 14.0f64.next_up()]]));
     run(&["requirements", "-", "--filter-zoom", "NaN"], &input, 2);
 }
+
+#[test]
+fn explain_summary_counts_execution_paths_and_interpreted_sites() {
+    let input = json!({"version":8,"sources":{"s":{"type":"geojson","data":"x"}},"layers":[
+        {"id":"a","type":"line","source":"s","filter":["==",["+",1,1],2],
+         "paint":{"line-opacity":0.5,"line-width":{"stops":[[0,1],[10,3]]}}},
+        {"id":"b","type":"line","source":"s","filter":["has","x"],"paint":{"line-width":["get","w"]}},
+        {"id":"c","type":"line","source":"s","filter":["==",["length",["string",["get","x"]]],3]}
+    ]});
+    let summary = run(&["explain", "-", "--summary"], &input, 0);
+    assert_eq!(summary["layers"], 3);
+    assert_eq!(summary["incomplete_layers"], 0);
+    assert_eq!(summary["filters"], json!({"constant": 1, "compiled": 1, "interpreted": 1}));
+    assert_eq!(summary["paint"], json!({"constant": 1, "compiled": 1, "interpreted": 1}));
+    assert_eq!(summary["layout"], json!({"constant": 0, "compiled": 0, "interpreted": 0}));
+    assert_eq!(summary["interpreted_sites"], json!(["a/paint/line-width", "c/filter"]));
+
+    let scoped = run(&["explain", "-", "--summary", "--layer", "a"], &input, 0);
+    assert_eq!(scoped["layers"], 1);
+    assert_eq!(scoped["interpreted_sites"], json!(["a/paint/line-width"]));
+    run(&["explain", "-", "--summary", "--layer", "missing"], &input, 2);
+}
+
+#[test]
+fn eval_filters_and_evaluates_layers_with_features_and_state() {
+    let input = json!({
+        "version": 8,
+        "state": {"scale": {"default": 1}},
+        "sources": {"m": {"type": "vector", "url": "m.json"}},
+        "layers": [
+            {
+                "id": "major",
+                "type": "line",
+                "source": "m",
+                "source-layer": "roads",
+                "minzoom": 10,
+                "filter": ["all", ["==", ["get", "class"], "primary"], ["==", ["geometry-type"], "LineString"]],
+                "paint": {
+                    "line-width": ["*", ["number", ["get", "w"], 2], ["number", ["global-state", "scale"], 1]],
+                    "line-opacity": ["case", ["boolean", ["feature-state", "selected"], false], 1, 0.5]
+                }
+            },
+            {
+                "id": "minor",
+                "type": "line",
+                "source": "m",
+                "source-layer": "roads",
+                "filter": ["==", ["get", "class"], "path"],
+                "paint": {"line-width": 1}
+            }
+        ]
+    });
+
+    // GeoJSON Feature input with geometry type and states.
+    let feature = json!({
+        "type": "Feature",
+        "id": 7,
+        "geometry": {"type": "LineString", "coordinates": [[0, 0], [1, 1]]},
+        "properties": {"class": "primary", "w": 3}
+    });
+    let matched = run(
+        &[
+            "eval",
+            "-",
+            "--zoom",
+            "12",
+            "--feature",
+            &feature.to_string(),
+            "--feature-state",
+            r#"{"selected":true}"#,
+            "--global-state",
+            r#"{"scale":2}"#,
+        ],
+        &input,
+        0,
+    );
+    assert_eq!(matched.as_array().unwrap().len(), 1);
+    assert_eq!(matched[0]["id"], "major");
+    assert_eq!(matched[0]["visible"], true);
+    assert_eq!(matched[0]["matched"], true);
+    assert_eq!(matched[0]["needs_geometry"], false);
+    assert_eq!(matched[0]["paint"]["line-width"], 6.0);
+    assert_eq!(matched[0]["paint"]["line-opacity"], 1.0);
+
+    // Explicit --layer reports hidden or unmatched layers too.
+    let hidden = run(&["eval", "-", "--zoom", "8", "--layer", "major", "--feature", r#"{"class":"other"}"#], &input, 0);
+    assert_eq!(hidden[0]["visible"], false);
+    assert_eq!(hidden[0]["matched"], false);
+
+    // Bare properties object and @FILE input.
+    let path = std::env::temp_dir().join(format!("ml-style-{}-feature.json", std::process::id()));
+    std::fs::write(&path, r#"{"class":"path"}"#).unwrap();
+    let from_file = run(&["eval", "-", "--zoom", "12", "--feature", &format!("@{}", path.display())], &input, 0);
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(from_file.as_array().unwrap().len(), 1);
+    assert_eq!(from_file[0]["id"], "minor");
+    assert_eq!(from_file[0]["paint"]["line-width"], 1.0);
+
+    // Error cases: missing --zoom, invalid zoom, bad feature JSON, missing layer.
+    run(&["eval", "-"], &input, 2);
+    run(&["eval", "-", "--zoom", "NaN"], &input, 2);
+    run(&["eval", "-", "--zoom", "12", "--feature", "[]"], &input, 2);
+    run(&["eval", "-", "--zoom", "12", "--layer", "missing"], &input, 2);
+}
+
+#[test]
+fn lint_cli_warns_on_unknown_root_fields_without_failing_validate() {
+    let input = json!({"version":8,"extraRoot":true,"sources":{},"layers":[]});
+    assert_eq!(run(&["validate", "-"], &input, 0), json!([]));
+    let warnings = run(&["lint", "-"], &input, 0);
+    assert_eq!(warnings[0]["severity"], "Warning");
+    assert_eq!(warnings[0]["code"], "Structure");
+    assert_eq!(warnings[0]["path"], "extraRoot");
+}
