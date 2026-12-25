@@ -3,12 +3,12 @@ use ml_style_vm::{
     analysis::Dependencies as D,
     analysis::ExecutionPath,
     analysis::PropertyKeys,
-    style::{self, Severity, Style},
+    style::{self, Severity, Style, StyleLimits},
 };
 use serde_json::{Value as J, json};
 use std::{
     env, fs,
-    io::{self, Write},
+    io::{self, Read, Write},
     process::ExitCode,
 };
 
@@ -18,7 +18,23 @@ ml-style eval FILE --zoom Z [--filter-zoom Z] [--layer ID] [--feature JSON|@FILE
 ml-style requirements FILE [--zoom Z] [--filter-zoom Z]
 ml-style migrate FILE [-o NEW_FILE]
 ml-style optimize FILE [--reorder-labels] [--simplify-cases] [--prune-by-filter] [-o NEW_FILE]
+All commands accept [--max-bytes N] [--max-values N] [--max-layers N] after FILE.
 Use - for stdin. Output is JSON.";
+
+fn read_style(input: impl Read, limits: StyleLimits) -> Result<J, String> {
+    if limits == StyleLimits::default() {
+        return serde_json::from_reader(io::BufReader::new(input)).map_err(|e| e.to_string());
+    }
+    let mut bytes = Vec::new();
+    let max = limits.max_bytes.unwrap_or(usize::MAX);
+    // The extra byte distinguishes an exact fit from a truncated JSON prefix.
+    input.take((max as u64).saturating_add(1)).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    if bytes.len() > max {
+        return Err(format!("Style JSON exceeds the limit of {max} bytes."));
+    }
+    let text = std::str::from_utf8(&bytes).map_err(|e| e.to_string())?;
+    limits.parse_json(text).map_err(|errors| errors[0].message.clone())
+}
 
 fn keys(properties: PropertyKeys) -> J {
     match properties {
@@ -299,6 +315,7 @@ fn run() -> Result<bool, String> {
         return Ok(true);
     }
     let file = args.next().ok_or(USAGE)?;
+    let mut limits = StyleLimits::default();
     let mut layer = None;
     let mut explain_summary = false;
     let mut eval_zoom = None;
@@ -312,6 +329,20 @@ fn run() -> Result<bool, String> {
     let mut output = None;
     while let Some(arg) = args.next() {
         match (cmd.as_str(), arg.as_str()) {
+            (_, "--max-bytes" | "--max-values" | "--max-layers") => {
+                let limit = args
+                    .next()
+                    .and_then(|s| s.parse().ok())
+                    .ok_or_else(|| format!("Expected a non-negative integer for {arg}."))?;
+                let field = match arg.as_str() {
+                    "--max-bytes" => &mut limits.max_bytes,
+                    "--max-values" => &mut limits.max_values,
+                    _ => &mut limits.max_layers,
+                };
+                if field.replace(limit).is_some() {
+                    return Err(format!("Repeated option {arg}."));
+                }
+            }
             ("explain" | "eval", "--layer") => layer = Some(args.next().ok_or(USAGE)?),
             ("explain", "--summary") => explain_summary = true,
             ("eval", "--zoom" | "--filter-zoom") => {
@@ -360,12 +391,11 @@ fn run() -> Result<bool, String> {
             _ => return Err(USAGE.into()),
         }
     }
-    let mut style: J = if file == "-" {
-        serde_json::from_reader(io::stdin().lock())
+    let mut style = if file == "-" {
+        read_style(io::stdin().lock(), limits)?
     } else {
-        serde_json::from_reader(io::BufReader::new(fs::File::open(&file).map_err(|e| format!("{file}: {e}"))?))
-    }
-    .map_err(|e| e.to_string())?;
+        read_style(fs::File::open(&file).map_err(|e| format!("{file}: {e}"))?, limits)?
+    };
     let mut ok = true;
     let result = match cmd.as_str() {
         "validate" | "lint" => {

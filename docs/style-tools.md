@@ -54,6 +54,16 @@ Omit `-o` to print the migrated or optimized style. With `-o`, the CLI creates
 a new file and refuses to overwrite an existing one. Conversion counts,
 skipped locations and optimization counts go to standard error.
 
+### Limit CLI input
+
+Every command accepts optional, inclusive limits after the file name. For example, to check a submission on standard input with the [example policy](usage.md#limit-style-input), run the following.
+
+```sh
+ml-style validate - --max-bytes 2097152 --max-values 250000 --max-layers 512 < style.json
+```
+
+Use `--max-bytes` to bound reading from a file or standard input. The CLI reads at most one extra byte to detect overflow. The other limits alone do not bound the bytes read. A limit violation returns status 2 before the command processes the style or writes an output file. Omitting all three options retains the original streaming JSON reader.
+
 ### Check the exit status
 
 Run `validate` or `lint` before relying on `inspect`, `explain` or

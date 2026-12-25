@@ -659,6 +659,59 @@ fn large_filter_plan_and_batch_compile_and_evaluate_within_budget() {
 }
 
 #[test]
+fn style_input_counts_entries_before_deserialization() {
+    use ml_style_vm::style::StyleLimits;
+
+    for (text, count) in [
+        ("null", 1),
+        (" \t[ ]\n", 1),
+        (r#"{"x": {}, "y": [null, -1.2e3, true, false]}"#, 7),
+        (r#"{"x": [], "x": [1]}"#, 4),
+        (r#"{"escaped\"key":[",:{}[]\"\\", "東京", "\u005b"]}"#, 5),
+        (r#"{"sources":{"places":{"data":{"features":[{},{}]}}}}"#, 7),
+    ] {
+        let mut limits = StyleLimits::default();
+        limits.max_values = Some(count);
+        assert_eq!(limits.parse_json(text).unwrap(), serde_json::from_str::<Json>(text).unwrap());
+        limits.max_values = Some(count - 1);
+        let errors = limits.parse_json(text).unwrap_err();
+        assert!(errors[0].message.contains("values"), "{text}: {errors:?}");
+    }
+
+    let mut limits = StyleLimits::default();
+    limits.max_values = Some(2);
+    // The value budget stops the scan before serde reaches the malformed suffix.
+    assert!(limits.parse_json("[1,2,").unwrap_err()[0].message.contains("values"));
+    assert!(limits.parse_json("[1").unwrap_err()[0].message.contains("Invalid JSON"));
+}
+
+#[test]
+fn bounded_style_compilation_preserves_validation_and_nesting_checks() {
+    use ml_style_vm::style::{DiagnosticCode, Severity, Style, StyleLimits};
+
+    let text = r#"{"version":8,"sources":{},"layers":[{"id":"海","type":"background"}]} "#;
+    let mut limits = StyleLimits::default();
+    limits.max_bytes = Some(text.len());
+    limits.max_values = Some(7);
+    limits.max_layers = Some(1);
+    let style = Style::parse_str_with_limits(text, limits).unwrap();
+    assert_eq!(style.layers()[0].id(), "海");
+    limits.max_bytes = Some(text.len() - 1);
+    let error = &Style::parse_str_with_limits(text, limits).unwrap_err()[0];
+    assert_eq!(error.severity, Severity::Error);
+    assert_eq!(error.code, DiagnosticCode::Structure);
+    assert!(error.message.contains("bytes"));
+    limits.max_bytes = None;
+    limits.max_layers = Some(0);
+    assert_eq!(Style::parse_str_with_limits(text, limits).unwrap_err()[0].path, "layers");
+    let invalid = r#"{"version":7,"sources":{},"layers":[]}"#;
+    assert_eq!(Style::parse_str_with_limits(invalid, limits).unwrap_err(), Style::parse_str(invalid).unwrap_err());
+    limits.max_values = Some(1_000);
+    assert!(limits.parse_json(&"[".repeat(128)).unwrap_err()[0].message.contains("127"));
+    assert!(Style::parse_str(text).is_ok());
+}
+
+#[test]
 fn stack_safe_json_str_entry_points_reject_adversarial_nesting_and_match_value_apis() {
     use ml_style_vm::{
         compile_expression_str, compile_filter_expression_str, compile_filter_str, compile_property_expression_str,

@@ -1,6 +1,5 @@
-//! Use foldhash for style and feature keys, including numeric labels.
-//! A fixed seed keeps iteration reproducible within a given build.
-//! The previous fixed-key SipHash gave no protection against crafted collisions either.
+//! The default fixed seed keeps iteration reproducible within a given build.
+//! Native services can opt into the standard library's randomized hashing.
 
 use core::hash::{BuildHasher, Hasher};
 
@@ -10,8 +9,29 @@ use hashbrown as tables;
 use std::collections as tables;
 pub(crate) use tables::hash_map::Entry;
 
+#[cfg(not(feature = "randomized-hash"))]
 pub type KeyState = foldhash::fast::FixedState;
-pub type KeyHasher = foldhash::fast::FoldHasher<'static>;
+
+// ObjectKey and feature property indexes precompute hashes independently of
+// the destination table, sometimes on another thread. All builders in this
+// process must agree, so take one RandomState and reuse it across builders.
+#[cfg(feature = "randomized-hash")]
+#[derive(Clone, Debug, Default)]
+pub struct KeyState {}
+
+#[cfg(feature = "randomized-hash")]
+#[allow(clippy::disallowed_types, reason = "RandomState is confined to the opt-in KeyState implementation")]
+impl BuildHasher for KeyState {
+    type Hasher = <std::hash::RandomState as BuildHasher>::Hasher;
+
+    fn build_hasher(&self) -> Self::Hasher {
+        static STATE: std::sync::LazyLock<std::hash::RandomState> =
+            std::sync::LazyLock::new(std::hash::RandomState::new);
+        STATE.build_hasher()
+    }
+}
+
+pub type KeyHasher = <KeyState as BuildHasher>::Hasher;
 // Only expose collections with an explicit hash builder to the rest of the crate.
 #[allow(clippy::disallowed_types, reason = "Supply the VM hash builder here")]
 pub type HashMap<K, V> = tables::HashMap<K, V, KeyState>;
@@ -73,6 +93,16 @@ mod tests {
     use super::{hash_json, key_hasher};
     use core::hash::Hasher;
     use serde_json::json;
+
+    #[cfg(all(feature = "randomized-hash", not(target_arch = "wasm32")))]
+    #[test]
+    fn precomputed_keys_agree_across_builders_and_threads() {
+        use core::hash::BuildHasher;
+        let hash = || super::KeyState::default().hash_one("class");
+        let local = hash();
+        assert_eq!(local, std::thread::spawn(hash).join().unwrap());
+        assert_eq!(local, super::HashMap::<&str, u32>::default().hasher().hash_one("class"));
+    }
 
     fn hash(value: &serde_json::Value) -> u64 {
         let mut state = key_hasher();

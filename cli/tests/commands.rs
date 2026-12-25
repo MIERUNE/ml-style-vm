@@ -25,6 +25,39 @@ fn run(args: &[&str], input: &Value, code: i32) -> Value {
 }
 
 #[test]
+fn input_limits_apply_to_files_and_stdin() {
+    let input = json!({"version":8, "sources":{}, "layers":[]});
+    let len = input.to_string().len().to_string();
+    let flags = ["validate", "-", "--max-bytes", &len, "--max-values", "4", "--max-layers", "0"];
+    assert_eq!(run(&flags, &input, 0), json!([]));
+    run(&["validate", "-", "--max-values", "3"], &input, 2);
+    run(&["lint", "-", "--max-layers", "-1"], &input, 2);
+    run(&["lint", "-", "--max-layers", "1", "--max-layers", "2"], &input, 2);
+
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/examples/roads.json");
+    run(&["requirements", file, "--max-layers", "0"], &input, 2);
+    run(&["validate", file, "--max-bytes", "1"], &input, 2);
+}
+
+#[test]
+fn byte_limit_rejects_a_complete_prefix_and_an_incomplete_utf8_character() {
+    for (input, limit) in [("{}", "1"), ("{} ", "2"), ("海", "1")] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_ml-style"))
+            .args(["validate", "-", "--max-bytes", limit])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.status.code(), Some(2));
+        assert!(out.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("bytes"));
+    }
+}
+
+#[test]
 fn explain_reports_static_plans_without_backend_details() {
     let input = json!({"version":8,"sources":{"s":{"type":"geojson","data":"x"}},"layers":[
         {"id":"a","type":"line","source":"s","filter":["==",["+",1,1],2],

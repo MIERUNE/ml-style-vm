@@ -322,15 +322,17 @@ pub(crate) const MAX_JSON_DEPTH: usize = 128;
 const MAX_JSON_TEXT_DEPTH: usize = MAX_JSON_DEPTH - 1;
 
 pub(crate) fn parse_expression_json(text: &str) -> Result<J, ParseErrors> {
-    parse_json_str(text).map_err(|message| vec![ParseError { path: String::new(), message }].into())
+    parse_json_str(text, None).map_err(|message| vec![ParseError { path: String::new(), message }].into())
 }
 
 // Iterative O(1)-stack pre-scan enforcing the text nesting limit before `serde_json::from_str`
 // recurses or constructs a nested `Value` tree whose `Drop` could overflow small stacks.
-pub(crate) fn parse_json_str(text: &str) -> Result<J, String> {
+pub(crate) fn parse_json_str(text: &str, max_values: Option<usize>) -> Result<J, String> {
     let mut depth = 0usize;
     let mut in_string = false;
     let mut escaped = false;
+    let mut remaining = max_values.unwrap_or(usize::MAX);
+    let mut at_entry = true;
     for &byte in text.as_bytes() {
         if in_string {
             if escaped {
@@ -342,9 +344,23 @@ pub(crate) fn parse_json_str(text: &str) -> Result<J, String> {
             }
             continue;
         }
+        // Count the root and one value per array element or object member.
+        // Charge a member at its key, including duplicates, before serde can
+        // allocate its value. Empty containers have no entries.
+        if let Some(limit) = max_values
+            && at_entry
+            && !matches!(byte, b' ' | b'\n' | b'\r' | b'\t')
+        {
+            if !matches!(byte, b']' | b'}') {
+                remaining =
+                    remaining.checked_sub(1).ok_or_else(|| format!("JSON exceeds the limit of {limit} values."))?;
+            }
+            at_entry = false;
+        }
         match byte {
             b'"' => in_string = true,
             b'[' | b'{' => {
+                at_entry = true;
                 depth += 1;
                 if depth > MAX_JSON_TEXT_DEPTH {
                     return Err(format!(
@@ -352,6 +368,7 @@ pub(crate) fn parse_json_str(text: &str) -> Result<J, String> {
                     ));
                 }
             }
+            b',' => at_entry = true,
             b']' | b'}' => depth = depth.saturating_sub(1),
             _ => {}
         }

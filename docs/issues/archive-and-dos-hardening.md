@@ -6,8 +6,7 @@ status: draft
 
 # Resource limits and archive checks
 
-Archives still require a trusted source. Compilation and evaluation budgets,
-longer fuzz runs and concurrency testing remain open.
+Archives still require a trusted source. Compilation and evaluation budgets, longer fuzz runs and concurrency testing remain open. See the [security policy](../../SECURITY.md) for host responsibilities.
 
 ## Existing checks
 
@@ -30,6 +29,23 @@ per-vector count checks against remaining input bytes and `budget`
 canonical LEB128 scalars, sorted `PropertyKeys`, and duplicate map-key
 rejection.
 
+## External style input
+
+[StyleLimits](../usage.md#limit-style-input) and the [CLI options](../style-tools.md#limit-cli-input) let hosts cap input bytes, JSON values and layers before compilation. The first two checks run before constructing the JSON tree. The layer count applies to the decoded document. All three limits are opt-in, and none apply retroactively to a caller-supplied JSON tree.
+
+To reproduce the boundary check, use the [renderer style files](../measurements/renderer.md#reproduce-the-traversal) and the bundled roads example. Compare the exit status and stdout of `ml-style validate FILE` with and without the three limits below. Count the root and every array element and object value recursively, including containers. At the exact limits the results matched. Lowering any one limit by one returned status 2 with empty stdout.
+
+| Style | `--max-bytes` | `--max-values` | `--max-layers` |
+| --- | ---: | ---: | ---: |
+| Americana | 1,141,526 | 183,089 | 384 |
+| Liberty | 43,311 | 4,670 | 111 |
+| Positron | 24,337 | 2,129 | 50 |
+| [Roads](../examples/roads.json) | 481 | 35 | 1 |
+
+Native hosts can opt into `randomized-hash` for [VM hash tables](../../src/hash.rs). One standard library hash builder per process keeps precomputed keys consistent across threads. Default builds retain deterministic hashing. Hosts still need input limits in both configurations.
+
+For a default-build size check, compare `d21e27b` with this change using Rust 1.100.1 and `RUSTFLAGS="-C target-feature=+simd128" cargo build --locked --release --target wasm32-unknown-unknown --bench styles`. The resulting Wasm measured 1,709,065 and 1,701,782 bytes respectively, or 570,249 and 567,987 bytes with Python 3.9 `gzip.compress(data, compresslevel=9, mtime=0)`. The benchmark takes parsed JSON and does not exercise the new text limits. This checks size for an existing consumer only. Build paths and code layout can affect the exact difference.
+
 ## Structural comparisons
 
 Resolved for `Value`, `Object` and `GlobalState`. Rust callers can construct
@@ -47,8 +63,7 @@ The parser indexes names in scopes with at least 64 bindings, removing the quadr
 
 - **Evaluation budgets.** Consider optional limits on evaluation steps, membership list lengths and the number of vertices in `within` and `distance` inputs. Check their impact on real styles and geometry.
 - **Panic checks.** Review indexing, slicing and unchecked assumptions in parsers, geometry, color conversion, locale handling and archive decoding. Use longer fuzz runs to check paths missed by the smoke tests.
-- **Adversarial hash-collision strategy**: `src/hash.rs` uses `foldhash::fast::FixedState` for reproducible iteration (`docs/usage.md` notes this does not resist crafted collision inputs). Evaluate an opt-in hardened hasher feature (or fallback cap) for server/multi-tenant environments that compile untrusted styles while keeping deterministic seeds for default builds.
-- **Miri and sanitizer checks in CI**: Although the crate itself uses `#![forbid(unsafe_code)]`, run `src/sync.rs` (especially `no_std` `spin` locks), `src/archive/`, and `hashbrown`/`foldhash` integrations under Miri / ASan / UBSan on a scheduled or PR CI job.
+- **Concurrency and sanitizers.** The [weekly Miri checks](../development.md#miri) cover selected paths. Broader concurrency checks for `no_std` locks and sanitizer coverage remain open.
 
 ## Checks before adoption
 

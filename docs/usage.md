@@ -88,6 +88,26 @@ Even the lenient text loaders return an error for malformed or excessively
 nested JSON. The expression compilers take a parsed property specification
 in both forms.
 
+## Limit style input
+
+For style text from an external source, first bound the bytes read and decompressed by the host. Then apply inclusive limits before compiling. These example values are an application policy. The defaults leave all three limits unset and keep the existing 127-container depth limit.
+
+```rust
+use ml_style_vm::style::{Style, StyleLimits};
+
+let mut limits = StyleLimits::default();
+limits.max_bytes = Some(2 * 1024 * 1024);
+limits.max_values = Some(250_000);
+limits.max_layers = Some(512);
+let json = r#"{"version":8,"sources":{},"layers":[]}"#;
+let style = Style::parse_str_with_limits(json, limits).unwrap();
+assert!(style.layers().is_empty());
+```
+
+The byte count includes whitespace. The pre-scan counts each JSON value, including the root, containers and inline GeoJSON, before constructing the JSON tree. Each object member contributes its value even if another member repeats its key. The layer check runs on the decoded root array before validation. To use the same limits with the linter or editor, call `limits.parse_json(text)` and pass the resulting value to the appropriate API. This step checks JSON and limits only.
+
+These limits do not bound total CPU time, memory, the number of times a program runs or the size of runtime data. Apply separate limits to each update, feature batch and external resource. Keep authorization independent of style filters.
+
 ## Validate a style document
 
 Choose how to handle invalid input before you evaluate a style. A filter
@@ -1408,7 +1428,7 @@ With `std`, each thread retains up to two formatters for repeated locale, curren
 - Compiled expressions and filter plans can be shared across threads. Each worker needs its own evaluation context and output buffer. Callers supply feature geometry, tile coordinates and resources when an expression requires them.
 - String comparison approximates search collation, with specific rules for German umlauts and Swedish letter order. Results can differ from the full locale data used by `Intl.Collator`.
 - For a property that may be absent, use `layer.paint_properties().get(name)`. Calling `layer.paint(name)` with an unknown key panics.
-- Internal hash tables use a fixed seed for reproducibility. They do not resist inputs crafted to cause hash collisions.
+- By default internal hash tables use a fixed seed for reproducibility and do not resist deliberately colliding inputs. The optional `randomized-hash` feature enables `std` and uses a process-wide `RandomState` so that precomputed property keys agree across threads. Hashes and iteration order may change between runs. Randomization depends on the platform. In particular, [Rust does not randomize hashes on wasm32-unknown-unknown](https://doc.rust-lang.org/rustc/platform-support/wasm32-unknown-unknown.html).
 - With `std`, expressions such as `sin` and `cos` use Rust's `f64` methods. With `no_std`, they use [`libm`](../src/math.rs). Results can differ in the last bits between builds and from JavaScript's `Math` functions.
 - With an empty delimiter, `split` returns one string per Unicode scalar value. For example, `["split", "😀", ""]` yields `["😀"]`. JavaScript splits the same input into two UTF-16 surrogate halves, which Rust strings cannot represent separately.
 - Without [`intl-number`](#locale-sensitive-numbers), number formatting uses US grouping and decimal separators for all locales. The `number-format` expression checks three-letter currency codes, simple and compound unit identifiers, and the basic structure of locale tags. It does not canonicalize locales or fully validate Unicode extension contents. Invalid constant options fail compilation. Invalid dynamic options produce evaluation errors.
