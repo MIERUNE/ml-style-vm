@@ -296,8 +296,20 @@ fn unwrap_single_use(mut e: &Expr) -> &Expr {
     }
 }
 
-fn peel_delims<'a>(mut e: &'a Expr, delims: &mut Vec<Arc<str>>) -> Option<&'a Expr> {
-    while let Node::Compound { name: "join", args, .. } = &unwrap_single_use(e).node {
+fn normalized_text(mut e: &Expr, delims: &mut Vec<Arc<str>>) -> Option<Text> {
+    // Bindings are lazy. A split shared across match arms is read only on the
+    // selected path. Don't inline arbitrary shared subtrees into Text.
+    let has_bindings = matches!(e.node, Node::Let { .. });
+    while let Node::Let { bindings, result } = &e.node {
+        if bindings.iter().any(|b| b.referenced && crate::compound::split_call(&b.expression).is_none()) {
+            return None;
+        }
+        e = result;
+    }
+    let Node::Coercion { args, .. } = &e.node else { return None };
+    let [inner] = args.as_slice() else { return None };
+    e = unwrap_single_use(inner);
+    while let Node::Compound { name: "join", args, .. } = &e.node {
         let [split_expr, sep_expr] = args.as_ref() else { return None };
         literal_string(sep_expr)?;
         let (split_args, _) = crate::compound::split_call(unwrap_single_use(split_expr))?;
@@ -307,9 +319,26 @@ fn peel_delims<'a>(mut e: &'a Expr, delims: &mut Vec<Arc<str>>) -> Option<&'a Ex
             return None;
         }
         delims.push(from.clone());
-        e = text_expr;
+        e = unwrap_single_use(text_expr);
+        if let Node::Match { input, cases, outputs, otherwise } = &e.node {
+            let Node::Literal(value) = &input.node else { return None };
+            e = unwrap_single_use(cases.find(PropertyRef::from(value)).map_or(otherwise, |i| &outputs[i]));
+        }
     }
-    Some(e)
+    if delims.is_empty() && has_bindings {
+        return None;
+    }
+    // A split can assert that its input is a string. The delimiter guard
+    // makes these two plans defer missing and non-string values to the tree.
+    if !delims.is_empty()
+        && e.ty == Type::String
+        && let Node::Assertion { args, .. } = &e.node
+    {
+        let [arg] = args.as_slice() else { return None };
+        let text = Text::compile_input(arg, None, false)?;
+        return matches!(text, Text::Property(_) | Text::First(_, _, false)).then_some(text);
+    }
+    Text::compile_input(e, None, false)
 }
 
 fn index_of_guard(test: &Expr) -> Option<(&Arc<str>, &Expr)> {
@@ -818,11 +847,7 @@ impl Single {
                     Text::compile(otherwise, None)?
                 }
             }
-            Node::Coercion { args, .. } => {
-                let [inner] = args.as_slice() else { return None };
-                let inner = peel_delims(inner, &mut delims)?;
-                Text::compile_input(inner, None, false)?
-            }
+            Node::Coercion { .. } | Node::Let { .. } => normalized_text(e, &mut delims)?,
             _ => Text::compile(e, None)?,
         };
         Some(Self { branches, otherwise, delims, empty: Formatted::plain(String::new()) })
@@ -1477,6 +1502,66 @@ mod tests {
             (Err(a), Err(b)) => assert_eq!(a, b),
             (a, b) => panic!("{a:?} != {b:?}"),
         }
+    }
+
+    fn normalized_names(choice: Json) -> Json {
+        let name = json!(["coalesce", ["get", "local"], ["get", "name"]]);
+        let parts = json!(["split", ["join", ["split", ["var", "name"], ";;"], "§"], ";"]);
+        let selected =
+            json!(["match", ["var", "choice"], -1, ["join", ["var", "parts"], " • "], ["at", 0, ["var", "parts"]]]);
+        let result = json!(["join", ["split", ["var", "result"], "§"], ";"]);
+        json!([
+            "let",
+            "name",
+            name,
+            "unused",
+            ["get", "other"],
+            ["let", "parts", parts, ["let", "choice", choice, ["let", "result", selected, result]]]
+        ])
+    }
+
+    #[test]
+    fn shared_split_in_a_constant_match_only_bypasses_unchanged_names() {
+        let e = compile(normalized_names(json!(-1)));
+        let plan = e.label.as_ref().unwrap();
+        let mut scan = e.scan();
+        for (data, fast) in [
+            (json!({"local":"東京", "name":"Tokyo;江戸"}), true),
+            (json!({"local":null, "name":"Straße"}), true),
+            (json!({"name":""}), true),
+            (json!({"name":"A;B"}), false),
+            (json!({"name":"A;;B"}), false),
+            (json!({"name":"A§B"}), false),
+            (json!({"local":42, "name":"Tokyo"}), false),
+            (json!({}), false),
+            (json!({"name":"a".repeat(MAX_BUILT_STRING + 1)}), false),
+        ] {
+            for f in [feature(data.clone()), crate::compiler::checks::feature(data)] {
+                let ctx = EvalContext::new(&f);
+                assert_eq!(plan.evaluate(&f.properties).is_some(), fast);
+                assert_same_eval(e.try_evaluate(&ctx), e.eval_tree(&ctx));
+                assert_same_eval(scan.try_evaluate(&ctx), e.eval_tree(&ctx));
+            }
+        }
+    }
+
+    #[test]
+    fn split_match_requires_a_known_normalization_path() {
+        for choice in [json!(0), json!(["get", "index"])] {
+            let e = compile(normalized_names(choice));
+            assert!(e.label.is_none());
+            let f = feature(json!({"name":"A;B", "index":0}));
+            let ctx = EvalContext::new(&f);
+            assert_same_eval(e.try_evaluate(&ctx), e.eval_tree(&ctx));
+        }
+    }
+
+    #[test]
+    fn split_preserves_string_assertion_fallbacks() {
+        let e = compile(json!(["join", ["split", ["string", ["get", "name"], "unknown"], ";"], ", "]));
+        let f = feature(json!({"name":42}));
+        let ctx = EvalContext::new(&f);
+        assert_same_eval(e.try_evaluate(&ctx), e.eval_tree(&ctx));
     }
 
     #[test]
