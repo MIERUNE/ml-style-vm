@@ -28,8 +28,7 @@ def main():
 
         # Launch in the renderer checkout to inherit its Cargo configuration.
         args = [
-            "--manifest-path", str(root / "Cargo.toml"),
-            "-p", "ml2drender",
+            "--manifest-path", str(root / "crates/core/Cargo.toml"),
             "--config", f"patch.crates-io.ml-style-vm.path={json.dumps(str(vm), ensure_ascii=False)}",
         ]
         tree = subprocess.check_output(
