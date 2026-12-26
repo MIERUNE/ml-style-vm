@@ -117,7 +117,7 @@ fn source_lints_preserve_zoom_bounds_and_ignore_invalid_id_overrides() {
         }},"layers":[]});
         assert!(validate(&style).is_empty());
         let issues = lint(&style);
-        expect(&issues, Warning, Structure, r#"sources["v"].promoteId"#);
+        expect(&issues, Warning, PropertyType, r#"sources["v"].promoteId"#);
         expect(&issues, Warning, ZoomRange, r#"sources["v"].maxzoom"#);
         assert!(issues.iter().all(|d| d.severity == Warning));
         let doc = Style::parse(style).unwrap();
@@ -901,27 +901,33 @@ fn identity_functions_validate_base_and_color_space() {
 fn lint_warns_on_unknown_root_transition_and_closed_source_fields() {
     let style = json!({
         "version": 8,
+        "id": "demo-style",
         "unknownRoot": true,
         "transition": {"duration": 300, "extra": 1},
         "sources": {
             "g": {"type": "geojson", "data": {"type": "FeatureCollection", "features": []}, "typo": 1},
             "img": {"type": "image", "url": "local://img.png", "coordinates": [[0,1],[1,1],[1,0],[0,0]], "extra": true},
             "v": {"type": "vector", "url": "local://tiles", "tilejson": "3.0.0", "customTileKey": 1},
+            "empty": {"type": "vector", "tiles": []},
             "custom": {"type": "host-custom", "anything": 123}
         },
         "layers": [
             {"id": "a", "type": "circle", "source": "g"},
             {"id": "b", "type": "raster", "source": "img"},
             {"id": "c", "type": "line", "source": "v", "source-layer": "roads"},
+            {"id": "e", "type": "line", "source": "empty", "source-layer": "roads"},
             {"id": "d", "type": "line", "source": "custom"}
         ]
     });
     assert!(validate(&style).is_empty());
     let issues = lint(&style);
-    expect(&issues, Warning, Structure, "unknownRoot");
-    expect(&issues, Warning, Structure, "transition.extra");
-    expect(&issues, Warning, Structure, r#"sources["g"].typo"#);
-    expect(&issues, Warning, Structure, r#"sources["img"].extra"#);
+    expect(&issues, Warning, UnknownProperty, "id");
+    expect(&issues, Warning, UnknownProperty, "unknownRoot");
+    expect(&issues, Warning, UnknownProperty, "transition.extra");
+    expect(&issues, Warning, UnknownProperty, r#"sources["g"].typo"#);
+    expect(&issues, Warning, UnknownProperty, r#"sources["img"].extra"#);
+    // Resource-structure warnings remain Structure, separate from UnknownProperty and PropertyType.
+    expect(&issues, Warning, Structure, r#"sources["empty"].tiles"#);
     // Tiled sources allow TileJSON extensions ('*') and unknown source types stay host-defined.
     assert!(!issues.iter().any(|d| d.path.contains(r#"sources["v"]"#)));
     assert!(!issues.iter().any(|d| d.path.contains(r#"sources["custom"]"#)));

@@ -84,6 +84,11 @@ pub enum DiagnosticCode {
     ImpossibleFilter,
     /// Filter with a redundant condition.
     RedundantFilter,
+    /// Unknown field in a closed style section (`$root`, `transition`, or a non-tiled source).
+    ///
+    /// Top-level root fields use the key name directly (for example `"id"`), while nested
+    /// closed sections use `"transition.<field>"` or `"sources[\"<id>\"].<field>"`.
+    UnknownProperty,
 }
 
 /// One finding in the original style JSON.

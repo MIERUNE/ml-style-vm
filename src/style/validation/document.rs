@@ -1,5 +1,5 @@
 //! Offline validation of the document fields outside layer declarations.
-use super::{J, PropertyRange, RULES, Report, Structure, violated_limit};
+use super::{J, PropertyRange, PropertyType, RULES, Report, Structure, UnknownProperty, violated_limit};
 use alloc::borrow::ToOwned;
 use alloc::collections::BTreeSet;
 use alloc::string::String;
@@ -44,7 +44,7 @@ pub(super) fn fields(out: &mut Report, object: &J, section: &str, path: &str) {
             }
             if !known.iter().any(|allowed| allowed.as_str() == Some(key.as_str())) {
                 let loc = if path.is_empty() { key.clone() } else { format!("{path}.{key}") };
-                out.warn(Structure, loc, format!("Unknown property {key:?}."));
+                out.warn(UnknownProperty, loc, format!("Unknown property {key:?}."));
             }
         }
     }
@@ -72,7 +72,7 @@ pub(super) fn fields(out: &mut Report, object: &J, section: &str, path: &str) {
                 }
                 J::Array(_) => wrong(out, &key(), "string or object of strings", v),
                 _ if out.lint => {
-                    out.warn(Structure, key(), "Ignoring promoteId. Expected a string or a map of property names.")
+                    out.warn(PropertyType, key(), "Ignoring promoteId. Expected a string or a map of property names.")
                 }
                 _ => {}
             },
@@ -124,7 +124,7 @@ pub(super) fn root(out: &mut Report, style: &J) {
         for (name, declaration) in state {
             if !declaration.is_object() {
                 out.warn(
-                    Structure,
+                    PropertyType,
                     format!("state[{}]", J::String(name.clone())),
                     "Expected a state declaration object. Using null.",
                 );

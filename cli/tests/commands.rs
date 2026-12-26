@@ -82,6 +82,30 @@ fn validation_reports_errors_and_warnings_separately() {
     let input = json!({"version":8,"sources":{"x":{"type":"geojson","data":"x"}},"layers":[]});
     assert_eq!(run(&["lint", "-"], &input, 0)[0]["code"], "UnusedSource");
     assert_eq!(run(&["validate", "-"], &input, 0), json!([]));
+
+    let lint_input = json!({
+        "version": 8,
+        "id": "demo",
+        "sources": {
+            "g": {"type": "geojson", "data": "x", "typo": 1},
+            "v": {"type": "vector", "tiles": ["local"], "promoteId": 42}
+        },
+        "layers": [
+            {"id": "a", "type": "circle", "source": "g"},
+            {"id": "b", "type": "line", "source": "v", "source-layer": "roads"}
+        ]
+    });
+    assert_eq!(run(&["validate", "-"], &lint_input, 0), json!([]));
+    let findings = run(&["lint", "-"], &lint_input, 0);
+    let items: Vec<_> = findings
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| (d["path"].as_str().unwrap(), d["code"].as_str().unwrap()))
+        .collect();
+    assert!(items.contains(&("id", "UnknownProperty")));
+    assert!(items.contains(&(r#"sources["g"].typo"#, "UnknownProperty")));
+    assert!(items.contains(&(r#"sources["v"].promoteId"#, "PropertyType")));
 }
 
 #[test]
@@ -252,6 +276,6 @@ fn lint_cli_warns_on_unknown_root_fields_without_failing_validate() {
     assert_eq!(run(&["validate", "-"], &input, 0), json!([]));
     let warnings = run(&["lint", "-"], &input, 0);
     assert_eq!(warnings[0]["severity"], "Warning");
-    assert_eq!(warnings[0]["code"], "Structure");
+    assert_eq!(warnings[0]["code"], "UnknownProperty");
     assert_eq!(warnings[0]["path"], "extraRoot");
 }

@@ -20,6 +20,7 @@ See [ml2drender’s open issues](https://github.com/MIERUNE/ml2drender/blob/main
 
 | Topic | Remaining work | Related evidence |
 | --- | --- | --- |
+| [Lint diagnostics and compiled styles](lint-and-compilation.md) | Compare source-local findings with whole-style lint and reuse compiled expressions when the host accepts warnings. | [Source validation contract](../decisions/0003-incremental-updates.md#source-data-and-validation) |
 | [Resource limits and archive checks](archive-and-dos-hardening.md) | Bound compilation work and evaluate additional checks in CI. | [Shared values and archive limits](../measurements/archive-dag-dos.md) |
 | [VM equivalence](formal-vm-equivalence.md) | Extend bounded proofs and compare generated styles with Style Spec JS. | [Expression comparisons](../measurements/expression-differential.md) |
 | [Compiler and testing roadmap](perf-hardening-formalization.md) | Isolate second-key dispatch costs and track coverage across revisions. | [Compact bytecode and dispatch](../measurements/tile-replay.md#compact-bytecode-and-filter-dispatch) |
