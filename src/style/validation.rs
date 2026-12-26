@@ -52,6 +52,11 @@ pub enum Severity {
 pub enum DiagnosticCode {
     /// Malformed style structure.
     Structure,
+    /// Unknown field in a closed style section (`$root`, `transition`, or a non-tiled source).
+    ///
+    /// Top-level root fields use the key name directly (for example `"id"`), while nested
+    /// closed sections use `"transition.<field>"` or `"sources[\"<id>\"].<field>"`.
+    UnknownProperty,
     /// Unsupported style version.
     Version,
     /// Repeated layer ID.

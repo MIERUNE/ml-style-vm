@@ -238,7 +238,7 @@ fn shared_tag_rows_keep_each_filters_defaults_across_state_changes() {
 
 #[test]
 fn malformed_declarations_warn_in_styles_but_fail_standalone_conversion() {
-    use ml_style_vm::style::{Severity, Style, lint, validate};
+    use ml_style_vm::style::{DiagnosticCode, Severity, Style, lint, validate};
     let state = json!({"a":5, "b\"c":null, "empty":{}, "ok":{"default":7}});
     let style = json!({"version":8, "sources":{}, "layers":[], "state":state});
     let errors = GlobalState::from_declarations(&state).unwrap_err();
@@ -251,6 +251,7 @@ fn malformed_declarations_warn_in_styles_but_fail_standalone_conversion() {
     for (error, issue) in errors.iter().zip(&diagnostics) {
         assert_eq!(issue.path, format!("state{}", error.path));
         assert_eq!(issue.severity, Severity::Warning);
+        assert_eq!(issue.code, DiagnosticCode::PropertyType);
     }
     let strict = Style::parse(style.clone()).unwrap();
     let (doc, issues) = ml_style_vm::style::StyleCompiler::new().compile(&style).into_parts();

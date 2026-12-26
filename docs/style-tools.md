@@ -127,15 +127,15 @@ them as warnings.
 
 | Input | Effect when loading a style |
 |---|---|
-| A number, boolean or `null` for `promoteId` | The source has no ID override. Values inside a layer-to-property map must still be strings. |
+| A number, boolean or `null` for `promoteId` | The source has no ID override. Values inside a layer-to-property map must still be strings. Reported as `PropertyType`. |
 | Source `minzoom` above `maxzoom` | Both bounds are preserved. |
 | Layer `minzoom` at or above `maxzoom` | The layer is never visible. Each bound must still be in the range 0 to 24. |
 | A vector, raster or raster DEM source with neither `url` nor `tiles`, or with `tiles: []` | The style supplies no tile templates. |
 | Missing, undeclared or non-DEM `terrain.source` | The terrain section has no usable DEM reference. A supplied source name must still be a string. |
 | A string `source-layer` on a non-vector source | The named layer has no meaning for this source. |
 | A raster layer using GeoJSON | The source cannot supply raster tiles. |
-| A non-object entry inside `state` | Its default is `null`. Other entries keep their defaults. |
-| Unknown fields at the document root, inside `transition`, or on `geojson`, `image` and `video` sources | Ignored during parsing. Tiled sources (`vector`, `raster`, `raster-dem`) allow TileJSON extensions and unknown source types stay host-defined. |
+| A non-object entry inside `state` | Its default is `null`. Other entries keep their defaults. Reported as `PropertyType`. |
+| Unknown fields at the document root, inside `transition`, or on `geojson`, `image` and `video` sources | Ignored during parsing. Reported as `UnknownProperty` (root fields use the bare key name; nested fields start with `transition.` or `sources[`). Tiled sources (`vector`, `raster`, `raster-dem`) allow TileJSON extensions and unknown source types stay host-defined. |
 
 The top-level `state` must be an object. Direct calls to
 `GlobalState::from_declarations` also require each entry to be an object.
