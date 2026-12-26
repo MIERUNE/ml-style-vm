@@ -24,6 +24,16 @@ All rejected candidates belonged to successful fused batches. To attribute instr
 
 Summing `Equal`, `EqualAccept`, `InSet` and `InSetAccept` in the same `Profile.opcodes` rows for `transportation` gives 5,139 of 5,746 instructions (89.4%) on Liberty and 58,816 of 177,100 (33.2%) on Americana. These counts include comparisons on different inputs and paths. They do not measure how many comparisons can execute together or what fraction of time they take.
 
+## Overzoom and shared filter groups
+
+A separate host experiment on 2026-12-26 used ml-style-vm 0.2.0 and ml2drender `a31f747`. It checked constraints before a shared `FilterGroup` scan. The renderer records the replay and the experimental patch in `docs/measurements/glyph-waterfall.md` at `e84396b`. The candidate slots and fused batches above are internal to the matcher, so their counts cannot be compared directly with host layer and tile pairs.
+
+An overzoomed child can inherit a parent dictionary containing values found only outside that child. Values also span keys within the source layer. When a finite constraint disallows missing values, absence of the key or of every allowed value can prove emptiness. Presence alone cannot prove a match. Use `Matches::features_for()` when the group has already run.
+
+On 144 Tokyo z16 children of nine z14 tiles, the exact-zoom check ruled out 14,892 of 51,253 Americana layer and tile pairs but only 32 of 1,321 entire groups. None of 1,152 arrow pairs could be excluded, although the first arrow filter matched nothing on 100 children. A separate replay of the central 16 children with a zoom-independent check saved 36 group evaluations but only 69 of 26,413 input rows. Early painting stopped at the same layer in every pair.
+
+Keep this distinction when evaluating a matcher change. Measure the work removed from surviving batches, the input rows avoided and the cost of testing the dictionary. The host experiment found no reason to add a new pruning API for this workload. Specializing partially rejected batches inside the VM remains unmeasured.
+
 ## Reproduction
 
 Apply [the diagnostic patch](filter-dictionary.patch) to a separate checkout of `0f1f175`. Use the two style snapshots in `benches/styles.sha256`. Set `CACHE` to the directory of decoded OpenFreeMap planet response bodies for snapshot `20261220_080001_pt`, with URL separators encoded as `%2F`. The Berlin inputs cover x 8802–8803 and y 5374–5376. The Tokyo inputs cover x 14549–14550 and y 6451–6453.
