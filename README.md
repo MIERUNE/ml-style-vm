@@ -3,7 +3,7 @@
 [![CI](https://github.com/MIERUNE/ml-style-vm/actions/workflows/ci.yml/badge.svg)](https://github.com/MIERUNE/ml-style-vm/actions/workflows/ci.yml)
 [![codecov](https://codecov.io/gh/MIERUNE/ml-style-vm/graph/badge.svg)](https://codecov.io/gh/MIERUNE/ml-style-vm)
 
-**ml-style-vm** is a Rust library for fast evaluation of [MapLibre Style Spec expressions](https://maplibre.org/maplibre-style-spec/). It provides a bytecode virtual machine (VM) and runs both natively and in WebAssembly.
+**ml-style-vm** is a fast [MapLibre style](https://maplibre.org/maplibre-style-spec/) evaluation engine written in pure Rust. It compiles expressions, filters, and whole styles to bytecode and evaluates them on a virtual machine (VM). It runs both natively and in WebAssembly.
 
 A map renderer may evaluate the same expression for thousands of features across many tiles. With ml-style-vm, you can compile a style once and reuse it as users pan and zoom. The VM can also evaluate layer filters together to rule out non-matching features early.
 
