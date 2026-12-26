@@ -483,7 +483,7 @@ dependencies = [
 
 [[package]]
 name = "ml-style-vm"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "crc32fast",
  "fixed_decimal",

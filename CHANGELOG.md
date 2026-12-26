@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1](https://github.com/MIERUNE/ml-style-vm/compare/v0.2.0...v0.2.1) - 2026-12-26
 ### Added
 
 - `DiagnosticCode::UnknownProperty` for unknown fields reported by `style::lint` at the document root, inside `transition`, or on closed sources (`geojson`, `image`, `video`).
