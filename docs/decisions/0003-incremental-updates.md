@@ -55,6 +55,8 @@ The [GL JS audit](../issues/gl-js-api.md) separates VM edit results from rendere
 
 ### Source data and validation
 
+The [lint and compilation proposal](../issues/lint-and-compilation.md) covers hosts that need to inspect additional warnings before accepting a compiled source. The current contract below uses ordinary validation.
+
 Use [`Source::parse(id, input)`](../../src/source/mod.rs) to validate an owned source declaration before staging a new source. The standalone and full style paths share source checks and expression compilation. The ID identifies diagnostics. Errors include warnings in document order. Warnings alone allow parsing to succeed, so valid video and custom sources yield `Source::Unsupported`. The host decides whether it can use them. The VM checks the shape of the GeoJSON `data` field and limits expression depth. It leaves feature geometry validation to the host and moves inline data into the result without walking or copying the feature collection.
 
 The host owns the resulting source, including compiled filters and cluster properties. It can consume the data when building an index. [`LayerEdit::add_source(id, &source)`](../../src/style/edits.rs) copies [`SourceMetadata`](../../src/source/mod.rs) into a non-exhaustive edit variant. Only GeoJSON carries `line_metrics`. The host can release the source before applying the edit. The edit borrows only the ID. Unsupported types yield `None`. The editor retains no source payload or compiled source expressions. The host checks any type-specific removal policy before issuing `LayerEdit::remove_source`.
