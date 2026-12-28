@@ -123,24 +123,27 @@ impl Zooms {
             }
             _ => {}
         }
-        let mut merged = match core::mem::replace(self, Self::Empty) {
-            Self::Empty => Vec::new(),
-            Self::Single(r) => vec![r],
-            Self::Many(v) => v,
-        };
-        match other {
-            Self::Empty => {}
-            Self::Single(r) => merged.push(r),
-            Self::Many(v) => merged.extend(v),
-        }
-        merged.sort_unstable_by(|a, b| a.start.total_cmp(&b.start));
-        merged.dedup_by(|b, a| {
-            if b.start > a.end {
-                return false;
+        let (left, right) = (self.as_slice(), other.as_slice());
+        let mut merged: Vec<Range<f64>> = Vec::with_capacity(left.len() + right.len());
+        let (mut i, mut j) = (0, 0);
+        while i < left.len() || j < right.len() {
+            let next = if j == right.len() || (i < left.len() && left[i].start.total_cmp(&right[j].start).is_le()) {
+                let r = left[i].clone();
+                i += 1;
+                r
+            } else {
+                let r = right[j].clone();
+                j += 1;
+                r
+            };
+            if let Some(last) = merged.last_mut()
+                && next.start <= last.end
+            {
+                last.end = last.end.max(next.end);
+            } else {
+                merged.push(next);
             }
-            a.end = a.end.max(b.end);
-            true
-        });
+        }
         *self = if merged.len() > MAX_RANGES {
             Self::from_range(domain)
         } else if merged.len() == 1 {

@@ -460,8 +460,50 @@ fn compile_paint_transitions(
             out.push((base.to_string(), transition));
         }
     }
-    out.sort_by(|a, b| a.0.cmp(&b.0));
+    sort_transitions(&mut out);
     out.into_boxed_slice()
+}
+
+// Sort unique paint transition names in place without pulling in driftsort.
+fn sort_transitions(slice: &mut [(String, super::PaintTransition)]) {
+    fn sift_down(slice: &mut [(String, super::PaintTransition)], mut root: usize, end: usize) {
+        while let Some(mut child) = root.checked_mul(2).and_then(|c| c.checked_add(1)).filter(|&c| c < end) {
+            if child + 1 < end && slice[child].0 < slice[child + 1].0 {
+                child += 1;
+            }
+            if slice[root].0 >= slice[child].0 {
+                return;
+            }
+            slice.swap(root, child);
+            root = child;
+        }
+    }
+    let len = slice.len();
+    for start in (0..len / 2).rev() {
+        sift_down(slice, start, len);
+    }
+    for end in (1..len).rev() {
+        slice.swap(0, end);
+        sift_down(slice, 0, end);
+    }
+}
+
+#[cfg(test)]
+mod transition_sort_tests {
+    use super::*;
+    use crate::style::PaintTransition;
+
+    #[test]
+    fn sort_transitions_orders_names_across_heap_branches() {
+        let t = PaintTransition { duration: Some(100.0), delay: None };
+        let mut items: Vec<_> = ["line-width", "line-color", "line-opacity", "line-blur", "line-gap-width"]
+            .into_iter()
+            .map(|k| (k.into(), t))
+            .collect();
+        sort_transitions(&mut items);
+        let names: Vec<_> = items.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(names, ["line-blur", "line-color", "line-gap-width", "line-opacity", "line-width"]);
+    }
 }
 
 #[cfg(test)]
