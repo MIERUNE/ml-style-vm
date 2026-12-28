@@ -289,9 +289,33 @@ impl MatcherScan<'_> {
             }
         }
         if let Some(scan) = &mut self.remaining {
-            let at = |i: usize| {
-                let (properties, kind) = parts(&features[i]);
-                ScanInput::Filter(properties, kind)
+            enum Dest<'a> {
+                ByRow(&'a mut [Vec<usize>]),
+                BySlot(&'a mut [Vec<usize>], usize),
+            }
+            // Share one closure pair so `LayerScan::batch_with_host` is monomorphized once.
+            let run_batch = |scan: &mut LayerScan<'_>,
+                             ctx: EvalContext<'_>,
+                             len: usize,
+                             first: Option<&[usize]>,
+                             start: usize,
+                             mut dest: Dest<'_>| {
+                scan.evaluate_batch(
+                    ctx,
+                    len,
+                    |i| {
+                        let idx = match first {
+                            Some(first) => first[i],
+                            None => start + i,
+                        };
+                        let (properties, kind) = parts(&features[idx]);
+                        ScanInput::Filter(properties, kind)
+                    },
+                    |i, s, _| match &mut dest {
+                        Dest::ByRow(hits) => hits[i].push(m.slots[s]),
+                        Dest::BySlot(indices, base) => indices[m.slots[s]].push(*base + i),
+                    },
+                );
             };
             let mut ctx = EvalContext::from(&scan.environment);
             if let Some(info) = &m.classes
@@ -301,7 +325,7 @@ impl MatcherScan<'_> {
                 #[cfg(feature = "internal-filter-profile")]
                 crate::filter_profile::update(|p| p.classified_rows += first.len());
                 let mut hits = vec![Vec::new(); first.len()];
-                scan.evaluate_batch(ctx, first.len(), |i| at(first[i]), |i, s, _| hits[i].push(m.slots[s]));
+                run_batch(scan, ctx, first.len(), Some(&first), 0, Dest::ByRow(&mut hits));
                 for (i, id) in ids.into_iter().enumerate() {
                     for &slot in &hits[id] {
                         indices[slot].push(i);
@@ -316,17 +340,16 @@ impl MatcherScan<'_> {
                 if reuse && let Some(cache) = try_lock(&m.warm).and_then(|mut slot| slot.take()) {
                     scan.tiles = cache;
                 }
+                let at = |i: usize| {
+                    let (properties, kind) = parts(&features[i]);
+                    ScanInput::Filter(properties, kind)
+                };
                 let mut hit = |i, s: usize, _: &[Value]| indices[m.slots[s]].push(i);
                 let start = if reuse { scan.grouped_inputs(&mut ctx, features.len(), at, &mut hit) } else { 0 };
                 if start < features.len() {
                     // A dictionary switch can start another reusable run. Keep
                     // the normal batch dispatch and resume at the original index.
-                    scan.evaluate_batch(
-                        ctx,
-                        features.len() - start,
-                        |i| at(start + i),
-                        |i, s, row| hit(start + i, s, row),
-                    );
+                    run_batch(scan, ctx, features.len() - start, None, start, Dest::BySlot(&mut indices, start));
                 }
                 if reuse
                     && let Some(mut slot) = try_lock(&m.warm)
