@@ -113,9 +113,43 @@ pub(super) fn decomposed(text: &str, accents: bool) -> impl Iterator<Item = char
             return Some(c);
         }
         // Stable sort preserves source order among equal combining classes.
-        marks.as_mut_slice().sort_by_key(|p| p.0);
+        sort_marks(marks.as_mut_slice());
         marks.pop_front().map(|p| p.1)
     })
+}
+
+// Combining runs are typically 2-4 marks; keep small runs inline and fall back
+// to O(n) counting sort for adversarial runs without pulling in driftsort.
+fn sort_marks(slice: &mut [(u8, char)]) {
+    if slice.len() <= 32 {
+        for i in 1..slice.len() {
+            let item = slice[i];
+            let mut j = i;
+            while j > 0 && slice[j - 1].0 > item.0 {
+                slice[j] = slice[j - 1];
+                j -= 1;
+            }
+            slice[j] = item;
+        }
+        return;
+    }
+    let mut counts = [0usize; 256];
+    for &(class, _) in slice.iter() {
+        counts[usize::from(class)] += 1;
+    }
+    let mut offset = 0;
+    for count in &mut counts {
+        let next = offset + *count;
+        *count = offset;
+        offset = next;
+    }
+    let mut out = alloc::vec![(0u8, '\0'); slice.len()];
+    for &item in slice.iter() {
+        let slot = &mut counts[usize::from(item.0)];
+        out[*slot] = item;
+        *slot += 1;
+    }
+    slice.copy_from_slice(&out);
 }
 
 #[cfg(test)]
@@ -145,7 +179,7 @@ mod tests {
 
     #[test]
     fn long_runs_preserve_ties_and_reset_between_runs() {
-        for n in [7, 8, 9, 16, 257] {
+        for n in [7, 8, 9, 16, 32, 33, 257] {
             let run: alloc::string::String = ['\u{301}', '\u{327}', '\u{308}'].into_iter().cycle().take(n).collect();
             check(&format!("{run}é{run}A\u{308}B{run}"));
         }
