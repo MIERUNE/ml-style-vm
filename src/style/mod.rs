@@ -89,14 +89,20 @@ impl<'a> StyleInput<'a> for Cow<'a, J> {}
 // Look up the original definition once per ref. Do not follow ref chains.
 // Duplicate IDs use the last definition, including forward references.
 #[derive(Default)]
-struct LayerRefs<'a>(alloc::collections::BTreeMap<&'a str, &'a J>);
+struct LayerRefs<'a>(HashMap<&'a str, &'a J>);
 
 impl<'a> LayerRefs<'a> {
     fn new(layers: &'a [J]) -> Self {
         if !layers.iter().any(|layer| layer["ref"].is_string()) {
             return Self::default();
         }
-        Self(layers.iter().filter_map(|l| Some((l["id"].as_str()?, l))).collect())
+        let mut refs = HashMap::with_capacity_and_hasher(layers.len(), Default::default());
+        for layer in layers {
+            if let Some(id) = layer["id"].as_str() {
+                refs.insert(id, layer);
+            }
+        }
+        Self(refs)
     }
 
     fn parent(&self, layer: &J) -> Option<&'a J> {
@@ -418,6 +424,7 @@ impl Style {
             layers: compiler.compile(),
             global_state: compiler.global_state().clone(),
         };
+        drop(compiler);
         Self::assemble_cow(style, compiled)
     }
 

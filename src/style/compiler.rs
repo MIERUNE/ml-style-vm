@@ -241,7 +241,7 @@ impl<'a> LayerCompiler<'a> {
 #[derive(Default)]
 pub(super) struct LayoutGroups<'a> {
     layouts: HashMap<Prehashed<LayoutKey<'a, 5>>, usize>,
-    zooms: HashMap<(usize, [Option<&'a J>; 2]), usize>,
+    zooms: HashMap<(usize, ZoomKey<'a>), usize>,
 }
 
 impl<'a> LayoutGroups<'a> {
@@ -256,7 +256,8 @@ impl<'a> LayoutGroups<'a> {
         if layout.iter().chain(&zoom).flatten().copied().all(bounded) {
             let key = Prehashed::new(LayoutKey(layout));
             layer.layout_group_index = *self.layouts.entry(key).or_insert(index);
-            layer.layout_zoom_group_index = *self.zooms.entry((layer.layout_group_index, zoom)).or_insert(index);
+            layer.layout_zoom_group_index =
+                *self.zooms.entry((layer.layout_group_index, ZoomKey(zoom))).or_insert(index);
         } else {
             layer.layout_group_index = index;
             layer.layout_zoom_group_index = index;
@@ -302,6 +303,17 @@ struct Previous<'a> {
     old: &'a Layer,
     touched: &'a Touched,
     uncompiled: Uncompiled,
+}
+
+// Keep JSON equality for zooms (including signed zero), but share the
+// layout hash to avoid linking serde_json's key sort for object values.
+#[derive(PartialEq, Eq)]
+struct ZoomKey<'a>([Option<&'a J>; 2]);
+
+impl core::hash::Hash for ZoomKey<'_> {
+    fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
+        core::hash::Hash::hash(&LayoutKey(self.0), state);
+    }
 }
 
 #[derive(Eq)]

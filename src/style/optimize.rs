@@ -163,6 +163,7 @@ pub fn optimize_with_options(style: &mut J, options: &OptimizationOptions) -> Op
             }
         }
     }
+    drop(refs);
     drop(decisions);
     report.changed = edits.len();
     let layers = style["layers"].as_array_mut().unwrap();

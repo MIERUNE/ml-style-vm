@@ -56,7 +56,7 @@ impl core::hash::Hash for StopLabel<'_> {
     fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
         match self.0.as_f64() {
             Some(n) => state.write_u64(crate::hash::number_key(n)),
-            None => self.0.hash(state),
+            None => crate::hash::hash_json(self.0, state),
         }
     }
 }
@@ -98,6 +98,8 @@ pub fn convert_function(params: &J, spec: &J) -> Result<J, crate::ParseErrors> {
     Ok(expression)
 }
 
+#[cold]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn invalid(path: impl Into<String>, message: &str) -> Vec<crate::ParseError> {
     vec![crate::ParseError { path: path.into(), message: message.into() }]
 }

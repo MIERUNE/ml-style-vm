@@ -372,6 +372,31 @@ fn refs_use_only_direct_parents_in_compilation_and_optimization() {
 }
 
 #[test]
+fn lenient_forward_ref_uses_the_last_duplicate_id() {
+    let ls = layers(json!([
+        {"id":"child", "ref":"parent"},
+        {"id":"parent", "type":"fill", "source":"first"},
+        {"id":"parent", "type":"line", "source":"last"}
+    ]));
+    assert_eq!(ls[0].layer_type(), &LayerType::Line);
+    assert_eq!(ls[0].data.source.as_deref(), Some("last"));
+}
+
+#[test]
+fn zoom_groups_keep_json_equality_for_signed_zero_and_invalid_bounds() {
+    let ls = layers(json!([
+        {"id":"a", "type":"background", "minzoom":-0.0},
+        {"id":"b", "type":"background", "minzoom":0.0},
+        {"id":"c", "type":"background", "minzoom":0},
+        {"id":"d", "type":"background", "maxzoom":{"x":1,"y":2}},
+        {"id":"e", "type":"background", "maxzoom":{"y":2,"x":1}},
+        {"id":"f", "type":"background"}
+    ]));
+    let groups: Vec<_> = ls.iter().map(Layer::layout_zoom_group_index).collect();
+    assert_eq!(groups, [0, 0, 2, 3, 3, 5]);
+}
+
+#[test]
 fn ref_layers_take_the_layout_their_parent_declares() {
     let ls = layers(json!([
         {"id": "a", "type": "symbol", "source": "s", "minzoom": 3,

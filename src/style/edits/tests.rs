@@ -102,6 +102,20 @@ fn default_edits_rebind_only_consumers_and_survive_moves_and_overrides() {
 }
 
 #[test]
+fn default_readers_follow_reversed_order_and_removals() {
+    let doc = json!({"version":8, "state":{"ink":{"default":"red"}, "other":{"default":"blue"}}, "layers":[
+        {"id":"a","type":"background","paint":{"background-color":["global-state","ink"]}},
+        {"id":"b","type":"background","paint":{"background-color":["global-state","other"]}},
+        {"id":"gone","type":"background","paint":{"background-color":["global-state","ink"]}},
+        {"id":"c","type":"background","paint":{"background-color":["global-state","ink"]}}
+    ]});
+    let mut editor = LayerEditor::new(&doc).unwrap();
+    editor.apply_edits([LayerEdit::remove_layer("gone"), LayerEdit::move_layer("c", Some("a"))]).unwrap();
+    assert_eq!(editor.set_state_default("ink", "green").unwrap().edited(), [0, 1]);
+    assert_eq!(editor.set_state_default("other", "red").unwrap().edited(), [2]);
+}
+
+#[test]
 fn default_edits_clear_cached_programs_even_without_current_readers() {
     let mut doc = sample();
     let mut editor = LayerEditor::new(&doc).unwrap();
@@ -1168,5 +1182,25 @@ fn stored_fields_match_the_compact_declaration_byte_for_byte() {
         "id": "a", "type": "line", "source": "s", "source-layer": "road",
         "filter": raw["filter"], "layout": null, "paint": raw["paint"], "minzoom": 0, "maxzoom": 19
     });
-    assert_eq!(&*Definition::new(0, &raw).unwrap().json, expected.to_string());
+    assert_eq!(&*Definition::new(0, &raw, None).unwrap().json, expected.to_string());
+}
+
+#[test]
+fn stored_ref_matches_the_expanded_declaration() {
+    let parent = json!({
+        "id": "parent", "type": "line", "source": "s", "filter": null, "minzoom": 3,
+        "paint": {"line-color": "red"}
+    });
+    let child = json!({
+        "id": "child", "ref": "parent", "source": "ignored", "filter": true, "maxzoom": 14,
+        "paint": {"line-width": 2}, "metadata": {"note": "ignored"}
+    });
+    let expanded = json!({
+        "id": "child", "type": "line", "source": "s", "filter": null, "minzoom": 3, "maxzoom": 14,
+        "paint": {"line-width": 2}
+    });
+    let stored = Definition::new(0, &child, Some(&parent)).unwrap();
+    let expected = Definition::new(0, &expanded, None).unwrap();
+    assert_eq!(stored.json, expected.json);
+    assert_eq!(stored.fingerprint, expected.fingerprint);
 }

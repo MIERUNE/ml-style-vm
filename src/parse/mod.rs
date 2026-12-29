@@ -153,6 +153,8 @@ impl ParseCtx<'_> {
         ParseCtx { parent: Some((self, index)), scope: self.scope, errors: self.errors, expected }
     }
 
+    #[cold]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn record_error(&self, message: impl Into<String>, keys: &[usize]) {
         let mut key = self.argument_path();
         for k in keys {

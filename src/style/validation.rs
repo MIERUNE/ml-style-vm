@@ -141,6 +141,8 @@ struct Report {
 }
 
 impl Report {
+    #[cold]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn error(&mut self, code: DiagnosticCode, path: impl Into<String>, message: impl Into<String>) {
         self.diagnostics.push(Diagnostic {
             severity: Severity::Error,
@@ -149,6 +151,8 @@ impl Report {
             message: message.into(),
         });
     }
+    #[cold]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn warn(&mut self, code: DiagnosticCode, path: impl Into<String>, message: impl Into<String>) {
         self.diagnostics.push(Diagnostic {
             severity: Severity::Warning,
