@@ -340,11 +340,9 @@ fn compiled_layers_outlive_borrowed_style_and_spec() {
             {"id":"p","type":"line","source":"parent","filter":null,"maxzoom":12}
         ]});
         let reference = spec().clone();
-        [
-            LayerCompiler::new(&style).compile(),
-            LayerCompiler::with_spec(&style, &reference).compile(),
-            Style::parse_lenient(style).layers,
-        ]
+        let compiled = LayerCompiler::new(&style).compile();
+        let with_spec = LayerCompiler::with_spec(&style, &reference).compile();
+        [compiled, with_spec, Style::parse_lenient(style).layers]
     };
     for layers in results {
         let child = &layers[0];
@@ -543,7 +541,8 @@ fn indexed_groups_preserve_first_match_and_json_equality() {
     const REF_PROPERTIES: [&str; 7] = ["type", "source", "source-layer", "minzoom", "maxzoom", "filter", "layout"];
     let typed: Vec<_> = resolved.filter(|l| l["type"].is_string()).collect();
     let style = json!({"layers": definitions});
-    for compiled in [LayerCompiler::new(&style).compile(), Style::parse_lenient(style).layers] {
+    let borrowed = LayerCompiler::new(&style).compile();
+    for compiled in [borrowed, Style::parse_lenient(style).layers] {
         assert_eq!(compiled.len(), typed.len());
         for (i, layer) in compiled.iter().enumerate() {
             let first =
