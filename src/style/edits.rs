@@ -421,7 +421,7 @@ pub struct LayerEditor {
     ids: Arc<HashMap<String, usize>>,
     sources: Arc<HashMap<String, J>>,
     compiler: Arc<LayerCompiler<'static>>,
-    readers: BTreeMap<usize, Option<crate::analysis::LayerGlobalStateKeys>>,
+    readers: defaults::Readers,
     definitions: Vec<Definition>,
     uncompiled: Vec<Uncompiled>,
     members: HashMap<u64, Vec<usize>>,
@@ -577,13 +577,9 @@ impl LayerEditor {
 
     fn finish(compiler: LayerCompiler<'_>, prepared: Prepared) -> Self {
         let (layers, uncompiled) = compiler.compile_for_editor();
-        // Insert directly here and on reorder. Collecting into BTreeMap would
-        // allocate a temporary vector and link a stable sort for each iterator.
-        let mut readers = BTreeMap::new();
+        let mut readers = defaults::Readers::default();
         for (i, layer) in layers.iter().enumerate() {
-            if let Some(keys) = Self::reader(layer) {
-                readers.insert(i, keys);
-            }
+            readers.update(i, layer);
         }
         Self {
             readers,
@@ -843,11 +839,7 @@ impl LayerEditor {
         }
         for (i, layer, failures) in compiled.layers {
             if batch.layers[&i].edit.is_some() {
-                if let Some(keys) = Self::reader(&layer) {
-                    self.readers.insert(i, keys);
-                } else {
-                    self.readers.remove(&i);
-                }
+                self.readers.update(i, &layer);
             }
             if i == self.layers.len() {
                 self.layers.0.push(layer);

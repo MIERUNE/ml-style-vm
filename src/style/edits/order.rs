@@ -131,12 +131,7 @@ impl LayerEditor {
         for &new in &changes.inserted {
             ids.insert(self.layers[order[new]].id().into(), new);
         }
-        for (i, keys) in core::mem::take(&mut self.readers) {
-            let new = destination[i];
-            if new < order.len() {
-                self.readers.insert(new, keys);
-            }
-        }
+        self.readers.reorder(&destination, order.len());
         if changes.removed.is_empty() {
             for i in self.members.values_mut().flatten() {
                 *i = destination[*i];

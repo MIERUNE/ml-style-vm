@@ -4,7 +4,7 @@ use super::*;
 // at n. Temporary handles above it never alias a removed name.
 pub(super) struct Membership<'a> {
     editor: &'a LayerEditor,
-    names: BTreeMap<String, Option<usize>>,
+    names: HashMap<String, Option<usize>>,
     order: Option<order::Order>,
 }
 
@@ -16,7 +16,7 @@ fn invalid(message: String) -> Errors<Diagnostic> {
 
 impl<'a> Membership<'a> {
     pub(super) fn new(editor: &'a LayerEditor) -> Self {
-        Self { editor, names: BTreeMap::new(), order: None }
+        Self { editor, names: HashMap::default(), order: None }
     }
 
     fn current(&self, id: &str) -> Option<usize> {

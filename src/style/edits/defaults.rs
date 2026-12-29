@@ -1,6 +1,71 @@
 use super::*;
 use crate::{GlobalState, Value, analysis::LayerGlobalStateKeys};
 
+// Default changes scan just the readers, including incomplete layers (unknown keys).
+// Layer edits locate a reader directly. No slots are allocated until the first reader.
+#[derive(Clone, Default)]
+pub(super) struct Readers {
+    entries: Vec<(usize, Option<LayerGlobalStateKeys>)>,
+    // Layer index to entry position. Missing slots and usize::MAX both mean no reader.
+    slots: Vec<usize>,
+}
+
+impl Readers {
+    pub(super) fn update(&mut self, i: usize, layer: &Layer) {
+        let keys = layer.global_state_keys();
+        let slot = self.slots.get(i).copied().unwrap_or(usize::MAX);
+        if keys.as_ref().is_some_and(LayerGlobalStateKeys::is_empty) {
+            if slot != usize::MAX {
+                // stage_defaults sorts and deduplicates the public change lists.
+                self.entries.swap_remove(slot);
+                self.slots[i] = usize::MAX;
+                if let Some(&(moved, _)) = self.entries.get(slot) {
+                    self.slots[moved] = slot;
+                }
+            }
+        } else if slot == usize::MAX {
+            if i >= self.slots.len() {
+                self.slots.resize(i + 1, usize::MAX);
+            }
+            self.slots[i] = self.entries.len();
+            self.entries.push((i, keys));
+        } else {
+            self.entries[slot].1 = keys;
+        }
+    }
+
+    pub(super) fn reorder(&mut self, destination: &[usize], len: usize) {
+        self.entries.retain_mut(|(i, _)| {
+            *i = destination[*i];
+            *i < len
+        });
+        self.slots.clear();
+        for (slot, &(i, _)) in self.entries.iter().enumerate() {
+            if i >= self.slots.len() {
+                self.slots.resize(i + 1, usize::MAX);
+            }
+            self.slots[i] = slot;
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn assert_matches(&self, layers: &[Layer]) {
+        let mut count = 0;
+        assert!(self.slots.len() <= layers.len());
+        for (i, layer) in layers.iter().enumerate() {
+            let keys = layer.global_state_keys();
+            let slot = self.slots.get(i).copied().unwrap_or(usize::MAX);
+            if keys.as_ref().is_some_and(LayerGlobalStateKeys::is_empty) {
+                assert_eq!(slot, usize::MAX);
+            } else {
+                assert_eq!(self.entries[slot], (i, keys));
+                count += 1;
+            }
+        }
+        assert_eq!(self.entries.len(), count);
+    }
+}
+
 impl LayerEditor {
     /// Literal defaults in the current revision. A declared null remains in the map.
     pub fn state_defaults(&self) -> &GlobalState {
@@ -15,13 +80,6 @@ impl LayerEditor {
     /// Delete a declaration. The host still owns runtime overrides.
     pub fn remove_state_declaration(&mut self, key: &str) -> Result<LayerChanges, Errors<Diagnostic>> {
         self.apply_edits([LayerEdit::remove_state_declaration(key)])
-    }
-
-    // Store only readers and incomplete layers. Unknown dependencies require a
-    // conservative refresh of all three sections.
-    pub(super) fn reader(layer: &Layer) -> Option<Option<LayerGlobalStateKeys>> {
-        let keys = layer.global_state_keys();
-        keys.as_ref().is_none_or(|keys| !keys.is_empty()).then_some(keys)
     }
 
     pub(super) fn stage_defaults(
@@ -67,7 +125,7 @@ impl LayerEditor {
         }
         batch.compiler = Some(LayerCompiler::with_defaults(state));
 
-        for (&i, keys) in &self.readers {
+        for &(i, ref keys) in &self.readers.entries {
             if changes.removed.binary_search(&i).is_ok() {
                 continue;
             }

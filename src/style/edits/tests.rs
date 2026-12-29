@@ -20,6 +20,7 @@ fn compare(editor: &LayerEditor, doc: &J) {
     let (fresh, errors) = CompiledLayers::compile(doc);
     assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(fresh.len(), editor.layers().len());
+    editor.readers.assert_matches(&fresh);
     for (a, b) in editor.layers().iter().zip(&fresh) {
         assert_eq!(a.id(), b.id());
         assert_eq!(a.layout_group_index(), b.layout_group_index(), "layout of {}", a.id());
@@ -113,6 +114,34 @@ fn default_readers_follow_reversed_order_and_removals() {
     editor.apply_edits([LayerEdit::remove_layer("gone"), LayerEdit::move_layer("c", Some("a"))]).unwrap();
     assert_eq!(editor.set_state_default("ink", "green").unwrap().edited(), [0, 1]);
     assert_eq!(editor.set_state_default("other", "red").unwrap().edited(), [2]);
+}
+
+#[test]
+fn sparse_readers_survive_replacement_and_mixed_edits() {
+    let color = json!(["global-state", "ink"]);
+    let layer = |id: &str| json!({"id":id,"type":"background","paint":{"background-color":color}});
+    let doc = json!({"version":8, "state":{"ink":{"default":"red"}}, "layers":[
+        layer("a"), {"id":"gap","type":"background"}, layer("b"), layer("c")
+    ]});
+    let mut editor = LayerEditor::new(&doc).unwrap();
+    editor.set_paint_property("a", "background-color", "black").unwrap();
+    editor.set_paint_property("c", "background-color", "white").unwrap();
+    assert_eq!(editor.set_state_default("ink", "green").unwrap().edited(), [2]);
+    editor
+        .apply_edits([
+            LayerEdit::remove_layer("b"),
+            LayerEdit::add_layer(layer("b"), Some("a")),
+            LayerEdit::paint("c", "background-color", color.clone()),
+            LayerEdit::paint("a", "background-color", color),
+        ])
+        .unwrap();
+    let changes = editor
+        .apply_edits([LayerEdit::paint("a", "background-opacity", 0.5), LayerEdit::set_state_default("ink", "blue")])
+        .unwrap();
+    assert_eq!(changes.edited(), [0, 1, 3]);
+    assert_eq!(changes.paint_edited(), [0, 1, 3]);
+    editor.set_paint_property("b", "background-color", "white").unwrap();
+    assert_eq!(editor.set_state_default("ink", "red").unwrap().edited(), [1, 3]);
 }
 
 #[test]
@@ -1020,9 +1049,8 @@ fn membership_uses_final_sources_and_defaults_and_tracks_replacements() {
     assert!(delta.order_changed());
     assert_eq!(delta.removed(), [0, 1]);
     assert_eq!(delta.removed_sources(), ["local"]);
-    assert!(
-        editor.layers().is_empty() && editor.ids.is_empty() && editor.readers.is_empty() && editor.members.is_empty()
-    );
+    assert!(editor.layers().is_empty() && editor.ids.is_empty() && editor.members.is_empty());
+    editor.readers.assert_matches(&[]);
     editor.add_layer(json!({"id":"base","type":"background"}), None).unwrap();
     assert_eq!(editor.layer_index("base"), Some(0));
 }
