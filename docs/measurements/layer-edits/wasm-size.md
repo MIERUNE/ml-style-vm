@@ -119,3 +119,21 @@ Use the same driver for six processes with the baseline first and all permutatio
 The two 31-sample runs above, repeated with `2e287af` and `3665504`, produced identical pixels in all ten cases in both module orders. Both modules peaked at 18.4 MiB. Bright over 340 XYZ tiles changed by +0.3% and 0.0%. Bright with a fresh renderer for each of 20 tiles changed by −2.1% and about −1.0%. The individual views varied more. In particular the eight-layer GeoJSON line case changed by +0.2% and about +4.4% after accounting for the reversed order.
 
 Running just that case with `--filter '^GeoJSON lines, 8 layers$'` gave −0.8% to +3.8% over four processes with `--samples 101`. Six more processes with `--samples 201`, alternating order starting with the candidate first, gave approximately +3.4%, +1.9%, −0.9%, +1.9%, −0.7% and +1.1% in candidate time relative to baseline. Pixels matched throughout. The median of these six paired estimates is +1.5%. The harness renders new tiles on an existing renderer. These timings do not isolate editor work or establish the cause, and the result does not clear a one-percent slowdown budget.
+
+### Does the editor run in the eight-layer line benchmark?
+
+The [renderer harness at 89af569](https://github.com/MIERUNE/ml2drender/blob/89af569/scripts/bench.ts) creates 1,500 GeoJSON lines split across eight filtered layers. The first draw creates the editor and calls `Readers::update` eight times. The two warmups and the next ten draws made zero calls to that function, the membership functions, the edit batch compiler, the commit step or the style compiler. The editor index change therefore adds no repeated reader maintenance to this case.
+
+For this check only, add an exported mutable i32 global initialized to zero per defined function in each import-free module. Increment the corresponding global immediately after the local declarations of each function. Read the counters after initialization and after draws 1, 3 and 13, checking each image against the first baseline image. Match function numbers to the name section from the unstripped build. Both ten-draw intervals entered 175 distinct functions 1,067,650 times in total. Matching by body length and call count, with normalized Rust names to break ties, gave the same sequences of Wasm opcodes. Operands differed, including call targets by index, constants and field offsets. This comparison cannot establish identical native code placement or memory access costs.
+
+Timing used the original uninstrumented modules. A separate driver shared one transpiled host API between the two renderers. It alternated order per pair, timed each draw with `process.threadCpuUsage()`, and reversed module order in half the processes. The control loaded the same code twice, appending a custom section to one copy so the modules had distinct bytes. The table gives the median of process-level paired changes for the candidate relative to baseline and the range of signed differences between control instances.
+
+| Node configuration | Warmups | Pairs per process | Comparison processes | Median change | Control processes | Control range |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Default | 2 | 201 | 12 | +0.10% | 6 | −5.25% to +4.17% |
+| Default | 80 | 161 | 8 | −0.44% | 8 | −3.46% to +5.93% |
+| `--no-liftoff --wasm-num-compilation-tasks=1` | 100 | 301 | 12 | −0.35% | 6 | −4.16% to +2.52% |
+
+Finally, repeating the original harness with `--samples 201 --filter '^GeoJSON lines, 8 layers$'` in six fresh processes, alternating module order, gave approximately +0.5%, −1.4%, −0.7%, −1.7%, −0.7% and +0.1% after correcting for order. The median was −0.7%. After each comparison, running the same command with the left module file in both positions gave +1.0%, +3.7%, +1.1%, +4.6%, +1.2% and +0.7% for the right instance. All twelve runs reported identical RGBA on the checked frame. The harness checks the first image of a single view.
+
+The earlier +1.5% did not repeat. Identical binaries can differ by more than the one-percent budget in this setup. Keep the smaller index for now. The measurements neither isolate a code placement effect nor exclude a smaller regression. Use same-binary controls and both orders before attributing a small difference to an editor change.
