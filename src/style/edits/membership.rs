@@ -4,17 +4,19 @@ use super::*;
 // at n. Temporary handles above it never alias a removed name.
 pub(super) struct Membership<'a> {
     editor: &'a LayerEditor,
-    names: BTreeMap<String, Option<usize>>,
+    names: HashMap<String, Option<usize>>,
     order: Option<order::Order>,
 }
 
+#[cold]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn invalid(message: String) -> Errors<Diagnostic> {
     vec![error(DiagnosticCode::Structure, "layers", message)].into()
 }
 
 impl<'a> Membership<'a> {
     pub(super) fn new(editor: &'a LayerEditor) -> Self {
-        Self { editor, names: BTreeMap::new(), order: None }
+        Self { editor, names: HashMap::default(), order: None }
     }
 
     fn current(&self, id: &str) -> Option<usize> {
@@ -130,7 +132,7 @@ impl<'a> Membership<'a> {
                     continue;
                 }
                 let edit = pending.remove(slot).expect("live insertion");
-                let def = Definition::new(index, &edit.raw)?;
+                let def = Definition::new(index, &edit.raw, None)?;
                 batch.regroup.insert(def.fingerprint);
                 *slot = n + batch.changes.inserted.len();
                 batch.changes.inserted.push(index);

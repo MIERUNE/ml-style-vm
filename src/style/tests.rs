@@ -340,11 +340,9 @@ fn compiled_layers_outlive_borrowed_style_and_spec() {
             {"id":"p","type":"line","source":"parent","filter":null,"maxzoom":12}
         ]});
         let reference = spec().clone();
-        [
-            LayerCompiler::new(&style).compile(),
-            LayerCompiler::with_spec(&style, &reference).compile(),
-            Style::parse_lenient(style).layers,
-        ]
+        let compiled = LayerCompiler::new(&style).compile();
+        let with_spec = LayerCompiler::with_spec(&style, &reference).compile();
+        [compiled, with_spec, Style::parse_lenient(style).layers]
     };
     for layers in results {
         let child = &layers[0];
@@ -369,6 +367,31 @@ fn refs_use_only_direct_parents_in_compilation_and_optimization() {
     assert_eq!(optimize(&mut style), 0);
     let layers = LayerCompiler::new(&style).compile();
     assert_eq!(layers.iter().map(|l| l.data.ty.name()).collect::<Vec<_>>(), ["fill", "line", "line", "fill"]);
+}
+
+#[test]
+fn lenient_forward_ref_uses_the_last_duplicate_id() {
+    let ls = layers(json!([
+        {"id":"child", "ref":"parent"},
+        {"id":"parent", "type":"fill", "source":"first"},
+        {"id":"parent", "type":"line", "source":"last"}
+    ]));
+    assert_eq!(ls[0].layer_type(), &LayerType::Line);
+    assert_eq!(ls[0].data.source.as_deref(), Some("last"));
+}
+
+#[test]
+fn zoom_groups_keep_json_equality_for_signed_zero_and_invalid_bounds() {
+    let ls = layers(json!([
+        {"id":"a", "type":"background", "minzoom":-0.0},
+        {"id":"b", "type":"background", "minzoom":0.0},
+        {"id":"c", "type":"background", "minzoom":0},
+        {"id":"d", "type":"background", "maxzoom":{"x":1,"y":2}},
+        {"id":"e", "type":"background", "maxzoom":{"y":2,"x":1}},
+        {"id":"f", "type":"background"}
+    ]));
+    let groups: Vec<_> = ls.iter().map(Layer::layout_zoom_group_index).collect();
+    assert_eq!(groups, [0, 0, 2, 3, 3, 5]);
 }
 
 #[test]
@@ -518,7 +541,8 @@ fn indexed_groups_preserve_first_match_and_json_equality() {
     const REF_PROPERTIES: [&str; 7] = ["type", "source", "source-layer", "minzoom", "maxzoom", "filter", "layout"];
     let typed: Vec<_> = resolved.filter(|l| l["type"].is_string()).collect();
     let style = json!({"layers": definitions});
-    for compiled in [LayerCompiler::new(&style).compile(), Style::parse_lenient(style).layers] {
+    let borrowed = LayerCompiler::new(&style).compile();
+    for compiled in [borrowed, Style::parse_lenient(style).layers] {
         assert_eq!(compiled.len(), typed.len());
         for (i, layer) in compiled.iter().enumerate() {
             let first =

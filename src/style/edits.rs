@@ -321,10 +321,14 @@ struct Definition {
     fingerprint: u64,
 }
 
+#[cold]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn error(code: DiagnosticCode, path: impl Into<String>, message: impl Into<String>) -> Diagnostic {
     Diagnostic { severity: Severity::Error, code, path: path.into(), message: message.into() }
 }
 
+#[cold]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn at(i: usize, field: &str, message: impl Into<String>) -> Errors<Diagnostic> {
     vec![error(DiagnosticCode::Structure, format!("layers[{i}].{field}"), message)].into()
 }
@@ -355,14 +359,17 @@ const STORED_FIELDS: [&str; 9] =
 
 // Serialize in the same order for parsed and edited layers. Definition equality
 // compares these bytes, including the order of nested object keys.
-struct StoredFields<'a>(&'a J);
+struct StoredFields<'a> {
+    layer: &'a J,
+    parent: Option<&'a J>,
+}
 
 impl serde_core::Serialize for StoredFields<'_> {
     fn serialize<S: serde_core::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde_core::ser::SerializeMap;
         let mut map = serializer.serialize_map(None)?;
         for key in STORED_FIELDS {
-            if let Some(value) = self.0.get(key) {
+            if let Some(value) = super::inherited(self.layer, self.parent, key) {
                 map.serialize_entry(key, value)?;
             }
         }
@@ -371,14 +378,15 @@ impl serde_core::Serialize for StoredFields<'_> {
 }
 
 impl Definition {
-    fn new(i: usize, raw: &J) -> Result<Self, Errors<Diagnostic>> {
+    fn new(i: usize, layer: &J, parent: Option<&J>) -> Result<Self, Errors<Diagnostic>> {
         // Bound the whole declaration before recursive serialization, including extensions.
-        if crate::check_depth(raw, 1).is_err() {
-            return Err(at(i, "id", "Layer exceeds the JSON nesting limit."));
+        if crate::check_depth(layer, 1).is_err() || parent.is_some_and(|p| crate::check_depth(p, 1).is_err()) {
+            let field = if parent.is_some() { "ref" } else { "id" };
+            return Err(at(i, field, "Layer exceeds the JSON nesting limit."));
         }
-        let fingerprint = LayoutGroups::fingerprint(LayerInput::new(raw, None));
+        let fingerprint = LayoutGroups::fingerprint(LayerInput::new(layer, parent));
         // Metadata and extensions are immutable across layer edits; omit them from stored JSON.
-        let json = serde_json::to_string(&StoredFields(raw)).expect("layer fields are JSON values");
+        let json = serde_json::to_string(&StoredFields { layer, parent }).expect("layer fields are JSON values");
         Ok(Self { json: json.into(), fingerprint })
     }
 
@@ -413,7 +421,7 @@ pub struct LayerEditor {
     ids: Arc<HashMap<String, usize>>,
     sources: Arc<HashMap<String, J>>,
     compiler: Arc<LayerCompiler<'static>>,
-    readers: BTreeMap<usize, Option<crate::analysis::LayerGlobalStateKeys>>,
+    readers: defaults::Readers,
     definitions: Vec<Definition>,
     uncompiled: Vec<Uncompiled>,
     members: HashMap<u64, Vec<usize>>,
@@ -455,7 +463,7 @@ struct EditBatch {
 impl EditBatch {
     fn stage(&mut self, i: usize, old: &Definition, edit: PendingEdit) -> Result<(), Errors<Diagnostic>> {
         let PendingEdit { original, raw, touched } = edit;
-        let def = Definition::new(i, &raw)?;
+        let def = Definition::new(i, &raw, None)?;
         if def.json == old.json {
             return Ok(());
         }
@@ -515,7 +523,7 @@ impl LayerEditor {
         let Some(raw) = style["layers"].as_array() else {
             return Err(vec![error(DiagnosticCode::Structure, "layers", "Expected an array of layers.")].into());
         };
-        let mut ids = HashMap::default();
+        let mut ids = HashMap::with_capacity_and_hasher(raw.len(), Default::default());
         let mut definitions = Vec::with_capacity(raw.len());
         let mut members: HashMap<u64, Vec<usize>> = HashMap::default();
         for (i, layer) in raw.iter().enumerate() {
@@ -528,8 +536,7 @@ impl LayerEditor {
                 )]
                 .into());
             }
-            let mut expanded;
-            let raw = if layer.get("ref").is_some() {
+            let parent = if layer.get("ref").is_some() {
                 let Some(parent) =
                     compiler.parents.parent(layer).filter(|p| p.get("ref").is_none() && p["type"].is_string())
                 else {
@@ -540,24 +547,14 @@ impl LayerEditor {
                     )]
                     .into());
                 };
-                if crate::check_depth(layer, 1).is_err() || crate::check_depth(parent, 1).is_err() {
-                    return Err(at(i, "ref", "Layer exceeds the JSON nesting limit."));
-                }
-                expanded = layer.clone();
-                expanded.as_object_mut().unwrap().remove("ref");
-                for (key, value) in parent.as_object().unwrap() {
-                    if super::compatibility::inherits(key) {
-                        expanded[key] = value.clone();
-                    }
-                }
-                &expanded
+                Some(parent)
             } else {
-                layer
+                if !layer["type"].is_string() {
+                    return Err(at(i, "type", "Expected a layer type."));
+                }
+                None
             };
-            if !raw["type"].is_string() {
-                return Err(at(i, "type", "Expected a layer type."));
-            }
-            let def = Definition::new(i, raw)?;
+            let def = Definition::new(i, layer, parent)?;
             members.entry(def.fingerprint).or_default().push(i);
             definitions.push(def);
         }
@@ -580,7 +577,10 @@ impl LayerEditor {
 
     fn finish(compiler: LayerCompiler<'_>, prepared: Prepared) -> Self {
         let (layers, uncompiled) = compiler.compile_for_editor();
-        let readers = layers.iter().enumerate().filter_map(|(i, layer)| Self::reader(layer).map(|r| (i, r))).collect();
+        let mut readers = defaults::Readers::default();
+        for (i, layer) in layers.iter().enumerate() {
+            readers.update(i, layer);
+        }
         Self {
             readers,
             ids: Arc::new(prepared.ids),
@@ -839,11 +839,7 @@ impl LayerEditor {
         }
         for (i, layer, failures) in compiled.layers {
             if batch.layers[&i].edit.is_some() {
-                if let Some(keys) = Self::reader(&layer) {
-                    self.readers.insert(i, keys);
-                } else {
-                    self.readers.remove(&i);
-                }
+                self.readers.update(i, &layer);
             }
             if i == self.layers.len() {
                 self.layers.0.push(layer);

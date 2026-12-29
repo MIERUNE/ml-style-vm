@@ -95,14 +95,14 @@ impl PromoteId {
     fn parse(value: Json) -> Option<Self> {
         match value {
             Json::String(key) => Some(Self::Property(key)),
-            Json::Object(map) => map
-                .into_iter()
-                .map(|(layer, key)| {
+            Json::Object(map) => {
+                let mut by_layer = BTreeMap::new();
+                for (layer, key) in map {
                     let Json::String(key) = key else { return None };
-                    Some((layer, key))
-                })
-                .collect::<Option<_>>()
-                .map(Self::ByLayer),
+                    by_layer.insert(layer, key);
+                }
+                Some(Self::ByLayer(by_layer))
+            }
             _ => None,
         }
     }

@@ -44,6 +44,7 @@ pub fn migrate(style: &mut J) -> MigrationReport {
     let refs = LayerRefs::new(layers);
     let types: Vec<_> =
         layers.iter().map(|l| inherited(l, refs.parent(l), "type").and_then(J::as_str).map(str::to_owned)).collect();
+    drop(refs);
     for (i, (layer, ty)) in layers.iter_mut().zip(types).enumerate() {
         if let Some(filter) = layer.get_mut("filter") {
             if crate::check_expression_depth(filter).is_err() {
