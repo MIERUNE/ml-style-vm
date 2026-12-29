@@ -72,6 +72,7 @@ Start with the [offline checks](worker-tiles.md#offline-checks). For a live comp
 | [Feature state](state-update.md) | Cost of updating paint after a state change |
 | [Editable style startup](layer-edits/startup.md) | Initial parsing, retained memory and the [first-edit cost of deferred work](layer-edits/startup.md#what-deferring-work-cost) |
 | [Layer edits](layer-edits/README.md) | Recompilation and layout sharing after a batch of edits |
+| [Wasm size and editor startup](layer-edits/wasm-size.md) | Linked size, validation, inherited declarations and state readers |
 | [Structural edits](structural-edits/README.md) | Retained compilation and incremental moves, default updates and overlay insertion or removal |
 | [Session updates](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/measurements/structural-edits/session.md) | TypeScript backend calls, JSON bytes and retained layer references when overlays, sources and layer order change |
 | [Inline GeoJSON submissions](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/measurements/structural-edits/geojson-submit.md) | Feature patch sizes and Wasm latency from submission through rendering for sparse and dense changes |
