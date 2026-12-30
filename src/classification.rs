@@ -10,7 +10,7 @@ use crate::{
 use alloc::{sync::Arc, vec::Vec};
 
 #[derive(Clone, Debug, PartialEq)]
-enum Input {
+pub(crate) enum Input {
     Id,
     Property(Arc<str>),
 }
@@ -24,7 +24,16 @@ impl Input {
         }
     }
 
-    fn read<'a>(&self, feature: &'a Feature) -> PropertyRef<'a> {
+    pub(crate) fn numeric(expr: &Expr) -> Option<Self> {
+        // An untyped input gets a number assertion. An explicit assertion
+        // with a fallback has different semantics.
+        match &expr.node {
+            Node::Assertion { args, .. } if args.len() == 1 && expr.ty == crate::Type::Number => Self::parse(&args[0]),
+            _ => Self::parse(expr),
+        }
+    }
+
+    pub(crate) fn read<'a>(&self, feature: &'a Feature) -> PropertyRef<'a> {
         match self {
             Self::Id => feature.id.as_ref().map(PropertyRef::from),
             Self::Property(key) => feature.properties.get(key),
@@ -87,13 +96,7 @@ impl PropertyValue {
             let (input, outputs, fallback) = match &expr.expr.node {
                 Node::Match { input, outputs, otherwise, .. } => (Input::parse(input)?, outputs, color(otherwise)?),
                 Node::Step { input, labels, outputs, .. } if labels.len() > 1 => {
-                    // The parser wraps untyped numbers in an assertion. An explicit
-                    // assertion with a fallback has different semantics.
-                    let input = match &input.node {
-                        Node::Assertion { args, .. } if args.len() == 1 && input.ty == crate::Type::Number => &args[0],
-                        _ => input.as_ref(),
-                    };
-                    (Input::parse(input)?, outputs, *expr.default.as_color()?)
+                    (Input::numeric(input)?, outputs, *expr.default.as_color()?)
                 }
                 _ => return None,
             };

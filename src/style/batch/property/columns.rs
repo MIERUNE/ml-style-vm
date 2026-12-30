@@ -1,7 +1,7 @@
 //! Typed numeric and color outputs for caller-selected features.
 use super::{Environment, EvalContext, Feature, MAX_ROWS, Memo, Output, PropertyPlan, PropertyRows, RowCache, Value};
-use crate::Object;
 use crate::compiler::PaintSample;
+use crate::{ColorRamp, Object, Properties, classification::Input};
 use alloc::sync::Arc;
 
 /// How the benchmark obtains each scalar before writing its destination column.
@@ -83,6 +83,20 @@ impl<const N: usize, T: PaintComponent> PaintColumn<'_, N, T> {
             Self::Color(rows) => {
                 rows[row][end] =
                     value.as_color().ok_or(PaintError::TypeMismatch)?.premultiplied_rgba().map(T::from_paint);
+            }
+        }
+        Ok(())
+    }
+
+    fn fill_constant(&mut self, value: &Value) -> Result<(), PaintError> {
+        match self {
+            Self::Number(rows) => {
+                let n = value.as_f64().ok_or(PaintError::TypeMismatch)?;
+                rows.fill([T::from_paint(n); N]);
+            }
+            Self::Color(rows) => {
+                let c = value.as_color().ok_or(PaintError::TypeMismatch)?;
+                rows.fill([c.premultiplied_rgba().map(T::from_paint); N]);
             }
         }
         Ok(())
@@ -219,6 +233,30 @@ impl<'a, const N: usize> PaintScan<'a, N> {
         if rows.len() == 0 || columns.is_empty() {
             return Ok(());
         }
+        // Pull the first row once so the general loop pays no per-row cost
+        // for peeking at the input representation.
+        let mut rows = rows.enumerate();
+        let mut current = rows.next();
+        if mode == PaintMode::Direct
+            && let Some(direct) = DirectRamp::new(plan)
+            && let Some((_, (first, _, _))) = &current
+            // Keep dictionary caching for property reads on tag batches.
+            // Both paths support mixed rows.
+            && (matches!(direct.input, Input::Id) || !matches!(first.properties, Properties::Tags(_)))
+        {
+            for (column, output) in columns.iter_mut().zip(&plan.outputs) {
+                if let Output::Direct(i) = *output {
+                    column.fill_constant(plan.direct[i].as_literal().unwrap())?;
+                }
+            }
+            let PaintColumn::Color(colors) = &mut columns[direct.slot] else { return Err(PaintError::TypeMismatch) };
+            let mut interval = 0;
+            while let Some((row, (feature, _, _))) = current {
+                colors[row] = [direct.sample(feature, &mut interval).map(T::from_paint); N];
+                current = rows.next();
+            }
+            return Ok(());
+        }
         let z = self.env.globals.zoom;
         let mut ctx = self.env.context();
 
@@ -227,7 +265,7 @@ impl<'a, const N: usize> PaintScan<'a, N> {
         // Offsets refer to the current caller's buffers, even when two writes
         // happen to share the same tag table. Keep only the allocated storage.
         cache.clear();
-        for (row, (feature, state, spatial)) in rows.enumerate() {
+        while let Some((row, (feature, state, spatial))) = current {
             ctx.set_feature(feature);
             ctx.set_feature_state(state);
 
@@ -248,6 +286,7 @@ impl<'a, const N: usize> PaintScan<'a, N> {
                     for column in &mut *columns {
                         column.reuse(row, source);
                     }
+                    current = rows.next();
                     continue;
                 }
                 if cache.offsets.len() < MAX_ROWS {
@@ -271,8 +310,46 @@ impl<'a, const N: usize> PaintScan<'a, N> {
                 ctx.set_zoom(z + end as f64);
                 rows.write_columns((&ctx, spatial.as_ref()), bound, row, end, mode, columns)?;
             }
+            current = rows.next();
         }
         Ok(())
+    }
+}
+
+// A single fixed ramp can consume the input column directly. Literal
+// companions (such as opacity) need only one conversion per write.
+struct DirectRamp<'a> {
+    slot: usize,
+    input: Input,
+    ramp: ColorRamp<'a>,
+    fallback: [f64; 4],
+}
+
+impl<'a> DirectRamp<'a> {
+    fn new(plan: &'a PropertyPlan) -> Option<Self> {
+        let [program] = plan.programs.as_slice() else { return None };
+        if program.shared.is_some() || plan.direct.iter().any(|p| p.as_literal().is_none()) {
+            return None;
+        }
+        let expr = &program.expr;
+        let crate::expr::Node::Interpolate(node) = &expr.expr.node else { return None };
+        if node.labels.len() < 2 {
+            return None;
+        }
+        Some(Self {
+            slot: plan.outputs.iter().position(|o| matches!(o, Output::Expression(_)))?,
+            input: Input::numeric(&node.input)?,
+            ramp: node.color_ramp()?,
+            fallback: expr.default.as_color()?.premultiplied_rgba(),
+        })
+    }
+    fn sample(&self, feature: &Feature, interval: &mut usize) -> [f64; 4] {
+        self.input
+            .read(feature)
+            .as_f64()
+            .filter(|v| !v.is_nan())
+            .and_then(|v| self.ramp.sample(v, interval).ok())
+            .map_or(self.fallback, |c| c.premultiplied_rgba())
     }
 }
 
@@ -291,7 +368,16 @@ impl PropertyRows<'_> {
         for (column, &output) in columns.iter_mut().zip(&self.plan.outputs) {
             let i = match output {
                 Output::Direct(i) => {
-                    column.write(row, end, &self.plan.direct[i].evaluate(ctx))?;
+                    let property = &self.plan.direct[i];
+                    let evaluated;
+                    let value = match property.as_literal() {
+                        Some(value) => value,
+                        None => {
+                            evaluated = property.evaluate(ctx);
+                            &evaluated
+                        }
+                    };
+                    column.write(row, end, value)?;
                     continue;
                 }
                 Output::Expression(i) => i,
