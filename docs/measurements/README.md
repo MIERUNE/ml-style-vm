@@ -70,6 +70,7 @@ Start with the [offline checks](worker-tiles.md#offline-checks). For a live comp
 | Record | What it measures |
 | --- | --- |
 | [Recoloring a layer](paint-recolor.md) | Compare typed output and reusable class indices against ordinary color evaluation on 100,000 features |
+| [Paint in public styles](public-styles/README.md) | Feature-dependent line and fill paint, color classification and integer-zoom widths across 26 styles |
 | [Interpolated paint](interpolate-paint.md) | Native and Wasm color ramps over feature IDs, object properties and repeated dictionary values |
 | [Feature state](state-update.md) | Cost of updating paint after a state change |
 | [Editable style startup](layer-edits/startup.md) | Initial parsing, retained memory and the [first-edit cost of deferred work](layer-edits/startup.md#what-deferring-work-cost) |

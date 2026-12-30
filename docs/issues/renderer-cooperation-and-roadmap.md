@@ -28,6 +28,8 @@ the z+1 composite paint pass is 28–31% of native property time on Americana
 only remove shared per-feature overhead, estimated at about a third of that.
 The prototype combines P1 with the P0 column design.
 
+Among the feature-dependent, zoom-dependent line widths in [26 public styles](../measurements/public-styles/README.md#endpoints-at-z-and-z--1), 332 of 396 can be mixed exactly from both endpoints. Of these, 277 are in Americana.
+
 The [P0/P1 prototype](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/composite-endpoints.md#direct-vm-output)
 writes caller-owned f32 or f64 columns and skips `Value` construction for
 unshared VM numbers and colors that need no cache entry. Against packing
