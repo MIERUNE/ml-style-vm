@@ -112,6 +112,19 @@ through this layer and checks the widths and color of A, C and D.
 - **Check filters together.** One combined program can test up to 31 filters and
   share the questions they have in common.
 
+Since v0.2.3, a renderer can also save work when drawing or editing a style.
+
+- **Write many results at once.** For the roads that passed the filter,
+  `PaintScan` can write widths into one array of numbers and colors into
+  another array of RGBA values. The renderer can reuse both arrays.
+- **Reuse compiled rules.** When you [edit a layer](usage.md#apply-a-batch-of-layer-edits)
+  with `LayerEditor`, changing the road color can leave the compiled width
+  rule intact.
+- **Reuse groups when colors change.** Suppose a `match` rule colors roads by
+  `class`. The renderer can save each road's palette index. If only the colors
+  change, it can use the same indices with the new palette. If a road changes
+  class, it needs a fresh lookup.
+
 ## When the VM can't answer
 
 Suppose a primary road has the width `"wide"`. Step 2 needs a number, so the VM
