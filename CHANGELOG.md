@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.3](https://github.com/MIERUNE/ml-style-vm/compare/v0.2.2...v0.2.3) - 2026-12-30
 ### Added
 
 - `LayerChanges::changed_paint_properties` reports final paint edits and changed state bindings per layer.
