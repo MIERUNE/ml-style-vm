@@ -10,8 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `LayerChanges::changed_paint_properties` reports final paint edits and changed state bindings per layer.
-- `PropertyValue::color_classification` separates reusable feature classes from literal `match` and `step` palettes.
+- `PropertyValue::color_classification` separates reusable feature classes from `match` and `step` palettes. Use `color_classification_with_state` to resolve runtime theme overrides.
 - `plan::PaintScan` writes numeric and color properties to caller-owned columns at one or two zooms.
+
+### Changed
+
+- `LayerEditor` reuses unaffected built-in paint programs when another paint property or a referenced state default changes.
 
 ## [0.2.2](https://github.com/MIERUNE/ml-style-vm/compare/v0.2.1...v0.2.2) - 2026-12-28
 ## [0.2.1](https://github.com/MIERUNE/ml-style-vm/compare/v0.2.0...v0.2.1) - 2026-12-26

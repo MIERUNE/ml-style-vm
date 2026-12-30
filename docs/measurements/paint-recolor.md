@@ -28,7 +28,7 @@ On arm64 macOS with rustc 1.100.1 at `ee2c559`, the table shows the median of th
 | `match` | 4.526 | 3.228 | 2.944 | 0.035 |
 | `step` | 4.638 | 3.038 | 1.080 | 0.035 |
 
-Typed output saved 29–35% of the time spent generating this column. Retaining 100,000 bytes of indices eliminated the property reads and branch selection on subsequent palette edits. A changed threshold still requires classification. A changed feature needs an updated index even when the palettes share a rule. The classifier handles direct property and ID inputs with literal color outputs. Other expressions, including `interpolate`, use the regular evaluation paths.
+Typed output saved 29–35% of the time spent generating this column. Retaining 100,000 bytes of indices eliminated the property reads and branch selection on subsequent palette edits. A changed threshold still requires classification. A changed feature needs an updated index even when the palettes share a rule. This run used direct property inputs and literal color outputs. Other expressions, including `interpolate`, use the regular evaluation paths.
 
 ## Palette extraction and state edits
 
@@ -56,3 +56,31 @@ A second build series used the same renderer and compared all three revisions. T
 | Shared classifier and direct state check | 5,249,923 | 1,917,163 | +1,311 |
 
 To reproduce the size check, build that same consumer revision with the same toolchain and lockfile, once per VM path. Use `--config "patch.crates-io.ml-style-vm.path='$VM_PATH'"` with `RUSTFLAGS='-C target-feature=+simd128' cargo rustc -p ml2drender-wasm --target wasm32-unknown-unknown --profile wasm` before the rustc arguments `-- -C link-arg=--compress-relocations`. Compare the byte count of each resulting `ml2drender_wasm.wasm` and the output of `gzip -9nc`. This measures the whole module, including changes in code layout.
+
+## Editing opacity alongside a color expression
+
+Run `cargo run --release --locked --example paint_edits` on arm64 macOS with rustc 1.100.1. For the baseline, copy only the [driver](../../examples/paint_edits.rs) into the examples directory of a separate checkout of `8ad0de6`. Alternate which binary starts first over six pairs of processes. Each process edits one fill layer 100 times per round, alternating opacity between 0.5 and 0.75, and checks that the only reported property is `fill-opacity`. Discard three warm-ups and take the median of 21 round averages. The table reports the median across processes in microseconds per edit.
+
+| Unchanged fill color | Opacity edit | Baseline (µs) | Reuse (µs) |
+| --- | --- | ---: | ---: |
+| Literal | Direct | 2.71 | 2.59 |
+| Literal | State default | 2.50 | 2.47 |
+| 12 match arms | Direct | 4.72 | 4.07 |
+| 12 match arms | State default | 6.27 | 3.07 |
+| 256 match arms | Direct | 29.31 | 22.91 |
+| 256 match arms | State default | 51.94 | 11.53 |
+
+The editor can skip the program cache lookup for an unrelated color expression. Changing a state default also replaces the cache, so reusing the previous color program avoids a fresh compilation. Both 256-arm cases improved in all six pairs. The literal differences were small. Editing still visits the layer declaration, so even the direct path costs more as the expression grows.
+
+## Resolving a theme for one million features
+
+Run `cargo run --release --locked --example theme` three times on the same machine. The [driver](../../examples/theme.rs) classifies one million object features by a numeric property with twelve values. It alternates declared colors and runtime overrides, reversing the order of the two methods every two rounds. Each process discards two warm-ups and takes the median of twelve timed rounds. The table gives the median across processes. Initial classification is timed once per process and stores a byte per feature.
+
+| Rule | Initial indices (ms) | Full typed scan (ms) | Palette only (µs) | Palette and expansion (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| `match` | 19.14 | 86.37 | 2.29 | 0.277 |
+| `step` | 14.52 | 96.32 | 2.75 | 0.279 |
+
+The full path constructs a `PaintScan` and evaluates each feature. Palette time includes resolving state, checking `same_classes` and converting colors to premultiplied f32 RGBA. Expansion includes that time and fills the entire preallocated column from the retained indices. All channels matched the scan on every round. Palette-only time applies when the consumer can keep indices and colors separate. This measures native CPU work on unchanged features, excluding input construction, drawing, transfer and presentation.
+
+Using the [same consumer size check](#cost-for-an-existing-wasm-caller) for this pair, the module grew from 5,250,901 to 5,250,948 bytes (+47) and from 1,917,341 to 1,917,992 bytes with gzip (+651) relative to `8ad0de6`. This consumer uses the editor and does not call the palette API.

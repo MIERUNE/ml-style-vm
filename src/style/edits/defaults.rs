@@ -125,9 +125,6 @@ impl LayerEditor {
         }
         batch.compiler = Some(LayerCompiler::with_defaults(state));
 
-        // Defaults are staged in key order. Stop at the first changed key
-        // without building a separate set of reads for every property.
-        let unchanged = |key: &str| changes.changed_defaults.binary_search_by(|name| name.as_str().cmp(key)).is_err();
         for &(i, ref keys) in &self.readers.entries {
             if changes.removed.binary_search(&i).is_ok() {
                 continue;
@@ -164,7 +161,9 @@ impl LayerEditor {
                 // introduced reads are already covered by direct declaration edits.
                 for (name, value) in self.layers[i].paint_properties().named_values() {
                     if keys.is_none()
-                        || value.as_expression().is_some_and(|expr| !expr.all_global_state_keys(unchanged))
+                        || value
+                            .as_expression()
+                            .is_some_and(|expr| expr.reads_changed_default(&changes.changed_defaults))
                     {
                         changes.paint_properties.push((i, name.into()));
                     }

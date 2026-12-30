@@ -1,9 +1,10 @@
 //! Retain a branch index across changes to a categorical or stepped palette.
 use crate::{
-    Expression, Feature, PropertyRef, PropertyValue, Value,
+    Dependencies, EvalContext, Expression, Feature, GlobalState, PropertyRef, PropertyValue, Value,
     color::Color,
     compound::Evaluator,
-    expr::{Cases, Expr, Node},
+    dependencies::InputAnalysis,
+    expr::{Cases, Expr, Node, TreeContext},
     property::PropertyRepr,
 };
 use alloc::{sync::Arc, vec::Vec};
@@ -52,37 +53,58 @@ pub struct ColorClassification {
 }
 
 impl PropertyValue {
-    /// Extract a palette for a top-level `match` or numeric `step` with constant
-    /// colors and a direct property or feature ID input. Returns `None` when
-    /// normal evaluation is required, including for interpolated colors and
-    /// `step` properties whose fallback for invalid input is not a color.
+    /// Extract a palette using the declared defaults, without runtime overrides.
+    /// See [Self::color_classification_with_state] for theme changes.
     pub fn color_classification(&self) -> Option<ColorClassification> {
-        let PropertyRepr::Expr(expr) = &self.0 else { return None };
-        let (input, outputs, fallback) = match &expr.expr.node {
-            Node::Match { input, outputs, otherwise, .. } => (Input::parse(input)?, outputs, literal_color(otherwise)?),
-            Node::Step { input, labels, outputs, .. } if labels.len() > 1 => {
-                // The parser wraps untyped numbers in an assertion. An explicit
-                // assertion with a fallback has different semantics.
-                let input = match &input.node {
-                    Node::Assertion { args, .. } if args.len() == 1 && input.ty == crate::Type::Number => &args[0],
-                    _ => input.as_ref(),
-                };
-                (Input::parse(input)?, outputs, *expr.default.as_color()?)
-            }
-            _ => return None,
-        };
-        let mut colors = Vec::with_capacity(outputs.len() + 1);
-        for output in outputs {
-            colors.push(literal_color(output)?);
-        }
-        colors.push(fallback);
-        Some(ColorClassification { input, expression: expr.clone(), colors })
+        self.classification(&EvalContext::default())
     }
-}
 
-fn literal_color(expr: &Expr) -> Option<Color> {
-    let Node::Literal(Value::Color(color)) = &expr.node else { return None };
-    Some(**color)
+    /// Resolve a top-level `match` or numeric `step` with a direct property or
+    /// feature ID input. Each color must be literal or depend only on global
+    /// state. Resolve a fresh palette after a state change, and check
+    /// [ColorClassification::same_classes] before reusing feature indices.
+    ///
+    /// Missing and null overrides use the declared defaults. As in ordinary
+    /// evaluation, a bound state snapshot takes precedence over overrides.
+    /// Returns `None` for unsupported expressions or non-color fallbacks.
+    pub fn color_classification_with_state(&self, state: &GlobalState) -> Option<ColorClassification> {
+        self.classification(&EvalContext::default().with_global_state(state.clone()))
+    }
+
+    fn classification(&self, ctx: &EvalContext<'_>) -> Option<ColorClassification> {
+        let PropertyRepr::Expr(expr) = &self.0 else { return None };
+        expr.with_bound_state(ctx, |ctx| {
+            let tree = TreeContext::new(ctx);
+            let color = |output: &Expr| {
+                if let Node::Literal(Value::Color(c)) = &output.node {
+                    return Some(**c);
+                }
+                if InputAnalysis::collect(output).dependencies != Dependencies::GLOBAL_STATE {
+                    return None;
+                }
+                expr.with_default(output.eval(&tree)).as_color().copied()
+            };
+            let (input, outputs, fallback) = match &expr.expr.node {
+                Node::Match { input, outputs, otherwise, .. } => (Input::parse(input)?, outputs, color(otherwise)?),
+                Node::Step { input, labels, outputs, .. } if labels.len() > 1 => {
+                    // The parser wraps untyped numbers in an assertion. An explicit
+                    // assertion with a fallback has different semantics.
+                    let input = match &input.node {
+                        Node::Assertion { args, .. } if args.len() == 1 && input.ty == crate::Type::Number => &args[0],
+                        _ => input.as_ref(),
+                    };
+                    (Input::parse(input)?, outputs, *expr.default.as_color()?)
+                }
+                _ => return None,
+            };
+            let mut colors = Vec::with_capacity(outputs.len() + 1);
+            for output in outputs {
+                colors.push(color(output)?);
+            }
+            colors.push(fallback);
+            Some(ColorClassification { input, expression: expr.clone(), colors })
+        })
+    }
 }
 
 impl ColorClassification {

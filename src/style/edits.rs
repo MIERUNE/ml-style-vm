@@ -3,7 +3,7 @@ use super::{
     CompiledLayers, Diagnostic, DiagnosticCode, Key, Layer, LayerCompiler, Layout, Paint, PropertyName, Severity,
     StyleCompiler,
     compatibility::LayerInput,
-    compiler::{LayoutGroups, Target, Uncompiled},
+    compiler::{LayoutGroups, Previous, Target, Uncompiled},
     incremental::Reuse,
     programs::{Programs, Syntax},
     validation,
@@ -814,16 +814,21 @@ impl LayerEditor {
             }
             let old = &self.layers[i];
             let (mut layer, failures) = if let Some((_, mark)) = edit {
-                let (layer, failures) =
-                    compiler.compile_edit(raw, old, mark, self.uncompiled[i], &mut programs, &mut |target, problem| {
-                        if mark.contains(target) {
-                            errors.push(error(
-                                DiagnosticCode::Compilation,
-                                format!("layers[{i}].{target}{}", problem.path),
-                                problem.message,
-                            ));
-                        }
-                    });
+                let previous = Previous {
+                    old,
+                    touched: mark,
+                    uncompiled: self.uncompiled[i],
+                    changed_defaults: &batch.changes.changed_defaults,
+                };
+                let (layer, failures) = compiler.compile_edit(raw, previous, &mut programs, &mut |target, problem| {
+                    if mark.contains(target) {
+                        errors.push(error(
+                            DiagnosticCode::Compilation,
+                            format!("layers[{i}].{target}{}", problem.path),
+                            problem.message,
+                        ));
+                    }
+                });
                 validation::check_edit(i, raw, &layer, mark, &mut errors);
                 (layer, failures)
             } else {

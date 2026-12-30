@@ -1,6 +1,6 @@
 use super::validation::{Diagnostic, DiagnosticCode, Severity};
 use super::{
-    CompiledLayers, Layer, LayerRefs, LayerType, Layout, Paint,
+    CompiledLayers, Declared, Layer, LayerRefs, LayerType, Layout, Paint,
     compatibility::LayerInput,
     edits::Touched,
     programs::{Declaration, ExpressionState, Prehashed, Programs, Syntax, compile_properties},
@@ -113,18 +113,15 @@ impl<'a> LayerCompiler<'a> {
     pub(super) fn compile_edit<'b>(
         &self,
         raw: &'b J,
-        old: &Layer,
-        touched: &Touched,
-        uncompiled: Uncompiled,
+        previous: Previous<'_>,
         programs: &mut Programs<'b>,
         report: Report<'_>,
     ) -> (Layer, Uncompiled) {
-        let previous = Previous { old, touched, uncompiled };
         compile_layer_as(
             None,
             self.expression_state(),
             LayerInput::new(raw, None),
-            old.data.ty.clone(),
+            previous.old.data.ty.clone(),
             Some(previous),
             programs,
             report,
@@ -299,10 +296,28 @@ pub(super) struct Uncompiled {
     paint: bool,
 }
 
-struct Previous<'a> {
-    old: &'a Layer,
-    touched: &'a Touched,
-    uncompiled: Uncompiled,
+pub(super) struct Previous<'a> {
+    pub(super) old: &'a Layer,
+    pub(super) touched: &'a Touched,
+    pub(super) uncompiled: Uncompiled,
+    pub(super) changed_defaults: &'a [String],
+}
+
+impl Previous<'_> {
+    fn reusable_paint(&self, slot: usize, name: &str) -> Option<(&PropertyValue, Option<Declared>)> {
+        // Failure state is recorded per section. Revisit all declarations
+        // when editing a section that previously used a lenient fallback.
+        if self.uncompiled.paint || self.touched.paint.contains(name) {
+            return None;
+        }
+        let (value, declared) = self.old.data.paint.slot(slot)?;
+        if self.touched.rebind_paint
+            && value.as_expression().is_some_and(|expr| expr.reads_changed_default(self.changed_defaults))
+        {
+            return None;
+        }
+        Some((value, declared))
+    }
 }
 
 // Keep JSON equality for zooms (including signed zero), but share the
@@ -412,6 +427,7 @@ fn compile_layer_as<'a>(
                 layer.layout.unwrap_or(&J::Null),
                 &ty,
                 programs,
+                |_, _| None,
                 &mut |name, error| {
                     errors.layout = true;
                     report(Target::Layout(name), error);
@@ -423,10 +439,18 @@ fn compile_layer_as<'a>(
             errors.paint = prev.uncompiled.paint;
             (prev.old.data.paint.clone_map(), prev.old.data.paint_transitions.clone())
         } else {
-            let paint = compile_properties::<Paint>(spec, state, layer.paint, &ty, programs, &mut |name, error| {
-                errors.paint = true;
-                report(Target::Paint(name), error);
-            });
+            let paint = compile_properties::<Paint>(
+                spec,
+                state,
+                layer.paint,
+                &ty,
+                programs,
+                |slot, name| previous.as_ref()?.reusable_paint(slot, name),
+                &mut |name, error| {
+                    errors.paint = true;
+                    report(Target::Paint(name), error);
+                },
+            );
             let paint_transitions = compile_paint_transitions(spec, layer.paint, &ty);
             (paint, paint_transitions)
         };

@@ -147,7 +147,7 @@ impl<K: Key> PropertyMap<K> {
         }
     }
 
-    fn slot(&self, slot: usize) -> Option<(&PropertyValue, Option<Declared>)> {
+    pub(super) fn slot(&self, slot: usize) -> Option<(&PropertyValue, Option<Declared>)> {
         match self.index.get(slot).copied().unwrap_or(DEFAULT) {
             DEFAULT => self.defaults.get(slot)?.as_ref().map(|v| (v, None)),
             i => self.written.get(usize::from(i)).map(|(v, how)| (v, *how)),
