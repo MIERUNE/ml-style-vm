@@ -136,14 +136,14 @@ function run(path: string) {
 
 // Instantiate afresh each round so module compilation and retained heap space
 // do not enter the timed Rust loops. The module itself is warmed before sampling.
-export function wasmRunner(path: string) {
+export function wasmRunner(path: string, now = () => performance.now()) {
     const module = new WebAssembly.Module(readFileSync(path));
     const decoder = new TextDecoder();
     return () => {
         const lines: string[] = [];
         const instance = new WebAssembly.Instance(module, {
             bench: {
-                now: () => performance.now(),
+                now,
                 print_line(ptr: number, length: number) {
                     const memory = instance.exports.memory as WebAssembly.Memory;
                     lines.push(decoder.decode(new Uint8Array(memory.buffer, ptr, length)));
