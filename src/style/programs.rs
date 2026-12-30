@@ -197,12 +197,13 @@ pub(super) fn builtin_spec<K: Builtin>(index: usize, name: &str) -> Option<&'sta
 
 type PropertyReport<'r> = &'r mut dyn FnMut(&str, ParseError);
 
-pub(super) fn compile_properties<'a, K: Builtin>(
+pub(super) fn compile_properties<'a, 'old, K: Builtin>(
     spec: Option<&'a J>,
     state: ExpressionState<'_>,
     given: &'a J,
     ty: &LayerType,
     programs: &mut Programs<'a>,
+    reuse: impl Fn(usize, &str) -> Option<(&'old PropertyValue, Option<Declared>)>,
     report: PropertyReport<'_>,
 ) -> PropertyMap<K> {
     let kind = K::KIND;
@@ -267,6 +268,10 @@ pub(super) fn compile_properties<'a, K: Builtin>(
             unknown(report, name);
             continue;
         };
+        if let Some((old, how)) = reuse(key.slot(), name) {
+            map.write(key.slot(), old.clone(), how);
+            continue;
+        }
         let (value, how, fallback) = builtin_entry::<K>(index, key.slot(), Some(value), state, programs).unwrap();
         report_fallback(report, kind, name, fallback);
         map.write(key.slot(), value, how);

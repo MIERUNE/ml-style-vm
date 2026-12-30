@@ -157,6 +157,17 @@ impl LayerEditor {
             }
             if paint {
                 changes.paint_edited.push(i);
+                // Inspect only the paint readers affected by this batch. Newly
+                // introduced reads are already covered by direct declaration edits.
+                for (name, value) in self.layers[i].paint_properties().named_values() {
+                    if keys.is_none()
+                        || value
+                            .as_expression()
+                            .is_some_and(|expr| expr.reads_changed_default(&changes.changed_defaults))
+                    {
+                        changes.paint_properties.push((i, name.into()));
+                    }
+                }
             }
         }
         for indices in

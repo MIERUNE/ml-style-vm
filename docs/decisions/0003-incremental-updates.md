@@ -71,6 +71,8 @@ Validate and bind against final defaults before compiling inserted layers. Rebin
 
 The editor stages final writes by key. It compares declared values, including the presence of a key, and reports `LayerChanges::changed_defaults()`. The editor indexes the layers that read defaults and refreshes filter, layout (including visibility) and paint sections separately. Incomplete layers refresh all three sections. A change to defaults starts a new program cache even when no current layer reads the changed keys. Otherwise a later edit could reuse a previously cached binding.
 
+When refreshing built-in paint, the editor reuses the previous program and declaration metadata for each untouched property whose expression reads no changed default. A reused expression that reads global state can keep an older defaults object alive until the expression is released. The editor still visits the paint declarations and rebuilds transition metadata. A previously incomplete paint section is compiled in full because the editor tracks failures by section.
+
 ## Cost of an update
 
 A retained compiler still checks unchanged layers for equality. On Americana (384 layers), [compiling a revision](../measurements/structural-edits/README.md) with or without one additional overlay and source took about 5.3 ms of thread CPU. A `serde_json` equality pass alone took 2.2–2.6 ms. In a profile of repeated additions and removals, equality and key lookups accounted for 66% of samples, hashing for 10% and nesting checks for 8%. Editing one paint property on an existing overlay took 7 µs.

@@ -46,7 +46,7 @@ Consider a data-driven road color that happens to be white for every selected fe
 
 Distinguish a constant proven before evaluation from equal results observed during a scan. Only the former can avoid the initial evaluations. The API reports the former today, for example through `PropertyValue::is_feature_constant`. Reporting observed equality is a possible extension that must meet the criteria below. It applies to those rows and inputs only. Reconsider reuse when the selection, zoom, state or style changes. Equal values at two zoom endpoints alone do not prove a constant interval. Proving constancy over a zoom interval from `zoom_stops` and expression structure is an example of a static fact the VM can report without evaluating features.
 
-Keep [streaming and retained results](../usage.md#choose-a-plan) available for callers with different lifetimes. Caller-owned typed paint columns remain an [internal experiment](../issues/renderer-cooperation-and-roadmap.md#paint-columns-and-paired-endpoints). A GIS adapter for columnar input or an opt-in trace explaining a rejected feature would also need a concrete workload before becoming public API.
+Keep [streaming and retained results](../usage.md#choose-a-plan) available for callers with different lifetimes. Hosts can also [write typed columns](../usage.md#write-numeric-and-color-columns) or retain discrete class indices across palette edits. A GIS adapter for columnar input or an opt-in trace explaining a rejected feature would also need a concrete workload before becoming public API.
 
 ### Keep editing and resource lifetimes separate
 
@@ -69,5 +69,5 @@ For example, [paired paint output](https://github.com/MIERUNE/ml-style-vm/blob/8
 - New public APIs are added only when a supported host or a working example of a candidate demonstrates a measurable boundary cost or missing semantic fact under the criteria above.
 - Future hosts (GPU renderers, SVG exporters, tileset query engines and GIS editors) can reuse the same compiled expressions, dependency analysis and incremental edit contracts without breaking streaming CPU callers or inflating WebAssembly builds.
 - If an existing public API fails these criteria, plan its removal or move it behind `internal-testing` in a release that allows breaking changes.
-- Typed paint columns stay behind `internal-testing` until a supported host or a working example of a candidate shows a gain over its complete operation.
+- The [recoloring example](../measurements/paint-recolor.md) measures the complete operation of filling a caller-owned color column. This supports exposing typed output and palette reuse. Streaming hosts should measure their own frame costs before adopting either.
 - Some conversions stay in host adapters even when the VM could perform them. Moving one into the VM needs a measurement.

@@ -103,6 +103,9 @@ impl LayerEditor {
             }
             indices.sort_unstable();
         }
+        for (i, _) in &mut changes.paint_properties {
+            *i = destination[*i];
+        }
         let previously_affected = changes.affected.len();
         for (new, &old) in order.iter().enumerate() {
             let layer = &mut self.layers.0[old];

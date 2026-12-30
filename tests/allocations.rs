@@ -328,3 +328,47 @@ fn multi_section_scan_reuses_unshared_storage() {
     });
     assert_eq!(count, 0);
 }
+
+#[test]
+fn extracting_a_palette_does_not_copy_match_labels() {
+    let labels: Vec<_> = (0..1024).map(|i| format!("class-{i}")).collect();
+    let (layers, errors) = CompiledLayers::compile(&json!({"layers":[
+        {"id":"lots","type":"fill","source":"s","paint":{
+            "fill-color":["match",["get","zone"],labels,"red","blue"]
+        }}
+    ]}));
+    assert!(errors.is_empty(), "{errors:?}");
+    let color = layers[0].paint(Paint::FillColor);
+    let counts = measure("extract palette, 1024 labels", || {
+        let classes = color.color_classification().unwrap();
+        assert_eq!(classes.palette().len(), 2);
+        black_box(classes);
+    });
+    assert!(counts.0 <= 1, "{counts:?}");
+}
+
+#[test]
+fn a_theme_edit_reports_just_the_affected_paint_on_each_layer() {
+    use ml_style_vm::style::LayerEditor;
+    let layers: Vec<_> = (0..100)
+        .map(|i| {
+            json!({"id": format!("layer-{i}"),"type":"fill","source":"s","paint":{
+                "fill-color":["global-state","color"],"fill-opacity":["global-state","opacity"],
+                "fill-outline-color":["global-state","edge"]
+            }})
+        })
+        .collect();
+    let mut editor = LayerEditor::new(&json!({"version":8,"layers":layers,"state":{
+        "color":{"default":"red"},"opacity":{"default":0.3},"edge":{"default":"white"}
+    }}))
+    .unwrap();
+    let mut opacity = 0.4;
+    measure("edit theme, 100 layers", || {
+        let changes = editor.set_state_default("opacity", opacity).unwrap();
+        assert_eq!(changes.paint_edited().len(), 100);
+        for i in 0..100 {
+            assert!(changes.changed_paint_properties(i).eq(["fill-opacity"]));
+        }
+        opacity += 0.1;
+    });
+}

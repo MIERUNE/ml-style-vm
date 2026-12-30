@@ -397,7 +397,13 @@ fn cancelled_edits_do_not_expand_a_paint_only_change() {
         .unwrap();
     assert_eq!(
         changes,
-        LayerChanges { edited: vec![1], affected: vec![1], paint_edited: vec![1], ..Default::default() }
+        LayerChanges {
+            edited: vec![1],
+            affected: vec![1],
+            paint_edited: vec![1],
+            paint_properties: vec![(1, "line-width".into())],
+            ..Default::default()
+        }
     );
     assert!(Arc::ptr_eq(&editor.layers()[3].data, &peer.data));
     let mut doc = sample();
@@ -1231,4 +1237,84 @@ fn stored_ref_matches_the_expanded_declaration() {
     let expected = Definition::new(0, &expanded, None).unwrap();
     assert_eq!(stored.json, expected.json);
     assert_eq!(stored.fingerprint, expected.fingerprint);
+}
+
+#[test]
+fn paint_changes_follow_survivors_and_report_only_final_differences() {
+    let doc = json!({"version":8,"state":{"ink":{"default":"red"},"alpha":{"default":0.5}},
+        "layers":[{"id":"a","type":"fill","source":"s","paint":{
+            "fill-color":["global-state","ink"], "fill-opacity":["global-state","alpha"]}},
+            {"id":"b","type":"background"}]});
+    let mut editor = LayerEditor::new(&doc).unwrap();
+    let changes = editor.set_state_default("alpha", 0.75).unwrap();
+    assert!(changes.changed_paint_properties(0).eq(["fill-opacity"]));
+    let changes = editor
+        .apply_edits([
+            LayerEdit::paint("a", Paint::FillColor, "blue"),
+            LayerEdit::paint("a", Paint::FillOpacity, 1),
+            LayerEdit::paint("a", Paint::FillOpacity, json!(["global-state", "alpha"])),
+            LayerEdit::set_state_default("ink", "green"),
+            LayerEdit::paint("a", "fill-opacity-transition", json!({"duration": 125})),
+            LayerEdit::paint("b", Paint::BackgroundOpacity, 0.6),
+            LayerEdit::move_layer("b", Some("a")),
+        ])
+        .unwrap();
+    assert!(changes.changed_paint_properties(0).eq(["background-opacity"]));
+    assert!(changes.changed_paint_properties(1).eq(["fill-color", "fill-opacity-transition"]));
+    assert!(changes.changed_paint_properties(2).next().is_none());
+    let changes = editor.set_paint_property("a", Paint::FillColor, J::Null).unwrap();
+    assert!(changes.changed_paint_properties(1).eq(["fill-color"]));
+    let changes = editor.remove_state_declaration("alpha").unwrap();
+    assert!(changes.changed_paint_properties(1).eq(["fill-opacity"]));
+}
+
+#[test]
+fn paint_changes_find_late_reads_and_ignore_restored_defaults() {
+    let mut editor = LayerEditor::new(&json!({"version":8,
+        "state":{"a":{"default":0.1},"b":{"default":0.2},"c":{"default":"red"}},
+        "layers":[{"id":"p","type":"fill","source":"s","paint":{
+            "fill-opacity":["case",["==",["id"],1],["global-state","a"],["global-state","b"]],
+            "fill-color":["global-state","c"]
+        }}]
+    }))
+    .unwrap();
+    let changes = editor
+        .apply_edits([
+            LayerEdit::set_state_default("c", "green"),
+            LayerEdit::set_state_default("b", 0.8),
+            LayerEdit::set_state_default("c", "red"),
+            LayerEdit::set_state_default("another", 1),
+        ])
+        .unwrap();
+    assert_eq!(changes.changed_defaults(), ["another", "b"]);
+    assert!(changes.changed_paint_properties(0).eq(["fill-opacity"]));
+}
+
+#[test]
+fn paint_edits_retain_unaffected_programs_across_default_changes() {
+    let mut doc = json!({"version":8,"state":{"ink":{"default":"red"},"alpha":{"default":0.2}},
+        "layers":[{"id":"a","type":"fill","source":"s","paint":{
+            "fill-color":["match",["id"],1,"blue",["global-state","ink"]],
+            "fill-opacity":["global-state","alpha"]}}]});
+    let mut editor = LayerEditor::new(&doc).unwrap();
+    let old = editor.layers()[0].clone();
+    let same = |a: &Layer, b: &Layer, key: Paint| {
+        core::ptr::eq(a.paint(key).as_expression().unwrap(), b.paint(key).as_expression().unwrap())
+    };
+    editor.set_state_default("alpha", 0.7).unwrap();
+    doc["state"]["alpha"]["default"] = json!(0.7);
+    compare(&editor, &doc);
+    assert!(same(&old, &editor.layers()[0], Paint::FillColor));
+    assert!(!same(&old, &editor.layers()[0], Paint::FillOpacity));
+    editor.set_paint_property("a", Paint::FillOpacity, 0.3).unwrap();
+    doc["layers"][0]["paint"]["fill-opacity"] = json!(0.3);
+    assert!(same(&old, &editor.layers()[0], Paint::FillColor));
+    compare(&editor, &doc);
+    editor
+        .apply_edits([LayerEdit::set_state_default("ink", "green"), LayerEdit::paint("a", Paint::FillOpacity, J::Null)])
+        .unwrap();
+    doc["state"]["ink"]["default"] = json!("green");
+    doc["layers"][0]["paint"].as_object_mut().unwrap().remove("fill-opacity");
+    assert!(!same(&old, &editor.layers()[0], Paint::FillColor));
+    compare(&editor, &doc);
 }

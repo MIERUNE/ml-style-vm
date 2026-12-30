@@ -95,6 +95,11 @@ impl Expression {
         });
     }
 
+    // The editor stages defaults in key order.
+    pub(crate) fn reads_changed_default(&self, sorted: &[String]) -> bool {
+        !self.all_global_state_keys(|key| sorted.binary_search_by(|name| name.as_str().cmp(key)).is_err())
+    }
+
     // Incremental compilation can stop on the first changed default without allocating a set.
     pub(crate) fn all_global_state_keys(&self, mut predicate: impl FnMut(&str) -> bool) -> bool {
         fn visit(e: &Expr, predicate: &mut impl FnMut(&str) -> bool) -> Option<()> {
@@ -102,6 +107,11 @@ impl Expression {
                 return predicate(key).then_some(());
             }
             e.try_each_child(|child| visit(child, predicate))
+        }
+        // A bound snapshot can still have state reads even when no runtime
+        // dependency remains. Otherwise skip unrelated trees entirely.
+        if self.global_state.is_none() && !self.dependencies.contains(Dependencies::GLOBAL_STATE) {
+            return true;
         }
         visit(&self.expr, &mut predicate).is_some()
     }

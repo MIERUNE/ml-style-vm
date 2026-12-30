@@ -660,6 +660,50 @@ zoom, global state or host callbacks. Use `scan.evaluate_with_state(&feature, &s
 for per-feature state or `scan.evaluate_spatial(&feature, state, &row)` for spatial expressions. Set sample
 inputs such as `scan.line_progress` or `scan.distance_from_camera` before evaluating.
 
+### Reuse a classification across palette edits
+
+For a top-level `match` or numeric `step` with a direct feature ID or property input and colors that are literal or depend only on `global-state`, `PropertyValue::color_classification()` can separate the branch indices from the colors. Keep the indices with the features. After an edit, use `same_classes` to check whether the new palette can use those indices. Reclassify rows whose input changed. A changed threshold, label mapping or input requires fresh indices for all rows. The last palette entry handles unmatched values for `match` and invalid inputs for `step`. A `step` on a property with a null fallback such as `fill-outline-color` returns no classifier. Use ordinary evaluation in that case. Two branches can have equal colors today and different colors tomorrow. The classifier shares the compiled expression and any bound state. After comparing the two classifications, keep the current one and release the previous one unless you need it for history.
+
+For a theme switch, call `prop.color_classification_with_state(&overrides)` with the same `GlobalState` as the scan. Missing or null overrides use the style defaults. A snapshot bound at compilation takes precedence. Use `prop.color_classification()` when there are no runtime overrides. Resolve the palette again after a theme change and check `same_classes` before using the new colors with retained indices. The [theme example](../examples/theme.rs) compares both paths on one million features.
+
+Use ordinary evaluation when extraction returns `None`, including for `interpolate`. Opacity is an independent property. A new opacity can require recompositing previously evaluated colors even if their classification stays the same. See the [recoloring example](../examples/recolor.rs) for a complete edit and a comparison with ordinary evaluation.
+
+### Write numeric and color columns
+
+Use `plan::PaintScan` when consuming a selection as contiguous columns. Supply one column per property in plan order and one row per selected feature. Choose one endpoint for the current zoom or two for the current zoom and the next zoom. Preserve `f64` if later calculations need it. Colors are premultiplied sRGB and alpha. The caller owns the columns, including across subsequent writes.
+
+```rust
+use ml_style_vm::{Environment, Feature, Value, plan::{PaintColumn, PaintScan}, style::{LayerEditor, Paint}};
+use serde_json::json;
+
+let mut editor = LayerEditor::new(&json!({"version":8,"layers":[
+    {"id":"plots","type":"fill","source":"s","paint":{
+        "fill-color":["match",["id"],1,"red","blue"],"fill-opacity":0.5
+    }}
+]})).unwrap();
+let layer = &editor.layers()[0];
+let features = [Feature::default().with_id(Value::Number(1.))];
+let classes = layer.paint(Paint::FillColor).color_classification().unwrap();
+let index = classes.classify(&features[0]);
+let plan = layer.property_plan([Paint::FillOpacity, Paint::FillColor]);
+let env = Environment::at_zoom(10.);
+let mut opacity = [[0f64; 1]];
+let mut color = [[[0.; 4]; 1]];
+PaintScan::<1>::new(&plan, &env).unwrap().write(
+    features.iter().map(|f| (f, None)),
+    &mut [PaintColumn::Number(&mut opacity), PaintColumn::Color(&mut color)],
+).unwrap();
+assert_eq!(opacity[0][0], 0.5);
+assert_eq!(color[0][0], classes.palette()[index].premultiplied_rgba());
+
+editor.set_paint_property("plots", Paint::FillColor, json!(["match",["id"],1,"lime","blue"])).unwrap();
+let next = editor.layers()[0].paint(Paint::FillColor).color_classification().unwrap();
+assert!(classes.same_classes(&next));
+assert_eq!(next.palette()[index].premultiplied_rgba(), [0., 1., 0., 1.]);
+```
+
+Pass each feature with its state or `None`. For spatial expressions, use `write_spatial` and include a `SpatialRow` with each input. A shape mismatch or missing evaluator fails before writing. Discard partially written columns after a type mismatch, for example when a property returns null.
+
 ## Evaluate a group of layers
 
 Select the layers for one feature stream before building a `LayerPlan`.
@@ -1064,6 +1108,7 @@ let defaults = editor.apply_edits([
 ])?;
 assert_eq!(defaults.changed_defaults(), ["width"]);
 assert_eq!(defaults.paint_edited(), [1]);
+assert!(defaults.changed_paint_properties(1).eq(["line-width"]));
 editor.remove_state_declaration("width")?;
 # Ok::<(), ml_style_vm::Errors<ml_style_vm::style::Diagnostic>>(())
 ```
@@ -1093,6 +1138,7 @@ the current default. Refresh each root section with
 | --- | --- |
 | `edited()` | Layers whose declarations or bindings changed. Each is recompiled once per batch. |
 | `affected()` | Edited layers and peers whose layout or zoom group may have changed. A paint-only edit adds no peers on its own. |
+| `changed_paint_properties(index)` | Sorted paint names on a surviving layer at its final index. Includes removed properties, explicit `-transition` keys and reads of changed state defaults. |
 | `filter_edited()`, `layout_edited()`, `paint_edited()`, `zoom_edited()` | Layers with changes to that part of the final revision. |
 
 These lists use final drawing order. Move a layer before an anchor ID or pass `None` to move it to the top. A move can change group leaders without recompiling any layers. Use `changes.order_changed()` to detect a change to layer identities or their order, including removal of the last layer. For each valid final index `i`, `changes.previous_index(i)` locates the previous resources. A layout group's first index can move even when its contents stay the same. Keep its cache identity separate from that index.
