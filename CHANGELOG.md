@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.4](https://github.com/MIERUNE/ml-style-vm/compare/v0.2.3...v0.2.4) - 2026-12-30
 ### Changed
 
 - `PaintScan` writes interpolated colors directly for simple feature ID and property inputs when all other selected outputs are literal.
