@@ -141,6 +141,12 @@ fn check(mut doc: J, batches: &[Batch]) {
             let changes = editor.apply_edits(edits).unwrap();
             for (i, old) in previous.into_iter().enumerate() {
                 assert_eq!(changes.previous_index(i), old);
+                // Width is the only paint declaration edited by this generator.
+                // Compare by identity even after reordering or reusing an ID.
+                let width_changed = old.is_some_and(|j| {
+                    doc["layers"][j]["paint"]["line-width"] != next["layers"][i]["paint"]["line-width"]
+                });
+                assert!(changes.changed_paint_properties(i).eq(width_changed.then_some("line-width")));
             }
             doc = next;
         }

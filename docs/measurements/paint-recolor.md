@@ -21,7 +21,7 @@ All four start with an edited, compiled property and preallocated output, includ
 
 ## Native results
 
-On arm64 macOS with rustc 1.100.1, the table shows the median of three process medians in milliseconds for 100,000 features. Each run checked all four output columns and the two sets of indices. All comparisons passed.
+On arm64 macOS with rustc 1.100.1 at `ee2c559`, the table shows the median of three process medians in milliseconds for 100,000 features. Each run checked all four output columns and the two sets of indices. All comparisons passed.
 
 | Rule | Ordinary scan | Typed column | Classify and write color | Reuse indices and write color |
 | --- | ---: | ---: | ---: | ---: |
@@ -30,8 +30,29 @@ On arm64 macOS with rustc 1.100.1, the table shows the median of three process m
 
 Typed output saved 29–35% of the time spent generating this column. Retaining 100,000 bytes of indices eliminated the property reads and branch selection on subsequent palette edits. A changed threshold still requires classification. A changed feature needs an updated index even when the palettes share a rule. The classifier handles direct property and ID inputs with literal color outputs. Other expressions, including `interpolate`, use the regular evaluation paths.
 
+## Palette extraction and state edits
+
+The initial timings start with a prepared palette. To check the cost of preparing it, run `cargo test --locked --test allocations -- --nocapture` and look for `extract palette` and `edit theme`. Use the same [test file](../../tests/allocations.rs) with both revisions. At `ee2c559` the allocation limit in the palette test fails after printing the counts. The allocator counts requests and requested bytes on the test thread after one warm-up. These figures do not measure peak or retained memory.
+
+| Native operation | Requests at `ee2c559` | Requests after sharing | Bytes before | Bytes after |
+| --- | ---: | ---: | ---: | ---: |
+| Extract two colors from a `match` with 1,024 string labels | 1,026 | 1 | 33,850 | 144 |
+| Change one of three state defaults used by 100 fill layers | 4,396 | 3,796 | 508,419 | 422,819 |
+
+The classifier shares the compiled expression, including its labels or thresholds. Keeping an old classifier also keeps that expression and its bound state alive. For a theme edit the editor walks each affected paint expression until it finds a changed key. This avoids building a separate set per property. All 100 layers reported only `fill-opacity`.
+
+To check for a classification slowdown, build the release example in separate target directories and alternate process order over eight pairs. Median times to classify 100,000 features and write both indices and colors went from 3.012 to 2.957 ms for `match` and 1.175 to 1.140 ms for `step`. Palette reuse took about 0.035 ms in both revisions. These small differences do not establish a speedup. All index and channel comparisons passed.
+
 ## Cost for an existing Wasm caller
 
-With [ml2drender at 0a07c872](https://github.com/MIERUNE/ml2drender/commit/0a07c872) using the existing layer editor and none of the new methods, switching the VM from `ec161fc` to this implementation increased the module from 5,247,947 to 5,251,835 bytes (+3,888), or 1,915,764 to 1,917,556 bytes (+1,792) with gzip. The editor now records changed property names even if the host only asks for layer indices. Using the standard slice sort for this list gave a larger gzip increase of 3,467 bytes. The final implementation shares the compact heapsort used for transition names.
+With [ml2drender at 0a07c872](https://github.com/MIERUNE/ml2drender/commit/0a07c872) using the existing layer editor and none of the new methods, switching the VM from `ec161fc` to `ee2c559` increased the module from 5,247,947 to 5,251,835 bytes (+3,888), or 1,915,764 to 1,917,556 bytes (+1,792) with gzip. The editor now records changed property names even if the host only asks for layer indices. Using the standard slice sort for this list gave a larger gzip increase of 3,467 bytes. The final implementation shares the compact heapsort used for transition names.
 
-To reproduce the size check, build that same consumer revision twice with the same toolchain and lockfile, once per VM path. Use `--config "patch.crates-io.ml-style-vm.path='$VM_PATH'"` with `RUSTFLAGS='-C target-feature=+simd128' cargo rustc -p ml2drender-wasm --target wasm32-unknown-unknown --profile wasm` before the rustc arguments `-- -C link-arg=--compress-relocations`. Compare the byte count of each resulting `ml2drender_wasm.wasm` and the output of `gzip -9nc`. This measures the whole module, including changes in code layout.
+A second build series used the same renderer and compared all three revisions. The new state check reduced the gzip delta by 488 bytes within that series. The small differences between baseline builds show why the comparison uses one series at a time.
+
+| VM | Wasm bytes | gzip bytes | gzip change from baseline |
+| --- | ---: | ---: | ---: |
+| `ec161fc` | 5,247,979 | 1,915,852 | 0 |
+| `ee2c559` | 5,252,009 | 1,917,651 | +1,799 |
+| Shared classifier and direct state check | 5,249,923 | 1,917,163 | +1,311 |
+
+To reproduce the size check, build that same consumer revision with the same toolchain and lockfile, once per VM path. Use `--config "patch.crates-io.ml-style-vm.path='$VM_PATH'"` with `RUSTFLAGS='-C target-feature=+simd128' cargo rustc -p ml2drender-wasm --target wasm32-unknown-unknown --profile wasm` before the rustc arguments `-- -C link-arg=--compress-relocations`. Compare the byte count of each resulting `ml2drender_wasm.wasm` and the output of `gzip -9nc`. This measures the whole module, including changes in code layout.

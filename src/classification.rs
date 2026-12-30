@@ -1,9 +1,10 @@
 //! Retain a branch index across changes to a categorical or stepped palette.
 use crate::{
-    Feature, PropertyRef, PropertyValue, Value,
+    Expression, Feature, PropertyRef, PropertyValue, Value,
     color::Color,
     compound::Evaluator,
     expr::{Cases, Expr, Node},
+    property::PropertyRepr,
 };
 use alloc::{sync::Arc, vec::Vec};
 
@@ -31,34 +32,34 @@ impl Input {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
-enum Rule {
-    Match(Cases),
-    Step(Vec<f64>),
+#[derive(PartialEq)]
+enum Rule<'a> {
+    Match(&'a Cases),
+    Step(&'a [f64]),
 }
 
 /// A discrete color property split into a classifier and its palette.
 ///
 /// Keep the indices returned by [Self::classify] for unchanged features while
 /// [Self::same_classes] holds. The indices are local to this classification.
-/// Equal colors in different branches retain distinct indices.
+/// Equal colors in different branches retain distinct indices. The classifier
+/// retains the compiled expression, sharing its label and threshold tables.
 #[derive(Clone, Debug)]
 pub struct ColorClassification {
     input: Input,
-    rule: Rule,
+    expression: Arc<Expression>,
     colors: Vec<Color>,
 }
 
 impl PropertyValue {
     /// Extract a palette for a top-level `match` or numeric `step` with constant
     /// colors and a direct property or feature ID input. Returns `None` when
-    /// normal evaluation is required, including for interpolated colors.
+    /// normal evaluation is required, including for interpolated colors and
+    /// `step` properties whose fallback for invalid input is not a color.
     pub fn color_classification(&self) -> Option<ColorClassification> {
-        let expr = self.as_expression()?;
-        let (input, rule, outputs, fallback) = match &expr.expr.node {
-            Node::Match { input, cases, outputs, otherwise } => {
-                (Input::parse(input)?, Rule::Match(cases.clone()), outputs, literal_color(otherwise)?)
-            }
+        let PropertyRepr::Expr(expr) = &self.0 else { return None };
+        let (input, outputs, fallback) = match &expr.expr.node {
+            Node::Match { input, outputs, otherwise, .. } => (Input::parse(input)?, outputs, literal_color(otherwise)?),
             Node::Step { input, labels, outputs, .. } if labels.len() > 1 => {
                 // The parser wraps untyped numbers in an assertion. An explicit
                 // assertion with a fallback has different semantics.
@@ -66,7 +67,7 @@ impl PropertyValue {
                     Node::Assertion { args, .. } if args.len() == 1 && input.ty == crate::Type::Number => &args[0],
                     _ => input.as_ref(),
                 };
-                (Input::parse(input)?, Rule::Step(labels.clone()), outputs, *expr.default.as_color()?)
+                (Input::parse(input)?, outputs, *expr.default.as_color()?)
             }
             _ => return None,
         };
@@ -75,7 +76,7 @@ impl PropertyValue {
             colors.push(literal_color(output)?);
         }
         colors.push(fallback);
-        Some(ColorClassification { input, rule, colors })
+        Some(ColorClassification { input, expression: expr.clone(), colors })
     }
 }
 
@@ -85,6 +86,14 @@ fn literal_color(expr: &Expr) -> Option<Color> {
 }
 
 impl ColorClassification {
+    fn rule(&self) -> Rule<'_> {
+        match &self.expression.expr.node {
+            Node::Match { cases, .. } => Rule::Match(cases),
+            Node::Step { labels, .. } => Rule::Step(labels),
+            _ => unreachable!("only discrete colors have a classification"),
+        }
+    }
+
     /// Branch colors in declaration order. The last entry is the unmatched
     /// color for `match`, or the property default for invalid `step` inputs.
     pub fn palette(&self) -> &[Color] {
@@ -94,7 +103,7 @@ impl ColorClassification {
     /// Whether indices can be reused for the same inputs, independent of color.
     /// The mapping includes grouped match labels and the order of the branches.
     pub fn same_classes(&self, other: &Self) -> bool {
-        self.input == other.input && self.rule == other.rule && self.colors.len() == other.colors.len()
+        self.input == other.input && self.rule() == other.rule() && self.colors.len() == other.colors.len()
     }
 
     /// Index into [Self::palette] for this feature. Missing or invalid inputs
@@ -102,7 +111,7 @@ impl ColorClassification {
     pub fn classify(&self, feature: &Feature) -> usize {
         let input = self.input.read(feature);
         let fallback = self.colors.len() - 1;
-        match &self.rule {
+        match self.rule() {
             Rule::Match(cases) => cases.find(input).unwrap_or(fallback),
             Rule::Step(labels) => match input {
                 PropertyRef::Number(n) if !n.is_nan() => labels.partition_point(|&v| v <= n).saturating_sub(1),

@@ -1267,3 +1267,25 @@ fn paint_changes_follow_survivors_and_report_only_final_differences() {
     let changes = editor.remove_state_declaration("alpha").unwrap();
     assert!(changes.changed_paint_properties(1).eq(["fill-opacity"]));
 }
+
+#[test]
+fn paint_changes_find_late_reads_and_ignore_restored_defaults() {
+    let mut editor = LayerEditor::new(&json!({"version":8,
+        "state":{"a":{"default":0.1},"b":{"default":0.2},"c":{"default":"red"}},
+        "layers":[{"id":"p","type":"fill","source":"s","paint":{
+            "fill-opacity":["case",["==",["id"],1],["global-state","a"],["global-state","b"]],
+            "fill-color":["global-state","c"]
+        }}]
+    }))
+    .unwrap();
+    let changes = editor
+        .apply_edits([
+            LayerEdit::set_state_default("c", "green"),
+            LayerEdit::set_state_default("b", 0.8),
+            LayerEdit::set_state_default("c", "red"),
+            LayerEdit::set_state_default("another", 1),
+        ])
+        .unwrap();
+    assert_eq!(changes.changed_defaults(), ["another", "b"]);
+    assert!(changes.changed_paint_properties(0).eq(["fill-opacity"]));
+}
