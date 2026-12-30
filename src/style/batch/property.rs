@@ -11,7 +11,6 @@ use alloc::{
     vec::Vec,
 };
 
-#[cfg(feature = "internal-testing")]
 pub(crate) mod columns;
 #[cfg(test)]
 mod tests;

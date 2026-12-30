@@ -476,28 +476,8 @@ fn compile_paint_transitions(
     out.into_boxed_slice()
 }
 
-// Sort unique paint transition names in place without pulling in driftsort.
 fn sort_transitions(slice: &mut [(String, super::PaintTransition)]) {
-    fn sift_down(slice: &mut [(String, super::PaintTransition)], mut root: usize, end: usize) {
-        while let Some(mut child) = root.checked_mul(2).and_then(|c| c.checked_add(1)).filter(|&c| c < end) {
-            if child + 1 < end && slice[child].0 < slice[child + 1].0 {
-                child += 1;
-            }
-            if slice[root].0 >= slice[child].0 {
-                return;
-            }
-            slice.swap(root, child);
-            root = child;
-        }
-    }
-    let len = slice.len();
-    for start in (0..len / 2).rev() {
-        sift_down(slice, start, len);
-    }
-    for end in (1..len).rev() {
-        slice.swap(0, end);
-        sift_down(slice, 0, end);
-    }
+    super::sort_paint_entries(slice, |a, b| a.0 < b.0);
 }
 
 #[cfg(test)]

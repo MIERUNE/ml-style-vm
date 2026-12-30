@@ -52,6 +52,7 @@ struct StyleToolsExamples;
 #[cfg(feature = "archive")]
 #[macro_use]
 pub mod archive;
+mod classification;
 pub mod color;
 mod compiler;
 mod constraints;
@@ -68,6 +69,7 @@ pub mod plan {
     pub use crate::compiler::fused::{FilterBatch, FilterResult, FilterSet, FilterSlot};
     pub use crate::compiler::fused::{FilterPlan, FilterScan};
     pub use crate::style::batch::matcher::{FilterGroup, Matches};
+    pub use crate::style::batch::property::columns::{PaintColumn, PaintComponent, PaintError, PaintScan};
     pub use crate::style::batch::{
         LayerPlan, LayerPlanError, LayerPlanErrorKind, LayerScan, PropertyPlan, PropertyScan, ScanError,
     };
@@ -75,6 +77,7 @@ pub mod plan {
 
 /// Expression metadata and conservative constraints for selecting input data.
 pub mod analysis {
+    pub use crate::classification::ColorClassification;
     pub use crate::expr::EqualityKey;
     pub use crate::property::ZoomCurve;
     use alloc::vec::Vec;
@@ -129,7 +132,7 @@ pub mod internal_testing {
     pub use crate::style::batch::matcher::{Matcher, MatcherError, MatcherScan};
     #[cfg(feature = "internal-testing")]
     pub use crate::style::batch::property::columns::{
-        PaintColumn, PaintComponent, PaintMode, PaintScan, write_paint_columns, write_paint_rows,
+        BenchPaintScan as PaintScan, PaintColumn, PaintComponent, PaintMode, write_paint_columns, write_paint_rows,
     };
 }
 mod compound;

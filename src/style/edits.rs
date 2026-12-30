@@ -224,6 +224,7 @@ pub struct LayerChanges {
     filter_edited: Vec<usize>,
     layout_edited: Vec<usize>,
     paint_edited: Vec<usize>,
+    paint_properties: Vec<(usize, String)>,
     zoom_edited: Vec<usize>,
 }
 
@@ -283,6 +284,16 @@ impl LayerChanges {
     /// Layers whose paint declarations or default bindings changed.
     pub fn paint_edited(&self) -> &[usize] {
         &self.paint_edited
+    }
+
+    /// Paint names changed on a surviving layer, in lexical order without duplicates.
+    /// Use the final layer index. Includes removed declarations, transition names
+    /// (with the `-transition` suffix) and properties reading a changed state default.
+    /// Incomplete layers conservatively report all their paint values on default edits.
+    /// Inserted layers need fresh evaluation and have no previous properties to compare.
+    pub fn changed_paint_properties(&self, index: usize) -> impl Iterator<Item = &str> {
+        let start = self.paint_properties.partition_point(|(i, _)| *i < index);
+        self.paint_properties[start..].iter().take_while(move |(i, _)| *i == index).map(|(_, name)| name.as_str())
     }
 
     /// Edited layers whose zoom range changed.
@@ -480,6 +491,11 @@ impl EditBatch {
         }
         if changed("paint") {
             self.changes.paint_edited.push(i);
+            for name in &touched.paint {
+                if raw["paint"].get(name).map(Syntax) != original["paint"].get(name).map(Syntax) {
+                    self.changes.paint_properties.push((i, name.clone()));
+                }
+            }
         }
         if zoom {
             self.changes.zoom_edited.push(i);
@@ -679,6 +695,10 @@ impl LayerEditor {
         };
         if changes.order_changed() {
             self.reorder(&mut changes);
+        }
+        if changes.order_changed() || !changes.changed_defaults.is_empty() {
+            super::sort_paint_entries(&mut changes.paint_properties, |a, b| a < b);
+            changes.paint_properties.dedup();
         }
         Ok(changes)
     }

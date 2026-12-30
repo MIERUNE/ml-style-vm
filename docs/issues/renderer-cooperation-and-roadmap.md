@@ -16,8 +16,8 @@ The [GL JS call-site audit](gl-js-api.md) checks the VM API against a hypothetic
 
 | Priority | Current status | Remaining check |
 | --- | --- | --- |
-| P0 · Caller-owned numeric and color columns | Prototype behind `internal-testing` tested on [one road layer](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/typed-paint-frames/README.md) | Measure several data-driven layers, including internal copies and worker transfer. |
-| P1 · Composite paint at z and z + 1 | Part of the P0 prototype | Preserve both endpoints and use the same tile zoom for filtering. |
+| P0 · Caller-owned numeric and color columns | [PaintScan and palette reuse](../measurements/paint-recolor.md) | Measure several data-driven layers, including internal copies and worker transfer. |
+| P1 · Composite paint at z and z + 1 | `PaintScan::<2>` evaluates both endpoints | Measure repeated scans after separating filter zoom and display zoom. |
 | P2 · Batched feature-state changes | Deferred | Measure ID lookup, buffer updates and transfer for many changed IDs. |
 
 ### Paint columns and paired endpoints
@@ -37,13 +37,7 @@ Wasm SIMD and synchronous JS delivery. Every output bit matched. Renderers
 that compute opacity or line geometry in f64 can preserve that precision
 with borrowed bucket rows.
 
-In a [21-frame Chicago line replay](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/typed-paint-frames/README.md),
-f64 columns preserved every paint value and pixel. Direct output reduced
-median paired frame sequence time by 0.08–1.06% against streaming rows.
-Against columns populated through `Value`, the change ranged from −0.16%
-to +0.06%. Keep the prototype behind `internal-testing`. Measure a style
-with several data-driven layers and account for copies and worker transfer
-before exposing an API.
+In a [21-frame Chicago line replay](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/typed-paint-frames/README.md), f64 columns preserved every paint value and pixel. Direct output reduced median paired frame sequence time by 0.08–1.06% against streaming rows. Against columns populated through `Value`, the change ranged from −0.16% to +0.06%. The [separate color column workload](../measurements/paint-recolor.md) benefits when a host already needs a contiguous output. A renderer adopting columns should still measure whole frames with several data-driven layers, including copies and worker transfer.
 
 [Reusing a paint scan across buckets](https://github.com/MIERUNE/ml-style-vm/blob/833b0280710a728a5d7ed1e4e47be3052ca1dd3f/docs/render/integration/composite-endpoints.md#reusing-a-paint-scan-across-buckets)
 reduced native composite paint time by 1.84–2.17% across the two Americana

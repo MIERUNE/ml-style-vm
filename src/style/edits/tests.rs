@@ -397,7 +397,13 @@ fn cancelled_edits_do_not_expand_a_paint_only_change() {
         .unwrap();
     assert_eq!(
         changes,
-        LayerChanges { edited: vec![1], affected: vec![1], paint_edited: vec![1], ..Default::default() }
+        LayerChanges {
+            edited: vec![1],
+            affected: vec![1],
+            paint_edited: vec![1],
+            paint_properties: vec![(1, "line-width".into())],
+            ..Default::default()
+        }
     );
     assert!(Arc::ptr_eq(&editor.layers()[3].data, &peer.data));
     let mut doc = sample();
@@ -1231,4 +1237,33 @@ fn stored_ref_matches_the_expanded_declaration() {
     let expected = Definition::new(0, &expanded, None).unwrap();
     assert_eq!(stored.json, expected.json);
     assert_eq!(stored.fingerprint, expected.fingerprint);
+}
+
+#[test]
+fn paint_changes_follow_survivors_and_report_only_final_differences() {
+    let doc = json!({"version":8,"state":{"ink":{"default":"red"},"alpha":{"default":0.5}},
+        "layers":[{"id":"a","type":"fill","source":"s","paint":{
+            "fill-color":["global-state","ink"], "fill-opacity":["global-state","alpha"]}},
+            {"id":"b","type":"background"}]});
+    let mut editor = LayerEditor::new(&doc).unwrap();
+    let changes = editor.set_state_default("alpha", 0.75).unwrap();
+    assert!(changes.changed_paint_properties(0).eq(["fill-opacity"]));
+    let changes = editor
+        .apply_edits([
+            LayerEdit::paint("a", Paint::FillColor, "blue"),
+            LayerEdit::paint("a", Paint::FillOpacity, 1),
+            LayerEdit::paint("a", Paint::FillOpacity, json!(["global-state", "alpha"])),
+            LayerEdit::set_state_default("ink", "green"),
+            LayerEdit::paint("a", "fill-opacity-transition", json!({"duration": 125})),
+            LayerEdit::paint("b", Paint::BackgroundOpacity, 0.6),
+            LayerEdit::move_layer("b", Some("a")),
+        ])
+        .unwrap();
+    assert!(changes.changed_paint_properties(0).eq(["background-opacity"]));
+    assert!(changes.changed_paint_properties(1).eq(["fill-color", "fill-opacity-transition"]));
+    assert!(changes.changed_paint_properties(2).next().is_none());
+    let changes = editor.set_paint_property("a", Paint::FillColor, J::Null).unwrap();
+    assert!(changes.changed_paint_properties(1).eq(["fill-color"]));
+    let changes = editor.remove_state_declaration("alpha").unwrap();
+    assert!(changes.changed_paint_properties(1).eq(["fill-opacity"]));
 }

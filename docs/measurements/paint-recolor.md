@@ -1,0 +1,37 @@
+---
+type: Measurement
+title: Recoloring a layer with a retained classification
+status: draft
+---
+
+# Recoloring a layer with a retained classification
+
+A host has a column of premultiplied RGBA values for 100,000 features and changes only the palette. A map editor can keep one branch index per feature. It can then fill a fresh color column from the new palette, or keep the palette separate if its consumer supports that layout. A streaming consumer can continue using ordinary property evaluation.
+
+## Reproduction
+
+Run `cargo run --release --locked --example recolor` from the repository root. The [driver](../../examples/recolor.rs) uses an object per feature, 12 string classes for `match` and 12 numeric intervals for `step`. Every edited color changes. Each round writes the same caller-owned f32 RGBA column by four methods and checks all channels for equality. The order rotates across rounds. Discard three warm-ups and report the median of 21 timed rounds.
+
+- The ordinary scan includes scan creation, evaluation, extracting colors from `Value` and conversion to f32.
+- Typed output includes creating a single-endpoint `PaintScan` and writing its color column.
+- Classification reads the edited rule for each feature and writes both a fresh u8 index and the corresponding color. The driver checks all indices against the original classification.
+- Palette lookup expands saved u8 class indices into the same output. The host chose u8 because the palette including fallback fits. The public classifier returns a `usize`.
+
+All four start with an edited, compiled property and preallocated output, including storage for any indices. Timing excludes parsing, committing the edit, preparing the plans and palette, and computing the original indices. Reusing indices requires `same_classes` and unchanged inputs for those rows. Changes to labels, thresholds or the input invalidate this comparison. These numbers cover CPU column generation and exclude transfer, rendering and presentation.
+
+## Native results
+
+On arm64 macOS with rustc 1.100.1, the table shows the median of three process medians in milliseconds for 100,000 features. Each run checked all four output columns and the two sets of indices. All comparisons passed.
+
+| Rule | Ordinary scan | Typed column | Classify and write color | Reuse indices and write color |
+| --- | ---: | ---: | ---: | ---: |
+| `match` | 4.526 | 3.228 | 2.944 | 0.035 |
+| `step` | 4.638 | 3.038 | 1.080 | 0.035 |
+
+Typed output saved 29–35% of the time spent generating this column. Retaining 100,000 bytes of indices eliminated the property reads and branch selection on subsequent palette edits. A changed threshold still requires classification. A changed feature needs an updated index even when the palettes share a rule. The classifier handles direct property and ID inputs with literal color outputs. Other expressions, including `interpolate`, use the regular evaluation paths.
+
+## Cost for an existing Wasm caller
+
+With [ml2drender at 0a07c872](https://github.com/MIERUNE/ml2drender/commit/0a07c872) using the existing layer editor and none of the new methods, switching the VM from `ec161fc` to this implementation increased the module from 5,247,947 to 5,251,835 bytes (+3,888), or 1,915,764 to 1,917,556 bytes (+1,792) with gzip. The editor now records changed property names even if the host only asks for layer indices. Using the standard slice sort for this list gave a larger gzip increase of 3,467 bytes. The final implementation shares the compact heapsort used for transition names.
+
+To reproduce the size check, build that same consumer revision twice with the same toolchain and lockfile, once per VM path. Use `--config "patch.crates-io.ml-style-vm.path='$VM_PATH'"` with `RUSTFLAGS='-C target-feature=+simd128' cargo rustc -p ml2drender-wasm --target wasm32-unknown-unknown --profile wasm` before the rustc arguments `-- -C link-arg=--compress-relocations`. Compare the byte count of each resulting `ml2drender_wasm.wasm` and the output of `gzip -9nc`. This measures the whole module, including changes in code layout.

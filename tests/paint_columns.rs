@@ -293,7 +293,7 @@ fn single_endpoint_accepts_empty_selections_and_literal_defaults() {
 }
 
 #[test]
-#[should_panic(expected = "column.len()")]
+#[should_panic(expected = "ShapeMismatch")]
 fn rejects_misaligned_output_before_writing() {
     let (layers, _) = CompiledLayers::compile(&json!({"layers":[{"id":"a","type":"line","source":"s"}]}));
     let plan = layers[0].property_plan([Paint::LineWidth]);
@@ -308,7 +308,7 @@ fn rejects_misaligned_output_before_writing() {
 }
 
 #[test]
-#[should_panic(expected = "color paint")]
+#[should_panic(expected = "TypeMismatch")]
 fn rejects_mismatched_output_types() {
     let (layers, _) = CompiledLayers::compile(&json!({"layers":[{"id":"a","type":"line","source":"s"}]}));
     let plan = layers[0].property_plan([Paint::LineWidth]);

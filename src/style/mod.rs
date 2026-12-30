@@ -929,3 +929,28 @@ mod wire_schema {
         }
     }
 }
+
+// Share a compact heapsort for infrequent paint metadata updates. Specializing
+// the standard sort for each record shape adds several KiB to Wasm.
+fn sort_paint_entries<T>(slice: &mut [T], less: impl Fn(&T, &T) -> bool) {
+    fn sift_down<T>(slice: &mut [T], mut root: usize, end: usize, less: &impl Fn(&T, &T) -> bool) {
+        while let Some(mut child) = root.checked_mul(2).and_then(|c| c.checked_add(1)).filter(|&c| c < end) {
+            if child + 1 < end && less(&slice[child], &slice[child + 1]) {
+                child += 1;
+            }
+            if !less(&slice[root], &slice[child]) {
+                return;
+            }
+            slice.swap(root, child);
+            root = child;
+        }
+    }
+    let len = slice.len();
+    for start in (0..len / 2).rev() {
+        sift_down(slice, start, len, &less);
+    }
+    for end in (1..len).rev() {
+        slice.swap(0, end);
+        sift_down(slice, 0, end, &less);
+    }
+}

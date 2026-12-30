@@ -12,7 +12,6 @@ pub(crate) struct PreparedExpression<'a> {
 }
 
 impl PreparedExpression<'_> {
-    #[cfg(feature = "internal-testing")]
     pub(crate) fn paint_sample(
         &self,
         ctx: &EvalContext,
@@ -36,7 +35,6 @@ impl PreparedExpression<'_> {
         }
     }
 
-    #[cfg(feature = "internal-testing")]
     fn paint_sample_raw(&self, ctx: &EvalContext, local: &mut PreparedBindings) -> Option<compiler::PaintSample> {
         let zoom = ctx.environment.globals.zoom;
         let defaults = self.expression.dynamic_defaults.as_deref();

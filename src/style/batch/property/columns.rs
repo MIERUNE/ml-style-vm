@@ -1,4 +1,4 @@
-//! Experiment for matched paint rows. Only built with internal-testing.
+//! Typed numeric and color outputs for caller-selected features.
 use super::{Environment, EvalContext, Feature, MAX_ROWS, Memo, Output, PropertyPlan, PropertyRows, RowCache, Value};
 use crate::Object;
 use crate::compiler::PaintSample;
@@ -8,14 +8,42 @@ use alloc::sync::Arc;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum PaintMode {
     /// Use the same Value results as a property scan.
+    #[cfg(feature = "internal-testing")]
     Values,
     /// Write unshared VM numbers and colors without constructing a Value.
     Direct,
 }
 
+/// Errors when preparing or filling typed paint columns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PaintError {
+    /// The scan needs a finite zoom and one or two endpoints.
+    InvalidEndpoints,
+    /// The number of columns or the length of a column differs from the selection.
+    ShapeMismatch,
+    /// An effective property value does not match its destination column.
+    TypeMismatch,
+    /// This selection requires spatial inputs.
+    MissingEvaluator,
+}
+
+impl core::fmt::Display for PaintError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            Self::InvalidEndpoints => "expected one or two endpoints and a finite zoom",
+            Self::ShapeMismatch => "paint column dimensions do not match the selected outputs and features",
+            Self::TypeMismatch => "expected numeric or color paint matching the output column",
+            Self::MissingEvaluator => "spatial paint needs a spatial row",
+        })
+    }
+}
+
+impl core::error::Error for PaintError {}
+
 /// Component precision of caller-owned paint buffers.
 pub trait PaintComponent: Copy {
-    /// Convert at the consumer's precision boundary.
+    /// Convert a component at the destination precision.
     fn from_paint(value: f64) -> Self;
 }
 
@@ -33,6 +61,7 @@ impl PaintComponent for f64 {
 
 /// One caller-owned column. Each row holds either z or the pair (z, z + 1).
 /// Keep f64 if the consumer applies opacity or computes geometry before rounding.
+#[non_exhaustive]
 pub enum PaintColumn<'a, const N: usize, T = f32> {
     /// One numeric paint value per zoom endpoint, in selection order.
     Number(&'a mut [[T; N]]),
@@ -48,13 +77,15 @@ impl<const N: usize, T: PaintComponent> PaintColumn<'_, N, T> {
         }
     }
 
-    fn write(&mut self, row: usize, end: usize, value: &Value) {
+    fn write(&mut self, row: usize, end: usize, value: &Value) -> Result<(), PaintError> {
         match self {
-            Self::Number(rows) => rows[row][end] = T::from_paint(value.as_f64().expect("numeric paint")),
+            Self::Number(rows) => rows[row][end] = T::from_paint(value.as_f64().ok_or(PaintError::TypeMismatch)?),
             Self::Color(rows) => {
-                rows[row][end] = value.as_color().expect("color paint").premultiplied_rgba().map(T::from_paint);
+                rows[row][end] =
+                    value.as_color().ok_or(PaintError::TypeMismatch)?.premultiplied_rgba().map(T::from_paint);
             }
         }
+        Ok(())
     }
 
     fn reuse(&mut self, row: usize, previous: usize) {
@@ -65,6 +96,7 @@ impl<const N: usize, T: PaintComponent> PaintColumn<'_, N, T> {
     }
 }
 
+#[cfg(feature = "internal-testing")]
 /// Write one or two endpoints for the same selected feature indices, in selection order.
 /// Choose N=1 for source paint and N=2 for composite paint. The caller supplies
 /// non-null numeric or color properties and an output column per property.
@@ -81,28 +113,50 @@ pub fn write_paint_columns<'a, const N: usize>(
     write_paint_rows(plan, env, rows, PaintMode::Direct, columns);
 }
 
+#[cfg(feature = "internal-testing")]
 /// Evaluate already selected features held in a renderer bucket. Each row
 /// borrows the feature and any state, and spatial inputs are absent.
 /// As in [`write_paint_columns`], the output buffers must match the plan and row count.
 pub fn write_paint_rows<'a, const N: usize, T: PaintComponent>(
     plan: &PropertyPlan,
     env: &Environment<'_>,
-
     rows: impl ExactSizeIterator<Item = (&'a Feature, Option<&'a Object>)>,
     mode: PaintMode,
     columns: &mut [PaintColumn<'_, N, T>],
 ) {
-    if rows.len() == 0 || columns.is_empty() {
-        assert!(matches!(N, 1 | 2) && env.globals.zoom.is_finite());
-        validate(plan, rows.len(), columns);
-        return;
-    }
-    PaintScan::new(plan, env).write(rows, mode, columns);
+    BenchPaintScan::new(plan, env).write(rows, mode, columns);
 }
 
-fn validate<const N: usize, T: PaintComponent>(plan: &PropertyPlan, len: usize, columns: &[PaintColumn<'_, N, T>]) {
-    assert_eq!(columns.len(), plan.output_count());
-    assert!(columns.iter().all(|column| column.len() == len));
+/// Benchmark adapter for comparing direct and value-based output.
+#[cfg(feature = "internal-testing")]
+pub struct BenchPaintScan<'a, const N: usize>(PaintScan<'a, N>);
+
+#[cfg(feature = "internal-testing")]
+impl<'a, const N: usize> BenchPaintScan<'a, N> {
+    /// Prepare one or two endpoints for benchmark runs.
+    pub fn new(plan: &'a PropertyPlan, env: &'a Environment<'a>) -> Self {
+        Self(PaintScan::new(plan, env).unwrap())
+    }
+
+    /// Fill the columns using the selected evaluation mode.
+    pub fn write<'f, T: PaintComponent>(
+        &mut self,
+        rows: impl ExactSizeIterator<Item = (&'f Feature, Option<&'f Object>)>,
+        mode: PaintMode,
+        columns: &mut [PaintColumn<'_, N, T>],
+    ) {
+        self.write_spatial(rows.map(|(f, s)| (f, s, None)), mode, columns);
+    }
+
+    /// Fill the columns with optional per-row spatial inputs.
+    pub fn write_spatial<'f, T: PaintComponent>(
+        &mut self,
+        rows: impl ExactSizeIterator<Item = (&'f Feature, Option<&'f Object>, Option<crate::spatial::SpatialRow<'f>>)>,
+        mode: PaintMode,
+        columns: &mut [PaintColumn<'_, N, T>],
+    ) {
+        self.0.write_rows(rows, mode, columns).unwrap();
+    }
 }
 
 /// Prepared paint programs for multiple buckets at one display zoom.
@@ -118,36 +172,52 @@ pub struct PaintScan<'a, const N: usize> {
 
 impl<'a, const N: usize> PaintScan<'a, N> {
     /// Prepare the endpoints once for the supplied plan and environment.
-    pub fn new(plan: &'a PropertyPlan, env: &'a Environment<'a>) -> Self {
+    pub fn new(plan: &'a PropertyPlan, env: &'a Environment<'a>) -> Result<Self, PaintError> {
         let z = env.globals.zoom;
-        assert!(matches!(N, 1 | 2) && z.is_finite());
+        if !matches!(N, 1 | 2) || !z.is_finite() {
+            return Err(PaintError::InvalidEndpoints);
+        }
         let endpoints = core::array::from_fn(|i| plan.scan_with_width(z + i as f64, 0));
-        Self { env, endpoints, cache: RowCache::default() }
+        Ok(Self { env, endpoints, cache: RowCache::default() })
     }
 
-    /// Write a bucket in selection order without a spatial provider.
-    /// Every output column must have as many rows as the iterator.
+    /// Write one column per plan output, in plan order, with one row per feature.
+    /// Each feature carries its state or explicit absence of state. Dimensions
+    /// and spatial dependencies are checked before writing. Discard the output
+    /// on a type mismatch, which can occur after some rows have been written.
     pub fn write<'f, T: PaintComponent>(
         &mut self,
-
         rows: impl ExactSizeIterator<Item = (&'f Feature, Option<&'f Object>)>,
-        mode: PaintMode,
         columns: &mut [PaintColumn<'_, N, T>],
-    ) {
-        self.write_spatial(rows.map(|(f, s)| (f, s, None)), mode, columns);
+    ) -> Result<(), PaintError> {
+        if self.endpoints[0].plan.dependencies().contains(crate::Dependencies::GEOMETRY) {
+            return Err(PaintError::MissingEvaluator);
+        }
+        self.write_rows(rows.map(|(f, s)| (f, s, None)), PaintMode::Direct, columns)
     }
 
-    /// Keep the caller's spatial row paired with each selected feature.
+    /// Like [Self::write], with a caller-supplied spatial evaluator and row
+    /// for every selected feature.
     pub fn write_spatial<'f, T: PaintComponent>(
+        &mut self,
+        rows: impl ExactSizeIterator<Item = (&'f Feature, Option<&'f Object>, crate::spatial::SpatialRow<'f>)>,
+        columns: &mut [PaintColumn<'_, N, T>],
+    ) -> Result<(), PaintError> {
+        self.write_rows(rows.map(|(f, s, r)| (f, s, Some(r))), PaintMode::Direct, columns)
+    }
+
+    fn write_rows<'f, T: PaintComponent>(
         &mut self,
         rows: impl ExactSizeIterator<Item = (&'f Feature, Option<&'f Object>, Option<crate::spatial::SpatialRow<'f>>)>,
         mode: PaintMode,
         columns: &mut [PaintColumn<'_, N, T>],
-    ) {
+    ) -> Result<(), PaintError> {
         let plan = self.endpoints[0].plan;
-        validate(plan, rows.len(), columns);
+        if columns.len() != plan.output_count() || columns.iter().any(|c| c.len() != rows.len()) {
+            return Err(PaintError::ShapeMismatch);
+        }
         if rows.len() == 0 || columns.is_empty() {
-            return;
+            return Ok(());
         }
         let z = self.env.globals.zoom;
         let mut ctx = self.env.context();
@@ -199,9 +269,10 @@ impl<'a, const N: usize> PaintScan<'a, N> {
             }
             for (end, rows) in endpoints.iter_mut().enumerate() {
                 ctx.set_zoom(z + end as f64);
-                rows.write_columns((&ctx, spatial.as_ref()), bound, row, end, mode, columns);
+                rows.write_columns((&ctx, spatial.as_ref()), bound, row, end, mode, columns)?;
             }
         }
+        Ok(())
     }
 }
 
@@ -215,12 +286,12 @@ impl PropertyRows<'_> {
         end: usize,
         mode: PaintMode,
         columns: &mut [PaintColumn<'_, N, T>],
-    ) {
+    ) -> Result<(), PaintError> {
         let (ctx, host) = input;
         for (column, &output) in columns.iter_mut().zip(&self.plan.outputs) {
             let i = match output {
                 Output::Direct(i) => {
-                    column.write(row, end, &self.plan.direct[i].evaluate(ctx));
+                    column.write(row, end, &self.plan.direct[i].evaluate(ctx))?;
                     continue;
                 }
                 Output::Expression(i) => i,
@@ -229,14 +300,14 @@ impl PropertyRows<'_> {
             if let Some(slot) = program.shared
                 && let Some(value) = &self.shared[slot]
             {
-                column.write(row, end, value);
+                column.write(row, end, value)?;
                 continue;
             }
             if let Some(host) = host
                 && program.expr.needs_geometry()
             {
                 let value = program.expr.evaluate_spatial(ctx, host);
-                column.write(row, end, &value);
+                column.write(row, end, &value)?;
                 if let Some(slot) = program.shared {
                     self.touched.push(slot);
                     self.shared[slot] = Some(value);
@@ -253,24 +324,24 @@ impl PropertyRows<'_> {
             if mode == PaintMode::Direct && program.shared.is_none() && !cached {
                 match self.programs[i].paint_sample(ctx, &mut state.bindings) {
                     Some(PaintSample::Number(n)) => {
-                        let PaintColumn::Number(v) = column else { panic!("color paint") };
+                        let PaintColumn::Number(v) = column else { return Err(PaintError::TypeMismatch) };
                         v[row][end] = T::from_paint(n);
                     }
                     Some(PaintSample::Color(c)) => {
-                        let PaintColumn::Color(v) = column else { panic!("numeric paint") };
+                        let PaintColumn::Color(v) = column else { return Err(PaintError::TypeMismatch) };
                         v[row][end] = c.map(T::from_paint);
                     }
                     None => {
                         // An unsupported expression or a failed VM guard takes
                         // the usual tree/default path without retrying the VM.
                         let value = program.expr.with_default(program.expr.eval_tree(ctx));
-                        column.write(row, end, &value);
+                        column.write(row, end, &value)?;
                     }
                 }
                 continue;
             }
             let value = program.value(&self.programs[i], state, ctx, bound, &self.tags);
-            column.write(row, end, &value);
+            column.write(row, end, &value)?;
             if let Some(slot) = program.shared {
                 self.touched.push(slot);
                 self.shared[slot] = Some(value);
@@ -281,5 +352,6 @@ impl PropertyRows<'_> {
                 state.color = Some(color);
             }
         }
+        Ok(())
     }
 }
