@@ -259,8 +259,8 @@ mod compile;
 use compile::expected_type;
 mod scan;
 use compile::{
-    CAMERA_FILTER_ERROR, MAX_JSON_DEPTH, check_depth, check_expression_depth, compile_with_spec, create,
-    create_filter_with_state, decode_property_value, spec_default, state_from_json,
+    CAMERA_FILTER_ERROR, MAX_JSON_DEPTH, check_depth, check_expression_depth, compile_bounded, compile_with_spec,
+    create, create_filter_with_state, decode_property_value, fits_depth, spec_default, state_from_json,
 };
 pub use compile::{
     compile_expression, compile_expression_str, compile_filter_expression, compile_filter_expression_str,

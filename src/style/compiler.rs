@@ -35,6 +35,9 @@ impl Layer {
 pub struct LayerCompiler<'a> {
     spec: Option<&'a J>,
     layers: &'a [J],
+    /// Every layer stays within the nesting limit, so its parts need no further checks.
+    /// Otherwise each declaration is checked on its own, to report the one that is too deep.
+    pub(super) bounded: bool,
     pub(super) parents: LayerRefs<'a>,
     state: GlobalState,
     separate_state: Option<J>,
@@ -57,7 +60,8 @@ impl<'a> LayerCompiler<'a> {
         let layers = style["layers"].as_array().map(Vec::as_slice).unwrap_or_default();
         let parents = LayerRefs::new(layers);
         let state = GlobalState(Arc::new(crate::GlobalState::defaults(&style["state"])));
-        Self { spec, layers, parents, ..Self::with_defaults(state) }
+        let bounded = layers.iter().all(|layer| crate::fits_depth(layer, 1));
+        Self { spec, layers, bounded, parents, ..Self::with_defaults(state) }
     }
 
     pub(super) fn with_defaults(state: GlobalState) -> Self {
@@ -68,7 +72,7 @@ impl<'a> LayerCompiler<'a> {
             .values()
             .any(|v| matches!(v, Value::Array(_) | Value::Object(_)))
             .then(|| J::Object(state.0.iter().map(|(key, value)| (key.to_string(), value.to_json())).collect()));
-        Self { spec: None, layers: &[], parents: LayerRefs::default(), state, separate_state }
+        Self { spec: None, layers: &[], bounded: false, parents: LayerRefs::default(), state, separate_state }
     }
 
     /// The initial values declared by the style.
@@ -94,6 +98,7 @@ impl<'a> LayerCompiler<'a> {
         LayerCompiler {
             spec: None,
             layers: &[],
+            bounded: false,
             parents: LayerRefs::default(),
             state: self.state,
             separate_state: self.separate_state,
@@ -202,6 +207,7 @@ impl<'a> LayerCompiler<'a> {
         let mut groups = LayoutGroups::default();
         let mut programs = Programs::default();
         programs.reuse = reuse;
+        programs.bounded = self.bounded;
         for (index, definition) in self.layers.iter().enumerate() {
             let parent = self.parents.parent(definition);
             let input = LayerInput::new(definition, parent);
@@ -222,11 +228,11 @@ impl<'a> LayerCompiler<'a> {
                 let compiled =
                     compile_layer_as(self.spec, self.expression_state(), input, ty, None, &mut programs, &mut report);
                 if let Some(reuse) = &mut programs.reuse {
-                    reuse.remember(definition, parent, &compiled.0);
+                    reuse.remember(definition, parent, &compiled.0, self.bounded);
                 }
                 compiled
             };
-            groups.assign(layers.len(), input, &mut layer);
+            groups.assign(layers.len(), input, &mut layer, self.bounded);
             finish(index, layers.len(), &layer, input.paint, errors);
             layers.push(layer);
         }
@@ -242,15 +248,16 @@ pub(super) struct LayoutGroups<'a> {
 }
 
 impl<'a> LayoutGroups<'a> {
-    pub(super) fn assign(&mut self, index: usize, input: LayerInput<'a>, layer: &mut Layer) {
+    /// `bounded` is whether the caller has checked the depth of the layer.
+    pub(super) fn assign(&mut self, index: usize, input: LayerInput<'a>, layer: &mut Layer, bounded: bool) {
         let layout = input.layout_key();
         let zoom = input.zoom_key();
         // Never hash an over-depth declaration, even when it fell back to a default.
-        let bounded = |value: &J| match value.as_object() {
-            Some(fields) => fields.values().all(|v| crate::check_expression_depth(v).is_ok()),
-            None => crate::check_expression_depth(value).is_ok(),
+        let fits = |value: &J| match value.as_object() {
+            Some(fields) => fields.values().all(|v| crate::fits_depth(v, 0)),
+            None => crate::fits_depth(value, 0),
         };
-        if layout.iter().chain(&zoom).flatten().copied().all(bounded) {
+        if bounded || layout.iter().chain(&zoom).flatten().copied().all(fits) {
             let key = Prehashed::new(LayoutKey(layout));
             layer.layout_group_index = *self.layouts.entry(key).or_insert(index);
             layer.layout_zoom_group_index =

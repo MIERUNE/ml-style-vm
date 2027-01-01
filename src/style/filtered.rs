@@ -54,7 +54,7 @@ impl Specializations {
             let original = layer.layer.paint(*key).as_expression().unwrap();
             let spec = &crate::keys::SPECS[*id as usize];
             let Ok(expr) = programs.get(Declaration::Builtin(*id), input, || {
-                let mut expression = crate::compile_with_spec(input, spec, original.global_state.clone(), true)?;
+                let mut expression = crate::compile_bounded(input, spec, original.global_state.clone(), true)?;
                 expression.dynamic_defaults = original.dynamic_defaults.clone();
                 Ok(expression)
             }) else {

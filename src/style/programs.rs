@@ -69,6 +69,8 @@ pub(super) type ProgramEntry = (Arc<Expression>, Option<Arc<[u8]>>);
 // input. The expressions and default values can outlive the lookup tables.
 pub(super) struct Programs<'a> {
     pub(super) reuse: Option<super::incremental::Reuse<'a>>,
+    /// The caller checked the depth of every declaration, as `LayerCompiler::bounded`.
+    pub(super) bounded: bool,
     expressions: HashMap<Prehashed<(Declaration<'a>, Syntax<'a>)>, ProgramEntry>,
     defaults: [Option<PropertyValue>; crate::keys::SPECS.len()],
     // The defaults of each layer type by slot, keyed by kind (layout or paint) and type.
@@ -80,6 +82,7 @@ impl Default for Programs<'_> {
     fn default() -> Self {
         Self {
             reuse: None,
+            bounded: false,
             expressions: HashMap::default(),
             defaults: [const { None }; crate::keys::SPECS.len()],
             tables: Vec::new(),
@@ -88,6 +91,7 @@ impl Default for Programs<'_> {
 }
 
 impl<'a> Programs<'a> {
+    /// `build` runs on an input whose depth has been checked.
     pub(super) fn get(
         &mut self,
         declaration: Declaration<'a>,
@@ -96,7 +100,9 @@ impl<'a> Programs<'a> {
     ) -> Result<Arc<Expression>, Vec<ParseError>> {
         use crate::hash::Entry;
         // Hashing, equality and incremental serialization all walk the input.
-        crate::check_expression_depth(input)?;
+        if !self.bounded {
+            crate::check_expression_depth(input)?;
+        }
         let key = Prehashed::new((declaration, Syntax(input)));
         let (expr, key) = match self.expressions.entry(key) {
             Entry::Occupied(e) => e.into_mut(),
@@ -121,7 +127,7 @@ impl<'a> Programs<'a> {
         spec: &Spec<'a>,
         state: ExpressionState<'_>,
     ) -> Result<PropertyValue, Vec<ParseError>> {
-        self.get(declaration, input, || crate::compile_with_spec(input, spec, None, true).map(|e| state.apply(e)))
+        self.get(declaration, input, || crate::compile_bounded(input, spec, None, true).map(|e| state.apply(e)))
             .map(PropertyValue::from)
     }
 
@@ -140,7 +146,8 @@ impl<'a> Programs<'a> {
         // a layer that supplies the same expression explicitly.
         let value = spec
             .default_json()
-            .filter(|v| crate::is_expression(v))
+            // The specification is not part of the checked declarations.
+            .filter(|v| crate::is_expression(v) && crate::fits_depth(v, 0))
             .and_then(|v| self.property_expression(declaration, v, spec, state).ok())
             .unwrap_or_else(|| PropertyValue::from(crate::spec_default(spec)));
         // Array and object values compare by identity. Keep a fresh value for each layer.
