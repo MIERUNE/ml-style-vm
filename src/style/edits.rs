@@ -389,16 +389,21 @@ impl serde_core::Serialize for StoredFields<'_> {
 }
 
 impl Definition {
+    /// Bound the whole declaration before recursive serialization, including extensions.
     fn new(i: usize, layer: &J, parent: Option<&J>) -> Result<Self, Errors<Diagnostic>> {
-        // Bound the whole declaration before recursive serialization, including extensions.
-        if crate::check_depth(layer, 1).is_err() || parent.is_some_and(|p| crate::check_depth(p, 1).is_err()) {
+        if !crate::fits_depth(layer, 1) || parent.is_some_and(|p| !crate::fits_depth(p, 1)) {
             let field = if parent.is_some() { "ref" } else { "id" };
             return Err(at(i, field, "Layer exceeds the JSON nesting limit."));
         }
+        Ok(Self::from_bounded(layer, parent))
+    }
+
+    /// Both declarations must fit the nesting limit, as [`new`](Self::new) checks.
+    fn from_bounded(layer: &J, parent: Option<&J>) -> Self {
         let fingerprint = LayoutGroups::fingerprint(LayerInput::new(layer, parent));
         // Metadata and extensions are immutable across layer edits; omit them from stored JSON.
         let json = serde_json::to_string(&StoredFields { layer, parent }).expect("layer fields are JSON values");
-        Ok(Self { json: json.into(), fingerprint })
+        Self { json: json.into(), fingerprint }
     }
 
     fn decode(&self, i: usize) -> Result<J, Errors<Diagnostic>> {
@@ -570,7 +575,11 @@ impl LayerEditor {
                 }
                 None
             };
-            let def = Definition::new(i, layer, parent)?;
+            let def = if compiler.bounded {
+                Definition::from_bounded(layer, parent)
+            } else {
+                Definition::new(i, layer, parent)?
+            };
             members.entry(def.fingerprint).or_default().push(i);
             definitions.push(def);
         }
@@ -808,7 +817,7 @@ impl LayerEditor {
                     batch.sources.as_ref().unwrap_or(&self.sources),
                     &mut errors,
                 );
-                groups.assign(i, LayerInput::new(raw, None), &mut layer);
+                groups.assign(i, LayerInput::new(raw, None), &mut layer, false);
                 next.push((i, layer, failures));
                 continue;
             }
@@ -836,7 +845,7 @@ impl LayerEditor {
             };
             // Every move marks both fingerprints, so the old one suffices here.
             if batch.regroup.contains(&self.definitions[i].fingerprint) {
-                groups.assign(i, LayerInput::new(raw, None), &mut layer);
+                groups.assign(i, LayerInput::new(raw, None), &mut layer, false);
             } else {
                 layer.layout_group_index = old.layout_group_index;
                 layer.layout_zoom_group_index = old.layout_zoom_group_index;
