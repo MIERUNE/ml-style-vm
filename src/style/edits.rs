@@ -600,8 +600,24 @@ impl LayerEditor {
         Ok(Prepared { sources, ids, definitions, members })
     }
 
+    pub(super) fn from_compiled(style: &J, compiler: LayerCompiler<'_>, layers: CompiledLayers) -> Option<Self> {
+        let prepared = Self::prepare_definitions(style, &compiler).ok()?;
+        debug_assert_eq!(layers.len(), prepared.definitions.len());
+        let uncompiled = vec![Uncompiled::default(); layers.len()];
+        Some(Self::finish_with(compiler, prepared, layers, uncompiled))
+    }
+
     fn finish(compiler: LayerCompiler<'_>, prepared: Prepared) -> Self {
         let (layers, uncompiled) = compiler.compile_for_editor();
+        Self::finish_with(compiler, prepared, layers, uncompiled)
+    }
+
+    fn finish_with(
+        compiler: LayerCompiler<'_>,
+        prepared: Prepared,
+        layers: CompiledLayers,
+        uncompiled: Vec<Uncompiled>,
+    ) -> Self {
         let mut readers = defaults::Readers::default();
         for (i, layer) in layers.iter().enumerate() {
             readers.update(i, layer);

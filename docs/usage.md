@@ -77,6 +77,7 @@ have a `serde_json::Value`, use the corresponding value API.
 | Task | JSON text | Parsed value |
 | --- | --- | --- |
 | [Validate and compile a style](#validate-a-style-document) | `Style::parse_str` | `Style::parse` |
+| Validate and compile with an optional [editor](#apply-a-batch-of-layer-edits) | `Style::parse_with_editor_str` | `Style::parse_with_editor` |
 | Load a style without validation | `Style::parse_lenient_str` | `Style::parse_lenient` |
 | Load leniently with an optional [editor](#apply-a-batch-of-layer-edits) | `Style::parse_lenient_with_editor_str` | `Style::parse_lenient_with_editor` |
 | [Detect legacy layer filter syntax](#compile-a-filter) | `compile_filter_str` | `compile_filter` |
@@ -1047,11 +1048,7 @@ The editor resolves legacy `ref` inheritance once at initialization. Editing
 a parent's filter leaves the child's inherited filter unchanged. To keep them
 in sync, edit both in the same batch or recompile the document.
 
-When loading both the document and an editor, use
-`Style::parse_lenient_with_editor(json)`. They share the initial compiled
-programs. If the declarations cannot be edited, the document is still
-available and the editor is `None`. Later edits affect the editor's
-revision. Look up a layer with `editor.layer(id)` or `editor.layer_index(id)`.
+When loading both the document and an editor, use `Style::parse_with_editor(json)` to validate and compile in one pass or `Style::parse_lenient_with_editor(json)` to skip validation. They share the initial compiled programs without compiling expressions twice. If the declarations cannot be edited, the document is still available and the editor is `None`. Later edits affect the editor's revision. Look up a layer with `editor.layer(id)` or `editor.layer_index(id)`.
 
 For one edit, call `add_layer`, `remove_layer`, `move_layer`, `set_paint_property`, `set_layout_property`,
 `set_filter` or `set_zoom_range`. The property setters and `LayerEdit` constructors take

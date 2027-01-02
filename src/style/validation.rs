@@ -536,11 +536,25 @@ pub(super) fn check(style: &J, lint: bool) -> (CompiledStyle, Vec<Diagnostic>) {
     check_with_cache(style, lint, None)
 }
 
+pub(super) fn check_with_editor(style: &J) -> (CompiledStyle, Option<super::LayerEditor>, Vec<Diagnostic>) {
+    check_inner(style, false, None, true)
+}
+
 pub(super) fn check_with_cache<'a>(
     style: &'a J,
     lint: bool,
     reuse: Option<super::incremental::Reuse<'a>>,
 ) -> (CompiledStyle, Vec<Diagnostic>) {
+    let (compiled, _, diagnostics) = check_inner(style, lint, reuse, false);
+    (compiled, diagnostics)
+}
+
+fn check_inner<'a>(
+    style: &'a J,
+    lint: bool,
+    reuse: Option<super::incremental::Reuse<'a>>,
+    build_editor: bool,
+) -> (CompiledStyle, Option<super::LayerEditor>, Vec<Diagnostic>) {
     let mut out = Report { diagnostics: Vec::new(), lint };
     let compiler = LayerCompiler::new(style);
     let mut unused = check_sources(style, lint, &mut out);
@@ -568,7 +582,7 @@ pub(super) fn check_with_cache<'a>(
         if style.is_object() {
             out.error(Structure, "layers", "Expected an array of layers.");
         }
-        return (compiled, out.diagnostics);
+        return (compiled, None, out.diagnostics);
     };
     let mut ids = BTreeSet::new();
     let mut programs = source_indices.into_iter().zip(compiled.layers.iter()).peekable();
@@ -612,7 +626,12 @@ pub(super) fn check_with_cache<'a>(
     for id in unused {
         out.warn(UnusedSource, format!("sources[{id:?}]"), "No layer or terrain uses this source.");
     }
-    (compiled, out.diagnostics)
+    let editor = if build_editor && !out.diagnostics.iter().any(|d| d.severity == Severity::Error) {
+        super::LayerEditor::from_compiled(style, compiler, compiled.layers.clone())
+    } else {
+        None
+    };
+    (compiled, editor, out.diagnostics)
 }
 
 // Full documents and inserted layers share source compatibility, zoom, property and filter checks.
