@@ -477,6 +477,31 @@ impl Style {
         Self::parse(limits.parse_json(json)?)
     }
 
+    /// Parse JSON text with a stack-safe nesting check (at most 127 nested containers), then
+    /// validate and compile with an optional [`LayerEditor`] like [`Self::parse_with_editor`].
+    pub fn parse_with_editor_str(json: &str) -> Result<(Style, Option<LayerEditor>), crate::Errors<Diagnostic>> {
+        Self::parse_with_editor(StyleLimits::default().parse_json(json)?)
+    }
+
+    /// Validate and compile a complete style like [`Self::parse`], also returning a
+    /// [`LayerEditor`] sharing the initial compiled layers without recompiling them.
+    /// On error, return all diagnostics, including warnings. Warnings alone are accepted.
+    ///
+    /// Pass an owned `serde_json::Value` to move `sources` and `metadata` into the
+    /// compiled style without copying large inline GeoJSON documents. The returned
+    /// editor is `None` only when a layer declaration exceeds the editor's JSON nesting
+    /// limit outside validated fields.
+    pub fn parse_with_editor<'a>(
+        style: impl StyleInput<'a>,
+    ) -> Result<(Style, Option<LayerEditor>), crate::Errors<Diagnostic>> {
+        let style = style.into_cow();
+        let (compiled, editor, diagnostics) = validation::check_with_editor(&style);
+        if diagnostics.iter().any(|d| d.severity == Severity::Error) {
+            return Err(diagnostics.into());
+        }
+        Ok((Self::assemble_cow(style, compiled), editor))
+    }
+
     /// Validate and compile a complete style using the same checks as [`validate`].
     /// On error, return all diagnostics, including warnings. Warnings alone are accepted.
     ///

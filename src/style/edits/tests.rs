@@ -1318,3 +1318,111 @@ fn paint_edits_retain_unaffected_programs_across_default_changes() {
     assert!(!same(&old, &editor.layers()[0], Paint::FillColor));
     compare(&editor, &doc);
 }
+
+#[test]
+fn parse_with_editor_shares_validated_layers_and_matches_parse() {
+    let mut doc = json!({
+        "version": 8,
+        "state": {"ink": {"default": "red"}},
+        "sources": {
+            "g": {
+                "type": "geojson",
+                "lineMetrics": true,
+                "cluster": true,
+                "clusterProperties": {"sum": ["+", ["get", "v"]]},
+                "data": {"type": "FeatureCollection", "features": []}
+            },
+            "v": {"type": "video", "urls": ["https://example.invalid/a.mp4"], "coordinates": [[0, 1], [1, 1], [1, 0], [0, 0]]}
+        },
+        "layers": [
+            {
+                "id": "base",
+                "type": "line",
+                "source": "g",
+                "filter": ["==", ["get", "kind"], "road"],
+                "paint": {"line-color": ["global-state", "ink"], "line-width": 2}
+            },
+            {
+                "id": "child",
+                "ref": "base",
+                "paint": {"line-color": "blue"}
+            }
+        ]
+    });
+
+    let (style, editor) = crate::style::Style::parse_with_editor(doc.clone()).unwrap();
+    let mut editor = editor.expect("validated style produces an editor");
+    assert_eq!(style.layers().len(), 2);
+    assert_eq!(editor.layers().len(), 2);
+    for (a, b) in style.layers().iter().zip(editor.layers().iter()) {
+        assert!(alloc::sync::Arc::ptr_eq(&a.data, &b.data));
+        assert_eq!(a.layout_group_index(), b.layout_group_index());
+        assert_eq!(a.layout_zoom_group_index(), b.layout_zoom_group_index());
+    }
+    compare(&editor, &doc);
+
+    let (from_str, editor_str) = crate::style::Style::parse_with_editor_str(&doc.to_string()).unwrap();
+    assert_eq!(from_str.layers().len(), style.layers().len());
+    compare(&editor_str.unwrap(), &doc);
+
+    editor
+        .apply_edits([
+            LayerEdit::set_state_default("ink", "green"),
+            LayerEdit::paint("child", Paint::LineWidth, 4),
+            LayerEdit::add_layer(
+                json!({"id": "top", "type": "line", "source": "g", "paint": {"line-gradient": ["interpolate", ["linear"], ["line-progress"], 0, "red", 1, "blue"]}}),
+                None,
+            ),
+        ])
+        .unwrap();
+    doc["state"]["ink"]["default"] = json!("green");
+    doc["layers"][1]["paint"]["line-width"] = json!(4);
+    doc["layers"].as_array_mut().unwrap().push(json!({
+        "id": "top",
+        "type": "line",
+        "source": "g",
+        "paint": {"line-gradient": ["interpolate", ["linear"], ["line-progress"], 0, "red", 1, "blue"]}
+    }));
+    compare(&editor, &doc);
+}
+
+#[test]
+fn parse_with_editor_errors_match_parse_and_deep_metadata_returns_none_editor() {
+    let invalid_cases = [
+        json!({"version": 7, "sources": {}, "layers": []}),
+        json!({"version": 8, "sources": {}, "layers": [{"id": "a", "type": "line", "source": "missing"}]}),
+        json!({"version": 8, "sources": {"s": {"type": "vector"}}, "layers": [
+            {"id": "a", "type": "line", "source": "s", "source-layer": "l"},
+            {"id": "a", "type": "line", "source": "s", "source-layer": "l"}
+        ]}),
+        json!({"version": 8, "sources": {"s": {"type": "vector"}}, "layers": [
+            {"id": "a", "type": "line", "source": "s", "source-layer": "l", "paint": {"line-width": ["unknown-op"]}}
+        ]}),
+        json!({"version": 8, "sources": {"g": {"type": "geojson", "data": 123}}, "layers": []}),
+    ];
+    for doc in invalid_cases {
+        let expected = crate::style::Style::parse(&doc).err().unwrap();
+        let actual = crate::style::Style::parse_with_editor(&doc).err().unwrap();
+        assert_eq!(actual, expected);
+    }
+
+    assert!(crate::style::Style::parse_with_editor_str("{").is_err());
+    let deep_json =
+        format!("{{\"version\":8,\"sources\":{{}},\"layers\":[],\"metadata\":{}{}}}", "[".repeat(140), "]".repeat(140));
+    assert!(crate::style::Style::parse_with_editor_str(&deep_json).is_err());
+
+    // An over-nested unvalidated metadata extension still passes Style::parse but skips the editor.
+    let mut deep = J::Null;
+    for _ in 0..135 {
+        deep = J::Array(vec![deep]);
+    }
+    let doc = json!({
+        "version": 8,
+        "sources": {},
+        "layers": [{"id": "bg", "type": "background", "metadata": deep}]
+    });
+    assert!(crate::style::Style::parse(&doc).is_ok());
+    let (style, editor) = crate::style::Style::parse_with_editor(&doc).unwrap();
+    assert_eq!(style.layers().len(), 1);
+    assert!(editor.is_none());
+}
