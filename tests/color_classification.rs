@@ -402,3 +402,105 @@ fn null_default_properties_reject_fallible_trees_but_accept_infallible_nested_ma
         );
     }
 }
+
+#[test]
+fn same_classes_covers_tree_node_and_predicate_shapes() {
+    let classify = |e| color(e).color_classification().unwrap();
+
+    // Reject non-feature nested step input and non-feature general match input.
+    assert!(
+        color(json!(["match", ["get", "x"], "a", ["step", ["feature-state", "n"], "red", 1, "blue"], "green"]))
+            .color_classification()
+            .is_none()
+    );
+    assert!(
+        color(json!(["match", ["coalesce", ["get", "x"], ["feature-state", "y"]], "a", "red", "blue"]))
+            .color_classification()
+            .is_none()
+    );
+
+    // Same palette length, different default_index (infallible nested match vs fallible match on coalesce).
+    let infallible = classify(json!(["match", ["get", "x"], "a", ["match", ["get", "y"], 1, "red", "blue"], "green"]));
+    let fallible = classify(json!(["match", ["coalesce", ["get", "x"], "z"], "a", "red", "green"]));
+    assert_eq!(infallible.palette().len(), fallible.palette().len());
+    assert!(!infallible.same_classes(&fallible));
+
+    // Tree vs Flat with same palette length.
+    let flat_three = classify(json!(["match", ["get", "x"], "a", "red", "b", "blue", "green"]));
+    assert_eq!(infallible.palette().len(), flat_three.palette().len());
+    assert!(!infallible.same_classes(&flat_three));
+    assert!(!flat_three.same_classes(&infallible));
+
+    // Direct vs general match input and differing match arm/case shapes.
+    let gen_match_a = classify(json!(["match", ["coalesce", ["get", "x"], ["get", "y"]], "a", "red", "blue"]));
+    let gen_match_b = classify(json!(["match", ["coalesce", ["get", "x"], ["get", "y"]], "a", "lime", "black"]));
+    let gen_match_c = classify(json!(["match", ["coalesce", ["get", "y"], ["get", "x"]], "a", "red", "blue"]));
+    assert!(gen_match_a.same_classes(&gen_match_b));
+    assert!(!gen_match_a.same_classes(&gen_match_c));
+    let nested_direct = classify(json!(["case", ["has", "x"], ["match", ["get", "x"], "a", "red", "blue"], "green"]));
+    let nested_direct_diff =
+        classify(json!(["case", ["has", "x"], ["match", ["get", "y"], "a", "red", "blue"], "green"]));
+    let nested_gen = classify(json!([
+        "case",
+        ["has", "x"],
+        ["match", ["coalesce", ["get", "x"], "z"], "a", "red", "blue"],
+        "green"
+    ]));
+    assert!(!nested_direct.same_classes(&nested_direct_diff));
+    assert!(!nested_direct.same_classes(&nested_gen));
+
+    // Direct vs general step input inside a tree.
+    let direct_step = classify(json!(["case", ["has", "x"], ["step", ["get", "y"], "red", 1, "blue"], "green"]));
+    let general_step =
+        classify(json!(["case", ["has", "x"], ["step", ["number", ["get", "y"], 0], "red", 1, "blue"], "green"]));
+    let direct_step_y = classify(json!(["case", ["has", "x"], ["step", ["get", "z"], "red", 1, "blue"], "green"]));
+    assert!(!direct_step.same_classes(&general_step));
+    assert!(!direct_step.same_classes(&direct_step_y));
+
+    // Case branch count mismatch & mismatched tree node kinds.
+    let case_one = classify(json!(["case", ["has", "x"], ["match", ["get", "y"], 1, "red", "blue"], "green"]));
+    let case_two = classify(json!(["case", ["has", "x"], "red", ["has", "y"], "blue", "green"]));
+    assert_eq!(case_one.palette().len(), case_two.palette().len());
+    assert!(!case_one.same_classes(&case_two));
+
+    // Complex pure-feature predicates covering at, in, index-of, slice, length, let/var, case/match/step, collator, coercion.
+    let rich_pred = |c1: &str, c2: &str| {
+        classify(json!([
+            "case",
+            [
+                "all",
+                ["==", ["at", 0, ["literal", ["a", "b"]]], ["slice", ["to-string", ["get", "x"]], 0, 1]],
+                ["in", ["get", "x"], ["literal", ["a", "b"]]],
+                [">=", ["index-of", "a", ["to-string", ["get", "x"]], 0], 0],
+                [">", ["length", ["to-string", ["get", "x"]]], 0],
+                ["==", ["get", "x"], "a", ["collator", {"case-sensitive": false}]],
+                ["let", "k", ["get", "x"], ["all", ["==", ["var", "k"], "a"], ["!=", ["var", "k"], "z"]]],
+                ["==", ["case", ["has", "y"], 1, 0], 1],
+                ["==", ["match", ["get", "y"], 1, 1, 0], 1],
+                ["==", ["step", ["number", ["get", "y"], 0], 0, 1, 1], 1]
+            ],
+            c1,
+            c2
+        ]))
+    };
+    let r1 = rich_pred("red", "blue");
+    let r2 = rich_pred("lime", "black");
+    assert!(r1.same_classes(&r2));
+
+    // Differing optional sub-expressions (index-of with vs without `from`, comparison with vs without collator),
+    // differing expression types, and differing node variants inside predicates.
+    let with_from =
+        classify(json!(["case", [">=", ["index-of", "a", ["to-string", ["get", "x"]], 0], 0], "red", "blue"]));
+    let without_from =
+        classify(json!(["case", [">=", ["index-of", "a", ["to-string", ["get", "x"]]], 0], "red", "blue"]));
+    assert!(!with_from.same_classes(&without_from));
+    let with_collator =
+        classify(json!(["case", ["==", ["get", "x"], "a", ["collator", {"case-sensitive": false}]], "red", "blue"]));
+    let without_collator = classify(json!(["case", ["==", ["get", "x"], "a"], "red", "blue"]));
+    assert!(!with_collator.same_classes(&without_collator));
+    let num_vs_str = classify(json!(["case", ["==", ["number", ["get", "x"], 0], 1], "red", "blue"]));
+    let str_cmp = classify(json!(["case", ["==", ["string", ["get", "x"], ""], "1"], "red", "blue"]));
+    assert!(!num_vs_str.same_classes(&str_cmp));
+    let has_pred = classify(json!(["case", ["has", "x"], "red", "blue"]));
+    assert!(!has_pred.same_classes(&without_collator));
+}

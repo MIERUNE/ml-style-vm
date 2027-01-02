@@ -3,7 +3,7 @@ use crate::{
     Dependencies, EvalContext, Expression, Feature, GlobalState, PropertyRef, PropertyValue, Value,
     color::Color,
     compound::Evaluator,
-    expr::{BindingScope, Cases, Expr, FormatSection, Node, TreeContext},
+    expr::{BindingScope, Cases, Expr, Node, TreeContext},
     property::PropertyRepr,
 };
 use alloc::{sync::Arc, vec::Vec};
@@ -90,8 +90,8 @@ enum PlanNode {
     Case {
         children_start: usize,
     },
-    /// Single-stop `step` (`labels.len() == 1`) or `let` binding scope; advances to its child.
-    Forward(usize),
+    /// `let` binding scope; enters the scope and advances to its body.
+    Let(usize),
 }
 
 #[derive(Clone, Debug)]
@@ -129,7 +129,6 @@ struct TreeBuilder<'a> {
     nodes: Vec<PlanNode>,
     children: Vec<usize>,
     needs_default: bool,
-    has_branch: bool,
 }
 
 impl<'a> TreeBuilder<'a> {
@@ -154,7 +153,6 @@ impl<'a> TreeBuilder<'a> {
                     }
                     self.needs_default = true;
                 }
-                self.has_branch = true;
                 let mut child_ids = Vec::with_capacity(outputs.len() + 1);
                 for out in outputs {
                     child_ids.push(self.lower(out, true)?);
@@ -166,19 +164,12 @@ impl<'a> TreeBuilder<'a> {
                 self.nodes.push(PlanNode::Match { direct, children_start });
                 Some(idx)
             }
-            Node::Step { input, labels, outputs, .. } => {
-                if labels.len() == 1 {
-                    let child = self.lower(&outputs[0], allow_leaf)?;
-                    let idx = self.nodes.len();
-                    self.nodes.push(PlanNode::Forward(child));
-                    return Some(idx);
-                }
+            Node::Step { input, labels, outputs, .. } if labels.len() > 1 => {
                 let direct = Input::numeric(input);
                 if direct.is_none() && !is_feature_only(expr_deps(input)) {
                     return None;
                 }
                 self.needs_default = true;
-                self.has_branch = true;
                 let mut child_ids = Vec::with_capacity(outputs.len());
                 for out in outputs {
                     child_ids.push(self.lower(out, true)?);
@@ -196,9 +187,6 @@ impl<'a> TreeBuilder<'a> {
                     }
                 }
                 self.needs_default = true;
-                if !branches.is_empty() {
-                    self.has_branch = true;
-                }
                 let mut child_ids = Vec::with_capacity(branches.len() + 1);
                 for (_, out) in branches {
                     child_ids.push(self.lower(out, true)?);
@@ -217,7 +205,7 @@ impl<'a> TreeBuilder<'a> {
                 let _scope = BindingScope::enter(self.tree, bindings);
                 let child = self.lower(result, allow_leaf)?;
                 let idx = self.nodes.len();
-                self.nodes.push(PlanNode::Forward(child));
+                self.nodes.push(PlanNode::Let(child));
                 Some(idx)
             }
             _ => None,
@@ -298,12 +286,8 @@ impl PropertyValue {
                 nodes: Vec::new(),
                 children: Vec::new(),
                 needs_default: false,
-                has_branch: false,
             };
             let root = builder.lower(&expr.expr, false)?;
-            if !builder.has_branch {
-                return None;
-            }
             let default_index = if builder.needs_default {
                 let fallback = *expr.default.as_color()?;
                 let idx = builder.colors.len();
@@ -443,8 +427,7 @@ fn eval_tree(expr: &Expr, plan: &TreePlan, node_idx: usize, feature: &Feature, t
             }
             eval_tree(otherwise, plan, plan.children[children_start + branches.len()], feature, tree)
         }
-        (Node::Step { outputs, .. }, PlanNode::Forward(child)) => eval_tree(&outputs[0], plan, *child, feature, tree),
-        (Node::Let { bindings, result }, PlanNode::Forward(child)) => {
+        (Node::Let { bindings, result }, PlanNode::Let(child)) => {
             let _scope = BindingScope::enter(tree, bindings);
             eval_tree(result, plan, *child, feature, tree)
         }
@@ -461,65 +444,19 @@ fn same_tree_node(
     b_idx: usize,
     seen: &mut Vec<(*const Expr, *const Expr)>,
 ) -> bool {
-    match (&a_plan.nodes[a_idx], &b_plan.nodes[b_idx]) {
-        (PlanNode::Leaf(a), PlanNode::Leaf(b)) => a == b,
+    match ((&a_expr.node, &a_plan.nodes[a_idx]), (&b_expr.node, &b_plan.nodes[b_idx])) {
+        ((_, PlanNode::Leaf(a)), (_, PlanNode::Leaf(b))) => a == b,
         (
-            PlanNode::Match { direct: a_direct, children_start: a_start },
-            PlanNode::Match { direct: b_direct, children_start: b_start },
-        ) => {
-            let (
+            (
                 Node::Match { input: a_in, cases: a_cases, outputs: a_out, otherwise: a_else },
+                PlanNode::Match { direct: a_direct, children_start: a_start },
+            ),
+            (
                 Node::Match { input: b_in, cases: b_cases, outputs: b_out, otherwise: b_else },
-            ) = (&a_expr.node, &b_expr.node)
-            else {
-                return false;
-            };
-            if a_cases != b_cases || a_out.len() != b_out.len() {
-                return false;
-            }
-            let same_input = match (a_direct, b_direct) {
-                (Some(ai), Some(bi)) => ai == bi,
-                (None, None) => same_expr(a_in, b_in, seen),
-                _ => false,
-            };
-            if !same_input {
-                return false;
-            }
-            for i in 0..a_out.len() {
-                if !same_tree_node(
-                    &a_out[i],
-                    a_plan,
-                    a_plan.children[a_start + i],
-                    &b_out[i],
-                    b_plan,
-                    b_plan.children[b_start + i],
-                    seen,
-                ) {
-                    return false;
-                }
-            }
-            same_tree_node(
-                a_else,
-                a_plan,
-                a_plan.children[a_start + a_out.len()],
-                b_else,
-                b_plan,
-                b_plan.children[b_start + b_out.len()],
-                seen,
-            )
-        }
-        (
-            PlanNode::Step { direct: a_direct, children_start: a_start },
-            PlanNode::Step { direct: b_direct, children_start: b_start },
+                PlanNode::Match { direct: b_direct, children_start: b_start },
+            ),
         ) => {
-            let (
-                Node::Step { input: a_in, labels: a_labels, outputs: a_out, .. },
-                Node::Step { input: b_in, labels: b_labels, outputs: b_out, .. },
-            ) = (&a_expr.node, &b_expr.node)
-            else {
-                return false;
-            };
-            if !same_f64_slice(a_labels, b_labels) || a_out.len() != b_out.len() {
+            if a_cases != b_cases || a_out.len() != b_out.len() {
                 return false;
             }
             let same_input = match (a_direct, b_direct) {
@@ -540,51 +477,78 @@ fn same_tree_node(
                     b_plan.children[b_start + i],
                     seen,
                 )
-            })
+            }) && same_tree_node(
+                a_else,
+                a_plan,
+                a_plan.children[a_start + a_out.len()],
+                b_else,
+                b_plan,
+                b_plan.children[b_start + b_out.len()],
+                seen,
+            )
         }
-        (PlanNode::Case { children_start: a_start }, PlanNode::Case { children_start: b_start }) => {
-            let (Node::Case { branches: a_br, otherwise: a_else }, Node::Case { branches: b_br, otherwise: b_else }) =
-                (&a_expr.node, &b_expr.node)
-            else {
-                return false;
-            };
-            if a_br.len() != b_br.len() {
+        (
+            (
+                Node::Step { input: a_in, labels: a_labels, outputs: a_out, .. },
+                PlanNode::Step { direct: a_direct, children_start: a_start },
+            ),
+            (
+                Node::Step { input: b_in, labels: b_labels, outputs: b_out, .. },
+                PlanNode::Step { direct: b_direct, children_start: b_start },
+            ),
+        ) => {
+            if !same_f64_slice(a_labels, b_labels) || a_out.len() != b_out.len() {
                 return false;
             }
-            for i in 0..a_br.len() {
-                if !same_expr(&a_br[i].0, &b_br[i].0, seen)
-                    || !same_tree_node(
-                        &a_br[i].1,
+            let same_input = match (a_direct, b_direct) {
+                (Some(ai), Some(bi)) => ai == bi,
+                (None, None) => same_expr(a_in, b_in, seen),
+                _ => false,
+            };
+            same_input
+                && (0..a_out.len()).all(|i| {
+                    same_tree_node(
+                        &a_out[i],
                         a_plan,
                         a_plan.children[a_start + i],
-                        &b_br[i].1,
+                        &b_out[i],
                         b_plan,
                         b_plan.children[b_start + i],
                         seen,
                     )
-                {
-                    return false;
-                }
-            }
-            same_tree_node(
-                a_else,
-                a_plan,
-                a_plan.children[a_start + a_br.len()],
-                b_else,
-                b_plan,
-                b_plan.children[b_start + b_br.len()],
-                seen,
-            )
+                })
         }
-        (PlanNode::Forward(a_child), PlanNode::Forward(b_child)) => match (&a_expr.node, &b_expr.node) {
-            (Node::Step { outputs: a_out, .. }, Node::Step { outputs: b_out, .. }) => {
-                same_tree_node(&a_out[0], a_plan, *a_child, &b_out[0], b_plan, *b_child, seen)
-            }
-            (Node::Let { result: a_res, .. }, Node::Let { result: b_res, .. }) => {
-                same_tree_node(a_res, a_plan, *a_child, b_res, b_plan, *b_child, seen)
-            }
-            _ => false,
-        },
+        (
+            (Node::Case { branches: a_br, otherwise: a_else }, PlanNode::Case { children_start: a_start }),
+            (Node::Case { branches: b_br, otherwise: b_else }, PlanNode::Case { children_start: b_start }),
+        ) => {
+            a_br.len() == b_br.len()
+                && (0..a_br.len()).all(|i| {
+                    same_expr(&a_br[i].0, &b_br[i].0, seen)
+                        && same_tree_node(
+                            &a_br[i].1,
+                            a_plan,
+                            a_plan.children[a_start + i],
+                            &b_br[i].1,
+                            b_plan,
+                            b_plan.children[b_start + i],
+                            seen,
+                        )
+                })
+                && same_tree_node(
+                    a_else,
+                    a_plan,
+                    a_plan.children[a_start + a_br.len()],
+                    b_else,
+                    b_plan,
+                    b_plan.children[b_start + b_br.len()],
+                    seen,
+                )
+        }
+        (
+            (Node::Let { result: a_res, .. }, PlanNode::Let(a_child)),
+            (Node::Let { result: b_res, .. }, PlanNode::Let(b_child)),
+        ) => same_tree_node(a_res, a_plan, *a_child, b_res, b_plan, *b_child, seen),
         _ => false,
     }
 }
@@ -597,14 +561,6 @@ fn same_expr_slice(a: &[Expr], b: &[Expr], seen: &mut Vec<(*const Expr, *const E
     a.len() == b.len() && a.iter().zip(b).all(|(x, y)| same_expr(x, y, seen))
 }
 
-fn same_opt_expr(a: &Option<Expr>, b: &Option<Expr>, seen: &mut Vec<(*const Expr, *const Expr)>) -> bool {
-    match (a, b) {
-        (Some(x), Some(y)) => same_expr(x, y, seen),
-        (None, None) => true,
-        _ => false,
-    }
-}
-
 fn same_opt_box_expr(
     a: &Option<alloc::boxed::Box<Expr>>,
     b: &Option<alloc::boxed::Box<Expr>>,
@@ -615,14 +571,6 @@ fn same_opt_box_expr(
         (None, None) => true,
         _ => false,
     }
-}
-
-fn same_format_section(a: &FormatSection, b: &FormatSection, seen: &mut Vec<(*const Expr, *const Expr)>) -> bool {
-    same_expr(&a.content, &b.content, seen)
-        && same_opt_expr(&a.scale, &b.scale, seen)
-        && same_opt_expr(&a.font, &b.font, seen)
-        && same_opt_expr(&a.text_color, &b.text_color, seen)
-        && same_opt_expr(&a.vertical_align, &b.vertical_align, seen)
 }
 
 /// Conservative structural equality on pure-feature selector/condition expressions.
@@ -661,9 +609,7 @@ fn same_expr(a: &Expr, b: &Expr, seen: &mut Vec<(*const Expr, *const Expr)>) -> 
         (Node::Slice { input: ax, begin: ab, end: ae, .. }, Node::Slice { input: bx, begin: bb, end: be, .. }) => {
             same_expr(ax, bx, seen) && same_expr(ab, bb, seen) && same_opt_box_expr(ae, be, seen)
         }
-        (Node::Length { input: ax, .. }, Node::Length { input: bx, .. }) | (Node::Image(ax), Node::Image(bx)) => {
-            same_expr(ax, bx, seen)
-        }
+        (Node::Length { input: ax, .. }, Node::Length { input: bx, .. }) => same_expr(ax, bx, seen),
         (Node::Case { branches: ab, otherwise: ao }, Node::Case { branches: bb, otherwise: bo }) => {
             ab.len() == bb.len()
                 && ab.iter().zip(bb).all(|((at, av), (bt, bv))| same_expr(at, bt, seen) && same_expr(av, bv, seen))
@@ -677,13 +623,6 @@ fn same_expr(a: &Expr, b: &Expr, seen: &mut Vec<(*const Expr, *const Expr)>) -> 
             Node::Step { input: ai, labels: al, outputs: ao, .. },
             Node::Step { input: bi, labels: bl, outputs: bo, .. },
         ) => same_f64_slice(al, bl) && same_expr(ai, bi, seen) && same_expr_slice(ao, bo, seen),
-        (Node::Interpolate(ai), Node::Interpolate(bi)) => {
-            ai.space == bi.space
-                && ai.interpolation == bi.interpolation
-                && same_f64_slice(&ai.labels, &bi.labels)
-                && same_expr(&ai.input, &bi.input, seen)
-                && same_expr_slice(&ai.outputs, &bi.outputs, seen)
-        }
         (
             Node::Comparison { op: ao, lhs: al, rhs: ar, collator: ac, .. },
             Node::Comparison { op: bo, lhs: bl, rhs: br, collator: bc, .. },
@@ -693,50 +632,6 @@ fn same_expr(a: &Expr, b: &Expr, seen: &mut Vec<(*const Expr, *const Expr)>) -> 
                 && ac.diacritic_sensitive == bc.diacritic_sensitive
                 && ac.locale == bc.locale
         }
-        (
-            Node::Collator { case_sensitive: ac, diacritic_sensitive: ad, locale: al },
-            Node::Collator { case_sensitive: bc, diacritic_sensitive: bd, locale: bl },
-        ) => same_expr(ac, bc, seen) && same_expr(ad, bd, seen) && same_opt_box_expr(al, bl, seen),
-        (Node::Format(af), Node::Format(bf)) => {
-            af.len() == bf.len() && af.iter().zip(bf).all(|(x, y)| same_format_section(x, y, seen))
-        }
-        (
-            Node::NumberFormat { number: an, locale: al, currency: ac, unit: au, min: amin, max: amax, .. },
-            Node::NumberFormat { number: bn, locale: bl, currency: bc, unit: bu, min: bmin, max: bmax, .. },
-        ) => {
-            same_expr(an, bn, seen)
-                && same_opt_box_expr(al, bl, seen)
-                && same_opt_box_expr(ac, bc, seen)
-                && same_opt_box_expr(au, bu, seen)
-                && same_opt_box_expr(amin, bmin, seen)
-                && same_opt_box_expr(amax, bmax, seen)
-        }
-        (Node::GlobalState(ak), Node::GlobalState(bk)) => ak == bk,
-        // Spatial nodes depend on GEOMETRY and never occur inside pure-feature classifiers.
-        (Node::Within { .. }, _) | (Node::Distance { .. }, _) => false,
-        (Node::Literal(_), _)
-        | (Node::Compound { .. }, _)
-        | (Node::Assertion { .. }, _)
-        | (Node::Coercion { .. }, _)
-        | (Node::Let { .. }, _)
-        | (Node::Var { .. }, _)
-        | (Node::At { .. }, _)
-        | (Node::In { .. }, _)
-        | (Node::IndexOf { .. }, _)
-        | (Node::Slice { .. }, _)
-        | (Node::Length { .. }, _)
-        | (Node::Case { .. }, _)
-        | (Node::Match { .. }, _)
-        | (Node::Coalesce(_), _)
-        | (Node::Step { .. }, _)
-        | (Node::Interpolate(_), _)
-        | (Node::Comparison { .. }, _)
-        | (Node::FixedCollator(_), _)
-        | (Node::Collator { .. }, _)
-        | (Node::Format(_), _)
-        | (Node::NumberFormat { .. }, _)
-        | (Node::Image(_), _)
-        | (Node::GlobalState(_), _)
-        | (Node::Semiliteral(_), _) => false,
+        _ => false,
     }
 }
