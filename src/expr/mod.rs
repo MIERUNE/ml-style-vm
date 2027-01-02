@@ -4,7 +4,7 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 mod bindings;
-pub(crate) use bindings::TreeContext;
+pub(crate) use bindings::{Scope as BindingScope, TreeContext};
 mod coercion;
 mod context;
 mod feature;

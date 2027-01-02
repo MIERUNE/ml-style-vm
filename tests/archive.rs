@@ -883,12 +883,19 @@ fn asymmetric_precomputed_color_ramp_survives_restore() {
 #[test]
 fn color_classifications_survive_style_drop_and_archive_round_trip() {
     let step = json!(["step", ["id"], "red", 2, "blue", 4, "green"]);
+    let nested = json!([
+        "case",
+        ["==", ["get", "kind"], "rail"],
+        ["match", ["id"], [1, 2], "blue", "yellow"],
+        ["step", ["number", ["id"], 3], "red", 2, "green"]
+    ]);
     let doc = Style::parse_lenient(json!({"version":8,"layers":[
         {"id":"a","type":"fill","paint":{
             "fill-color":["match",["id"],["a","b"],"blue","c","yellow","red"],
             "fill-outline-color":step
         }},
-        {"id":"b","type":"fill","paint":{"fill-color":step}}
+        {"id":"b","type":"fill","paint":{"fill-color":step}},
+        {"id":"c","type":"fill","paint":{"fill-color":nested}}
     ]}));
     let mut builder = ArchiveBuilder::default();
     builder.style(&doc).unwrap();
@@ -898,16 +905,19 @@ fn color_classifications_survive_style_drop_and_archive_round_trip() {
         let outline = style.layers()[0].paint("fill-outline-color");
         assert!(matches!(outline.evaluate(&EvalContext::at_zoom(0.)), Value::Null));
         assert!(outline.color_classification().is_none());
-        [0, 1].map(|i| style.layers()[i].paint("fill-color").color_classification().unwrap())
+        [0, 1, 2].map(|i| style.layers()[i].paint("fill-color").color_classification().unwrap())
     };
     let original = extract(doc);
     let restored = extract(round_trip(builder.finish()).restore().unwrap().style.unwrap());
     for (a, b) in original.iter().zip(restored) {
         assert!(a.same_classes(&b));
         assert_eq!(a.palette(), b.palette());
-        for id in [Value::from("b"), Value::from("c"), Value::from("other"), Value::Number(2.), Value::Number(5.)] {
-            let feature = Feature::default().with_id(id);
-            assert_eq!(a.classify(&feature), b.classify(&feature));
+        for kind in [Value::from("rail"), Value::from("road")] {
+            let props = Arc::new(ml_style_vm::Object::from_iter([("kind".into(), kind)]));
+            for id in [Value::from("b"), Value::from("c"), Value::from("other"), Value::Number(2.), Value::Number(5.)] {
+                let feature = Feature::new(Properties::Object(props.clone())).with_id(id);
+                assert_eq!(a.classify(&feature), b.classify(&feature));
+            }
         }
     }
 }

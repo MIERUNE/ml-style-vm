@@ -348,6 +348,37 @@ fn extracting_a_palette_does_not_copy_match_labels() {
 }
 
 #[test]
+fn classifying_nested_rules_does_not_allocate() {
+    let (layers, errors) = CompiledLayers::compile(&json!({"layers":[
+        {"id":"roads","type":"line","source":"s","paint":{
+            "line-color":[
+                "case",
+                ["==", ["get", "bridge"], true],
+                ["match", ["get", "class"], ["motorway", "trunk"], "red", "orange"],
+                ["match", ["get", "class"], "motorway", "blue", "primary", "green", "gray"]
+            ]
+        }}
+    ]}));
+    assert!(errors.is_empty(), "{errors:?}");
+    let classes = layers[0].paint(Paint::LineColor).color_classification().unwrap();
+    let features = [
+        json!({"bridge": true, "class": "motorway"}),
+        json!({"bridge": false, "class": "primary"}),
+        json!({"class": "other"}),
+    ]
+    .map(|raw| {
+        let Value::Object(props) = Value::from_json(&raw) else { unreachable!() };
+        Feature::new(Properties::Object(props))
+    });
+    let (count, _) = measure("classify nested match/case", || {
+        for i in 0..10_000 {
+            black_box(classes.classify(&features[i % features.len()]));
+        }
+    });
+    assert_eq!(count, 0);
+}
+
+#[test]
 fn a_theme_edit_reports_just_the_affected_paint_on_each_layer() {
     use ml_style_vm::style::LayerEditor;
     let layers: Vec<_> = (0..100)
