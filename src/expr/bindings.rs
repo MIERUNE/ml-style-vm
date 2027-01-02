@@ -42,13 +42,13 @@ impl<'a> core::ops::Deref for TreeContext<'a> {
     }
 }
 
-pub(super) struct Scope<'a> {
+pub(crate) struct Scope<'a> {
     active: &'a RefCell<Bindings>,
     start: usize,
 }
 
 impl<'a> Scope<'a> {
-    pub(super) fn enter(ctx: &'a TreeContext, bindings: &[Binding]) -> Self {
+    pub(crate) fn enter(ctx: &'a TreeContext, bindings: &[Binding]) -> Self {
         let mut active = ctx.active.borrow_mut();
         let start = active.slots.len();
         for binding in bindings {
