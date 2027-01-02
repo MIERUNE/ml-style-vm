@@ -150,7 +150,8 @@ impl Reuse<'_> {
         Some(entry.data.clone())
     }
 
-    pub(super) fn remember(&mut self, definition: &J, parent: Option<&J>, layer: &super::Layer) {
+    /// `bounded` is whether the caller has checked the depth of both definitions.
+    pub(super) fn remember(&mut self, definition: &J, parent: Option<&J>, layer: &super::Layer, bounded: bool) {
         let Some(id) = definition["id"].as_str() else { return };
         if layer.has_uncompiled_inputs() {
             if self.same_state
@@ -162,9 +163,7 @@ impl Reuse<'_> {
         }
         // Only clone bounded trees. An invalid, deeply nested extension can
         // otherwise overflow the stack even when no expression reads it.
-        if crate::check_expression_depth(definition).is_err()
-            || parent.is_some_and(|p| crate::check_expression_depth(p).is_err())
-        {
+        if !bounded && !(crate::fits_depth(definition, 0) && parent.is_none_or(|p| crate::fits_depth(p, 0))) {
             return;
         }
         self.next.layers.insert(

@@ -437,6 +437,39 @@ fn depth_limit_compiles_and_evaluates_on_one_mib_in_release() {
         .unwrap();
 }
 
+// One check of the whole style stands in for the checks of each declaration. A style that
+// exceeds the limit anywhere goes back to those, with the same layers and diagnostics.
+#[test]
+fn a_deep_extension_does_not_change_how_other_declarations_compile() {
+    use ml_style_vm::style::{CompiledLayers, Style};
+    let compile = |style: &Json| {
+        let (layers, diagnostics) = CompiledLayers::compile(style);
+        let layers: Vec<_> = layers
+            .iter()
+            .map(|l| (format!("{l:?}"), l.layout_group_index(), l.layout_zoom_group_index(), l.has_uncompiled_inputs()))
+            .collect();
+        (layers, diagnostics)
+    };
+    // A paint value sits inside the list of layers, the layer and its paint.
+    for (depth, bounded, valid) in [(125, true, true), (126, false, true), (128, false, true), (129, false, false)] {
+        let width = (0..depth).fold(json!(1), |inner, _| json!(["+", inner]));
+        let style = json!({"version":8,"sources":{"s":{"type":"geojson","data":"x.json"}},"layers":[
+            {"id":"a","type":"line","source":"s","filter":["has","x"],"layout":{"line-cap":"round"},"paint":{"line-width":width}},
+            {"id":"b","type":"line","source":"s","filter":["has","x"],"layout":{"line-cap":"round"},"paint":{"line-color":["get"]}},
+            {"id":"c","ref":"a"}
+        ]});
+        let mut deep = style.clone();
+        deep["layers"][1]["metadata"] = nested_expression("+", 130);
+        let (layers, diagnostics) = compile(&style);
+        assert_eq!(compile(&deep), (layers.clone(), diagnostics.clone()), "{depth}");
+        assert_eq!(diagnostics.iter().any(|d| d.path.starts_with("layers[0]")), !valid, "{depth}");
+        assert_eq!(layers.iter().map(|l| l.1).collect::<Vec<_>>(), [0, 0, 0], "{depth}");
+        // Edits need every declaration within the limit.
+        assert_eq!(Style::parse_lenient_with_editor(style).1.is_some(), bounded, "{depth}");
+        assert!(Style::parse_lenient_with_editor(deep).1.is_none(), "{depth}");
+    }
+}
+
 #[test]
 fn excessive_depth_is_reported_before_recursive_parsing() {
     let expr = nested_expression("all", 129);

@@ -262,6 +262,7 @@ pub(crate) fn create(
     } else {
         input
     };
+    check_expression_depth(input)?;
     compile_with_default(input, &declaration, global_state, property, fallback)
 }
 
@@ -376,7 +377,8 @@ pub(crate) fn parse_json_str(text: &str, max_values: Option<usize>) -> Result<J,
     serde_json::from_str(text).map_err(|error| format!("Invalid JSON: {error}"))
 }
 
-pub(crate) fn check_depth(input: &J, enclosing: usize) -> Result<(), Vec<ParseError>> {
+/// Whether `input` stays within the nesting limit below `enclosing` containers.
+pub(crate) fn fits_depth(input: &J, enclosing: usize) -> bool {
     fn within(value: &J, remaining: usize) -> bool {
         match value {
             J::Array(a) => remaining > 0 && a.iter().all(|v| within(v, remaining - 1)),
@@ -384,9 +386,13 @@ pub(crate) fn check_depth(input: &J, enclosing: usize) -> Result<(), Vec<ParseEr
             _ => true,
         }
     }
+    within(input, MAX_JSON_DEPTH - enclosing)
+}
+
+pub(crate) fn check_depth(input: &J, enclosing: usize) -> Result<(), Vec<ParseError>> {
     // Format the message before creating the empty path. This avoids String cleanup
     // if formatting unwinds and keeps the successful depth check cheap to inline.
-    if within(input, MAX_JSON_DEPTH - enclosing) {
+    if fits_depth(input, enclosing) {
         Ok(())
     } else {
         Err(vec![ParseError {
@@ -405,9 +411,21 @@ pub(crate) fn compile_with_spec(
     global_state: Option<Arc<Object>>,
     property: bool,
 ) -> Result<Expression, Vec<ParseError>> {
+    check_expression_depth(input)?;
+    compile_bounded(input, spec, global_state, property)
+}
+
+/// Compile an expression whose nesting depth the caller has already checked.
+pub(crate) fn compile_bounded(
+    input: &J,
+    spec: &Spec<'_>,
+    global_state: Option<Arc<Object>>,
+    property: bool,
+) -> Result<Expression, Vec<ParseError>> {
     compile_with_default(input, spec, global_state, property, spec_default(spec))
 }
 
+// The parser recurses, so callers check the depth of `input` first.
 fn compile_with_default(
     input: &J,
     spec: &Spec<'_>,
@@ -415,8 +433,8 @@ fn compile_with_default(
     property: bool,
     default: Value,
 ) -> Result<Expression, Vec<ParseError>> {
+    debug_assert!(fits_depth(input, 0));
     let errors = core::cell::RefCell::new(Vec::new());
-    check_expression_depth(input)?;
     let ctx = ParseCtx::new(expected_type(spec), &errors);
     let ann = (spec.ty == "string").then_some(Annotation::Coerce);
     let Some(parsed) = ctx.parse_expression(input, ann) else {
